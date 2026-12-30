@@ -4,7 +4,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { observer, StoreProvider } from "r-state-tree/react";
 import { useAppDocument } from "../../../src/renderer/hooks/use-app-document";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
@@ -26,8 +25,9 @@ import { ProjectRail } from "../../../src/renderer/components/project-rail";
 import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { testCakeAppearance, type TestCakeAppearance } from "./test-client";
 
-function renderAppearanceSettings(snapshot?: StoreSnapshot, customIcon = false) {
+function renderAppearanceSettings(cakeAppearance?: TestCakeAppearance, customIcon = false) {
   const projectPath = "/cake";
   const rootFixture = createRendererStoreFixture({
     projects: [
@@ -43,7 +43,7 @@ function renderAppearanceSettings(snapshot?: StoreSnapshot, customIcon = false) 
     sessions: [
       sessionSummary({ sessionId: "session-1", title: "Appearance session", projectPath }),
     ],
-    ...(snapshot ? { snapshot } : {}),
+    cakeAppearance,
   });
   const { root, models } = rootFixture;
   models.cakeChatCatalog.sessions.push(
@@ -64,7 +64,7 @@ function renderAppearanceSettings(snapshot?: StoreSnapshot, customIcon = false) 
   return {
     user: userEvent.setup(),
     container: view.container,
-    savedSnapshot: () => toSnapshot(root) ?? {},
+    saved: rootFixture.cakeAppearance,
     [Symbol.dispose]() {
       view.unmount();
       rootFixture[Symbol.dispose]();
@@ -81,7 +81,7 @@ describe("Appearance settings workflow", () => {
   it.each([false, true])(
     "switches only session icons and restores the saved preference (custom project icon: %s)",
     async (customIcon) => {
-      let saved: StoreSnapshot;
+      let saved: TestCakeAppearance;
       let projectImageSource: string | null;
       {
         using fixture = renderAppearanceSettings(undefined, customIcon);
@@ -105,7 +105,7 @@ describe("Appearance settings workflow", () => {
         expect(variants()).toEqual(["artwork", "artwork", "square"]);
         expect(projectImage.getAttribute("src")).toBe(projectImageSource);
         await fixture.user.click(toggle);
-        saved = fixture.savedSnapshot();
+        saved = fixture.saved;
       }
       using restored = renderAppearanceSettings(saved, customIcon);
       expect(
@@ -147,8 +147,8 @@ describe("Appearance settings workflow", () => {
     expect(sessions.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("immediately saves and restores imported color data through the window snapshot", async () => {
-    let saved: StoreSnapshot;
+  it("immediately saves and restores imported color data", async () => {
+    let saved: TestCakeAppearance;
     const theme = JSON.stringify({
       name: "Ocean",
       type: "dark",
@@ -164,7 +164,7 @@ describe("Appearance settings workflow", () => {
       expect(screen.getByRole("button", { name: "Ocean theme" }).getAttribute("aria-pressed")).toBe(
         "true",
       );
-      saved = fixture.savedSnapshot();
+      saved = testCakeAppearance(fixture.saved.current().appearance);
       await fixture.user.click(screen.getByRole("button", { name: "Light" }));
       expect(document.documentElement.dataset.theme).toBe("light");
       expect(document.documentElement.style.getPropertyValue("--background")).toBe("");
@@ -221,7 +221,7 @@ describe("Appearance settings workflow", () => {
   });
 
   it("immediately saves independent light/dark choices and restores the explicit appearance mode", async () => {
-    let saved: StoreSnapshot;
+    let saved: TestCakeAppearance;
     {
       using fixture = renderAppearanceSettings();
       await fixture.user.click(screen.getByRole("button", { name: "Light" }));
@@ -230,7 +230,7 @@ describe("Appearance settings workflow", () => {
       await fixture.user.click(screen.getByRole("button", { name: "Dark" }));
       await fixture.user.click(screen.getByRole("button", { name: "Warm Titanium theme" }));
       expect(document.documentElement.style.getPropertyValue("--background")).toBe("#242321");
-      saved = fixture.savedSnapshot();
+      saved = fixture.saved;
     }
     using restored = renderAppearanceSettings(saved);
     expect(screen.getByRole("button", { name: "Dark" }).getAttribute("aria-pressed")).toBe("true");
@@ -293,7 +293,7 @@ describe("Appearance settings workflow", () => {
         dark = scheme === "dark";
         for (const listener of listeners) listener();
       });
-    let saved: StoreSnapshot;
+    let saved: TestCakeAppearance;
     {
       using fixture = renderAppearanceSettings();
       expect(screen.getByRole("button", { name: "System" }).getAttribute("aria-pressed")).toBe(
@@ -319,7 +319,7 @@ describe("Appearance settings workflow", () => {
         "This theme will apply when Light mode is active.",
       );
       expect(document.documentElement.style.getPropertyValue("--background")).toBe("#2e3440");
-      saved = fixture.savedSnapshot();
+      saved = fixture.saved;
     }
     using restored = renderAppearanceSettings(saved);
     expect(screen.getByRole("button", { name: "System" }).getAttribute("aria-pressed")).toBe(

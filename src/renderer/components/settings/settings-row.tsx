@@ -36,6 +36,7 @@ export const SettingsRow = observer(function SettingsRow({
   description,
   help,
   error,
+  note,
   action,
   control = "field",
   children,
@@ -47,6 +48,8 @@ export const SettingsRow = observer(function SettingsRow({
   /** Secondary explanation behind an info button. Never a warning. */
   help?: string;
   error?: ReactNode;
+  /** An action about the setting itself, below its description. */
+  note?: ReactNode;
   /** Trailing action beside the label of a stacked control. */
   action?: ReactNode;
   control?: keyof typeof controlWidths;
@@ -108,6 +111,7 @@ export const SettingsRow = observer(function SettingsRow({
               {description}
             </div>
           )}
+          {note}
           {error && (
             <p id={errorId} role="alert" className="text-xs text-destructive">
               {error}

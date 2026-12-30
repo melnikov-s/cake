@@ -32,6 +32,7 @@ import {
   cakeRpcPayloadSchemas,
   type CakeEvent,
 } from "../../contracts/application/cake-rpc-contract";
+import { isAppearanceControl } from "../../contracts/application/cake-settings-schema";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { ClientConnections } from "../clients/ClientConnections";
 import { ClientEvents } from "../clients/ClientEvents";
@@ -818,7 +819,12 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       ) {
         if (signal.aborted) return { ok: false, error: "The request was cancelled." };
         const connectionId = yield* Effect.try({
-          try: () => requireBinding({ _tag: "ProjectSession", sessionId }, true),
+          try: () =>
+            requireBinding(
+              { _tag: "ProjectSession", sessionId },
+              invocation._tag !== "InvokeAppControl" ||
+                !isAppearanceControl(invocation.command, invocation.input),
+            ),
           catch: (cause) =>
             cause instanceof RendererRequestCoordinatorError
               ? cause
@@ -865,7 +871,11 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
             error: "The Cake Chat request was cancelled.",
           };
         const connectionId = yield* Effect.try({
-          try: () => requireBinding({ _tag: "CakeChatSession", sessionId }, true),
+          try: () =>
+            requireBinding(
+              { _tag: "CakeChatSession", sessionId },
+              !isAppearanceControl(invocation.name, invocation.arguments),
+            ),
           catch: (cause) =>
             cause instanceof RendererRequestCoordinatorError
               ? cause

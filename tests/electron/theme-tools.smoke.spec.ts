@@ -86,9 +86,12 @@ test("theme tools persist, refresh Settings and drive the same live Cake/native 
         controlRequestId: randomUUID(),
         invocation: { _tag: "InvokeAppControl", command, input },
       });
-    const savedAppearance = async () =>
-      JSON.parse(await readFile(join(userData, "window-state.json"), "utf8")).data.children
-        .settingsStore.children.appearance.state;
+    const savedAppearance = async () => {
+      const { appearance } = JSON.parse(
+        await readFile(join(home, "state", "appearance.json"), "utf8"),
+      );
+      return { ...appearance.values, importedThemes: appearance.importedThemes };
+    };
     // Launch starts in global Cake Chat (40566199); open the seeded Session explicitly.
     await openSession(page, "Theme tools fixture");
     await page.getByRole("button", { name: "VS Code", exact: true }).click();

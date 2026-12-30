@@ -65,6 +65,10 @@ export function createRootApplicationControlHost(
       throw new Error("The owning session's selection Store is unavailable in this renderer");
     return session.editorSelectionsStore;
   };
+  const saveSettings = async () => {
+    await capabilities.settingsStore.appearance.saved();
+    await capabilities.flushWindowState();
+  };
   return {
     state: {
       userSelection: () => window.getSelection()?.toString().slice(0, 48_000) || null,
@@ -179,12 +183,12 @@ export function createRootApplicationControlHost(
       read: (choice) => capabilities.settingsStore.appearance.readSavedTheme(choice),
       add: async (input) => {
         const view = capabilities.settingsStore.appearance.addTheme(input);
-        await capabilities.flushWindowState();
+        await saveSettings();
         return view;
       },
       apply: async (input) => {
         const view = capabilities.settingsStore.appearance.applySavedTheme(input);
-        await capabilities.flushWindowState();
+        await saveSettings();
         return view;
       },
     },
@@ -192,7 +196,7 @@ export function createRootApplicationControlHost(
       get: (section) => capabilities.settingsStore.settingsSection(section),
       update: async (input) => {
         const view = capabilities.settingsStore.updateSettings(input);
-        await capabilities.flushWindowState();
+        await saveSettings();
         return view;
       },
     },

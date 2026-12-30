@@ -29,7 +29,7 @@ import { SettingsPackagesField } from "./settings/settings-packages-field";
 import { SettingsExtensionsSection } from "./settings-extensions-section";
 import { SettingsTextField } from "./settings/settings-text-field";
 import { SearchInput } from "./ui/search-input";
-import { SETTINGS_NAV_GROUPS, searchSettings } from "../lib/settings-search";
+import { SETTINGS_NAV_GROUPS, searchSettings, settingsNavGroups } from "../lib/settings-search";
 import { defaultCakePrompts } from "../../contracts/application/cake-prompt-defaults";
 import { SettingsPromptField } from "./settings/settings-prompt-field";
 
@@ -84,12 +84,14 @@ const SettingsPageContent = observer(function SettingsPageContent({
   const activePage = settings.activePage;
   const hasCustom = providers.catalog.integrations.hasCustom;
   const showIntegrations = providers.catalog.integrations.manageable;
-  const navigationGroups = SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    items: showIntegrations
-      ? group.items
-      : group.items.filter((item) => item.page !== "integrations"),
-  }));
+  const navigationGroups = settingsNavGroups(browserMode ? appearance.device : undefined).map(
+    (group) => ({
+      ...group,
+      items: showIntegrations
+        ? group.items
+        : group.items.filter((item) => item.page !== "integrations"),
+    }),
+  );
   const pageMetadata = SETTINGS_NAV_GROUPS.flatMap((group) => group.items).find(
     (page) => page.page === activePage,
   );
@@ -110,7 +112,19 @@ const SettingsPageContent = observer(function SettingsPageContent({
     targetId: `setting-hotkey-${definition.id}`,
     keywords: definition.description,
   }));
-  const searchResults = searchSettings(searchQuery, hotkeySearchItems);
+  const searchResults = searchSettings(searchQuery, [
+    ...hotkeySearchItems,
+    ...(appearance.device === undefined
+      ? []
+      : [
+          {
+            page: "appearance" as const,
+            label: "To-do list layout",
+            targetId: "setting-todo-list-layout",
+            keywords: "flat group by project todos",
+          },
+        ]),
+  ]);
   const searching = searchQuery.trim().length > 0;
   const searchResultCount = searchResults.reduce((count, group) => count + group.items.length, 0);
 

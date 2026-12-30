@@ -62,7 +62,7 @@ async function renderMetadata(options: { pendingWorktree?: boolean; avatars?: bo
     ...defaultApplicationState(),
     globalSessionLabels: [globalLabel],
   });
-  fixture.root.settingsStore.appearance.sessionAvatarsEnabled = options.avatars ?? true;
+  fixture.root.settingsStore.appearance.setSessionAvatarsEnabled(options.avatars ?? true);
   let pending: ProjectSessionStore | undefined;
   if (options.pendingWorktree) {
     applySnapshot(fixture.models.worktrees, {

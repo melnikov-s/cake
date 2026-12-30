@@ -26,4 +26,4 @@ now preserves appearance when that mode is already visible (including System); o
 application:"when-active" changes only that mode's slot, preserving appearance/System and the opposite slot. Check visible before claiming the theme is on screen.
 Read state.effective and state.appearance; use settings.window.update for appearance alone. Report actual effective values.
 
-Themes use the connected caller window's durable catalog, shared by Settings, Cake and embedded editors, not a global backend store. Missing desktop binding is explicit failure, not permission to edit files/click around or bypass authorization.
+Themes act on the device showing the chat, by the [appearance rule](settings.md#discover-and-update): state.scope, device and own say whose they are. A device can read and apply themes that were imported on the Mac; a theme added on a device stays there. Settings, Cake and embedded editors share the catalog. Missing window binding is explicit failure, not permission to edit files/click around or bypass authorization.

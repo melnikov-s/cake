@@ -17,6 +17,8 @@ import { RendererRoot } from "./components/renderer-root";
 import { observeWindowErrors, problemReports } from "./diagnostics/problem-reports";
 import { observeUserActions } from "./diagnostics/user-actions";
 import { mountRootStore } from "./bootstrap/mount-root-store";
+import { startAppearance } from "./bootstrap/start-appearance";
+import { keepDeviceAppearance, savedDeviceAppearance } from "./persistence/device-appearance";
 import { browserInitialSnapshot } from "./bootstrap/browser-initial-snapshot";
 import { observeBrowserThemeColor } from "./lib/browser-theme-color";
 import { isPhoneLayout } from "./lib/phone-layout";
@@ -27,6 +29,7 @@ import {
   observeModels,
   observeAgentAvailability,
   observeApplicationState,
+  observeCakeAppearance,
   observeDiscussedTodos,
   observeSourceUpdate,
 } from "./observers";
@@ -172,6 +175,18 @@ const rootStore = mountRootStore(
     forget: () => history.forget(),
   },
 );
+const { appearance } = rootStore.settingsStore;
+const saved = savedDeviceAppearance(localStorage);
+startAppearance(rootStore, snapshot, undefined);
+if (saved.own) appearance.applyOwnAppearance(saved.own);
+if (saved.followed) appearance.applyCakeAppearance({ revision: 0, appearance: saved.followed });
+const stopKeepingAppearance = keepDeviceAppearance(appearance, localStorage, (error) =>
+  rootStore.toastStore.show({
+    tone: "warning",
+    title: "Appearance could not be saved",
+    message: error instanceof Error ? error.message : String(error),
+  }),
+);
 const history: BrowserHistoryStore = mount(
   createStore(BrowserHistoryStore, {
     root: rootStore,
@@ -212,6 +227,7 @@ function persist() {
 const stopPersistence = onSnapshot(rootStore, persist);
 const stopModels = observeModels(runtime, projection, rootStore);
 const stopApplicationState = observeApplicationState(runtime, rootStore);
+const stopCakeAppearance = observeCakeAppearance(runtime, rootStore);
 const stopDiscussedTodos = observeDiscussedTodos(runtime, projection);
 const stopAgentAvailability = observeAgentAvailability(runtime, rootStore);
 const stopSourceUpdate = observeSourceUpdate(runtime, rootStore, () => {
@@ -291,6 +307,8 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     client.outbox?.[Symbol.dispose]();
     stopModels();
     stopApplicationState();
+    stopCakeAppearance();
+    stopKeepingAppearance();
     stopDiscussedTodos();
     stopAgentAvailability();
     stopSourceUpdate();

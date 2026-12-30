@@ -37,6 +37,7 @@ import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/
 import { WorktreeLandingCompletion } from "../../../src/services/worktrees/WorktreeLandingCompletion";
 import { WorktreeLandingAgent } from "../../../src/services/worktrees/WorktreeLandingAgent";
 import { McpSettings } from "../../../src/services/pi/McpSettings";
+import { fakeAppearanceStorage } from "../../helpers/fakes/appearanceStorage";
 import { LocalMcpServer } from "../../../src/services/local-mcp/LocalMcpServer";
 import { LocalMcpSettings } from "../../../src/services/storage/LocalMcpSettings";
 import { PiSettings } from "../../../src/services/pi/PiSettings";
@@ -139,6 +140,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(WorktreeLandingAgent, {}),
   Layer.mock(PiSettings, {}),
   Layer.mock(McpSettings, {}),
+  fakeAppearanceStorage(),
   Layer.mock(LocalMcpServer, {}),
   Layer.mock(LocalMcpSettings, {}),
   Layer.mock(ScheduledMessages, { snapshot: unexpectedCapability }),

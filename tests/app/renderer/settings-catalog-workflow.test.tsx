@@ -112,8 +112,6 @@ async function fixture() {
     client: {
       dictation: { listVoices: async () => ({ voices: [] }) },
       workspaces: {
-        setTodoListLayout: (layout, options) =>
-          runtime.runPromise(application.setTodoListLayout(layout), options),
         setPostProcessPromptsOnSend: (enabled, options) =>
           runtime.runPromise(application.setPostProcessPromptsOnSend(enabled), options),
         changeBrowserPreferences: (change, options) =>
@@ -206,23 +204,6 @@ describe("settings catalog through the cake tool", () => {
     expect(h.saved().leftToolbar?.recentCount).toBe(0);
     await waitFor(() => expect(h.settings.appearance.leftToolbar.preferences.recentCount).toBe(0));
   });
-  it("persists the to-do layout, defaults old state to flat, and projects tool edits live", async () => {
-    await using h = await fixture();
-    const key = "appearance.todoListLayout";
-    expect(h.saved().todoListLayout).toBeUndefined();
-    expect(await h.call("settings.get", { key })).toMatchObject({ value: "flat", default: "flat" });
-    expect(h.settings.todoList.layout).toBe("flat");
-
-    await h.settings.todoList.setLayout("project");
-    expect(h.saved().todoListLayout).toBe("project");
-    await waitFor(() => expect(h.settings.todoList.layout).toBe("project"));
-    expect(await h.call("settings.get", { key })).toMatchObject({ value: "project" });
-
-    await h.call("settings.update", { key, value: "flat" });
-    expect(h.saved().todoListLayout).toBe("flat");
-    await waitFor(() => expect(h.settings.todoList.layout).toBe("flat"));
-  });
-
   it("finds the prompt switch in Prompts and shares changes between tools and Settings", async () => {
     await using h = await fixture();
     const key = "prompts.postProcessOnSend";

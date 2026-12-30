@@ -526,6 +526,33 @@ describe("his limits", () => {
     });
     expect(h.vocabulary()).toEqual([]);
   });
+
+  it("changes the appearance of the device that he is asked on, and Undo follows Cake again", async () => {
+    await using h = await fixture({ browserHost: true });
+    await h.open();
+    const { appearance } = h.settings;
+    await h.ask("dark here please", async ({ prompt, call }) => {
+      expect(prompt).toMatch(/- appearance\.theme \|.*Follows Cake/);
+      await call("change_setting", { key: "appearance.theme", value: "dark" });
+      return "It is dark on this device now.";
+    });
+    expect(appearance.isOwn("theme")).toBe(true);
+    await h.ask("what did you change?", async ({ prompt }) => {
+      expect(prompt).toMatch(/- appearance\.theme \|.*Set on this browser only/);
+      return "The theme of this browser.";
+    });
+    await h.user.click(await screen.findByRole("button", { name: "Undo Theme" }));
+    await waitFor(() => expect(appearance.isOwn("theme")).toBe(false));
+
+    await h.ask("light, no, as on the Mac", async ({ call }) => {
+      await call("change_setting", { key: "appearance.theme", value: "light" });
+      expect(await call("change_setting", { key: "appearance.theme", value: null })).toContain(
+        "Cake's setting",
+      );
+      return "It follows the Mac again.";
+    });
+    expect(appearance.isOwn("theme")).toBe(false);
+  });
 });
 
 describe("where he finds the settings", () => {

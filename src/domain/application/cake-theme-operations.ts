@@ -24,7 +24,7 @@ export function createCakeThemeOperations(
     outputSchema: themeControlOutput(definition),
     examples: "examples" in definition.discovery ? [...definition.discovery.examples] : [],
     result:
-      "Persisted per-window theme catalog and effective appearance. Failure returns {ok:false,error}; invalid input or unavailable desktop control may throw. Mutations acknowledge only after window-state persistence completes.",
+      "Saved themes and effective appearance, with the scope they belong to. Failure returns {ok:false,error}; invalid input or an unavailable window may throw. Mutations acknowledge only once saved.",
     async execute(input, context) {
       context.signal.throwIfAborted();
       return invoke(

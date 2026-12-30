@@ -1,11 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { showTodos } from "./fixtures/workspace-navigation";
-import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -55,8 +54,10 @@ test("restores the to-do layout on relaunch and exposes project names to keyboar
     await expect(
       workspace.getByRole("heading", { name: "Unassigned", exact: true }),
     ).toBeInViewport();
-    const document = await readStateDocument(join(paths.cakeHome, "state", "application.json"));
-    expect(document.data.todoListLayout).toBe("project");
+    const saved = JSON.parse(
+      await readFile(join(paths.cakeHome, "state", "appearance.json"), "utf8"),
+    );
+    expect(saved.appearance.values.todoListLayout).toBe("project");
     await app.close();
 
     app = await launch();

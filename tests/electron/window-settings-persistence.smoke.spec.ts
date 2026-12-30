@@ -78,8 +78,10 @@ for (const action of ["close", "quit"] as const) {
           if (action !== "quit") throw error;
         });
       await closed;
-      const document = JSON.parse(await readFile(join(userData, "window-state.json"), "utf8"));
-      expect(document.data.children.settingsStore.children.appearance.state).toMatchObject({
+      const { appearance } = JSON.parse(
+        await readFile(join(cakeHome, "state", "appearance.json"), "utf8"),
+      );
+      expect(appearance.values).toMatchObject({
         theme: "dark",
         dynamicThemeEnabled: true,
         darkStart: "07:00",

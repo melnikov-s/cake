@@ -14,11 +14,16 @@ import { subagentLink } from "../../contracts/subagents/subagent-reference";
 import type { Client } from "../client/Client";
 import { RendererRoot } from "../components/renderer-root";
 import { RootProjection } from "../models/RootProjection";
-import { observeApplicationState, observeArtifactEvents } from "../observers";
+import {
+  observeApplicationState,
+  observeArtifactEvents,
+  observeCakeAppearance,
+} from "../observers";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
 import type { Runtime } from "../runtime";
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
 import { mountRootStore } from "./mount-root-store";
+import { startAppearance } from "./start-appearance";
 
 export const artifactWindowTarget = (query: URLSearchParams) =>
   Option.getOrUndefined(
@@ -30,7 +35,7 @@ export const artifactWindowTarget = (query: URLSearchParams) =>
     }),
   );
 
-/** Only the appearance: a saved conversation would open here and take over the main window's. */
+/** Only the appearance that another computer's Cake keeps in its window: a saved conversation would open here and take over the main window's. */
 export const artifactWindowSnapshot = (saved: StoreSnapshot): StoreSnapshot => {
   const settings = saved.children?.settingsStore;
   if (!settings || Array.isArray(settings) || !settings.children?.appearance)
@@ -55,6 +60,8 @@ export async function mountArtifactWindow(
   target: ArtifactWindowTarget,
 ) {
   const projection = RootProjection.create();
+  // The main window reports a failed read, and the observation below tries again.
+  const cakeAppearance = client.application.getAppearance().catch(() => undefined);
   const snapshot = await client.windowState
     .load()
     .then((saved) => Schema.decodeUnknownSync(storeSnapshotSchema)(saved))
@@ -71,7 +78,9 @@ export async function mountArtifactWindow(
     undefined,
     target,
   );
+  startAppearance(rootStore, snapshot, await cakeAppearance);
   const stopObserving = [
+    observeCakeAppearance(runtime, rootStore),
     observeApplicationState(runtime, rootStore),
     observeArtifactEvents(runtime, rootStore),
   ];

@@ -89,7 +89,9 @@ export const makeMainLive = (options: MainLiveOptions) => {
         supportedLocalSpeech(process.platform, process.arch, release()),
         join(dirname(options.dictationHelperPath), "cake-speech"),
       ),
-      makeWindowStateStorageLive(options.userData).pipe(Layer.provide(foundation)),
+      makeWindowStateStorageLive(options.userData, previousBuildMayReturn).pipe(
+        Layer.provide(foundation),
+      ),
       Layer.mergeAll(BrowserLive, RenderedWidgetCaptureLive, NativeAttachmentsLive).pipe(
         Layer.provide(HostFoundationLive),
       ),

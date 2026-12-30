@@ -1,6 +1,10 @@
 import { Context, Effect, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
 import { atomicWriteFile, type AtomicFileStage } from "./internal/atomicFile";
 import {
+  earlierAppearanceState,
+  withEarlierAppearance,
+} from "../../contracts/application/earlier-appearance";
+import {
   WindowStateReadError,
   WindowStateMalformedDocumentError,
   WindowStateUnsupportedVersionError,
@@ -38,7 +42,11 @@ const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : 
 const writeError = (stage: AtomicFileStage, cause: unknown) =>
   new WindowStateWriteError({ stage, message: messageOf(cause) });
 
-export const makeWindowStateStorageLive = (userDataDirectory: string) =>
+export const makeWindowStateStorageLive = (
+  userDataDirectory: string,
+  /** While true, the build that kept Cake's appearance here may run again and has to find it. */
+  keepsEarlierAppearance: () => boolean = () => false,
+) =>
   Layer.effect(
     WindowStateStorage,
     Effect.gen(function* () {
@@ -46,13 +54,16 @@ export const makeWindowStateStorageLive = (userDataDirectory: string) =>
       const path = yield* Path.Path;
       const documentPath = path.join(userDataDirectory, WINDOW_STATE_DOCUMENT_NAME);
       const lock = yield* Semaphore.make(1);
+      let earlierAppearance: ReturnType<typeof earlierAppearanceState>;
 
       const saveUnlocked = Effect.fn("WindowStateStorage.save")(function* (
         snapshot: Schema.Schema.Type<typeof Schema.Json>,
       ) {
-        const data = yield* Schema.encodeEffect(Schema.Json)(snapshot).pipe(
-          Effect.mapError((cause) => new WindowStateEncodeError({ message: cause.message })),
-        );
+        const data = yield* Schema.encodeEffect(Schema.Json)(
+          earlierAppearance && keepsEarlierAppearance()
+            ? withEarlierAppearance(snapshot, earlierAppearance)
+            : snapshot,
+        ).pipe(Effect.mapError((cause) => new WindowStateEncodeError({ message: cause.message })));
         const content = yield* Effect.try({
           try: () => `${JSON.stringify({ version: WINDOW_STATE_DOCUMENT_VERSION, data })}\n`,
           catch: (cause) => new WindowStateEncodeError({ message: messageOf(cause) }),
@@ -85,6 +96,7 @@ export const makeWindowStateStorageLive = (userDataDirectory: string) =>
             version: envelope.version,
             currentVersion: WINDOW_STATE_DOCUMENT_VERSION,
           });
+        earlierAppearance = earlierAppearanceState(envelope.data);
         return envelope.data;
       });
 

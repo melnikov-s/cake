@@ -341,6 +341,9 @@ focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
   fits the section list, scrolls when it gets long, and never covers what he just changed. On
   phones he stands beside the section menu, and the page starts below the conversation. With
   reduced motion he changes places without jumping. Search only searches.
+  Every setting has a fixed scope, so no control asks for one. In a browser, the section list has
+  one group for the device ("This iPhone"), with Appearance, and "Cake" with the rest. A setting
+  changed on the device shows "Use Cake’s setting", which makes it follow the Mac again.
 - **Feedback:** Use `Callout` for a message the user must notice and
   `LoadingState` for pending work. Where the layout is known, draw the real page
   before its data: titles, labels, axes and empty tracks, with `PendingValue` for each unknown value

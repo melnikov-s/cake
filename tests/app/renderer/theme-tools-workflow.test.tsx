@@ -2,7 +2,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Schema } from "effect";
-import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { observer } from "r-state-tree/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -20,6 +19,7 @@ import { currentEditorTheme } from "../../../src/renderer/lib/resolved-color-the
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { testCakeAppearance, type TestCakeAppearance } from "./test-client";
 
 const DocumentTheme = observer(function DocumentTheme({ root }: { root: RootStore }) {
   useAppDocument(root);
@@ -40,15 +40,23 @@ const palette = {
 };
 
 function fixture(
-  options: { snapshot?: StoreSnapshot; global?: boolean; flush?: () => Promise<void> } = {},
+  options: {
+    cakeAppearance?: TestCakeAppearance;
+    global?: boolean;
+    beforeSave?: () => Promise<void>;
+  } = {},
 ) {
-  let saved: StoreSnapshot | undefined;
+  const cakeAppearance = options.cakeAppearance ?? testCakeAppearance();
+  const { changeAppearance } = cakeAppearance.application;
   const rootFixture = createRendererStoreFixture({
-    snapshot: options.snapshot,
-    flushWindowState: async () => {
-      await options.flush?.();
-      // Model the real window snapshot storage boundary, including a JSON round trip.
-      saved = JSON.parse(JSON.stringify(toSnapshot(rootFixture.root)));
+    cakeAppearance,
+    client: {
+      application: {
+        changeAppearance: async (change) => {
+          await options.beforeSave?.();
+          return changeAppearance(change);
+        },
+      },
     },
   });
   const { root } = rootFixture;
@@ -88,9 +96,9 @@ function fixture(
   };
   return {
     root,
+    cakeAppearance,
     registry,
     call,
-    saved: () => saved,
     list: async () =>
       Schema.decodeUnknownSync(definitions["themes.list"].output)(await call("themes.list")),
     add: async (input: JsonObject = palette) =>
@@ -121,7 +129,7 @@ afterEach(cleanup);
 
 describe("theme gateway workflows", () => {
   it("selects first-party palettes live from the gallery and restores both saved slots", async () => {
-    let saved: StoreSnapshot | undefined;
+    let saved: TestCakeAppearance;
     {
       using h = fixture();
       const user = userEvent.setup();
@@ -152,11 +160,10 @@ describe("theme gateway workflows", () => {
           editorThemeSettings(active)["workbench.colorCustomizations"]["terminal.background"],
         ).toBe(background);
       }
-      // Persist through the existing window authority, not a separate theme store.
       await h.apply("bundled:apricot-glaze", "now");
-      saved = h.saved();
+      saved = h.cakeAppearance;
     }
-    using restored = fixture({ snapshot: saved });
+    using restored = fixture({ cakeAppearance: saved });
     expect(restored.root.settingsStore.appearance.lightTheme).toBe("bundled:apricot-glaze");
     expect(restored.root.settingsStore.appearance.darkTheme).toBe("bundled:dune");
     expect(
@@ -170,7 +177,7 @@ describe("theme gateway workflows", () => {
   it.each([false, true])(
     "creates, reads, applies and restores through the real window authority (global gateway: %s)",
     async (global) => {
-      let saved: StoreSnapshot | undefined;
+      let saved: TestCakeAppearance;
       let choice: string;
       {
         using h = fixture({ global });
@@ -206,9 +213,9 @@ describe("theme gateway workflows", () => {
           "editor.tokenColorCustomizations": { textMateRules: palette.theme.tokenColors },
         });
         expect(screen.getAllByRole("button", { name: "Halloween theme" })).toHaveLength(2);
-        saved = h.saved();
+        saved = h.cakeAppearance;
       }
-      using restored = fixture({ snapshot: saved, global });
+      using restored = fixture({ cakeAppearance: saved, global });
       expect((await restored.read(choice)).theme.name).toBe("Halloween");
       expect((await restored.list()).state).toMatchObject({
         appearance: "dark",
@@ -300,7 +307,7 @@ describe("theme gateway workflows", () => {
     const before = await h.list();
     await expect(h.add(Schema.decodeUnknownSync(jsonObjectSchema)(input))).rejects.toThrow();
     expect(await h.list()).toEqual(before);
-    expect(h.saved()).toBeUndefined();
+    expect(h.cakeAppearance.current().revision).toBe(0);
   });
 
   it("requires exact saved IDs and explicit application semantics", async () => {
@@ -357,7 +364,7 @@ describe("theme gateway workflows", () => {
       release = resolve;
     });
     using h = fixture({
-      flush: async () => {
+      beforeSave: async () => {
         entered();
         await held;
       },
@@ -371,13 +378,14 @@ describe("theme gateway workflows", () => {
     expect(completed).toBe(false);
     release();
     await pending;
-    expect(h.saved()).toBeDefined();
+    expect(h.cakeAppearance.current().appearance.importedThemes).toHaveLength(1);
     using failed = fixture({
-      flush: async () => {
+      beforeSave: async () => {
         throw new Error("Disk full");
       },
     });
     await expect(failed.add()).rejects.toThrow("Disk full");
-    expect(failed.saved()).toBeUndefined();
+    // What is shown is what was saved.
+    expect((await failed.list()).themes.map(({ name }) => name)).not.toContain("Halloween");
   });
 });

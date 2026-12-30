@@ -14,6 +14,7 @@ export const observeSurfaceEvents = (runtime: Runtime, root: RootStore) =>
           root.projectWorkbenchStore.acknowledgeSelectedSession(),
           root.dictationStore.voices.flush(),
           root.settingsStore.modelPresets.flush(),
+          root.settingsStore.appearance.saved(),
         ])
           .then(() => root.props.flushWindowState())
           .then(

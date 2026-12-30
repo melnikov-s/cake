@@ -26,6 +26,7 @@ import {
 import type { PiModels } from "../../../src/services/pi/PiModels";
 import type { PiModel } from "../../../src/contracts/pi/model-data";
 import { McpSettings } from "../../../src/services/pi/McpSettings";
+import { fakeAppearanceStorage } from "../../helpers/fakes/appearanceStorage";
 import { LocalMcpServer } from "../../../src/services/local-mcp/LocalMcpServer";
 import { LocalMcpSettings } from "../../../src/services/storage/LocalMcpSettings";
 import { PiSettings } from "../../../src/services/pi/PiSettings";
@@ -416,6 +417,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       load: () => Effect.succeed(projectPiSettings(SettingsManager.inMemory())),
     }),
     Layer.mock(McpSettings, {}),
+    fakeAppearanceStorage(),
     Layer.mock(LocalMcpServer, {}),
     Layer.mock(LocalMcpSettings, {}),
     Layer.mock(PiAgentResources, {

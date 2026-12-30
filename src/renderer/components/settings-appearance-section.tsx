@@ -10,6 +10,8 @@ import { useTouchLayout } from "../lib/phone-layout";
 import { SettingsThemeGallery } from "./settings-theme-gallery";
 import { SettingsChangeMark } from "./settings/settings-change-mark";
 import { SettingsToggle } from "./settings/settings-toggle";
+import { SettingsFollowCake } from "./settings/settings-follow-cake";
+import type { AppearanceKey } from "../../contracts/application/appearance";
 import type { AppearanceSettingsStore } from "../stores/AppearanceSettingsStore";
 
 export const SettingsAppearanceSection = observer(function SettingsAppearanceSection({
@@ -19,11 +21,14 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
 }) {
   // The toolbar is a drawer there, so the saved Auto-hide and Layout have no effect to offer.
   const toolbarDrawer = useTouchLayout();
+  const follow = (setting: AppearanceKey, label: string) => (
+    <SettingsFollowCake appearance={appearance} setting={setting} label={label} />
+  );
   return (
     <SettingsSection titleId="appearance-title" title="Appearance">
       <SettingsGroup>
         <div id="setting-theme" className="grid scroll-mt-8 gap-3 px-3.5 py-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <SegmentedControlGroup aria-label="Appearance mode" className="w-fit">
               {(["light", "dark", "system"] as const).map((mode) => (
                 <SegmentedControlButton
@@ -35,6 +40,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
                 </SegmentedControlButton>
               ))}
             </SegmentedControlGroup>
+            {follow("theme", "mode")}
             <SettingsChangeMark targetId="setting-theme" />
           </div>
           <div className="-mx-3.5 divide-y divide-border/60 border-y border-border/60">
@@ -43,6 +49,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
                 id="setting-dynamic-theme"
                 label="Dynamic Theme"
                 description="Use a local schedule instead of Light, Dark, or System."
+                note={follow("dynamicThemeEnabled", "Dynamic Theme")}
                 checked={appearance.dynamicThemeEnabled}
                 onChange={(enabled) => appearance.setDynamicThemeEnabled(enabled)}
               />
@@ -77,6 +84,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
               id="setting-blinders-mode"
               label="Blinders Mode"
               description="Shade bright chat images in dark mode. Remove blinders on individual images."
+              note={follow("blindersEnabled", "Blinders Mode")}
               checked={appearance.blindersEnabled}
               onChange={(enabled) => appearance.setBlindersEnabled(enabled)}
             />
@@ -204,6 +212,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           controlId="work-log-view"
           label="Work log view"
           description="Auto shows a diff for work that changed files and a log for the rest. Diff keeps the rest closed."
+          note={follow("workLogViewMode", "Work log view")}
         >
           {(field) => (
             <Select
@@ -225,6 +234,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           id="setting-work-log-detail"
           controlId="work-log-detail"
           label="Work log detail"
+          note={follow("workLogsExpansion", "Work log detail")}
         >
           {(field) => (
             <Select
@@ -250,6 +260,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           id="setting-project-avatars"
           label="Project avatars"
           description="Show project icons in the sidebar."
+          note={follow("projectAvatarsEnabled", "Project avatars")}
           checked={appearance.projectAvatarsEnabled}
           onChange={(enabled) => appearance.setProjectAvatarsEnabled(enabled)}
         />
@@ -257,6 +268,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           id="setting-session-avatars"
           label="Session avatars"
           description="Show label-colored sidebar icons and character avatars in chat."
+          note={follow("sessionAvatarsEnabled", "Session avatars")}
           checked={appearance.sessionAvatarsEnabled}
           onChange={(enabled) => appearance.setSessionAvatarsEnabled(enabled)}
         />
@@ -264,9 +276,34 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           id="setting-sidebar-characters"
           label="Show session characters"
           description="Use characters instead of small squares for sidebar sessions."
+          note={follow("sidebarCharactersEnabled", "Show session characters")}
           checked={appearance.sidebarCharactersEnabled}
           onChange={(enabled) => appearance.setSidebarCharactersEnabled(enabled)}
         />
+        {/* Cake's own is only in the to-do panel. Here it is what can follow Cake again. */}
+        {appearance.device !== undefined && (
+          <SettingsRow
+            id="setting-todo-list-layout"
+            controlId="todo-list-layout"
+            label="To-do list layout"
+            note={follow("todoListLayout", "To-do list layout")}
+          >
+            {(field) => (
+              <Select
+                {...field}
+                value={appearance.todoListLayout}
+                onChange={(event) => {
+                  const layout = event.target.value;
+                  if (layout === "flat" || layout === "project")
+                    appearance.setTodoListLayout(layout);
+                }}
+              >
+                <option value="flat">Flat list</option>
+                <option value="project">Group by project</option>
+              </Select>
+            )}
+          </SettingsRow>
+        )}
       </SettingsGroup>
     </SettingsSection>
   );

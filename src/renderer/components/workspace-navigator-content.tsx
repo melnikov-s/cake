@@ -21,7 +21,7 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
       />
     );
   const todos = navigator.todos;
-  const layout = root.settingsStore.todoList;
+  const { appearance } = root.settingsStore;
   return todos ? (
     <>
       <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 pb-2 [&_svg]:size-3">
@@ -42,12 +42,11 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
         {todos.isAggregate && (
           <Select
             aria-label="To-do list layout"
-            aria-disabled={layout.saving}
             className="h-[31px] w-auto shrink-0"
-            value={layout.layout}
+            value={appearance.todoListLayout}
             onChange={(event) => {
               const value = event.currentTarget.value;
-              if (value === "flat" || value === "project") void layout.setLayout(value);
+              if (value === "flat" || value === "project") appearance.setTodoListLayout(value);
             }}
           >
             <option value="flat">Flat list</option>

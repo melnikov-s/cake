@@ -32,12 +32,12 @@ import { GlobalLabelSettingsStore } from "./GlobalLabelSettingsStore";
 import { CakeChatSettingsStore } from "./CakeChatSettingsStore";
 import { CakeChatOverlaySettingsStore } from "./CakeChatOverlaySettingsStore";
 import { CakePromptSettingsStore } from "./CakePromptSettingsStore";
-import { TodoListLayoutSettingsStore } from "./TodoListLayoutSettingsStore";
 import { BrowserPreferencesStore } from "./BrowserPreferencesStore";
 import { KeepAwakeSettingsStore } from "./KeepAwakeSettingsStore";
 import { SpeechCleanupSettingsStore } from "./SpeechCleanupSettingsStore";
 import { GlobalInstructionsStore } from "./GlobalInstructionsStore";
 import { NonChatModelSettingsStore } from "./NonChatModelSettingsStore";
+import { browserDeviceName, thisComputer } from "../lib/device-name";
 import { settingsSectionError, type SettingsError } from "../lib/settings-error";
 
 import type { SettingsPageId } from "../../contracts/application/settings-navigation";
@@ -114,6 +114,12 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     return this.props.desktopConnection;
   }
 
+  /** Where appearance changes stay, unless this is a window of the computer that runs Cake. */
+  private get device() {
+    if (this.props.browserHost) return browserDeviceName(navigator);
+    return this.props.desktopConnection?.remote ? thisComputer : undefined;
+  }
+
   @child get mcp(): McpSettingsStore {
     return createStore(McpSettingsStore, {
       projectSession: () => this.props.mcpProjectSession(),
@@ -146,10 +152,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     return createStore(AgentNavigationSettingsStore);
   }
   @child get appearance(): AppearanceSettingsStore {
-    return createStore(AppearanceSettingsStore);
-  }
-  @child get todoList(): TodoListLayoutSettingsStore {
-    return createStore(TodoListLayoutSettingsStore);
+    return createStore(AppearanceSettingsStore, { device: this.device });
   }
   @child get browser(): BrowserPreferencesStore {
     return createStore(BrowserPreferencesStore);
@@ -290,23 +293,12 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     if (section === "appearance")
       return {
         section,
-        settings: {
-          theme: this.appearance.theme,
-          dynamicThemeEnabled: this.appearance.dynamicThemeEnabled,
-          darkStart: this.appearance.darkStart,
-          darkEnd: this.appearance.darkEnd,
-          blindersEnabled: this.appearance.blindersEnabled,
-          lightTheme: this.appearance.lightTheme,
-          darkTheme: this.appearance.darkTheme,
-          projectAvatarsEnabled: this.appearance.projectAvatarsEnabled,
-          sessionAvatarsEnabled: this.appearance.sessionAvatarsEnabled,
-          sidebarCharactersEnabled: this.appearance.sidebarCharactersEnabled,
-          workLogViewMode: this.appearance.workLogViewMode,
-          workLogsExpansion: this.appearance.workLogsExpansion,
-        },
+        settings: this.appearance.values,
+        ...this.appearance.scope,
       };
     return {
       section,
+      scope: "window",
       settings: {
         bindings: hotkeyDefinitions.map((definition) => ({
           action: definition.id,
@@ -322,28 +314,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
 
   updateSettings(input: CakeSettingsUpdate): CakeSettingsSectionView {
     if (input.section === "appearance") {
-      const changes = input.changes;
-      if (changes.theme !== undefined) this.appearance.setTheme(changes.theme);
-      if (changes.darkStart !== undefined) this.appearance.setDarkTime("start", changes.darkStart);
-      if (changes.darkEnd !== undefined) this.appearance.setDarkTime("end", changes.darkEnd);
-      if (changes.dynamicThemeEnabled !== undefined)
-        this.appearance.setDynamicThemeEnabled(changes.dynamicThemeEnabled);
-      if (changes.blindersEnabled !== undefined)
-        this.appearance.setBlindersEnabled(changes.blindersEnabled);
-      if (changes.lightTheme !== undefined)
-        this.appearance.setPreferredTheme("light", changes.lightTheme);
-      if (changes.darkTheme !== undefined)
-        this.appearance.setPreferredTheme("dark", changes.darkTheme);
-      if (changes.projectAvatarsEnabled !== undefined)
-        this.appearance.setProjectAvatarsEnabled(changes.projectAvatarsEnabled);
-      if (changes.sessionAvatarsEnabled !== undefined)
-        this.appearance.setSessionAvatarsEnabled(changes.sessionAvatarsEnabled);
-      if (changes.sidebarCharactersEnabled !== undefined)
-        this.appearance.setSidebarCharactersEnabled(changes.sidebarCharactersEnabled);
-      if (changes.workLogViewMode !== undefined)
-        this.appearance.setWorkLogViewMode(changes.workLogViewMode);
-      if (changes.workLogsExpansion !== undefined)
-        this.appearance.setWorkLogsExpansion(changes.workLogsExpansion);
+      this.appearance.update(input.changes);
     } else {
       for (const change of input.changes.bindings) {
         if (change.binding === null) this.hotkeys.reset(change.action);
@@ -356,7 +327,6 @@ export class SettingsStore extends Store<SettingsStoreProps> {
 
   applyApplicationState(revision: number, state: ApplicationState) {
     this.appearance.leftToolbar.applyApplicationState(revision, state);
-    this.todoList.applyApplicationState(state);
     this.browser.applyApplicationState(state);
     this.keepAwake.applyApplicationState(state);
     this.resourceUse.applyApplicationState(state);

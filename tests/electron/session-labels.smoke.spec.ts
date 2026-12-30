@@ -204,8 +204,8 @@ test("session label icons show assigned names without changing picker or row nav
     await charactersToggle.click();
     await expect(charactersToggle).toHaveAttribute("aria-checked", "true");
     const savedCharacterPreference = async () => {
-      const stored = JSON.parse(await readFile(join(userData, "window-state.json"), "utf8"));
-      return stored.data?.children.settingsStore.children.appearance.state.sidebarCharactersEnabled;
+      const stored = JSON.parse(await readFile(join(cakeHome, "state", "appearance.json"), "utf8"));
+      return stored.appearance.values.sidebarCharactersEnabled;
     };
     await expect.poll(savedCharacterPreference).toBe(true);
     await page.getByRole("button", { name: "Back to chat" }).click();

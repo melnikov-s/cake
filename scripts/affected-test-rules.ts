@@ -24,6 +24,10 @@ export const affectedTestRules: AffectedTestRule[] = [
     ],
   },
   {
+    files: ["src/renderer/public/assets/*.js"],
+    affects: ["tests/app/renderer/first-paint.test.ts"],
+  },
+  {
     files: ["src/renderer/**/*.{ts,tsx,css}"],
     affects: ["tests/app/renderer/typography.test.ts"],
   },

@@ -247,6 +247,7 @@ export const makeRemoteRuntime = (
         application: {
           ...remote.application,
           observeState: () => ready(remote.application.observeState()),
+          observeAppearance: () => ready(remote.application.observeAppearance()),
           observeAgentAvailability: () => ready(remote.application.observeAgentAvailability()),
         },
         projects: { observeCatalog: () => ready(remote.projects.observeCatalog()) },

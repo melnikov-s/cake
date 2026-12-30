@@ -1,4 +1,28 @@
+import {
+  changeAppearance,
+  emptyAppearance,
+  type Appearance,
+  type AppearanceChange,
+  type CakeAppearance,
+} from "../../../src/contracts/application/appearance";
 import type { Client } from "../../../src/renderer/client/Client";
+
+/** Cake's appearance as the backend keeps it, without a file. It outlives one window's fixture. */
+export function testCakeAppearance(appearance: Appearance = emptyAppearance) {
+  let current: CakeAppearance = { revision: 0, appearance };
+  return {
+    current: () => current,
+    application: {
+      getAppearance: async () => current,
+      changeAppearance: async (change: AppearanceChange) =>
+        (current = {
+          revision: current.revision + 1,
+          appearance: changeAppearance(current.appearance, change),
+        }),
+    },
+  };
+}
+export type TestCakeAppearance = ReturnType<typeof testCakeAppearance>;
 
 /** Typed service-boundary overrides for renderer integration tests. */
 export type TestClientOverrides = {

@@ -472,7 +472,6 @@ describe("ApplicationStorage", () => {
                 key: "browser.favorites",
                 value: [{ name: "Excalidraw", url: "https://excalidraw.com/" }],
               },
-              { key: "appearance.todoListLayout", value: "project" },
               { key: "appearance.leftToolbar.autoHide", value: true },
               { key: "appearance.leftToolbar.layout", value: "slim" },
               { key: "appearance.leftToolbar.recentCount", value: 0 },

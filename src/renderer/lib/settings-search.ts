@@ -499,6 +499,16 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
 ];
 
+/** On another device, what belongs to it comes apart from what belongs to Cake. */
+export function settingsNavGroups(device: string | undefined): typeof SETTINGS_NAV_GROUPS {
+  if (device === undefined) return SETTINGS_NAV_GROUPS;
+  const items = SETTINGS_NAV_GROUPS.flatMap((group) => group.items);
+  return [
+    { label: device, items: items.filter(({ page }) => page === "appearance") },
+    { label: "Cake", items: items.filter(({ page }) => page !== "appearance") },
+  ];
+}
+
 const searchTerms = (value: string) =>
   value
     .toLocaleLowerCase()

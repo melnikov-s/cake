@@ -1,9 +1,29 @@
 import { child, createStore, observable, snapshot, Store } from "r-state-tree";
+import {
+  changeAppearance,
+  defaultAppearanceValues,
+  emptyAppearance,
+  importedChoice,
+  scheduleKeys,
+  settingKeys,
+  themeKey,
+  withoutChoices,
+  type Appearance,
+  type AppearanceChange,
+  type AppearanceChoices,
+  type AppearanceKey,
+  type AppearanceValues,
+  type CakeAppearance,
+} from "../../contracts/application/appearance";
+import type {
+  AppearanceUpdate,
+  AppearanceScope,
+} from "../../contracts/application/cake-settings-data";
+import type { TodoListLayout } from "../../contracts/application/application-data";
 import type {
   AppearanceMode,
   ColorScheme,
   ColorThemeChoice,
-  ImportedColorTheme,
 } from "../../contracts/themes/color-theme";
 import type {
   ThemeAddInput,
@@ -17,16 +37,21 @@ import type {
   WorkLogsExpansion,
 } from "../../contracts/conversations/session-contract";
 
-import {
-  defaultDarkStart,
-  defaultDarkEnd,
-  localThemeTimePattern,
-} from "../../contracts/themes/local-theme-time";
+import { localThemeTimePattern } from "../../contracts/themes/local-theme-time";
+import { describeError } from "../lib/error-details";
 import { scheduledColorScheme, watchDynamicTheme } from "../lib/dynamic-theme";
+import { ClientContext } from "./context/ClientContext";
+import { ToastContext } from "./context/ToastContext";
 import { LeftToolbarSettingsStore } from "./LeftToolbarSettingsStore";
 
-/** Owns window appearance and shared work-log presentation preferences. */
-export class AppearanceSettingsStore extends Store<Record<string, never>> {
+export interface AppearanceSettingsStoreProps {
+  /** The name of the device this window runs on, if it is not a window of Cake's own computer. Such
+   * a device keeps its own choices and follows Cake for the rest. */
+  device?: string;
+}
+
+/** Shows Cake's appearance, or on another device Cake's with the device's own choices on top. */
+export class AppearanceSettingsStore extends Store<AppearanceSettingsStoreProps> {
   constructor(props: AppearanceSettingsStore["props"]) {
     super(props);
     this.effect(() => {
@@ -43,15 +68,16 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
     return createStore(LeftToolbarSettingsStore);
   }
 
-  @snapshot theme: AppearanceMode = "system";
-  @snapshot dynamicThemeEnabled = false;
-  @snapshot darkStart = defaultDarkStart;
-  @snapshot darkEnd = defaultDarkEnd;
-  @snapshot blindersEnabled = false;
+  /** Cake's appearance as the backend last said it. */
+  private cake: Appearance = emptyAppearance;
+  private cakeRevision = -1;
+  /** Changes to Cake's appearance that are shown and still being saved. */
+  private pending: readonly AppearanceChange[] = [];
+  private saves: Promise<void> = Promise.resolve();
+  /** What was chosen on this device. Stays empty in a window of Cake's own computer. */
+  // An object of its own, because restoring a snapshot writes into it.
+  @snapshot own: Appearance = { values: {}, importedThemes: [] };
   private scheduledMode: ColorScheme | undefined = undefined;
-  @snapshot lightTheme: ColorThemeChoice = "bundled:cake-light";
-  @snapshot darkTheme: ColorThemeChoice = "bundled:cake-dark";
-  @snapshot importedThemes: ImportedColorTheme[] = observable([]);
   systemColorScheme: ColorScheme = "light";
   galleryMode: ColorScheme | "closed" | undefined = undefined;
   selectedMode: ColorScheme | undefined = undefined;
@@ -62,22 +88,196 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
   selectedEntry = "";
   /** Import-session deduplication only; rendered choices live in importedThemes. */
   private readonly importedEntries = observable(new Map<string, ColorThemeChoice>());
-  @snapshot projectAvatarsEnabled = true;
-  @snapshot sessionAvatarsEnabled = true;
-  @snapshot sidebarCharactersEnabled = false;
-  @snapshot workLogViewMode: WorkLogViewMode = "auto";
-  @snapshot workLogsExpansion: WorkLogsExpansion = "collapsed";
+  /** Cake's appearance with the changes that this window is saving. */
+  get followed(): Appearance {
+    return this.pending.reduce(changeAppearance, this.cake);
+  }
 
   get colorThemes(): readonly ColorThemeOption[] {
+    const { importedThemes } = this.followed;
     return [
       ...bundledColorThemes,
-      ...this.importedThemes.map((theme): ColorThemeOption => ({
-        choice: `imported:${theme.id}`,
+      ...[
+        ...importedThemes,
+        ...this.own.importedThemes.filter(({ id }) => !importedThemes.some((t) => t.id === id)),
+      ].map((theme): ColorThemeOption => ({
+        choice: importedChoice(theme),
         name: theme.name,
         type: theme.type,
         theme,
       })),
     ];
+  }
+
+  /** The device's own choices, without a theme that was removed from Cake since. */
+  private get chosen(): AppearanceChoices {
+    return withoutChoices(
+      this.own.values,
+      (["lightTheme", "darkTheme"] as const).filter(
+        (key) => !this.colorThemes.some(({ choice }) => choice === this.own.values[key]),
+      ),
+    );
+  }
+
+  get values(): AppearanceValues {
+    const values = { ...defaultAppearanceValues, ...this.followed.values, ...this.chosen };
+    // A mode chosen on the device would do nothing under a schedule that it only follows.
+    return this.isOwn("theme") && !this.isOwn("dynamicThemeEnabled")
+      ? { ...values, dynamicThemeEnabled: false }
+      : values;
+  }
+
+  get device() {
+    return this.props.device;
+  }
+
+  /** Whether this setting was chosen on this device instead of following Cake. */
+  isOwn(key: AppearanceKey) {
+    return Object.hasOwn(this.chosen, key);
+  }
+
+  get scope(): AppearanceScope {
+    return this.device === undefined
+      ? { scope: "cake" }
+      : {
+          scope: "device",
+          device: this.device,
+          // SAFETY: the keys of AppearanceChoices.
+          own: Object.keys(this.chosen) as AppearanceKey[],
+        };
+  }
+
+  get theme() {
+    return this.values.theme;
+  }
+  get dynamicThemeEnabled() {
+    return this.values.dynamicThemeEnabled;
+  }
+  get darkStart() {
+    return this.values.darkStart;
+  }
+  get darkEnd() {
+    return this.values.darkEnd;
+  }
+  get blindersEnabled() {
+    return this.values.blindersEnabled;
+  }
+  get lightTheme() {
+    return this.values.lightTheme;
+  }
+  get darkTheme() {
+    return this.values.darkTheme;
+  }
+  get projectAvatarsEnabled() {
+    return this.values.projectAvatarsEnabled;
+  }
+  get sessionAvatarsEnabled() {
+    return this.values.sessionAvatarsEnabled;
+  }
+  get sidebarCharactersEnabled() {
+    return this.values.sidebarCharactersEnabled;
+  }
+  get workLogViewMode() {
+    return this.values.workLogViewMode;
+  }
+  get workLogsExpansion() {
+    return this.values.workLogsExpansion;
+  }
+  get todoListLayout() {
+    return this.values.todoListLayout;
+  }
+
+  applyCakeAppearance({ revision, appearance }: CakeAppearance) {
+    // A window of Cake's own computer also hears back from its changes, which can be the newer.
+    if (this.device === undefined && revision < this.cakeRevision) return;
+    this.cakeRevision = revision;
+    this.cake = appearance;
+  }
+
+  /** Replaces the device's own choices, such as with those another tab has saved. */
+  applyOwnAppearance(own: Appearance) {
+    this.own = own;
+  }
+
+  /** Resolves when the change just made is saved, and rejects when it could not be. */
+  saved() {
+    return this.saves;
+  }
+
+  private change(change: AppearanceChange) {
+    if (this.device !== undefined) {
+      this.own = changeAppearance(this.own, change);
+      return;
+    }
+    const client = ClientContext.consume(this)!;
+    this.pending = [...this.pending, change];
+    const save = this.saves
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const saved = await client.application.changeAppearance(change, { signal: this.signal });
+          if (!this.signal.aborted) this.applyCakeAppearance(saved);
+        } finally {
+          if (!this.signal.aborted) this.pending = this.pending.filter((item) => item !== change);
+        }
+      });
+    this.saves = save;
+    save.catch((error: unknown) => {
+      if (this.signal.aborted) return;
+      // Reported here, so it must not fail a later wait such as the one before the window closes.
+      if (this.saves === save) this.saves = Promise.resolve();
+      ToastContext.consume(this)?.show({
+        tone: "error",
+        title: "Could not save appearance",
+        message: describeError(error).message,
+      });
+    });
+  }
+
+  private choose(values: AppearanceChoices) {
+    const schedule = scheduleKeys.some((key) => Object.hasOwn(values, key));
+    this.change({
+      values:
+        this.device !== undefined && schedule
+          ? {
+              dynamicThemeEnabled: this.dynamicThemeEnabled,
+              darkStart: this.darkStart,
+              darkEnd: this.darkEnd,
+              ...values,
+            }
+          : values,
+    });
+  }
+
+  /** Drops this device's own choice, so that the setting has Cake's value again. */
+  follow(key: AppearanceKey) {
+    if (this.device === undefined)
+      throw new Error("This window sets Cake's own appearance, so it has nothing to follow.");
+    this.selectedMode = undefined;
+    if (key === "theme") this.galleryMode = undefined;
+    this.own = { ...this.own, values: withoutChoices(this.own.values, settingKeys(key)) };
+  }
+
+  /** Several settings at once, as agents change them. `null` follows Cake again. */
+  update(changes: AppearanceUpdate) {
+    const entries = Object.entries(changes).filter(([, value]) => value !== undefined);
+    // SAFETY: the entries of AppearanceUpdate, split into its nulls and its values.
+    const values = Object.fromEntries(
+      entries.filter(([, value]) => value !== null),
+    ) as AppearanceChoices;
+    for (const mode of ["light", "dark"] as const) {
+      const choice = values[themeKey(mode)];
+      if (choice !== undefined) this.requireTheme(mode, choice);
+    }
+    for (const [key, value] of entries) {
+      if (value !== null) continue;
+      // SAFETY: the keys of AppearanceUpdate.
+      this.follow(key as AppearanceKey);
+    }
+    if (!Object.keys(values).length) return;
+    this.selectedMode = undefined;
+    if (values.theme) this.galleryMode = values.theme === "system" ? undefined : values.theme;
+    this.choose(values);
   }
 
   get themeState(): ThemeState {
@@ -92,6 +292,7 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
       systemColorScheme: this.systemColorScheme,
       lightTheme: this.lightTheme,
       darkTheme: this.darkTheme,
+      ...this.scope,
       effective: {
         choice,
         name: option?.name ?? (mode === "light" ? "Cake Light" : "Cake Dark"),
@@ -121,18 +322,24 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
         ? new Map([[entry, JSON.stringify(input.theme)]])
         : new Map(Object.entries(input.files));
     const theme = { ...parseVsCodeTheme(entry, files, crypto.randomUUID()), name: input.name };
-    this.importedThemes.push(theme);
+    this.change({ addTheme: theme });
     return this.readSavedTheme(`imported:${theme.id}`);
   }
 
   applySavedTheme(input: ThemeApplyInput) {
     const { theme } = this.readSavedTheme(input.choice);
     const previous = this.themeState;
-    this.setPreferredTheme(theme.type, theme.choice);
-    if (input.application === "now" && this.resolvedMode !== theme.type) {
-      this.setDynamicThemeEnabled(false);
-      this.setTheme(theme.type);
-    }
+    const show = input.application === "now" && this.resolvedMode !== theme.type;
+    this.choose({
+      [themeKey(theme.type)]: theme.choice,
+      ...(show ? { theme: theme.type } : null),
+      // On a device that only follows the schedule, its own mode already ends it.
+      ...(show && this.dynamicThemeEnabled && (!this.device || this.isOwn("dynamicThemeEnabled"))
+        ? { dynamicThemeEnabled: false }
+        : null),
+    });
+    this.selectedMode = show ? undefined : theme.type;
+    if (show) this.galleryMode = theme.type;
     const state = this.themeState;
     return { theme, previous, state, visible: state.effective.choice === theme.choice };
   }
@@ -222,7 +429,7 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
       }
       const theme = parseVsCodeTheme(entry, this.themeSource ?? new Map(), crypto.randomUUID());
       const choice: ColorThemeChoice = `imported:${theme.id}`;
-      this.importedThemes.push(theme);
+      this.change({ addTheme: theme });
       this.importedEntries.set(entry, choice);
       this.setPreferredTheme(theme.type, choice);
       this.galleryMode = theme.type;
@@ -231,60 +438,69 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
     }
   }
 
+  /** A device can only remove what was imported on it. */
+  canRemoveTheme(choice: ColorThemeChoice) {
+    const { importedThemes } = this.device === undefined ? this.followed : this.own;
+    return importedThemes.some((theme) => importedChoice(theme) === choice);
+  }
+
   removeImportedTheme(choice: ColorThemeChoice) {
-    const index = this.importedThemes.findIndex((theme) => `imported:${theme.id}` === choice);
-    if (index < 0) return;
-    this.importedThemes.splice(index, 1);
-    if (choice === this.lightTheme) this.lightTheme = "bundled:cake-light";
-    if (choice === this.darkTheme) this.darkTheme = "bundled:cake-dark";
+    if (!this.canRemoveTheme(choice)) return;
+    this.change({ removeTheme: choice });
     this.selectedMode = undefined;
   }
 
   setTheme(theme: AppearanceMode) {
+    this.choose({ theme });
     this.selectedMode = undefined;
-    this.theme = theme;
     this.galleryMode = theme === "system" ? undefined : theme;
   }
 
-  setPreferredTheme(mode: ColorScheme, choice: ColorThemeChoice) {
+  private requireTheme(mode: ColorScheme, choice: ColorThemeChoice) {
     if (!this.colorThemes.some((option) => option.choice === choice && option.type === mode))
       throw new Error(`Choose an available ${mode} theme.`);
-    if (mode === "light") this.lightTheme = choice;
-    else this.darkTheme = choice;
+  }
+
+  setPreferredTheme(mode: ColorScheme, choice: ColorThemeChoice) {
+    this.requireTheme(mode, choice);
+    this.choose({ [themeKey(mode)]: choice });
     this.selectedMode = mode;
   }
 
   setBlindersEnabled(enabled: boolean) {
-    this.blindersEnabled = enabled;
+    this.choose({ blindersEnabled: enabled });
   }
 
   setDynamicThemeEnabled(enabled: boolean) {
-    this.dynamicThemeEnabled = enabled;
+    this.choose({ dynamicThemeEnabled: enabled });
   }
 
   setDarkTime(boundary: "start" | "end", time: string) {
-    if (!localThemeTimePattern.test(time)) return;
-    if (boundary === "start") this.darkStart = time;
-    else this.darkEnd = time;
+    if (localThemeTimePattern.test(time))
+      this.choose(boundary === "start" ? { darkStart: time } : { darkEnd: time });
   }
 
   setProjectAvatarsEnabled(enabled: boolean) {
-    this.projectAvatarsEnabled = enabled;
+    this.choose({ projectAvatarsEnabled: enabled });
   }
 
   setSessionAvatarsEnabled(enabled: boolean) {
-    this.sessionAvatarsEnabled = enabled;
+    this.choose({ sessionAvatarsEnabled: enabled });
   }
 
   setSidebarCharactersEnabled(enabled: boolean) {
-    this.sidebarCharactersEnabled = enabled;
+    this.choose({ sidebarCharactersEnabled: enabled });
   }
 
   setWorkLogViewMode(mode: WorkLogViewMode) {
-    this.workLogViewMode = mode;
+    this.choose({ workLogViewMode: mode });
   }
 
   setWorkLogsExpansion(expansion: WorkLogsExpansion) {
-    this.workLogsExpansion = expansion;
+    this.choose({ workLogsExpansion: expansion });
+  }
+
+  setTodoListLayout(layout: TodoListLayout) {
+    this.choose({ todoListLayout: layout });
   }
 }

@@ -1,5 +1,7 @@
 import { observer } from "r-state-tree/react";
 import type { ColorScheme } from "../../contracts/themes/color-theme";
+import { themeKey } from "../../contracts/application/appearance";
+import { SettingsFollowCake } from "./settings/settings-follow-cake";
 import type { AppearanceSettingsStore } from "../stores/AppearanceSettingsStore";
 import { SettingsChangeMark } from "./settings/settings-change-mark";
 import { Button } from "./ui/button";
@@ -30,6 +32,11 @@ export const SettingsThemeGallery = observer(function SettingsThemeGallery({
           onClick={() => appearance.browseThemes(mode)}
           className="min-w-0 flex-1 rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring"
         />
+        <SettingsFollowCake
+          appearance={appearance}
+          setting={themeKey(mode)}
+          label={`${label} theme`}
+        />
         <SettingsChangeMark targetId={`${mode}-theme-title`} />
       </div>
       {open ? (
@@ -50,7 +57,7 @@ export const SettingsThemeGallery = observer(function SettingsThemeGallery({
           ))}
         </div>
       ) : null}
-      {open && preferred.startsWith("imported:") ? (
+      {open && appearance.canRemoveTheme(preferred) ? (
         <Button
           variant="ghost"
           size="sm"

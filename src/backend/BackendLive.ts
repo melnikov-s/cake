@@ -1,3 +1,4 @@
+import { makeAppearanceStorageLive } from "../services/storage/AppearanceStorage";
 import { makeAutomationNotesLive } from "../services/storage/AutomationNotes";
 import { makeStateOwnershipLive } from "../services/storage/StateOwnership";
 import * as discussionTitles from "../domain/discussion-sessions/discussionTitles";
@@ -248,6 +249,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ).pipe(Layer.provide(makeProcessMeterLive(hostProcesses))),
     makeChatMemoryStorageLive(paths.state),
     makeModelPresetPromptsLive(paths.prompts),
+    makeAppearanceStorageLive(paths.state),
     makeLocalMcpSettingsLive(paths.state),
     LocalMcpServer.layer,
     ProjectTodoReports.layer,

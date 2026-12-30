@@ -5,6 +5,11 @@ import { ClientReports } from "../../services/diagnostics/ClientReports";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
+import {
+  changeCakeAppearance,
+  getAppearance,
+  observeAppearance,
+} from "../../domain/application/appearance";
 import { getState, observeState } from "../../domain/application/application";
 import * as widgetAttachments from "../../domain/widgets/widgetAttachments";
 import * as sourceUpdates from "../../domain/application/sourceUpdates";
@@ -48,6 +53,9 @@ export const applicationStateHandlers = ApplicationRpc.of({
     ),
   "application.getState": () => getState(),
   "application.observeState": () => Stream.unwrap(observeState()),
+  "application.getAppearance": () => getAppearance(),
+  "application.observeAppearance": () => Stream.unwrap(observeAppearance()),
+  "application.changeAppearance": changeCakeAppearance,
   "application.observeAgentAvailability": () =>
     Stream.unwrap(Effect.map(AgentAvailability, (availability) => availability.changes())),
   "application.observeSourceUpdate": () =>

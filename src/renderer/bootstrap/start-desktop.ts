@@ -18,6 +18,7 @@ import { rendererStartupTiming } from "../lib/startup-timing";
 import { RootProjection } from "../models/RootProjection";
 import {
   observeAgentAvailability,
+  observeCakeAppearance,
   observeSourceUpdate,
   observeApplicationState,
   observeDiscussedTodos,
@@ -34,6 +35,7 @@ import { WindowStatePersistence } from "../persistence/WindowStatePersistence";
 import { makeRemoteRuntime, makeRuntime, type Runtime } from "../runtime";
 import { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
 import { mountRootStore } from "./mount-root-store";
+import { startAppearance } from "./start-appearance";
 import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
 import { mountArtifactWindow } from "./start-artifact-window";
 import { startCakeChatOverlay } from "./start-cake-chat-overlay";
@@ -129,6 +131,8 @@ async function mountDesktop(
   let hydrationError: unknown;
   let windowStateReady = false;
   rendererStartupTiming("window-state-load-start");
+  // The observation below reports a failure and tries again.
+  const cakeAppearance = client.application.getAppearance().catch(() => undefined);
   const loadedWindow = await client.windowState.load().catch((error: unknown) => {
     hydrationError = error;
     return undefined;
@@ -153,6 +157,7 @@ async function mountDesktop(
     connection,
     connection.remote ? connection : undefined,
   );
+  startAppearance(rootStore, snapshot, await cakeAppearance);
   // Finish before controls, links or the first composer can select another destination.
   if (!overlay) await rootStore.restoreDesktopConversation();
   // A failed window read cannot establish a legacy grant to everyone.
@@ -175,6 +180,7 @@ async function mountDesktop(
       ? () => {}
       : observeSignedInBrowsers(runtime, rootStore.settingsStore);
   const stopObservingApplicationState = observeApplicationState(runtime, rootStore);
+  const stopObservingCakeAppearance = observeCakeAppearance(runtime, rootStore);
   const stopObservingDiscussedTodos = observeDiscussedTodos(runtime, projection);
   const stopObservingAgentAvailability = observeAgentAvailability(runtime, rootStore);
   // A window of another computer's Cake could not connect to a build that it does not have.
@@ -278,6 +284,7 @@ async function mountDesktop(
       stopObservingAgentAvailability();
       stopObservingSourceUpdate();
       stopObservingApplicationState();
+      stopObservingCakeAppearance();
       stopObservingDiscussedTodos();
       stopObservingModels();
       root.unmount();

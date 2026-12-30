@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { toSnapshot, type StoreSnapshot } from "r-state-tree";
+import type { StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -12,6 +12,7 @@ import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 import { configurationSnapshot } from "./chat-configuration-workflow-fixture";
 import { createCommandClientFinishFixture } from "./command-client-finish-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import type { TestCakeAppearance } from "./test-client";
 import { addedFile, readFile } from "./work-log-presentation-workflow-fixture";
 
 beforeEach(() => {
@@ -22,8 +23,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderSettings(snapshot?: StoreSnapshot) {
-  const fixture = createRendererStoreFixture({ snapshot });
+function renderSettings(
+  options: { snapshot?: StoreSnapshot; cakeAppearance?: TestCakeAppearance } = {},
+) {
+  const fixture = createRendererStoreFixture(options);
   const settings = fixture.root.settingsStore;
   settings.applyApplicationState(0, defaultApplicationState());
   const view = render(
@@ -34,7 +37,7 @@ function renderSettings(snapshot?: StoreSnapshot) {
   return {
     root: fixture.root,
     user: userEvent.setup(),
-    savedSnapshot: () => toSnapshot(fixture.root) ?? {},
+    saved: fixture.cakeAppearance,
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();
@@ -48,7 +51,7 @@ const choices = () => ({
 });
 
 it("finds the work log options by their old menu name and saves one choice for all chats", async () => {
-  let saved: StoreSnapshot;
+  let saved: TestCakeAppearance;
   {
     using fixture = renderSettings();
     const search = screen.getByRole("searchbox", { name: "Search settings" });
@@ -65,9 +68,9 @@ it("finds the work log options by their old menu name and saves one choice for a
       "Compact",
     );
     expect(choices()).toEqual({ view: "diff", detail: "expanded" });
-    saved = fixture.savedSnapshot();
+    saved = fixture.saved;
   }
-  using restored = renderSettings(saved);
+  using restored = renderSettings({ cakeAppearance: saved });
   act(() => {
     restored.root.settingsStore.activePage = "appearance";
   });
@@ -77,14 +80,16 @@ it("finds the work log options by their old menu name and saves one choice for a
 it("carries over a choice that the conversation options menu saved", () => {
   // The window state as versions with that menu wrote it.
   using fixture = renderSettings({
-    state: {},
-    children: {
-      settingsStore: {
-        state: {},
-        children: {
-          appearance: {
-            state: { workLogViewMode: "log", workLogsExpansion: "fully-expanded" },
-            children: {},
+    snapshot: {
+      state: {},
+      children: {
+        settingsStore: {
+          state: {},
+          children: {
+            appearance: {
+              state: { workLogViewMode: "log", workLogsExpansion: "fully-expanded" },
+              children: {},
+            },
           },
         },
       },

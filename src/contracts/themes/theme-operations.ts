@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { appearanceKeys } from "../application/appearance";
 import {
   AppearanceMode,
   ColorThemeChoice,
@@ -6,6 +7,12 @@ import {
   VsCodeThemeSource,
 } from "./color-theme";
 
+/** Whose appearance this is: Cake's own, or one device's with the settings chosen there. */
+const appearanceScopeFields = {
+  scope: Schema.Literals(["cake", "device"]),
+  device: Schema.optionalKey(Schema.String),
+  own: Schema.optionalKey(Schema.Array(Schema.Literals(appearanceKeys))),
+};
 const ColorScheme = Schema.Literals(["light", "dark"]);
 const ThemeSummary = Schema.Struct({
   choice: ColorThemeChoice,
@@ -23,6 +30,7 @@ export const ThemeState = Schema.Struct({
   lightTheme: ColorThemeChoice,
   darkTheme: ColorThemeChoice,
   effective: ThemeSummary,
+  ...appearanceScopeFields,
 });
 export interface ThemeState extends Schema.Schema.Type<typeof ThemeState> {}
 
@@ -43,7 +51,8 @@ export const ThemeApplyInput = Schema.Struct({
 export interface ThemeApplyInput extends Schema.Schema.Type<typeof ThemeApplyInput> {}
 
 const commonGuidance = [
-  "Uses the existing persisted appearance catalog in the Cake window showing the calling chat. Requires a connected eligible desktop window; never edit settings files.",
+  "Acts on the device showing the calling chat: the Mac app, or a phone or browser. state.scope says which: cake is Cake's own appearance, which other devices follow; device is only the named one. own lists the settings chosen there, and the others follow Cake. Never edit settings files.",
+  "Themes saved in the Mac app can be chosen on every device. A theme added on a device is saved only there. settings.window.update with null follows Cake again.",
   "Use exact choice IDs from list/read/add, not display names. Custom names may repeat; add creates a new ID and never overwrites a theme. Only saved themes can be read or applied.",
   "State reports saved Light/Dark slots, fallback appearance (Light/Dark/System), whether Dynamic Theme is on, OS scheme, and the effective live theme. Cake and embedded editors use the existing shared live theme projection; this is not an editor-render acknowledgement.",
   "A persistence failure is not success and can leave live in-memory changes. Read back before retrying; add always creates a new theme.",
@@ -57,7 +66,7 @@ export const themeOperationDefinitions = {
     scope: "global",
     discovery: {
       topic: "themes",
-      summary: "List saved bundled/custom Cake themes and effective window appearance.",
+      summary: "List saved bundled/custom Cake themes and the effective appearance on this device.",
       guidance: commonGuidance,
     },
   },
@@ -135,7 +144,7 @@ export const themeOperationDefinitions = {
 
 export type ThemeCommand = keyof typeof themeOperationDefinitions;
 export type ThemeControlSuccess = {
-  [K in ThemeCommand]: { ok: true; command: K; scope: "window" } & Schema.Schema.Type<
+  [K in ThemeCommand]: { ok: true; command: K } & Schema.Schema.Type<
     (typeof themeOperationDefinitions)[K]["output"]
   >;
 }[ThemeCommand];
@@ -154,7 +163,6 @@ export const themeControlOutput = (definition: (typeof themeOperationDefinitions
     Schema.Struct({
       ok: Schema.Literal(true),
       command: Schema.Literal(definition.command),
-      scope: Schema.Literal("window"),
       ...definition.output.fields,
     }),
     Schema.Struct({

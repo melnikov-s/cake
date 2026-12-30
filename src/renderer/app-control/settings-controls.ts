@@ -9,14 +9,14 @@ export const settingsControls = [
     ...windowControlDefinitions["settings.window.get"],
     run: async (input, { host }, command): Promise<AppControlResult> => {
       const view = host.settings.get(input.section);
-      return toStrictJson({ ok: true, command, scope: "window", ...view });
+      return toStrictJson({ ok: true, command, ...view });
     },
   }),
   defineControl({
     ...windowControlDefinitions["settings.window.update"],
     run: async (input, { host }, command): Promise<AppControlResult> => {
       const view = await host.settings.update(input);
-      return toStrictJson({ ok: true, command, scope: "window", ...view });
+      return toStrictJson({ ok: true, command, ...view });
     },
   }),
 ];

@@ -1,5 +1,10 @@
 import { Schema } from "effect";
 import {
+  AppearanceChange,
+  AppearanceChangeError,
+  CakeAppearance,
+} from "../../contracts/application/appearance";
+import {
   ActivityHistoryError,
   ActivityNotice,
   ActivityPage,
@@ -52,6 +57,13 @@ export const ApplicationRpc = RpcGroup.make(
   }),
   Rpc.make("application.getState", { success: RendererApplicationState }),
   Rpc.make("application.observeState", { success: RendererApplicationProjection, stream: true }),
+  Rpc.make("application.getAppearance", { success: CakeAppearance }),
+  Rpc.make("application.observeAppearance", { success: CakeAppearance, stream: true }),
+  Rpc.make("application.changeAppearance", {
+    payload: AppearanceChange,
+    success: CakeAppearance,
+    error: AppearanceChangeError,
+  }),
   Rpc.make("application.observeAgentAvailability", {
     success: AgentAvailabilitySnapshot,
     stream: true,

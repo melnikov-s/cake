@@ -10,7 +10,6 @@ import type {
   WidgetPollRequest,
   WidgetUpdate,
 } from "../../contracts/widgets/widget-updates";
-import type { TodoListLayout } from "../../contracts/application/application-data";
 import type { BrowserMenu, BrowserMenuAction } from "../../contracts/browser/browser-menu";
 import type { BrowserPreferencesChange } from "../../contracts/browser/browser-preferences";
 import type { LeftToolbarChange } from "../../utils/left-toolbar-preferences";
@@ -366,10 +365,6 @@ interface WorkspaceCommands {
   ): Promise<ApplicationState>;
   setDictationCleanupMinimumCharacters(
     minimumCharacters: number,
-    options?: ClientCommandOptions,
-  ): Promise<ApplicationState>;
-  setTodoListLayout(
-    layout: TodoListLayout,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
   changeBrowserPreferences(

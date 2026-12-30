@@ -1,5 +1,6 @@
 import type { StoreSnapshot } from "r-state-tree";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { withoutEarlierAppearance } from "../../contracts/application/earlier-appearance";
 import { boundSavedHistory } from "../persistence/bound-saved-history";
 import { withKnownPresentationModes } from "../persistence/known-presentation-modes";
 import { migrateCaptureShortcut } from "../persistence/migrate-capture-shortcut";
@@ -16,7 +17,9 @@ export function startupSnapshot(
 ): StoreSnapshot {
   const snapshot = withKnownPresentationModes(
     boundSavedHistory(
-      migrateCaptureShortcut(migrateWorkspaceSidebarWidths(migrateNavigation(saved ?? {}))),
+      migrateCaptureShortcut(
+        migrateWorkspaceSidebarWidths(migrateNavigation(withoutEarlierAppearance(saved ?? {}))),
+      ),
     ),
   );
   const shell = snapshot.children?.appShellStore;

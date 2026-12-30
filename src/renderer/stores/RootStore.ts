@@ -1187,7 +1187,7 @@ export class RootStore extends Store<{
         return session && session.presentationMode !== "normal" ? session : undefined;
       },
       cakeChat: () => this.cakeChatCollectionStore,
-      todoLayout: () => this.settingsStore.todoList.layout,
+      todoLayout: () => this.settingsStore.appearance.todoListLayout,
       openFocusedTodo: (chatId, item, mode) =>
         this.navigationStore.openFocusedTodo(chatId, item, mode),
       openProjectTodo: (path, id) => this.navigationStore.openProjectChat(path, id),

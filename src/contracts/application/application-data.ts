@@ -335,6 +335,7 @@ const RendererApplicationFields = {
   memoryRecallModel: Schema.optionalKey(UtilityModel),
   nonChatModelPreferences: Schema.optionalKey(NonChatModelPreferences),
   leftToolbar: Schema.optionalKey(LeftToolbarPreferences),
+  /** Where builds before appearance.json kept it. Only its migration reads it. */
   todoListLayout: Schema.optionalKey(TodoListLayout),
   vscodeServerPath: Schema.optionalKey(boundedString(4_096)),
   /** The home page for all projects. Empty or absent uses Google. */

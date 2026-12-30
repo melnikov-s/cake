@@ -20,7 +20,9 @@ type Delivery = "message" | "read" | "routine" | "action";
 /** Every backend request is listed, so a new one does not compile until it is classified. */
 const deliveries = {
   "application.attachWidget": "action",
+  "application.changeAppearance": "action",
   "application.detachWidget": "action",
+  "application.getAppearance": "read",
   "application.getHomeDirectory": "read",
   "application.getState": "read",
   "application.listActivity": "read",
@@ -300,7 +302,6 @@ const deliveries = {
   "workspaces.set-project-settings": "action",
   "workspaces.set-session-instructions": "action",
   "workspaces.set-session-unread": "routine",
-  "workspaces.set-todo-list-layout": "action",
   "workspaces.set-utility-model": "action",
   "workspaces.set-memory-recall-model": "action",
 } satisfies Record<BackendOperation, Delivery>;

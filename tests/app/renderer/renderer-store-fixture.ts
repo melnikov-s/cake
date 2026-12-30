@@ -8,7 +8,14 @@ import { mountRootStore } from "../../../src/renderer/bootstrap/mount-root-store
 import { RootProjection } from "../../../src/renderer/models/RootProjection";
 import type { SessionSummaryFixture } from "./fixtures/catalog-fixtures";
 import type { ArtifactWindowTarget } from "../../../src/contracts/artifacts/artifact-window";
-import { createTestClient, type TestClientOverrides } from "./test-client";
+import { earlierAppearance } from "../../../src/contracts/application/earlier-appearance";
+import { startAppearance } from "../../../src/renderer/bootstrap/start-appearance";
+import {
+  createTestClient,
+  testCakeAppearance,
+  type TestCakeAppearance,
+  type TestClientOverrides,
+} from "./test-client";
 import type { DesktopConnectionStore } from "../../../src/renderer/stores/DesktopConnectionStore";
 import type { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 
@@ -18,6 +25,8 @@ export interface RendererStoreFixtureOptions {
   readonly sessions?: readonly SessionSummaryFixture[];
   readonly flushWindowState?: () => Promise<void>;
   readonly snapshot?: StoreSnapshot;
+  /** Pass the one of an earlier fixture to open a window of the same Cake again. */
+  readonly cakeAppearance?: TestCakeAppearance;
   readonly desktopConnection?: DesktopConnectionStore;
   readonly connection?: ConnectionStore;
   readonly microphone?: Microphone;
@@ -37,6 +46,9 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     sessions: [...(options.sessions ?? [])],
     resolvedHasMoreByProject: {},
   });
+  // The backend takes over an appearance that the snapshot of an earlier build still has.
+  const cakeAppearance =
+    options.cakeAppearance ?? testCakeAppearance(earlierAppearance(options.snapshot));
   const client = createTestClient({
     ...options.client,
     projectSessions: {
@@ -70,6 +82,7 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
       },
       ...options.client?.cakeChats,
     },
+    application: { ...cakeAppearance.application, ...options.client?.application },
     // Most UI workflows use a static to-do authority; reconciliation is exercised separately.
     projectTodos: { reconcile: async () => {}, ...options.client?.projectTodos },
     // Resource disposal is incidental in workflows that do not inspect publication lifetimes.
@@ -89,6 +102,8 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     options.artifactPage,
   );
 
+  startAppearance(root, options.snapshot, cakeAppearance.current());
+
   updateStore(root, {
     microphone: options.microphone,
     opusRecorder: options.opusRecorder,
@@ -96,6 +111,7 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
   });
   return {
     client,
+    cakeAppearance,
     models,
     root,
     [Symbol.dispose]() {

@@ -27,6 +27,7 @@ import { createCakeSettingsOperations } from "../../../../src/domain/application
 import { BootstrapLive } from "../../../../src/main/BootstrapLive";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { makeDesktopChatStorageLive } from "../../../../src/services/storage/DesktopChatStorage";
+import type { JsonObject } from "../../../../src/contracts/serialization/json-contract";
 import { ConnectedClientsLive } from "../../../helpers/connectedClients";
 
 const makeFixture = Effect.gen(function* () {
@@ -594,6 +595,48 @@ describe("RendererRequestCoordinator", () => {
       });
       expect(yield* Fiber.join(fiber)).toEqual({ ok: true, sessionId: "draft-1" });
     }),
+  );
+
+  it.effect(
+    "lets a chat in a browser change that browser's appearance, and nothing else there",
+    () =>
+      Effect.gen(function* () {
+        const { coordinator, clients, clientEvents } = yield* makeFixture;
+        const browser = clients.socket();
+        const events = yield* Queue.unbounded<CakeEvent>();
+        yield* clientEvents.application(browser).pipe(
+          Stream.runForEach((event: CakeEvent) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        expect((yield* Queue.take(events)).type).toBe("renderer-events-ready");
+        yield* coordinator.registerProjectSession("project-1", "/projects/cake");
+        yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, browser);
+        const request = (command: string, input: JsonObject) =>
+          coordinator.requestProjectControl(
+            "project-1",
+            { _tag: "InvokeAppControl", command, input },
+            new AbortController().signal,
+          );
+        for (const [command, input] of [
+          ["themes.list", {}],
+          ["settings.window.update", { section: "appearance", changes: { theme: null } }],
+        ] as const) {
+          const fiber = yield* request(command, input).pipe(Effect.forkChild);
+          const event = yield* Queue.take(events);
+          assert.equal(event.type, "project-session-control-requested");
+          yield* coordinator.respondProjectControl(browser, "project-1", event.controlRequestId, {
+            ok: true,
+          });
+          expect(yield* Fiber.join(fiber)).toEqual({ ok: true });
+        }
+        for (const [command, input] of [
+          ["settings.window.update", { section: "hotkeys", changes: {} }],
+          ["session.rename", { name: "test" }],
+        ] as const) {
+          const refused = yield* request(command, input).pipe(Effect.flip);
+          expect(refused.message).toContain("requires a desktop renderer");
+        }
+      }),
   );
 
   it.effect("projects pending Cake Chat controls current-first across reconnect and removal", () =>

@@ -58,6 +58,15 @@ const pageLabels = new Map(
 const section = (page: SettingsPageId | undefined) =>
   (page && pageLabels.get(page)) ?? "No control in Settings";
 
+interface WindowState {
+  readonly value: JsonValue;
+  readonly stored: JsonValue;
+}
+const windowState = (setting: WindowSetting): WindowState => {
+  const value = setting.read();
+  return { value, stored: setting.stored ? setting.stored() : value };
+};
+
 /** Everything the little guy can read and change, through the authorities of the controls. */
 export class HelperSettings {
   constructor(
@@ -86,10 +95,15 @@ export class HelperSettings {
     return plainText(value);
   }
 
-  private describeWindow(setting: WindowSetting, value: JsonValue): string {
-    if (setting.describe) return setting.describe(value);
-    if (Predicate.isBoolean(value)) return value ? "On" : "Off";
-    return plainText(value);
+  private describeWindow(setting: WindowSetting, { value, stored }: WindowState): string {
+    const text = setting.describe
+      ? setting.describe(value)
+      : Predicate.isBoolean(value)
+        ? value
+          ? "On"
+          : "Off"
+        : plainText(value);
+    return setting.stored && stored === null ? `${text} (Cake's setting)` : text;
   }
 
   private async words(signal?: AbortSignal) {
@@ -299,30 +313,35 @@ export class HelperSettings {
     }
     const before = this.readWindow();
     await own.write(value);
-    return primaryFirst(key, this.windowChanges(before));
+    return primaryFirst(key, this.windowChanges(key, before));
   }
 
   private readWindow() {
     return new Map(
       this.window.flatMap((setting) =>
-        this.unavailable(setting) ? [] : [[setting.key, setting.read()] as const],
+        this.unavailable(setting) ? [] : [[setting.key, windowState(setting)] as const],
       ),
     );
   }
 
-  private windowChanges(before: ReadonlyMap<string, JsonValue>): ChangedSetting[] {
+  private windowChanges(key: string, before: ReadonlyMap<string, WindowState>): ChangedSetting[] {
     return this.window.flatMap((setting) => {
       const previous = before.get(setting.key);
       if (previous === undefined) return [];
-      const next = setting.read();
-      if (same(previous, next)) return [];
+      const next = windowState(setting);
+      // The times of a schedule become the device's own with it, and still look the same.
+      if (
+        same(previous.value, next.value) &&
+        (setting.key !== key || same(previous.stored, next.stored))
+      )
+        return [];
       return [
         {
           key: setting.key,
           label: setting.label,
           place: setting.targetId ? setting : undefined,
-          before: previous,
-          after: next,
+          before: previous.stored,
+          after: next.stored,
           beforeText: this.describeWindow(setting, previous),
           afterText: this.describeWindow(setting, next),
           prose: false,
@@ -385,7 +404,7 @@ export class HelperSettings {
       return setting ? [{ item, setting }] : [];
     });
     for (const { item, setting } of inWindow)
-      if (!same(setting.read(), item.after)) throw changedAgain(item.label);
+      if (!same(windowState(setting).stored, item.after)) throw changedAgain(item.label);
     const word = changed.find(({ key }) => key.startsWith(`${wordKey}/`));
     if (word) {
       await this.restoreWord(word, signal, () => changedAgain(word.label));
@@ -395,8 +414,10 @@ export class HelperSettings {
       // Two passes: a value can be limited by another one that is not back yet.
       for (let pass = 0; pass < 2; pass++)
         for (const { item, setting } of inWindow)
-          if (!same(setting.read(), item.before)) await setting.write(item.before);
-      const stuck = inWindow.find(({ item, setting }) => !same(setting.read(), item.before));
+          if (!same(windowState(setting).stored, item.before)) await setting.write(item.before);
+      const stuck = inWindow.find(
+        ({ item, setting }) => !same(windowState(setting).stored, item.before),
+      );
       if (stuck) throw new Error(`${stuck.item.label} could not be put back.`);
       return;
     }

@@ -117,7 +117,7 @@ export function createSessionApplicationOperations(
       summary: windowSettingsGetHelp.summary,
       inputSchema: CakeSettingsGetInput,
       examples: [{ input: { section: "appearance" } }],
-      result: "The section's effective current settings and window scope.",
+      result: "The section's effective current settings and their scope.",
       execute: invokeAppControl("settings.window.get"),
     },
     {
@@ -128,8 +128,7 @@ export function createSessionApplicationOperations(
       guidance: windowSettingsUpdateHelp.guidance,
       inputSchema: CakeSettingsUpdateInput,
       examples: windowSettingsUpdateHelp.examples,
-      result:
-        "The section's committed effective settings after window-state persistence completes.",
+      result: "The section's committed effective settings and their scope, once saved.",
       execute: invokeAppControl("settings.window.update"),
     },
     {

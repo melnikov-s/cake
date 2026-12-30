@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import { AppearanceMode, ColorThemeChoice } from "../themes/color-theme";
-import { localThemeTimePattern } from "../themes/local-theme-time";
+import type { JsonValue } from "../serialization/json-contract";
+import { appearanceFields } from "./appearance";
 import { cakeHotkeyActionIds, cakeSettingsSectionIds } from "./cake-settings-data";
 
 const CakeSettingsSectionId = Schema.Literals(cakeSettingsSectionIds);
@@ -9,22 +9,22 @@ export const CakeSettingsGetInput = Schema.Struct({
   section: CakeSettingsSectionId,
 });
 
-const LocalThemeTime = Schema.String.check(Schema.isPattern(localThemeTimePattern));
+const choiceOrNull = <Value extends Schema.Constraint>(value: Value) =>
+  Schema.optionalKey(Schema.NullOr(value));
 const AppearanceChanges = Schema.Struct({
-  theme: Schema.optionalKey(AppearanceMode),
-  dynamicThemeEnabled: Schema.optionalKey(Schema.Boolean),
-  darkStart: Schema.optionalKey(LocalThemeTime),
-  darkEnd: Schema.optionalKey(LocalThemeTime),
-  blindersEnabled: Schema.optionalKey(Schema.Boolean),
-  lightTheme: Schema.optionalKey(ColorThemeChoice),
-  darkTheme: Schema.optionalKey(ColorThemeChoice),
-  projectAvatarsEnabled: Schema.optionalKey(Schema.Boolean),
-  sessionAvatarsEnabled: Schema.optionalKey(Schema.Boolean),
-  sidebarCharactersEnabled: Schema.optionalKey(Schema.Boolean),
-  workLogViewMode: Schema.optionalKey(Schema.Literals(["auto", "diff", "log"])),
-  workLogsExpansion: Schema.optionalKey(
-    Schema.Literals(["collapsed", "expanded", "fully-expanded"]),
-  ),
+  theme: choiceOrNull(appearanceFields.theme),
+  dynamicThemeEnabled: choiceOrNull(appearanceFields.dynamicThemeEnabled),
+  darkStart: choiceOrNull(appearanceFields.darkStart),
+  darkEnd: choiceOrNull(appearanceFields.darkEnd),
+  blindersEnabled: choiceOrNull(appearanceFields.blindersEnabled),
+  lightTheme: choiceOrNull(appearanceFields.lightTheme),
+  darkTheme: choiceOrNull(appearanceFields.darkTheme),
+  projectAvatarsEnabled: choiceOrNull(appearanceFields.projectAvatarsEnabled),
+  sessionAvatarsEnabled: choiceOrNull(appearanceFields.sessionAvatarsEnabled),
+  sidebarCharactersEnabled: choiceOrNull(appearanceFields.sidebarCharactersEnabled),
+  workLogViewMode: choiceOrNull(appearanceFields.workLogViewMode),
+  workLogsExpansion: choiceOrNull(appearanceFields.workLogsExpansion),
+  todoListLayout: choiceOrNull(appearanceFields.todoListLayout),
 }).check(
   Schema.makeFilter((changes) => Object.values(changes).some((value) => value !== undefined), {
     expected: "at least one appearance setting",
@@ -55,25 +55,36 @@ export const CakeSettingsUpdateInput = Schema.Union([
 export const windowSettingsGetHelp = {
   topic: "settings",
   summary:
-    "Read one per-window settings section (appearance, hotkeys) in the Cake window showing the calling chat.",
+    "Read appearance or hotkeys in the Cake window, phone or browser showing the calling chat.",
 };
 
 export const windowSettingsUpdateHelp = {
   topic: "settings",
   summary:
-    "Patch one per-window settings section in the Cake window showing the calling chat and return its committed settings.",
+    "Change appearance or hotkeys in the Cake window, phone or browser showing the calling chat and return the committed settings.",
   guidance: [
     "Call settings.window.get before updating a section. Unspecified fields remain unchanged.",
-    "Appearance: Dynamic Theme overrides the fallback theme while enabled. darkStart and darkEnd are local HH:mm (24-hour); equal times mean always light. Blinders only shade chat images in effective dark mode.",
+    "Appearance belongs to the device showing the chat. The result's scope says what changed: cake is Cake's own appearance, set in the Mac app and followed by other devices. device is only the named phone, browser or remote desktop; own lists the settings chosen there, and the others follow Cake. On a device, null follows Cake again. A device never changes Cake's value: say so if the user wanted it everywhere.",
+    "Appearance: Dynamic Theme overrides the fallback theme while enabled. darkStart and darkEnd are local HH:mm (24-hour); equal times mean always light. These three follow or differ together. Blinders only shade chat images in effective dark mode.",
     "workLogViewMode and workLogsExpansion set how every chat shows its work logs. Settings calls expanded Compact and fully-expanded Full.",
-    "For hotkeys, null restores the default binding and an empty string disables the shortcut.",
+    "todoListLayout is flat or project, for Cake Chat's To-dos.",
+    "Hotkeys belong to the Mac app's window. For hotkeys, null restores the default binding and an empty string disables the shortcut.",
     "Standalone side-specific Option/Alt taps use AltRight or AltLeft (not generic Alt). The toggle-dictation-mute action is unbound by default.",
     "Backend and Pi settings use settings.list/get/update instead.",
   ],
   examples: [
     {
       input: { section: "appearance", changes: { theme: "dark" } },
-      description: "Use Cake's dark appearance in this window.",
+      description: "Use dark mode on the device showing the chat.",
     },
   ],
 };
+
+const isAppearanceInput = Schema.is(Schema.Struct({ section: Schema.Literal("appearance") }));
+
+/** Appearance belongs to each device, so these also act on a phone or other browser. Every other
+ * window control needs the desktop app. */
+export const isAppearanceControl = (command: string, input: JsonValue | undefined) =>
+  command.startsWith("themes.") ||
+  ((command === "settings.window.get" || command === "settings.window.update") &&
+    isAppearanceInput(input));

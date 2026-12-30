@@ -323,7 +323,7 @@ type AppControlSuccess =
   | {
       ok: true;
       command: "settings.window.get" | "settings.window.update";
-      scope: "window";
+      scope: CakeSettingsSectionView["scope"];
       section: CakeSettingsSectionId;
       settings: CakeSettingsSectionView["settings"];
     }

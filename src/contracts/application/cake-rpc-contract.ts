@@ -45,7 +45,6 @@ import {
 import { jsonValueSchema } from "../serialization/json-contract";
 import {
   LeftToolbarChange,
-  TodoListLayout,
   CakeChatPreferences,
   ProjectSettings,
   DictationCleanupMinimumCharacters,
@@ -795,7 +794,6 @@ export const cakeRpcPayloadSchemas = {
   }),
   "set-left-toolbar-preferences": LeftToolbarChange,
   "change-browser-preferences": Schema.Struct({ change: BrowserPreferencesChange }),
-  "set-todo-list-layout": Schema.Struct({ layout: TodoListLayout }),
   "set-cake-chat-preferences": Schema.Struct({
     preferences: CakeChatPreferences,
   }),
@@ -1076,7 +1074,6 @@ export const cakeRpcSuccessSchemas = {
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],
   "set-left-toolbar-preferences": cakeRpcResultSchemas["application-state-updated"],
   "change-browser-preferences": cakeRpcResultSchemas["application-state-updated"],
-  "set-todo-list-layout": cakeRpcResultSchemas["application-state-updated"],
   "set-cake-chat-preferences": cakeRpcResultSchemas["application-state-updated"],
   "set-cake-prompts": cakeRpcResultSchemas["application-state-updated"],
   "set-global-custom-instructions": cakeRpcResultSchemas["application-state-updated"],

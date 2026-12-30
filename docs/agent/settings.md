@@ -6,6 +6,7 @@ Cake/Pi managed settings: use supported controls, never edit their files or cred
 
 settings.list: categories; category/query narrows keys. settings.get/update: one key. Defaults appear for changed values; read full detail when needed. Report previous and effective values.
 settings.window._: window appearance/hotkeys. settings.dictation._: speech preferences.
+Appearance belongs to the device showing the chat: modes, themes, the Dynamic Theme schedule, Blinders, avatars, work-log view/detail and `todoListLayout`. In the Mac app a change is Cake's own (`scope: "cake"`), which other devices follow. In a browser, or a desktop connected to another computer's Cake, it stays on that device (`scope: "device"`, `device` names it); `own` lists the settings chosen there and the rest follow Cake, also after later changes. `null` there follows Cake again. Dynamic Theme on/off and its times are one setting. A device can't change Cake's value; say so if the user wanted it everywhere. Hotkeys are the Mac app's only.
 Left toolbar preferences are shared across windows: `appearance.leftToolbar.autoHide` and
 `appearance.leftToolbar.layout` in settings.list/get/update (Appearance). Full/Slim/Dynamic
 are layouts, not OS fullscreen. Dynamic requires Auto-hide off; enabling Auto-hide remembers

@@ -56,7 +56,9 @@ export const phoneScreensScenario = {
     "artifacts-menu",
     "settings",
     "settings-providers",
+    "settings-menu",
     "settings-appearance",
+    "settings-appearance-own",
     "draft",
     "draft-actions",
     "keyboard",
@@ -531,6 +533,19 @@ export async function preparePhoneScreen(page: Page, state: string) {
     const section = page.getByRole("combobox", { name: "Settings section" });
     if (state === "settings-providers" && (await section.isVisible()))
       await section.selectOption("providers");
+    if (state === "settings-menu") {
+      // Screenshots leave out the system's own menu, so the page draws the open one here.
+      await page.addStyleTag({
+        content: "select, ::picker(select) { appearance: base-select; }",
+      });
+      await section.click();
+      await expect(section.getByRole("option", { name: "Appearance" })).toBeVisible();
+    }
+    if (state === "settings-appearance-own") {
+      await section.selectOption("appearance");
+      await page.getByRole("button", { name: "Dark", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Use Cake's setting for mode" })).toBeVisible();
+    }
     if (state === "settings-appearance") {
       if (await section.isVisible()) await section.selectOption("appearance");
       else await page.getByRole("button", { name: "Appearance", exact: true }).click();

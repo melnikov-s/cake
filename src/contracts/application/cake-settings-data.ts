@@ -1,4 +1,5 @@
-import type { AppearanceMode, ColorThemeChoice } from "../themes/color-theme";
+import type { AppearanceKey, AppearanceValues } from "./appearance";
+
 export const cakeSettingsSectionIds = ["appearance", "hotkeys"] as const;
 export type CakeSettingsSectionId = (typeof cakeSettingsSectionIds)[number];
 
@@ -28,20 +29,21 @@ export const cakeHotkeyActionIds = [
 
 export type CakeHotkeyActionId = (typeof cakeHotkeyActionIds)[number];
 
-interface CakeAppearanceSettings {
-  readonly theme: AppearanceMode;
-  readonly dynamicThemeEnabled: boolean;
-  readonly darkStart: string;
-  readonly darkEnd: string;
-  readonly blindersEnabled: boolean;
-  readonly lightTheme: ColorThemeChoice;
-  readonly darkTheme: ColorThemeChoice;
-  readonly projectAvatarsEnabled: boolean;
-  readonly sessionAvatarsEnabled: boolean;
-  readonly sidebarCharactersEnabled: boolean;
-  readonly workLogViewMode: "auto" | "diff" | "log";
-  readonly workLogsExpansion: "collapsed" | "expanded" | "fully-expanded";
-}
+/** What an appearance change in a window applies to. */
+export type AppearanceScope =
+  | { readonly scope: "cake" }
+  | {
+      readonly scope: "device";
+      /** The device's name in Settings. */
+      readonly device: string;
+      /** The settings chosen there. The others follow Cake. */
+      readonly own: readonly AppearanceKey[];
+    };
+
+/** `null` drops the device's own choice, so that it follows Cake again. */
+export type AppearanceUpdate = {
+  readonly [Key in AppearanceKey]?: AppearanceValues[Key] | null;
+};
 
 interface CakeHotkeySetting {
   readonly action: CakeHotkeyActionId;
@@ -57,13 +59,17 @@ interface CakeHotkeySettings {
 }
 
 export type CakeSettingsSectionView =
-  | { readonly section: "appearance"; readonly settings: CakeAppearanceSettings }
-  | { readonly section: "hotkeys"; readonly settings: CakeHotkeySettings };
+  | ({ readonly section: "appearance"; readonly settings: AppearanceValues } & AppearanceScope)
+  | {
+      readonly section: "hotkeys";
+      readonly settings: CakeHotkeySettings;
+      readonly scope: "window";
+    };
 
 export type CakeSettingsUpdate =
   | {
       readonly section: "appearance";
-      readonly changes: Partial<CakeAppearanceSettings>;
+      readonly changes: AppearanceUpdate;
     }
   | {
       readonly section: "hotkeys";

@@ -5,7 +5,6 @@ import { applySnapshot, toSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
 import {
-  defaultApplicationState,
   defaultProjectSettings,
   type TodoListLayout,
 } from "../../../src/contracts/application/application-data";
@@ -39,11 +38,6 @@ function setup({
   layout,
   linked = false,
 }: { sessionId?: string; layout?: TodoListLayout; linked?: boolean } = {}) {
-  let applyLayout: (layout: TodoListLayout) => void;
-  const setTodoListLayout = vi.fn<Client["workspaces"]["setTodoListLayout"]>(async (value) => {
-    applyLayout(value);
-    return { ...defaultApplicationState(), todoListLayout: value };
-  });
   const mutateUser = vi.fn<Client["projectTodos"]["mutateUser"]>(async () => emptyProjectTodos());
   const activateAttention = vi.fn<Client["projectTodos"]["activateAttention"]>(async () => ({
     todos: emptyProjectTodos(),
@@ -82,7 +76,6 @@ function setup({
     ],
     sessions: [sessionSummary({ sessionId: "alpha-session", projectPath: "/alpha" })],
     client: {
-      workspaces: { setTodoListLayout },
       projectTodos: {
         ...history,
         mutateUser,
@@ -95,13 +88,7 @@ function setup({
       },
     },
   });
-  let revision = 0;
-  applyLayout = (todoListLayout) =>
-    fixture.root.settingsStore.applyApplicationState(++revision, {
-      ...defaultApplicationState(),
-      todoListLayout,
-    });
-  if (layout) applyLayout(layout);
+  if (layout) fixture.root.settingsStore.appearance.setTodoListLayout(layout);
   applySnapshot(fixture.models.cakeChatTodos, {
     todos: {
       ...emptyProjectTodos(),
@@ -160,7 +147,6 @@ function setup({
     mutateUser,
     activateAttention,
     reconcile,
-    setTodoListLayout,
     user: userEvent.setup(),
     [Symbol.dispose]() {
       view.unmount();
@@ -305,7 +291,7 @@ it("defaults to flat and toggles without losing lifecycle sections or project as
 
   await f.user.click(screen.getByRole("button", { name: "Show completed" }));
   await f.user.selectOptions(layout, "project");
-  expect(f.setTodoListLayout.mock.calls[0]?.[0]).toBe("project");
+  expect(f.cakeAppearance.current().appearance.values.todoListLayout).toBe("project");
   expect(groups()).toEqual(["Unassigned", "Alpha", "Beta", "Multiple projects"]);
   expect(projectIcons("Single project from a source")[0]?.dataset.todoProjectIcon).toBe("/alpha");
   expect(projectIcons("Shared work").map((icon) => icon.dataset.todoProjectIcon)).toEqual([
@@ -325,7 +311,7 @@ it("defaults to flat and toggles without losing lifecycle sections or project as
   expect(row("Shared work")).toBeDefined();
 
   await f.user.selectOptions(layout, "flat");
-  expect(f.setTodoListLayout.mock.calls[1]?.[0]).toBe("flat");
+  expect(f.cakeAppearance.current().appearance.values.todoListLayout).toBe("flat");
   expect(groups()).toEqual([]);
   expect(row("Single project from a source")).toBeDefined();
 });

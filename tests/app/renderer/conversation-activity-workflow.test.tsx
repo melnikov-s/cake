@@ -84,7 +84,7 @@ function renderActivity(
       workspaces: { registerProject: async () => defaultApplicationState() },
     },
   });
-  fixture.root.settingsStore.appearance.sessionAvatarsEnabled = false;
+  fixture.root.settingsStore.appearance.setSessionAvatarsEnabled(false);
   for (const summary of fixture.root.sessionCatalogStore.sessions) {
     const session = fixture.root.sessionRegistry.load(summary.sessionId, summary.workingDirectory);
     applyConversationSnapshot(session.model, snapshot(summary.sessionId));

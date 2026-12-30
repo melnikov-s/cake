@@ -1,4 +1,5 @@
 export { observeAgentAvailability } from "./agent-availability";
+export { observeCakeAppearance } from "./cake-appearance";
 export { observeApplicationState } from "./application-state";
 export { observeArtifactEvents } from "./artifact-events";
 export { observeDiscussedTodos } from "./discussed-todos";

@@ -8,7 +8,6 @@ import {
   TemporaryModelDefault,
   UtilityModel,
   DictationCleanupMinimumCharacters,
-  TodoListLayout,
   RecentConversationCount,
 } from "./application-data";
 import { keepAwakeText } from "./keep-awake";
@@ -264,13 +263,6 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     value: Schema.Boolean,
   }),
   setting({
-    key: "appearance.todoListLayout",
-    category: "Appearance",
-    label: "To-do list layout",
-    description: "In Cake Chat’s To-dos, show a flat list or group by project.",
-    value: TodoListLayout,
-  }),
-  setting({
     key: "appearance.leftToolbar.autoHide",
     category: "Appearance",
     label: "Left toolbar Auto-hide",
@@ -451,8 +443,8 @@ export const settingsElsewhere = [
     "Project settings",
     "project.settings.* (Project Session, own Project), projects.settings.* (global Cake Chat, any Project; Project Chat, own Project)",
   ],
-  ["Appearance, VS Code, hotkeys (this window)", "settings.window.*"],
-  ["Create/import/apply color themes (this window)", "themes.list/read/add/apply"],
+  ["Appearance (the device showing the chat), hotkeys (this window)", "settings.window.*"],
+  ["Create/import/apply color themes (the device showing the chat)", "themes.list/read/add/apply"],
   [
     "Speech, dictation, host, sharing (this desktop)",
     "settings.speech.*, settings.dictation.*, settings.desktop.*",

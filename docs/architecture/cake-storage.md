@@ -21,6 +21,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── owner.sqlite               # Empty; locked by the backend that uses this directory
 │   ├── application.json
 │   ├── application.<id>.journal    # Changes since application.json was written; see Large documents
+│   ├── appearance.json            # AppearanceStorage; Cake's appearance, which other devices follow
 │   ├── builtin-integrations.json   # IDs of built-in integrations the user turned on
 │   ├── todo-archive.sqlite         # ApplicationStorage; completed to-dos
 │   ├── delivered-messages.sqlite   # DeliveredMessages; IDs of messages Cake took in, no text
@@ -79,6 +80,20 @@ embedded-editor or browser-sharing data. That includes `remote-access-sign-ins.j
 `remote-access-passkeys.json`, the public keys of the [passkeys](../development/headless-backend.md#passkeys). `CakePaths` resolves durable Cake locations and disposable
 cache roots in main;
 renderer code never constructs storage paths.
+
+## Appearance
+
+`state/appearance.json` is Cake's own appearance: what the Mac app shows, with the themes imported
+there. It has only the values that were changed. Every other device follows it, setting by setting,
+and keeps what was chosen there itself: a browser in its `localStorage`, a desktop connected to
+another computer's Cake in its window state. A value that a device doesn't have follows Cake; a
+value that it has is its own, also when both are the same.
+
+Earlier builds kept the Mac's appearance in `window-state.json` and the to-do list layout in
+`application.json`. The first start takes both over. Until the launcher has accepted the new build,
+the old values stay in place for the previous one, and `imported` tells whether that build changed
+them since. If `appearance.json` can't be read, Cake uses the defaults and refuses changes instead
+of overwriting the file.
 
 ## Model preset prompts
 

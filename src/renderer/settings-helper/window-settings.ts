@@ -1,8 +1,6 @@
 import { Schema } from "effect";
-import {
-  cakeHotkeyActionIds,
-  type CakeSettingsUpdate,
-} from "../../contracts/application/cake-settings-data";
+import type { AppearanceKey } from "../../contracts/application/appearance";
+import { cakeHotkeyActionIds } from "../../contracts/application/cake-settings-data";
 import { CakeSettingsUpdateInput } from "../../contracts/application/cake-settings-schema";
 import { DictationDiscardFilters } from "../../contracts/dictation/discard-filters";
 import { SpeechOutputSpeed } from "../../contracts/speech/speech-output-speed";
@@ -21,8 +19,10 @@ export interface WindowSetting extends HelperPlace {
   readonly type: string;
   readonly macOnly?: boolean;
   readonly choices?: () => readonly string[];
-  /** Has to give back exactly the same state when it is written again. */
+  /** Has to give back exactly the same state when it is written again, unless `stored` does. */
   read(): JsonValue;
+  /** What to write to get this state again: null where a device follows Cake. */
+  stored?(): JsonValue;
   write(value: JsonValue): void | Promise<void>;
   /** The value in the words of the control. */
   describe?(value: JsonValue): string;
@@ -30,8 +30,6 @@ export interface WindowSetting extends HelperPlace {
 
 const decode = <T>(schema: Schema.ConstraintDecoder<T, never>, value: JsonValue): T =>
   Schema.decodeUnknownSync(schema)(value);
-
-type AppearanceKey = keyof Extract<CakeSettingsUpdate, { section: "appearance" }>["changes"];
 
 function appearanceSettings(settings: SettingsStore): WindowSetting[] {
   const { appearance } = settings;
@@ -45,15 +43,22 @@ function appearanceSettings(settings: SettingsStore): WindowSetting[] {
   ): WindowSetting => ({
     key: `appearance.${key}`,
     label,
-    about,
-    type,
+    about:
+      appearance.device === undefined
+        ? about
+        : `${about} ${appearance.isOwn(key) ? `Set on ${appearance.device.replace("This", "this")} only.` : "Follows Cake."}`,
+    type: appearance.device === undefined ? type : `${type}, or null to follow Cake`,
     page: "appearance",
     targetId,
     read: () => appearance[key],
-    write: (value) => {
+    ...(appearance.device === undefined
+      ? null
+      : { stored: () => (appearance.isOwn(key) ? appearance[key] : null) }),
+    write: async (value) => {
       settings.updateSettings(
         decode(CakeSettingsUpdateInput, { section: "appearance", changes: { [key]: value } }),
       );
+      await appearance.saved();
     },
     ...extra,
   });
@@ -131,16 +136,23 @@ function appearanceSettings(settings: SettingsStore): WindowSetting[] {
     setting(
       "workLogViewMode",
       "Work-log view",
-      "What work logs in a chat show. No control in Settings; it has a hotkey.",
+      "What work logs in a chat show.",
       "auto|diff|log",
-      "",
+      "setting-work-log-view",
     ),
     setting(
       "workLogsExpansion",
       "Work-log expansion",
-      "How far work logs in a chat are open. No control in Settings; it has a hotkey.",
+      "How far work logs in a chat are open. Expanded shows as Compact, fully-expanded as Full.",
       "collapsed|expanded|fully-expanded",
-      "",
+      "setting-work-log-detail",
+    ),
+    setting(
+      "todoListLayout",
+      "To-do list layout",
+      "Cake Chat's To-dos as one flat list or grouped by project. The to-do list has this control too.",
+      "flat|project",
+      appearance.device === undefined ? "" : "setting-todo-list-layout",
     ),
   ];
 }

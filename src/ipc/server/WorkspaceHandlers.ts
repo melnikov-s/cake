@@ -48,8 +48,6 @@ export const workspaceHandlers = WorkspaceRpc.of({
     ),
   "workspaces.change-browser-preferences": ({ change }) =>
     settingsResult("changeBrowserPreferences", browserPreferences.change(change)),
-  "workspaces.set-todo-list-layout": ({ layout }) =>
-    settingsResult("setTodoListLayout", application.setTodoListLayout(layout)),
   "workspaces.set-left-toolbar-preferences": (change) =>
     settingsResult("setLeftToolbarPreferences", application.setLeftToolbarPreferences(change)),
   "workspaces.set-cake-chat-preferences": ({ preferences }) =>

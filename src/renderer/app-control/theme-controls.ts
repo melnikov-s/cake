@@ -6,21 +6,21 @@ export const themeControls = [
   defineControl({
     ...themeOperationDefinitions["themes.list"],
     run: async (_input, { host }, command) =>
-      toStrictJson({ ok: true, command, scope: "window", ...host.themes.list() }),
+      toStrictJson({ ok: true, command, ...host.themes.list() }),
   }),
   defineControl({
     ...themeOperationDefinitions["themes.read"],
     run: async (input, { host }, command) =>
-      toStrictJson({ ok: true, command, scope: "window", ...host.themes.read(input.choice) }),
+      toStrictJson({ ok: true, command, ...host.themes.read(input.choice) }),
   }),
   defineControl({
     ...themeOperationDefinitions["themes.add"],
     run: async (input, { host }, command) =>
-      toStrictJson({ ok: true, command, scope: "window", ...(await host.themes.add(input)) }),
+      toStrictJson({ ok: true, command, ...(await host.themes.add(input)) }),
   }),
   defineControl({
     ...themeOperationDefinitions["themes.apply"],
     run: async (input, { host }, command) =>
-      toStrictJson({ ok: true, command, scope: "window", ...(await host.themes.apply(input)) }),
+      toStrictJson({ ok: true, command, ...(await host.themes.apply(input)) }),
   }),
 ];

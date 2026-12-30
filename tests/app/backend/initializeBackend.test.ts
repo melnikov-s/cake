@@ -15,6 +15,7 @@ import {
 } from "../../../src/contracts/application/application-data";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
+import { fakeAppearanceStorage } from "../../helpers/fakes/appearanceStorage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
@@ -57,6 +58,7 @@ it.effect("restores access to registered Projects and their managed worktrees", 
         Layer.mergeAll(
           WorktreeLandingCoordinatorLive,
           fakeSessionFamilyStorage(),
+          fakeAppearanceStorage(),
           Layer.mock(SessionBindingStorage, { list: () => Effect.succeed([]) }),
           fakeApplicationState({
             initialize: () =>
@@ -132,6 +134,7 @@ it.effect(
           Layer.mergeAll(
             application,
             fakeSessionFamilyStorage(),
+            fakeAppearanceStorage(),
             Layer.mock(SessionBindingStorage, { list: () => Effect.succeed([]) }),
             WorktreeLandingCoordinatorLive,
             fakeProjectAccess({ allow: () => Effect.sync(() => downstream()) }),

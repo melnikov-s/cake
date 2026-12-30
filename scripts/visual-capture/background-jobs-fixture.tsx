@@ -201,7 +201,7 @@ fixture.root.sessionLayoutStore.showSession(view.id);
 if (phone) fixture.root.workspaceNavigatorStore.close();
 
 const theme = query.get("theme") === "dark" ? "dark" : "light";
-fixture.root.settingsStore.appearance.theme = theme;
+fixture.root.settingsStore.appearance.setTheme(theme);
 applyDocumentTheme(theme);
 const nothing = () => {};
 createRoot(document.getElementById("root")!).render(

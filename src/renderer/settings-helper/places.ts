@@ -81,7 +81,6 @@ const backendPlaces: BackendPlaces = {
 
 /** Catalog settings without a control in Settings. He says what changed, with Undo beside it. */
 export const settingsWithoutControl: ReadonlySet<string> = new Set([
-  "appearance.todoListLayout",
   "browser.favorites",
   "pi.mermaidRenderingMode",
   "pi.collapseChangelog",

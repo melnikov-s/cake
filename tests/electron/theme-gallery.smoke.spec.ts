@@ -135,13 +135,14 @@ for (const hostTheme of ["light", "dark"] as const) {
         page.getByRole("button", { name: "Fogbank theme", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
       await application.close();
-      const saved = JSON.parse(await readFile(join(paths.userData, "window-state.json"), "utf8"))
-        .data.children.settingsStore.children.appearance.state;
-      expect(saved.theme).toBe("light");
-      expect(saved.darkTheme).toBe("bundled:fogbank");
+      const { appearance: saved } = JSON.parse(
+        await readFile(join(paths.cakeHome, "state", "appearance.json"), "utf8"),
+      );
+      expect(saved.values.theme).toBe("light");
+      expect(saved.values.darkTheme).toBe("bundled:fogbank");
       expect(
         saved.importedThemes.find(
-          (theme: { id: string }) => `imported:${theme.id}` === saved.lightTheme,
+          (theme: { id: string }) => `imported:${theme.id}` === saved.values.lightTheme,
         ).name,
       ).toBe("Warm paper");
       expect(saved.importedThemes).toHaveLength(2);
