@@ -215,14 +215,29 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
       const button = (name: string) => view.getByRole("button", { name, exact: true });
       await expect(headline).toHaveText("3 sessions wait for you to start");
       await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toHaveCount(0);
+      // Hold the work while switching: with no other workers an automatic batch would start now.
+      const selectAll = view.getByRole("checkbox", { name: "Select all" });
+      await selectAll.check();
+      await button("Hold").click();
+      await expect(headline).toHaveText("3 sessions held");
       await button("Settings").click();
       const settings = page.getByRole("dialog", { name: "Merge queue settings" });
       await settings.getByRole("button", { name: "Automatically" }).click();
-      await expect(headline).toHaveText(/^Next batch starts in \d+ min$/);
+      await expect(settings.getByRole("textbox", { name: "Maximum wait in minutes" })).toHaveValue(
+        "15",
+      );
+      await expect(headline).toHaveText("3 sessions held");
       expect(await savedAutoMerge()).toBe(true);
       await settings.getByRole("button", { name: "When I start it" }).click();
+      await expect(settings.getByRole("button", { name: "When I start it" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       await button("Settings").click();
+      await selectAll.check();
+      await button("Release").click();
       await expect(headline).toHaveText("3 sessions wait for you to start");
+      await selectAll.uncheck();
       expect(await savedAutoMerge()).toBe(false);
       expect(mainFiles()).toEqual(["base.txt"]);
 

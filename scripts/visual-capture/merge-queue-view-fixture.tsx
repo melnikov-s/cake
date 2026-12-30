@@ -269,7 +269,10 @@ const collecting: Scene = {
   automatic: true,
   queue: {
     sessions: [...waiting("passkey", "usage", "scroll"), held],
-    startsAt: now + 12.5 * 60_000,
+    startsAt: now + 7.5 * 60_000,
+    workingSessions: 2,
+    readySessions: 3,
+    triggerSessions: 5,
   },
   work: { workers: [rework], unfinished: ["retry"] },
   batches: earlier,
@@ -331,10 +334,6 @@ const scenes: Record<string, Scene> = {
       },
       ...earlier,
     ],
-  },
-  minimum: {
-    ...collecting,
-    queue: { sessions: [...waiting("passkey", "usage"), held], missingSessions: 1 },
   },
   "landing-hold": { ...collecting, landingHold: "Waiting for the full check of main" },
   "all-held": {
@@ -494,7 +493,10 @@ const scenes: Record<string, Scene> = {
     queue: {
       sessions: waiting("scroll"),
       closing: ["passkey", "usage"],
-      startsAt: now + 21.5 * 60_000,
+      workingSessions: 2,
+      readySessions: 1,
+      triggerSessions: 5,
+      startsAt: now + 7.5 * 60_000,
     },
     work: { workers: [rework], unfinished: ["retry"] },
     batches: [
@@ -568,9 +570,6 @@ const fixture = createRendererStoreFixture({
       settings: {
         ...defaultProjectSettings(),
         mergeCheckCommand: command,
-        ...(state === "minimum" || state === "settings" || state === "queue-settings"
-          ? { mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 }
-          : null),
       },
     },
     projectRecord({ path: "/docs", name: "Docs" }),
@@ -619,7 +618,7 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
       epoch: "one",
       runId: "run",
       state: "ready",
-      queuedAt: ago(17 - index * 4),
+      queuedAt: ago(7.5 - index * 2),
     }),
   ),
   landingHolds: scene.landingHold ? [{ sessionId: held.sessionId, reason: scene.landingHold }] : [],

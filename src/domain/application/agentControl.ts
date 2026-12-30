@@ -93,7 +93,6 @@ import * as projectTodos from "../projects/projectTodos";
 import type { TriggerServices } from "../triggers/agentConditions";
 import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
 import {
-  batchSizesProblem,
   batchStartOf,
   directMergeProblem,
   hasMergeQueue,
@@ -392,8 +391,7 @@ export const invoke: (
                   ...(latest?.settings ?? defaultProjectSettings()),
                   ...settingsChanges,
                 };
-                const problem =
-                  managedSettingsProblem(latest, settings, "agent") ?? batchSizesProblem(settings);
+                const problem = managedSettingsProblem(latest, settings, "agent");
                 return problem
                   ? Effect.fail(new AgentControlError({ message: problem }))
                   : Effect.succeed({

@@ -5,7 +5,7 @@ import {
   type MergeBatchRecord,
 } from "../../contracts/worktrees/merge-queue-history";
 import { managerGoneProblem, mergeStopText } from "../../contracts/worktrees/merge-stop-text";
-import { batchStartLabel, missingSessionsLabel } from "../../utils/next-merge-batch";
+import { batchDeadlineLabel, workingSessionsLabel } from "../../utils/next-merge-batch";
 import type { Project } from "../models/Project";
 import { landingHoldLabel } from "./session-wait";
 
@@ -128,9 +128,20 @@ export function mergeQueueState(
       why,
     };
   }
+  if (left && queue.workingSessions) {
+    const title = workingSessionsLabel(queue.workingSessions);
+    const ready = `${queue.readySessions ?? waiting} ready`;
+    return {
+      title,
+      short: withHeld(ready),
+      facts: [ready, batchDeadlineLabel(left), ...heldFacts],
+      why: title,
+      countsDown: true,
+    };
+  }
   if (left !== undefined)
     return {
-      title: left ? `Next batch starts ${batchStartLabel(queue, left)}` : "Next batch is starting",
+      title: left ? `Next batch starts in ${left}` : "Next batch is starting",
       short: withHeld(left ? `${waiting} in ${left}` : `${waiting} starting`),
       facts,
       ...(left ? { countsDown: true } : null),
@@ -155,9 +166,7 @@ export function mergeQueueState(
       facts: heldFacts,
       why: "Waits for you to start",
     };
-  if (queue.missingSessions === undefined) return { title: sessions, short, facts: heldFacts };
-  const missing = missingSessionsLabel(queue.missingSessions);
-  return { title: missing, short, facts, why: missing };
+  return { title: sessions, short, facts: heldFacts };
 }
 
 /** What came of a finished batch, for a list of them. */

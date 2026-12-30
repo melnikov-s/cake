@@ -1,7 +1,9 @@
 import { useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import {
-  mergeBatchSizeLabels,
+  automaticBatchHelp,
+  mergeBatchLabels,
+  mergeBatchFields,
   mergeBatchSummary,
   type MergeBatchField,
 } from "../../lib/merge-batch-settings";
@@ -103,26 +105,17 @@ export const MergeBatchStartControl = observer(function MergeBatchStartControl({
               ))}
             </SegmentedControlGroup>
           </SettingsRow>
-          {timed && (
-            <>
+          {timed &&
+            mergeBatchFields.map((field) => (
               <BatchField
+                key={field}
                 projectPath={projectPath}
-                field="mergeBatchMinutes"
-                label="Minutes to collect sessions"
+                field={field}
+                label={mergeBatchLabels[field]}
               />
-              <BatchField
-                projectPath={projectPath}
-                field="mergeBatchMinimumSessions"
-                label={mergeBatchSizeLabels.mergeBatchMinimumSessions}
-              />
-              <BatchField
-                projectPath={projectPath}
-                field="mergeBatchTriggerSessions"
-                label={mergeBatchSizeLabels.mergeBatchTriggerSessions}
-              />
-            </>
-          )}
+            ))}
         </SettingsGroup>
+        {timed && <p>{automaticBatchHelp}</p>}
         {start === "automatic" && managerId !== undefined && (
           <p>{`${sessionMetadataStore.sessionTitle(managerId) ?? "The merge manager"} decides what merges and when.`}</p>
         )}

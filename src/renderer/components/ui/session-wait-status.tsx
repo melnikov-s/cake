@@ -1,4 +1,4 @@
-import { missingSessionsLabel } from "../../../utils/next-merge-batch";
+import { workingSessionsLabel } from "../../../utils/next-merge-batch";
 import { mergeQueueActivityLabels, useTimeLeft } from "../../lib/merge-queue-status";
 import {
   sessionHoldReason,
@@ -21,15 +21,13 @@ export function SessionWaitStatus({ wait, reason }: { wait: SessionWait; reason?
       ? mergeQueueActivityLabels[queued.activity].toLowerCase()
       : left === ""
         ? "starting"
-        : queued?.missingSessions === undefined
-          ? left
-          : `needs ${queued.missingSessions} more`;
+        : left;
   const fullProgress =
-    queued?.missingSessions !== undefined && !queued.activity
-      ? missingSessionsLabel(queued.missingSessions).toLowerCase()
-      : left && !queued?.activity
-        ? `starts in ${left}`
-        : progress;
+    left && !queued?.activity
+      ? queued?.workingSessions
+        ? `${workingSessionsLabel(queued.workingSessions).toLowerCase()}, up to ${left}`
+        : `starts in ${left}`
+      : progress;
   return (
     <span
       data-slot="session-wait"

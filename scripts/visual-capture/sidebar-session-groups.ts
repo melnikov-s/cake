@@ -163,7 +163,7 @@ async function seedMergeQueue(state: string, project: string, empty: boolean) {
       item.path === project
         ? {
             ...item,
-            autoMergeEnabled: true,
+            autoMergeEnabled: false,
             settings: { ...defaultProjectSettings(), mergeCheckCommand: "sleep 60" },
           }
         : item,
@@ -201,10 +201,11 @@ async function prepareMergeQueue(page: Page, state: string) {
   await page.getByRole("button", { name: /^Merge queue: / }).click();
   const headline = page.getByRole("main").getByRole("heading", { level: 1 });
   if (state === "checking") {
-    await expect(headline).toHaveText(/^Next batch starts in/);
+    await expect(headline).toHaveText("2 sessions wait for you to start");
     await page.getByRole("button", { name: "Check and merge all", exact: true }).click();
     await expect(headline).toHaveText("Checking 2 sessions");
-  } else await expect(headline).toHaveText(/^(?:Next batch starts in|Nothing is waiting)/);
+  } else
+    await expect(headline).toHaveText(/^(?:2 sessions wait for you to start|Nothing is waiting)/);
 }
 
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */

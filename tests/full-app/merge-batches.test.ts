@@ -119,6 +119,8 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     asked: string[];
     results: string[];
   } = { plan: () => [], asked: [], results: [] };
+  // Keep one real, eligible turn open when exercising the trigger, deadline or manual controls.
+  const worker = Promise.withResolvers<() => void>();
   const answers = new Map<string, (results: string[]) => void>();
   const textOf = (content: unknown) =>
     Array.isArray(content)
@@ -129,6 +131,10 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       const turn = await cake.model.nextTurn(2 ** 31 - 1);
       const last = turn.messages.findLastIndex(({ role }) => role === "user");
       const text = textOf(turn.messages[last]?.content);
+      if (/^Task Worker$/m.test(text)) {
+        worker.resolve(() => turn.say("Finished without changes.").end());
+        continue;
+      }
       const results = turn.messages.slice(last + 1).filter(({ role }) => role === "tool");
       const forAgent = text.includes("Cake gave you a merge batch whose check failed");
       if (forAgent && !results.length) agent.asked.push(text);
@@ -299,12 +305,15 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     resolved,
     resolvedAs,
     at,
+    finishWorker: async () => (await worker.promise)(),
     configure: async () => {
       const [saved] = await ask(
         cakeCall("projects.settings.update", { projectPath: main, changes: batching }),
       );
       expect(JSON.parse(saved!)).toMatchObject({ ok: true });
       expect(JSON.parse(saved!)).toMatchObject({ settings: batching });
+      await delegate({ Worker: [] });
+      await worker.promise;
     },
     settings: async () =>
       (
@@ -385,7 +394,11 @@ it(
   async () => {
     const project = await startProject({ mergeBatchMinutes: 5 });
     const defaults = await project.settings();
-    expect(defaults).toMatchObject({ mergeCheckCommand: "", mergeBatchMinutes: 30 });
+    expect(defaults).toMatchObject({
+      mergeCheckCommand: "",
+      mergeBatchMinutes: 15,
+      mergeBatchTriggerSessions: 5,
+    });
     expect(defaults.mergeCheckTimeoutSeconds).toBeGreaterThan(0);
 
     await project.delegate({ Alpha: [commit("alpha", "alpha"), ready()] });
@@ -408,7 +421,8 @@ it(
 
     await project.enqueue({ Gamma: [commit("gamma", "gamma")] });
     expect(project.subjects()).toEqual(["Add beta", "Base"]);
-    project.advance(5);
+    expect(await project.queue()).toContain("Waiting for 1 working session");
+    await project.finishWorker();
     await project.resolved("Gamma");
     expect(project.subjects()).toEqual(["Add gamma", "Add beta", "Base"]);
     expect(project.checks()).toHaveLength(1);
@@ -773,7 +787,10 @@ it.each(["while the batch waits", "during the check", "before main moves", "afte
     expect(project.moves()).toHaveLength(1);
     expect(project.passed()).toContain(project.tip());
     expect(git(project.main, "status", "--porcelain")).toBe("");
-    expect(project.received).toEqual([]);
+    // Only the session still working at the crash needs recovery, never the queued one.
+    expect(project.received).toEqual([
+      { session: "Worker", text: expect.stringContaining("Cake interrupted this task") },
+    ]);
     if (moved) expect(project.checks()).toHaveLength(checksBefore);
   },
   limit,
@@ -788,7 +805,8 @@ it(
       Alpha: [commit("alpha", "alpha")],
       Beta: [commit("beta", "beta")],
     });
-    expect(await project.queue()).toMatch(/starts in (?:2[89]|30) min/);
+    expect(await project.queue()).toContain("Waiting for 1 working session");
+    expect(await project.queue()).toMatch(/Starts in (?:2[89]|30) minutes at the latest/);
     const [facts] = await project.ask(cakeCall("worktrees.mergeQueue"));
     expect(JSON.parse(facts!), "Project Chat sees what the user sees").toMatchObject({
       batchStart: "automatic",
@@ -805,7 +823,7 @@ it(
     await eventually(async () => expect(await project.queue()).toMatch(/^Merge queue.*checking/i));
     await project.release();
     await project.resolved("Alpha", "Beta");
-    // Without delegated sessions the group has no heading, but the queue stays.
+    // The other worker is not ready, so there is nothing left in the queue.
     await screen.findByRole("button", { name: "Merge queue: Nothing is waiting" });
   },
   limit,

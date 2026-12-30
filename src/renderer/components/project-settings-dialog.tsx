@@ -15,7 +15,11 @@ import { Textarea } from "./ui/textarea";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { LabelSettings } from "./label-settings";
-import { mergeBatchSizeLabels } from "../lib/merge-batch-settings";
+import {
+  automaticBatchHelp,
+  mergeBatchFields,
+  mergeBatchLabels,
+} from "../lib/merge-batch-settings";
 import { mergeBatchStartLabels } from "../lib/merge-queue-status";
 import { RadioGroup } from "./ui/radio-group";
 import { ProjectIdentityFields } from "./project-identity-fields";
@@ -125,51 +129,30 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     </div>
                   )}
 
-                  <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">
-                    <div className="grid gap-0.5">
-                      <span className="text-xs font-medium text-foreground">
-                        Collect sessions for
-                      </span>
-                      <span id="merge-minutes-help" className="text-xs text-muted-foreground">
-                        {store.mergeManagerSessionId
-                          ? "Not used while a merge manager decides."
-                          : !store.collectsForMinutes
-                            ? "Not used while you start batches."
-                            : "Minutes from the first finished session."}
-                      </span>
-                    </div>
-                    <Input
-                      aria-label="Minutes to collect sessions"
-                      className="w-28 shrink-0 tabular-nums"
-                      inputMode="numeric"
-                      disabled={!store.collectsForMinutes}
-                      value={store.mergeBatchTexts.mergeBatchMinutes}
-                      onChange={(event) =>
-                        store.setMergeBatchText("mergeBatchMinutes", event.target.value)
-                      }
-                      aria-invalid={store.mergeBatchProblems?.mergeBatchMinutes !== undefined}
-                      aria-describedby="merge-minutes-help"
-                    />
-                  </label>
-
-                  {(
-                    [
-                      ["mergeBatchTriggerSessions", "Start right away at this many sessions"],
-                      ["mergeBatchMinimumSessions", "Wait for at least this many sessions"],
-                    ] as const
-                  ).map(([field, label]) => (
+                  {mergeBatchFields.map((field) => (
                     <label
                       key={field}
                       className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap"
                     >
                       <div className="grid gap-0.5">
-                        <span className="text-xs font-medium text-foreground">{label}</span>
+                        <span className="text-xs font-medium text-foreground">
+                          {mergeBatchLabels[field]}
+                        </span>
+                        {field === "mergeBatchMinutes" && (
+                          <span id="merge-minutes-help" className="text-xs text-muted-foreground">
+                            {store.mergeManagerSessionId
+                              ? "Not used while a merge manager decides."
+                              : !store.collectsForMinutes
+                                ? "Not used while you start batches."
+                                : automaticBatchHelp}
+                          </span>
+                        )}
                         <span id={`${field}-problem`} className="text-xs text-destructive">
                           {store.mergeBatchProblems?.[field]}
                         </span>
                       </div>
                       <Input
-                        aria-label={mergeBatchSizeLabels[field]}
+                        aria-label={mergeBatchLabels[field]}
                         className="w-28 shrink-0 tabular-nums"
                         inputMode="numeric"
                         placeholder={field === "mergeBatchTriggerSessions" ? "Off" : undefined}
@@ -177,7 +160,11 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                         value={store.mergeBatchTexts[field]}
                         onChange={(event) => store.setMergeBatchText(field, event.target.value)}
                         aria-invalid={store.mergeBatchProblems?.[field] !== undefined}
-                        aria-describedby={`${field}-problem`}
+                        aria-describedby={
+                          field === "mergeBatchMinutes"
+                            ? `merge-minutes-help ${field}-problem`
+                            : `${field}-problem`
+                        }
                       />
                     </label>
                   ))}

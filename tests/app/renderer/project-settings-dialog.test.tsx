@@ -260,23 +260,25 @@ describe("Project settings workflow", () => {
     });
     const field = (name: string) => screen.getByRole("textbox", { name });
     const submit = screen.getByRole("button", { name: "Save settings" });
-    expect(field("Minutes to collect sessions")).toHaveProperty("value", "30");
+    expect(field("Maximum wait in minutes")).toHaveProperty("value", "15");
     expect(field("Check time limit in minutes")).toHaveProperty("value", "60");
     expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
     await fixture.user.type(field("Check command"), "pnpm test");
     // Auto-merge was off, so nothing starts by itself unless the user says so.
     expect(screen.getByRole("radio", { name: "When I start it" })).toHaveProperty("checked", true);
-    expect(field("Minutes to collect sessions")).toHaveProperty("disabled", true);
+    expect(field("Maximum wait in minutes")).toHaveProperty("disabled", true);
     await fixture.user.click(screen.getByRole("radio", { name: "Automatically" }));
-    await fixture.user.clear(field("Minutes to collect sessions"));
-    await fixture.user.type(field("Minutes to collect sessions"), "10");
-    await fixture.user.clear(field("Fewest sessions in a batch"));
-    await fixture.user.type(field("Fewest sessions in a batch"), "3");
-    await fixture.user.type(field("Sessions that start a batch right away"), "2");
-    expect(screen.getByText("Has to be 3 or more, or empty for off")).toBeTruthy();
+    await fixture.user.clear(field("Maximum wait in minutes"));
+    await fixture.user.type(field("Maximum wait in minutes"), "10");
+    const trigger = field("Start early at this many ready sessions");
+    expect(trigger).toHaveProperty("value", "5");
+    expect(screen.queryByText(/Fewest sessions|Wait for at least/)).toBeNull();
+    await fixture.user.clear(trigger);
+    await fixture.user.type(trigger, "101");
+    expect(screen.getByText("Up to 100 sessions, or empty for off")).toBeTruthy();
     expect(submit).toHaveProperty("disabled", true);
-    await fixture.user.clear(field("Sessions that start a batch right away"));
-    await fixture.user.type(field("Sessions that start a batch right away"), "5");
+    await fixture.user.clear(trigger);
+    await fixture.user.type(trigger, "2");
     expect(submit).toHaveProperty("disabled", false);
     for (const invalid of ["0", "x"]) {
       await fixture.user.clear(field("Check time limit in minutes"));
@@ -295,8 +297,7 @@ describe("Project settings workflow", () => {
     expect(save.mock.calls[0]?.[1]).toMatchObject({
       mergeCheckCommand: "pnpm test",
       mergeBatchMinutes: 10,
-      mergeBatchTriggerSessions: 5,
-      mergeBatchMinimumSessions: 3,
+      mergeBatchTriggerSessions: 2,
       mergeCheckTimeoutSeconds: 900,
     });
     expect(setAutoMerge).toHaveBeenCalledExactlyOnceWith(projectPath, true, expect.anything());
@@ -398,7 +399,7 @@ describe("Project settings workflow", () => {
     setMergeManager.mockRejectedValueOnce(new Error("The merge manager has to be open."));
     await user.selectOptions(select(), "Reviewer");
     expect(describedBy()).toContain("ask it to schedule a repeating check-in");
-    const minutes = screen.getByRole("textbox", { name: "Minutes to collect sessions" });
+    const minutes = screen.getByRole("textbox", { name: "Maximum wait in minutes" });
     expect(minutes).toHaveProperty("disabled", true);
     expect(screen.getByText("Not used while a merge manager decides.")).toBeTruthy();
     const command = screen.getByRole("textbox", { name: "Check command" });
@@ -418,7 +419,7 @@ describe("Project settings workflow", () => {
 
     act(() => store.open(projectPath));
     await user.selectOptions(select(), "None");
-    expect(screen.getByRole("textbox", { name: "Minutes to collect sessions" })).toHaveProperty(
+    expect(screen.getByRole("textbox", { name: "Maximum wait in minutes" })).toHaveProperty(
       "disabled",
       false,
     );

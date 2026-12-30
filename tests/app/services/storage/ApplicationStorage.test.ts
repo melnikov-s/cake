@@ -203,6 +203,46 @@ const withStorage = <A, E>(
   });
 
 describe("ApplicationStorage", () => {
+  it.effect(
+    "upgrades the old queue defaults once, drops the minimum and preserves custom limits",
+    () => {
+      const projects = [
+        { mergeBatchMinutes: 30, mergeBatchTriggerSessions: 0, mergeBatchMinimumSessions: 1 },
+        { mergeBatchMinutes: 45, mergeBatchTriggerSessions: 6, mergeBatchMinimumSessions: 4 },
+        { mergeBatchMinutes: 30, mergeBatchTriggerSessions: 0 },
+      ].map((settings, index) => ({
+        path: "/project" + index,
+        name: "Project " + index,
+        addedAt: "2026-01-01T00:00:00Z",
+        lastOpenedAt: "2026-01-01T00:00:00Z",
+        settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test", ...settings },
+      }));
+      return withStorage(
+        { [documentPath]: JSON.stringify({ version: 12, data: { ...current, projects } }) },
+        (storage) =>
+          Effect.gen(function* () {
+            const { state } = yield* storage.load();
+            assert.deepEqual(
+              state.projects.map(({ settings }) => [
+                settings?.mergeBatchMinutes,
+                settings?.mergeBatchTriggerSessions,
+              ]),
+              [
+                [15, 5],
+                [45, 6],
+                [30, 0],
+              ],
+            );
+            for (const { settings } of state.projects) {
+              assert.equal(settings?.mergeCheckCommand, "pnpm test");
+              assert.ok(settings && !("mergeBatchMinimumSessions" in settings));
+            }
+            assert.deepEqual((yield* storage.load()).state, state);
+          }),
+      );
+    },
+  );
+
   const autoMergeRuntime = (fake: {
     fileSystem: FileSystem.FileSystem;
     controls: FakeFileSystemControls;
@@ -437,7 +477,6 @@ describe("ApplicationStorage", () => {
               mergeCheckCommand: "pnpm test",
               mergeBatchMinutes: 45,
               mergeBatchTriggerSessions: 6,
-              mergeBatchMinimumSessions: 2,
               mergeCheckTimeoutSeconds: 900,
               customInstructions: "Coding session guidance.",
               projectChatInstructions: "Project Chat guidance.",

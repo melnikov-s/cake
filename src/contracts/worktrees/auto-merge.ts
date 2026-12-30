@@ -128,8 +128,10 @@ export const MergeQueue = Schema.Struct({
   startsAt: Schema.optionalKey(Schema.Number),
   /** It starts before that once so many sessions wait. */
   triggerSessions: Schema.optionalKey(Schema.Int),
-  /** So many more have to join before a batch can start by itself. Then there is no `startsAt`. */
-  missingSessions: Schema.optionalKey(Schema.Int),
+  /** Other active sessions that can still join this automatic batch. */
+  workingSessions: Schema.optionalKey(Schema.Int),
+  /** Work this automatic batch can take, excluding held, manual and managed work. */
+  readySessions: Schema.optionalKey(Schema.Int),
   /** Whose decision each project's work waits for. Its timer does not run. */
   managers: Schema.optionalKey(
     Schema.Array(

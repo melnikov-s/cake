@@ -2,7 +2,7 @@ import { Clock, DateTime, Effect, SubscriptionRef } from "effect";
 import { mergesDirectly } from "../../contracts/session-families/session-family-document";
 import type { AutoMergeRequest, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type { ManagedMergeQueue, MergeQueueControl } from "../../contracts/worktrees/merge-manager";
-import { batchStartLabel, missingSessionsLabel } from "../../utils/next-merge-batch";
+import { workingSessionsLabel } from "../../utils/next-merge-batch";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
@@ -92,10 +92,15 @@ export const deciderOf = Effect.fn("MergeManager.deciderOf")(function* (
 
 /** What the next batch waits for, unless something else than its timer or numbers decides. */
 const nextBatchOf = (queue: MergeQueue, now: number) => {
-  if (queue.missingSessions !== undefined) return missingSessionsLabel(queue.missingSessions);
   if (queue.startsAt === undefined) return undefined;
   const minutes = Math.ceil((queue.startsAt - now) / 60_000);
-  if (minutes > 0) return `Starts ${batchStartLabel(queue, `${minutes} min`)}`;
+  if (minutes > 0 && queue.workingSessions) {
+    const trigger = queue.triggerSessions ? ` at ${queue.triggerSessions} ready or` : "";
+    const limit = queue.activity
+      ? `Eligible${trigger} in ${minutes} min, once the running batch ends`
+      : `Starts${trigger} in ${minutes} ${minutes === 1 ? "minute" : "minutes"} at the latest`;
+    return `${workingSessionsLabel(queue.workingSessions)}. ${queue.readySessions} ready. ${limit}`;
+  }
   return queue.activity ? "Starts after the running batch" : "Starting";
 };
 

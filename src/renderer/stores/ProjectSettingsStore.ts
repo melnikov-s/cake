@@ -361,7 +361,6 @@ export class ProjectSettingsStore extends Store<{
       mergeCheckCommand: this.mergeCheckCommand.trim(),
       mergeBatchMinutes: saved.mergeBatchMinutes,
       mergeBatchTriggerSessions: saved.mergeBatchTriggerSessions,
-      mergeBatchMinimumSessions: saved.mergeBatchMinimumSessions,
       ...readMergeBatchTexts(this.mergeBatchTexts).values,
       mergeCheckTimeoutSeconds: this.mergeCheckTimeoutSeconds ?? saved.mergeCheckTimeoutSeconds,
       customInstructions: this.customInstructions,

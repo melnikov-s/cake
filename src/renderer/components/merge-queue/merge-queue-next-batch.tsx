@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import { batchStartLabel, missingSessionsLabel } from "../../../utils/next-merge-batch";
+import { workingSessionsLabel } from "../../../utils/next-merge-batch";
 import { mergeQueueProblem, useTimeLeft } from "../../lib/merge-queue-status";
 import { landingHoldLabel } from "../../lib/session-wait";
 import { shortDateTime } from "../../lib/short-date-time";
@@ -47,15 +47,15 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
       ? undefined
       : left !== undefined
         ? left
-          ? `Starts ${batchStartLabel(queue, left)} at the earliest`
+          ? queue.workingSessions
+            ? `${workingSessionsLabel(queue.workingSessions)} for up to ${left}`
+            : `Ready in ${left}`
           : "Starts after this batch"
         : store.batchStart(projectPath) === "manual"
           ? "Waiting for you to start"
           : store.managerOf(projectPath) !== undefined
             ? "Merge manager decides"
-            : queue.missingSessions !== undefined
-              ? missingSessionsLabel(queue.missingSessions)
-              : undefined;
+            : undefined;
   return (
     <MergeQueueSection
       title="Next batch"

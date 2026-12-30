@@ -34,16 +34,20 @@ import {
 } from "../../contracts/worktrees/merge-stop-text";
 import type { MergeReturn } from "../../contracts/worktrees/merge-queue-work";
 import type { MergeBatchResult, MergeRepair } from "../../contracts/worktrees/merge-manager";
-import type {
-  MergePublication,
-  MergeStarter,
-  WorktreeRecord,
+import {
+  isOpenWorktree,
+  type MergePublication,
+  type MergeStarter,
+  type WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
 import {
   landingHeld,
   landingHoldReason,
   mergesDirectly,
+  type SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
@@ -104,6 +108,7 @@ import {
   batchRulesOf,
   batchStartOf,
   directMergeProblem,
+  joinsMergeQueue,
   mayGoOnWith,
   mayStartWith,
   mergeCheckOf,
@@ -115,6 +120,53 @@ import { inspectWork } from "./mergeQueueWork";
 import { dropFinishedRebase } from "./worktreeLandings";
 import { createCheckout } from "./worktreeCreation";
 import * as worktreeLifecycle from "./worktreeLifecycle";
+
+/** Only a working delegated session in its own queue-bound worktree can add to a batch.
+ * Count the session itself, not activity of a side chat or researcher on its behalf. */
+const workersByRepository = Effect.fn("MergeQueue.workersByRepository")(function* (
+  document: SessionFamilyDocument,
+  records: ReadonlyArray<WorktreeRecord>,
+  held: ReadonlySet<string>,
+) {
+  const counts = new Map<string, number>();
+  const { projects } = (yield* ApplicationState).snapshot();
+  const live = yield* (yield* CakeSessionRuntimes).liveSessions();
+  const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();
+  for (const { sessionId, workingDirectory, working } of live) {
+    if (!working || held.has(sessionId) || waits.some((wait) => wait.sessionId === sessionId))
+      continue;
+    const record = records.find((item) => item.worktreePath === workingDirectory);
+    if (!record || record.mergeBatch || !isOpenWorktree(record)) continue;
+    const { projectPath } = record;
+    const project = projects.find((item) => item.path === projectPath);
+    if (!joinsMergeQueue(project, record) || !mayStartWith({ by: "timer" }, batchRulesOf(project)))
+      continue;
+    const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
+    if (
+      !spawn ||
+      spawn.landingHold ||
+      spawn.mergeDirectly ||
+      !isDirectProjectChatDelegation(
+        document,
+        { sessionId, projectPath, workspacePath: workingDirectory },
+        projectChatSessionId(projectPath),
+      )
+    )
+      continue;
+    if (
+      document.autoMergeRequests?.some(
+        (item) =>
+          item.sessionId === sessionId &&
+          item.readyToMerge &&
+          (item.state === "pending" || item.state === "ready" || item.state === "landing"),
+      )
+    )
+      continue;
+    const repository = yield* repositoryOf(projectPath);
+    counts.set(repository, (counts.get(repository) ?? 0) + 1);
+  }
+  return counts;
+});
 
 const replacedByNewReadiness = "Replaced by new readiness";
 export const titleOf = (
@@ -300,7 +352,6 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
       start: {
         minutes: settings.mergeBatchMinutes,
         trigger: settings.mergeBatchTriggerSessions,
-        minimum: settings.mergeBatchMinimumSessions,
       },
       rules: batchRulesOf(project),
     },
@@ -2164,6 +2215,10 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
   for (const [repository, { selected, now }] of (yield* SubscriptionRef.get(coordinator.state))
     .mergeBatches ?? [])
     if ((selected || now) && !repositories.has(repository)) repositories.set(repository, []);
+  // Reassess activity on the regular pass even when nobody joined or left the queue.
+  const workers = repositories.size
+    ? yield* workersByRepository(document, records, new Set(holds.map((hold) => hold.sessionId)))
+    : undefined;
   const time = yield* Clock.currentTimeMillis;
   const queues: MergeQueue[] = [];
   const stops: Stop[] = [];
@@ -2223,13 +2278,13 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       );
     const unmanaged = waiting.filter((member) => mayStartWith({ by: "timer" }, member.rules));
     const next = nextBatchStart(
-      unmanaged.map(({ request, projectPath, start }) => ({
-        projectPath,
+      unmanaged.map(({ request, start }) => ({
         queuedAt: request.queuedAt ?? 0,
         rules: start,
         stopped: batch?.stopped?.requestIds.has(operationIdOf(request)) === true,
         restarted: batch?.restarted?.has(operationIdOf(request)) === true,
       })),
+      workers?.get(repository) ?? 0,
     );
     const { startsAt } = next;
     const now = batch?.now;
@@ -2437,7 +2492,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       }),
       ...(merged.length ? { closing: merged.map(({ request }) => request.sessionId) } : null),
       // Nothing starts before an unfinished merge is settled.
-      ...(unfinished ? null : batch?.startNow ? Struct.omit(next, ["missingSessions"]) : next),
+      ...(unfinished || batch?.startNow ? null : next),
       ...(managers.length ? { managers } : null),
       ...(running
         ? {
@@ -2479,7 +2534,7 @@ export const startNow = Effect.fn("MergeQueue.startNow")(function* (projectPath:
 const refuseRestart = (message: string) =>
   new WorktreeLandingError({ operation: "restartMergeQueue", message });
 /**
- * Project Chat's answer to a stop: the stopped work starts again, without the timer or a minimum.
+ * Project Chat's answer to a stop: the stopped work starts again, without waiting for other workers.
  * Unlike the user's start, it decides nothing for the user or for a merge manager.
  */
 export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: string) {
@@ -2523,7 +2578,7 @@ export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: s
   );
   if (!restarted.length)
     return yield* refuseRestart(
-      "Nothing started: the merge queue has not stopped after a check. Work in it waits for its timer, for more sessions or for its running batch, or for the cause that Cake named, and goes on by itself once that is gone.",
+      "Nothing started: the merge queue has not stopped after a check. Work in it waits for its deadline, for working sessions or for its running batch, or for the cause that Cake named, and goes on by itself once that is gone.",
     );
   // Whoever starts it again wants to hear how that ends, also if it is the same problem.
   const told = new Set(restarted.flatMap((item) => item.stopNoticeId ?? []));

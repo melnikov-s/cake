@@ -227,7 +227,7 @@ export class SessionMetadataStore extends Store<{
       return {
         for: "merge-queue",
         ...(project?.enabled && !manager
-          ? { startsAt: queue.startsAt, missingSessions: queue.missingSessions }
+          ? { startsAt: queue.startsAt, workingSessions: queue.workingSessions }
           : null),
       };
     }

@@ -25,6 +25,7 @@ import {
   SessionLabelColor,
   UtilityModel,
   defaultApplicationState,
+  defaultProjectSettings,
   type ApplicationState as ApplicationStateValue,
 } from "../../contracts/application/application-data";
 import { CakePrompts } from "../../contracts/application/cake-prompt-data";
@@ -95,6 +96,18 @@ export class ApplicationStorage extends Context.Service<
     ) => Effect.Effect<void, ApplicationEncodeError | ApplicationWriteError>;
   }
 >()("cake/services/storage/ApplicationStorage") {}
+
+// The retired minimum distinguishes old, fully saved defaults from a new explicit 30/Off.
+const hasStoredProjects = Schema.is(Schema.Struct({ projects: Schema.Array(Schema.Unknown) }));
+const hasOldBatchDefaults = Schema.is(
+  Schema.Struct({
+    settings: Schema.Struct({
+      mergeBatchMinutes: Schema.Literal(30),
+      mergeBatchTriggerSessions: Schema.Literal(0),
+      mergeBatchMinimumSessions: Schema.Int,
+    }),
+  }),
+);
 
 const StoredEnvelope = Schema.Struct({
   version: Schema.Int,
@@ -724,12 +737,22 @@ export const makeApplicationStorageLive = (
         if (cakeChatTodos !== decoded.cakeChatTodos) repaired = true;
         // Older Cake states allowed presets with no default. Use the first in saved order.
         const defaultModelPresetId = decoded.defaultModelPresetId ?? decoded.modelPresets[0]?.id;
+        const storedProjects = hasStoredProjects(data) ? data.projects : [];
         const state = {
           ...decoded,
           ...(defaultModelPresetId ? { defaultModelPresetId } : null),
           ...(leftToolbar ? { leftToolbar } : null),
           ...(cakeChatTodos ? { cakeChatTodos } : null),
-          projects: decoded.projects.map((project) => {
+          projects: decoded.projects.map((saved, index) => {
+            let project = saved;
+            if (saved.settings && hasOldBatchDefaults(storedProjects[index])) {
+              const { mergeBatchMinutes, mergeBatchTriggerSessions } = defaultProjectSettings();
+              project = {
+                ...saved,
+                settings: { ...saved.settings, mergeBatchMinutes, mergeBatchTriggerSessions },
+              };
+              repaired = true;
+            }
             if (!project.todos) return project;
             // A selection lives only while a to-do panel is open, and none is open at startup.
             const todos = clearProjectTodoSelection(project.todos);

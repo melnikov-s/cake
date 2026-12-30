@@ -430,7 +430,7 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
   await fixture.user.click(view().getByRole("button", { name: "Settings" }));
   const settings = () => within(screen.getByRole("dialog", { name: "Merge queue settings" }));
   const option = (name: string) => settings().getByRole("button", { name });
-  const minutes = () => settings().queryByRole("textbox", { name: "Minutes to collect sessions" });
+  const minutes = () => settings().queryByRole("textbox", { name: "Maximum wait in minutes" });
   expect(option("When I start it").getAttribute("aria-pressed")).toBe("true");
   expect(minutes()).toBeNull();
   await fixture.user.click(option("Automatically"));
@@ -450,43 +450,47 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
     { mergeBatchMinutes: 10, mergeCheckCommand: "pnpm test" },
   ]);
 
-  // The trigger cannot be saved below the minimum, whichever field the user changes first.
   const trigger = () =>
-    settings().getByRole("textbox", { name: "Sessions that start a batch right away" });
-  const fewest = () => settings().getByRole("textbox", { name: "Fewest sessions in a batch" });
-  expect([trigger(), fewest()]).toMatchObject([{ value: "" }, { value: "1" }]);
-  await fixture.user.type(trigger(), "2{Enter}");
+    settings().getByRole("textbox", { name: "Start early at this many ready sessions" });
+  expect(trigger()).toHaveProperty("value", "5");
+  expect(settings().getAllByRole("textbox")).toHaveLength(2);
+  await fixture.user.clear(trigger());
+  await fixture.user.keyboard("{Enter}");
   await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledTimes(2));
-  await fixture.user.clear(fewest());
-  await fixture.user.type(fewest(), "3{Enter}");
+  expect(fixture.setProjectSettings.mock.calls[1]?.[1].mergeBatchTriggerSessions).toBe(0);
+  await fixture.user.type(trigger(), "101{Enter}");
   expect(trigger().getAttribute("aria-invalid")).toBe("true");
-  expect(settings().getByRole("alert").textContent).toBe("Has to be 3 or more, or empty for off");
+  expect(settings().getByRole("alert").textContent).toBe("Up to 100 sessions, or empty for off");
   expect(fixture.setProjectSettings).toHaveBeenCalledTimes(2);
   await fixture.user.clear(trigger());
   await fixture.user.type(trigger(), "5{Enter}");
   await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledTimes(3));
   expect(fixture.setProjectSettings.mock.calls[2]).toMatchObject([
     cake,
-    { mergeBatchMinutes: 10, mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 },
+    { mergeBatchMinutes: 10, mergeBatchTriggerSessions: 5 },
   ]);
   expect(settings().queryByRole("alert")).toBeNull();
 
   fixture.show({
-    sessions: waiting("first", "second", "third"),
-    startsAt: Date.now() + 90_000,
+    sessions: waiting("first", "second"),
+    startsAt: Date.now() + 450_000,
     triggerSessions: 5,
+    workingSessions: 3,
+    readySessions: 2,
   });
-  expect(headline()).toBe("Next batch starts at 5 sessions or in 2 min");
-  fixture.show({ sessions: waiting("first", "second"), missingSessions: 1 });
-  expect(headline()).toBe("Waiting for 1 more session");
-  expect(facts()).toContain("2 sessions waiting");
-  expect(rowText()).toBe("Merge queue2 waitingWaiting for 1 more session");
+  expect(headline()).toBe("Waiting for 3 working sessions");
+  expect(facts()).toContain("2 ready Starts in 8 minutes at the latest");
+  expect(rowText()).toBe("Merge queue2 readyWaiting for 3 working sessions");
   fixture.show({
     sessions: [...batch("first"), ...waiting("second")],
     activity: "checking",
-    missingSessions: 2,
+    workingSessions: 1,
+    readySessions: 1,
+    startsAt: Date.now() + 90_000,
   });
-  expect(part("Next batch").getByText("Waiting for 2 more sessions")).toBeTruthy();
+  expect(
+    part("Next batch").getByText("Waiting for 1 working session for up to 2 min"),
+  ).toBeTruthy();
 
   await fixture.user.clear(minutes()!);
   await fixture.user.type(minutes()!, "8");

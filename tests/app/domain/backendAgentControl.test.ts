@@ -2295,21 +2295,19 @@ it.effect("reserves the check command of a managed project for the user", () =>
       mergeBatchMinutes: 5,
       customInstructions: "Still mine",
     });
-    // Each change is checked against what is saved already.
-    yield* updates({ mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 }).session;
-    const conflicts: JsonObject[] = [
-      { mergeBatchTriggerSessions: 2 },
-      { mergeBatchMinimumSessions: 6 },
-    ];
-    for (const changes of conflicts)
-      for (const update of Object.values(updates(changes)))
-        expect(yield* update).toMatchObject({
-          ok: false,
-          error: expect.stringContaining("while it waits for at least"),
-        });
+    expect(yield* updates({ mergeBatchTriggerSessions: 2 }).session).toMatchObject({
+      ok: true,
+      settings: { mergeBatchTriggerSessions: 2, mergeBatchMinutes: 5 },
+    });
+    const changes = { mergeBatchMinimumSessions: 6 };
+    yield* Effect.flip(f.direct("project.settings.update", { changes }));
+    yield* Effect.flip(
+      f.direct("projects.settings.update", { projectPath: "/project", changes }, chat),
+    );
+    expect(settings()?.mergeBatchTriggerSessions).toBe(2);
     expect(yield* updates({ mergeBatchTriggerSessions: 0 })["Project Chat"]).toMatchObject({
       ok: true,
-      settings: { mergeBatchTriggerSessions: 0, mergeBatchMinimumSessions: 3 },
+      settings: { mergeBatchTriggerSessions: 0, mergeBatchMinutes: 5 },
     });
   }),
 );

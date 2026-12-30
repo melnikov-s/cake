@@ -42,7 +42,7 @@ the user starts batches), `checking`, `parallel` (per-step output), `rechecking`
 real app over made-up backend updates, because no seeded backend holds a check or a repair still. At 620 px or less it is
 the phone layout.
 
-`sidebar-session-groups-queue` opens the queue of a real backend while it collects (`default`) and `checking`;
+`sidebar-session-groups-queue` opens the queue of a real backend while it waits for a manual start (`default`) and `checking`;
 `sidebar-session-groups-queue-empty` while nothing waits, and `browser-merge-queue` in the browser app and on phones.
 
 `session-waits` shows what each delegated session waits for, another session's merge included: `default`, `narrow` at the smallest panel width,

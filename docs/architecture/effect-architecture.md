@@ -985,10 +985,14 @@ the current app run and epoch, because it may have waited since an earlier run. 
 publication names it, until that is settled. From there it is an ordinary landing. A running batch sees
 the moved target like after any other merge.
 
-[`nextBatchStart`](../../src/domain/worktrees/mergeBatchTiming.ts) derives when a batch may start, or
-how many sessions are missing, from when the waiting work joined and the projects' current settings.
-Every pass asks it again and nothing stores the answer, so a changed setting and a restart need no
-code of their own.
+`mergeQueue.runPass` counts live working sessions that could still join each automatic queue,
+excluding user-input waits, holds, direct merges and existing readiness. It uses the session's own
+activity, not research or side chats on its behalf. The one-second pass sees the last worker stop
+even with no new declaration. [`nextBatchStart`](../../src/domain/worktrees/mergeBatchTiming.ts)
+starts ready work immediately then, or at the first applicable trigger or deadline while workers
+remain. The deadline runs from the oldest eligible non-stopped declaration's `queuedAt`, so it
+survives restarts and does not move forward with new arrivals. Neither threshold caps batch size.
+The same pass reassesses work waiting behind an active batch when its worker exits.
 
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
 fibers. A worker does one thing: it clears what an earlier app run left, goes on with its batch, or
@@ -1046,7 +1050,7 @@ item per project and stop, which the ordinary update batch delivers. Its ID come
 the problem and the target commit, and the declarations keep it as `stopNoticeId`, so the same stop
 wakes nobody twice, also after a restart. A pass takes back a notice whose stop ended before delivery.
 `mergeQueue.restart` forgets the stopped batch and its notice, and marks its work as `restarted`, so
-that the next pass starts it without the timer or the minimum. It still starts as a timer's batch, so
+that the next pass starts it without waiting for workers or the deadline. It still starts as a timer's batch, so
 a merge manager, batches that only the user starts and every check still apply.
 
 A landing hold is `landingHold` of the launch in `SessionFamilyStorage`, and nothing else stores it.

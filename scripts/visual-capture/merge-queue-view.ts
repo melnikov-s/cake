@@ -3,23 +3,22 @@ import { buildRendererFixture, openRendererFixture } from "./renderer-fixture-pa
 import type { VisualCaptureScenario } from "./scenarios";
 
 const headlines: Record<string, string | RegExp> = {
-  waiting: /^Next batch starts in/,
+  waiting: "Waiting for 2 working sessions",
   selected: "3 sessions wait for you to start",
   checking: "Checking 2 sessions",
   rechecking: "Checking 2 sessions",
   history: "Nothing is waiting",
-  "queue-settings": /^Next batch starts in/,
+  "queue-settings": "Waiting for 2 working sessions",
   parallel: "Checking 2 sessions",
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
-  closing: /^Next batch starts in/,
+  closing: "Waiting for 2 working sessions",
   "merge-now": "An agent is repairing the batch of 2 sessions",
   stopped: "Stopped",
   slept: "Stopped",
   empty: "Nothing is waiting",
-  settings: /^Next batch starts in/,
-  minimum: "Waiting for 1 more session",
-  "landing-hold": /^Next batch starts in/,
+  settings: "Waiting for 2 working sessions",
+  "landing-hold": "Waiting for 2 working sessions",
   "all-held": "3 sessions held",
 };
 

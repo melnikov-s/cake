@@ -234,6 +234,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
   /** Sessions that are not open any more. */
   const closed = new Map<string, "resolved" | "missing" | "handed off">();
   const owners = new Map<string, string>();
+  const active = new Set<string>();
+  const waitingForInput = new Set<string>();
   /** The session that Cake starts for a batch whose check failed, and what it does in each turn. */
   const agent: {
     /** Without it, the agent ends each turn without a decision. */
@@ -293,6 +295,15 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           fakeCakeSessionRuntimes({
             executingTurnIds: () => Effect.succeed(executing),
             activeWorkingDirectories: () => Effect.sync(() => [...busy]),
+            liveSessions: () =>
+              Effect.sync(() =>
+                [...owners].map(([workingDirectory, sessionId]) => ({
+                  sessionId,
+                  workingDirectory,
+                  working: active.has(sessionId),
+                  lastEventAt: 0,
+                })),
+              ),
           }),
           fakeClientEvents({
             sendTo: (_connectionId, event) => {
@@ -300,7 +311,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
               return true;
             },
           }),
-          fakeRendererRequestCoordinator({ connectionForSession: () => Effect.succeed(1) }),
+          fakeRendererRequestCoordinator({
+            connectionForSession: () => Effect.succeed(1),
+            pendingUserInputs: () =>
+              Effect.sync(() =>
+                [...waitingForInput].map((sessionId) => ({ sessionId, reason: "Question" })),
+              ),
+          }),
           fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
           Layer.succeed(ProjectSessionConfiguration, {
             agentDirectory: at("agent"),
@@ -425,6 +442,36 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             document.autoMergeRequests?.findLast((item) => item.sessionId === sessionId),
           ),
         );
+    const startWorker = Effect.fn("startWorker")(function* (
+      sessionId: string,
+      project = projects[0] ?? root,
+    ) {
+      const record = yield* createCheckout(project);
+      const { worktreePath } = record;
+      owners.set(worktreePath, sessionId);
+      active.add(sessionId);
+      yield* storage.registerPurpose({
+        sessionId,
+        projectPath: project,
+        purpose: "delegated",
+        createdPurpose: "delegated",
+      });
+      yield* storage.registerSpawn({
+        sessionId,
+        projectPath: project,
+        workingDirectory: worktreePath,
+        title: `${sessionId} work`,
+        requester: {
+          sessionId: projectChatSessionId(project),
+          title: "Project Chat",
+          kind: "cake-chat",
+        },
+        reportDelivered: true,
+        resultDelivery: "notification",
+        handoffSettled: true,
+      });
+      return record;
+    });
     const pass = Effect.gen(function* () {
       yield* autoMerge.runPass();
       yield* mergeQueue.runPass();
@@ -432,6 +479,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     });
     return {
       storage,
+      startWorker,
       records,
       request,
       pass,
@@ -586,33 +634,14 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           needsQueueCheck?: boolean;
         } = {},
       ) {
-        const { worktreePath, checkoutPath } = yield* createCheckout(project);
+        const { worktreePath, checkoutPath } = yield* startWorker(sessionId, project);
+        active.delete(sessionId);
         const checkout = checkoutPath ?? worktreePath;
-        owners.set(worktreePath, sessionId);
         for (const [name, content] of Object.entries(files))
           writeFileSync(join(checkout, name), content);
         git(checkout, "add", "-A");
         git(checkout, "commit", "-qm", `Work of ${sessionId}`);
-        yield* storage.registerPurpose({
-          sessionId,
-          projectPath: project,
-          purpose: "delegated",
-          createdPurpose: "delegated",
-        });
-        yield* storage.registerSpawn({
-          sessionId,
-          projectPath: project,
-          workingDirectory: worktreePath,
-          title: `${sessionId} work`,
-          requester: {
-            sessionId: projectChatSessionId(project),
-            title: "Project Chat",
-            kind: "cake-chat",
-          },
-          reportDelivered: true,
-          resultDelivery: "notification",
-          handoffSettled: true,
-        });
+
         const { autoMergeProjects, autoMergeRunId = "" } = yield* state;
         const declaration: AutoMergeRequest = {
           id: `turn-${sessionId}`,
@@ -677,6 +706,9 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     during,
     closed,
     agent,
+    active,
+    owners,
+    waitingForInput,
     busy,
     executing: (turnIds: string[]) => {
       executing = turnIds;
@@ -1092,6 +1124,7 @@ it("tells Project Chat of work that no check command or merge manager will ever 
   const project = setup({ mergeBatchMinutes: 60 });
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 1 });
       expect((yield* cake.restart.pipe(Effect.flip)).message).toContain("not stopped");
       yield* cake.pass;
@@ -1263,6 +1296,7 @@ it("applies a new time to the batch that is collecting", async () => {
   const project = setup({ mergeBatchMinutes: 30 });
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 10 });
       const joined = (yield* cake.request("alpha"))?.queuedAt ?? 0;
       expect((yield* cake.pass)?.startsAt).toBe(joined + 30 * minute);
@@ -1318,14 +1352,19 @@ it("starts a batch right away once enough sessions wait that can start", async (
   const project = setupBatches({ mergeBatchTriggerSessions: 3 });
   await project.run((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* project.joins(cake, "alpha", "beta");
-      expect(yield* project.nextBatch(cake)).toBe("Starts at 3 sessions or in 20 min");
+      expect(yield* project.nextBatch(cake)).toBe(
+        "Waiting for 1 working session. 2 ready. Starts at 3 ready or in 20 minutes at the latest",
+      );
       project.advance(8);
       yield* project.joins(cake, "gamma");
       yield* cake.user.hold(["gamma"], true);
       // Held work does not count.
       expect(yield* cake.pass).toMatchObject({ triggerSessions: 3 });
-      expect(yield* project.nextBatch(cake)).toBe("Starts at 3 sessions or in 12 min");
+      expect(yield* project.nextBatch(cake)).toBe(
+        "Waiting for 1 working session. 2 ready. Starts at 3 ready or in 12 minutes at the latest",
+      );
       expect(project.checks()).toEqual([]);
       yield* cake.user.hold(["gamma"], false);
       yield* cake.until(settled);
@@ -1342,65 +1381,76 @@ it("starts a batch right away once enough sessions wait that can start", async (
   expect(project.checks()).toHaveLength(2);
 }, 60_000);
 
-it("waits for the minimum after the timer, also after a restart, and for the timer after the minimum", async () => {
-  const project = setupBatches({ mergeBatchMinimumSessions: 3 });
-  await project.run((cake) =>
-    Effect.gen(function* () {
-      yield* project.joins(cake, "alpha", "beta");
-      expect(yield* project.nextBatch(cake)).toBe("Waiting for 1 more session");
-      project.advance(45);
-      const queue = yield* cake.pass;
-      expect(queue).toMatchObject({ missingSessions: 1 });
-      expect(queue?.startsAt).toBeUndefined();
-      expect(yield* cake.stuck).toEqual([]);
-    }),
-  );
-  await project.run((cake) =>
-    Effect.gen(function* () {
-      expect(yield* project.nextBatch(cake)).toBe("Waiting for 1 more session");
-      expect(project.checks()).toEqual([]);
-      yield* project.joins(cake, "gamma");
-      yield* cake.until(settled);
-      expect(yield* project.batchesOf(cake)).toEqual([["alpha", "beta", "gamma"]]);
-
-      yield* project.joins(cake, "delta", "epsilon", "zeta");
-      expect(yield* project.nextBatch(cake)).toBe("Starts in 20 min");
-      project.advance(19);
-      yield* cake.pass;
-      expect(project.checks()).toHaveLength(1);
-      project.advance(1);
-      yield* cake.until(settled);
-    }),
-  );
-  expect(project.checks()).toHaveLength(2);
-}, 60_000);
-
-it("follows a trigger and a minimum together, also when they change while work waits", async () => {
-  const project = setupBatches({ mergeBatchTriggerSessions: 4, mergeBatchMinimumSessions: 2 });
+it("starts when the last eligible worker stops without another enqueue", async () => {
+  const project = setupBatches({});
   await project.run((cake) =>
     Effect.gen(function* () {
       yield* project.joins(cake, "alpha");
-      expect(yield* project.nextBatch(cake)).toBe("Waiting for 1 more session");
-      yield* project.joins(cake, "beta");
-      expect(yield* project.nextBatch(cake)).toBe("Starts at 4 sessions or in 20 min");
-
-      const refused = yield* cake.save({ mergeBatchMinimumSessions: 5 }).pipe(Effect.flip);
-      expect(refused.message).toContain("cannot start right away at 4");
-      yield* cake.save({ mergeBatchMinimumSessions: 4 });
-      project.advance(30);
-      expect(yield* project.nextBatch(cake)).toBe("Waiting for 2 more sessions");
+      for (const id of ["coding", "question", "held", "direct", "idle"])
+        yield* cake.startWorker(id);
+      project.active.delete("idle");
+      // A declared session that is still finishing its turn isn't another prospective worker.
+      yield* project.joins(cake, "declared");
+      project.active.add("declared");
+      project.owners.set(project.root, "research");
+      project.active.add("research");
+      const chat = projectChatSessionId(project.root);
+      yield* cake.storage.holdLanding("held", chat, "Review");
+      yield* cake.storage.setMergeDirectly("direct", chat, true);
+      expect(yield* cake.pass).toMatchObject({ workingSessions: 2, readySessions: 1 });
+      project.waitingForInput.add("question");
+      expect(yield* cake.pass).toMatchObject({ workingSessions: 1 });
       expect(project.checks()).toEqual([]);
-      yield* cake.save({ mergeBatchMinimumSessions: 2 });
-      yield* cake.until(settled);
+      project.active.delete("coding");
+      yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
+      expect(yield* project.batchesOf(cake)).toEqual([["alpha"]]);
+    }),
+  );
+  expect(project.checks()).toHaveLength(1);
+}, 60_000);
 
-      yield* project.joins(cake, "gamma", "delta", "epsilon");
-      expect(yield* project.nextBatch(cake)).toBe("Starts at 4 sessions or in 20 min");
-      expect(project.checks()).toHaveLength(1);
-      yield* cake.save({ mergeBatchTriggerSessions: 3 });
+it("keeps the oldest deadline through arrivals and restart even with the trigger off", async () => {
+  const project = setupBatches({ mergeBatchMinutes: 15, mergeBatchTriggerSessions: 0 });
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* cake.startWorker("worker");
+      yield* project.joins(cake, "alpha");
+      const deadline = (yield* cake.pass)?.startsAt;
+      expect(deadline).toBe((yield* cake.request("alpha"))!.queuedAt! + 15 * minute);
+      project.advance(14);
+      yield* project.joins(cake, "beta");
+      expect((yield* cake.pass)?.startsAt).toBe(deadline);
+    }),
+  );
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      expect(yield* project.nextBatch(cake)).toBe(
+        "Waiting for 1 working session. 2 ready. Starts in 1 minute at the latest",
+      );
+      expect(project.checks()).toEqual([]);
+      project.advance(1);
+      yield* cake.until(settled);
+      expect(yield* project.batchesOf(cake)).toEqual([["alpha", "beta"]]);
+    }),
+  );
+}, 60_000);
+
+it("starts at five by default, or earlier when the trigger changes", async () => {
+  const project = setupBatches({});
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* cake.startWorker("worker");
+      yield* project.joins(cake, "alpha", "beta", "gamma", "delta");
+      expect(yield* cake.pass).toMatchObject({ triggerSessions: 5, readySessions: 4 });
+      yield* project.joins(cake, "epsilon");
+      yield* cake.until(settled);
+      yield* project.joins(cake, "zeta", "eta");
+      expect(yield* cake.pass).toMatchObject({ triggerSessions: 5, readySessions: 2 });
+      yield* cake.save({ mergeBatchTriggerSessions: 2 });
       yield* cake.until(settled);
       expect(yield* project.batchesOf(cake)).toEqual([
-        ["alpha", "beta"],
-        ["delta", "epsilon", "gamma"],
+        ["alpha", "beta", "delta", "epsilon", "gamma"],
+        ["eta", "zeta"],
       ]);
     }),
   );
@@ -1411,6 +1461,7 @@ it("collects more than the trigger during a batch, and starts all of it when tha
   writeFileSync(project.at("hold"), "");
   await project.run((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* project.joins(cake, "alpha", "beta");
       yield* cake.until(() => project.checks().length === 1);
       yield* project.joins(cake, "gamma", "delta", "epsilon");
@@ -1427,9 +1478,10 @@ it("collects more than the trigger during a batch, and starts all of it when tha
 }, 60_000);
 
 it("ignores both numbers when the user starts a batch, and when a stopped queue starts again", async () => {
-  const project = setupBatches({ mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 });
+  const project = setupBatches({ mergeBatchTriggerSessions: 2 });
   await project.run((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* project.joins(cake, "alpha");
       yield* cake.pass;
       yield* cake.startNow;
@@ -1441,10 +1493,15 @@ it("ignores both numbers when the user starts a batch, and when a stopped queue 
       yield* cake.startNow;
       yield* cake.until((item) => item?.problem !== undefined);
       const before = project.checks().length;
-      // Stopped work counts for the minimum, because the next batch takes it, and starts nothing.
-      yield* project.joins(cake, "gamma");
-      expect(yield* cake.pass).toMatchObject({ missingSessions: 1, stopped: "problem" });
+      // Stopped work goes along but does not count toward the early trigger.
       expect(yield* cake.stuck).toEqual(["beta"]);
+      yield* project.joins(cake, "gamma");
+      expect(yield* cake.pass).toMatchObject({
+        triggerSessions: 3,
+        workingSessions: 1,
+        stopped: "problem",
+      });
+      expect(yield* cake.stuck).toEqual([]);
       writeFileSync(join(project.root, "shared.txt"), "base\n");
       git(project.root, "commit", "-qam", "Repair main");
       yield* cake.pass;
@@ -1457,13 +1514,28 @@ it("ignores both numbers when the user starts a batch, and when a stopped queue 
 }, 60_000);
 
 it("counts the sessions of all projects that share a queue", async () => {
-  const project = setup({ mergeBatchMinutes: 0, mergeBatchMinimumSessions: 2 }, ["web", "api"]);
+  const project = setup({ mergeBatchTriggerSessions: 2 }, ["web", "api", "other"]);
+  const other = project.projects[2]!;
+  git(other, "init", "-q", "-b", "main");
+  git(other, "add", ".");
+  git(
+    other,
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "user.name=Cake",
+    "commit",
+    "-qm",
+    "Other repository",
+  );
   const [web = "", api = ""] = project.projects;
   await project.start((cake) =>
     Effect.gen(function* () {
-      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { project: web });
-      expect(yield* cake.pass).toMatchObject({ missingSessions: 1 });
-      yield* cake.join("beta", { "beta.txt": "beta\n" }, { project: api });
+      yield* cake.startWorker("other-worker", other);
+      yield* cake.startWorker("api-worker", api);
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { project: web, minutesAgo: 0 });
+      expect(yield* cake.pass).toMatchObject({ workingSessions: 1, triggerSessions: 2 });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { project: api, minutesAgo: 0 });
       yield* cake.until(settled);
       expect(yield* cake.batches).toHaveLength(1);
     }),
@@ -1500,10 +1572,11 @@ it("takes in readiness that was declared before the project had a check command"
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
       const queue = yield* cake.pass;
       expect(queue?.sessions).toEqual([{ sessionId: "alpha", inBatch: false }]);
-      expect((queue?.startsAt ?? 0) - Date.now()).toBeGreaterThan(29 * minute);
+      expect(queue?.startsAt).toBe((yield* cake.request("alpha"))?.queuedAt);
+      yield* cake.until(settled);
     }),
   );
-  expect(project.checks()).toEqual([]);
+  expect(project.checks()).toHaveLength(1);
 }, 60_000);
 
 it("tells the project's check command in which process it runs, and no diagnosis", async () => {
@@ -3532,6 +3605,7 @@ it("checks and merges only the sessions that the user selected, and remembers th
   const project = setup();
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, fresh);
       yield* cake.join("beta", { "beta.txt": "beta\n" }, fresh);
       yield* cake.join("gamma", { "gamma.txt": "gamma\n" }, fresh);
@@ -3707,6 +3781,7 @@ it("runs what the user selects during a batch as the next one, with the time of 
   writeFileSync(project.at("hold"), "");
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       yield* cake.until(() => project.checks().length === 1);
       yield* cake.join("beta", { "beta.txt": "beta\n" }, fresh);
@@ -4588,6 +4663,7 @@ it("lets Project Chat run the queue without a merge manager, and never start one
   const project = setup();
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       const chat = cake.as(projectChatSessionId(project.root));
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, fresh);
       yield* cake.join("beta", { "beta.txt": "beta\n" }, fresh);
@@ -5998,6 +6074,7 @@ it("tells finished work that Cake lands or somebody holds from work that waits f
   writeFileSync(project.at("hold"), "");
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       const passed = Effect.andThen(cake.pass, cake.landing("alpha"));
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 0 });
       expect(yield* passed, "its timer runs").toBe("underway");
@@ -6272,6 +6349,7 @@ it("puts work back under the queue when Project Chat takes the choice back", asy
   const chat = projectChatSessionId(project.root);
   await project.start((cake) =>
     Effect.gen(function* () {
+      yield* cake.startWorker("worker");
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
       expect(yield* cake.storage.setMergeDirectly("alpha", "alpha", true)).toContain("Only the");
       expect(yield* cake.storage.setMergeDirectly("alpha", chat, true)).toBeUndefined();

@@ -1,8 +1,8 @@
 # Merge manager
 
-For projects whose [merge queue](auto-merge.md#merge-queue) should follow a session's judgment instead of a timer. The user chooses one session per project. It reviews finished work, decides what merges together and when, and sends work back. Cake still combines the branches, runs the check command, moves the target, resolves the merged sessions and recovers after a crash.
+For projects whose [merge queue](auto-merge.md#merge-queue) should follow a session's judgment instead of [automatic batching](auto-merge.md#when-batches-start). The user chooses one session per project. It reviews finished work, decides what merges together and when, and sends work back. Cake still combines the branches, runs the check command, moves the target, resolves the merged sessions and recovers after a crash.
 
-Without a merge manager, nothing here applies and the queue's timer works as before.
+Without a merge manager the queue follows its usual start rules.
 
 ## Set one up
 
@@ -11,12 +11,12 @@ Without a merge manager, nothing here applies and the queue's timer works as bef
 3. The user opens Project settings, Merge queue, Merge manager, and chooses that session. This is a permission, so no tool can set it. `project.settings.get` shows it as `mergeManagerSessionId`.
 4. Choosing the session does not wake it. It acts only when it gets a message, so the first message asks for a repeating check-in: the session schedules its instructions to itself with `sessions.schedule`. Check that it did. Without a check-in, finished work waits until somebody writes to the session. To change the instructions, tell the session. It cancels the old check-in and schedules the new text.
 
-To stop, choose "None" and cancel the check-in. The timer then starts batches again, at once if it already ran out.
+To stop, choose "None" and cancel the check-in. Automatic batches can then start immediately if no other workers could join, the trigger is met or the maximum wait has elapsed.
 
 ## What changes in the queue
 
-- The timer starts nothing in this project, and the time and numbers of sessions for a batch are not used. Other projects on the same repository keep theirs. The user can still start a batch in the merge queue, or [merge now](auto-merge.md#merging-now-without-the-complete-check) without the complete check. The merge manager cannot.
-- If a batch of the timer or of the merge manager is running when the user chooses, changes or removes the merge manager, that project's work leaves the batch and waits for whoever decides now. A merge that is already moving the target finishes first.
+- Cake does not start batches by itself in this project. The trigger and maximum wait do not apply. Other projects on the same repository keep theirs. The user can still start a batch in the merge queue, or [merge now](auto-merge.md#merging-now-without-the-complete-check) without the complete check. The merge manager cannot.
+- If an automatic batch or one started by the merge manager is running when the user chooses, changes or removes the merge manager, that project's work leaves the batch and waits for whoever decides now. A merge that is already moving the target finishes first.
 - Only the user can change the check command, in Project settings. `project.settings.update` and `projects.settings.update` refuse it for every agent, including the merge manager, and save nothing from that call. Other settings are not affected. A new command makes Cake check again whatever it had not merged yet.
 - Only the user can remove the project, with Remove Project… in the sidebar. `projects.remove` refuses every agent and removes nothing, because removal also ends the merge manager's role.
 - Agents can still change `worktreeSetupCommands` and the other worktree commands. Setup runs in the checkout where the check runs, so it can change the check's environment and even make a check pass that would fail. It does not change the check command or who decides what merges. Cake does not guard against this: a managed project trusts its agents with setup. `project.settings.get` shows the current commands.
@@ -30,7 +30,7 @@ To stop, choose "None" and cancel the check-in. The timer then starts batches ag
 - The queue, the choice of merge manager and its check-ins are saved.
 - A running batch goes on, with its findings, [and so does its check](auto-merge.md#merge-queue). Its result comes as usual. A repair stays part of it.
 - Findings and results of earlier batches are not saved.
-- If Cake stopped while it moved the target, it first finishes the record of a merge that reached the target. A merge that did not reach it is finished only if the one who started it may still decide: the same merge manager, the timer in a project without one, or the user. Otherwise Cake takes it back and the work waits.
+- If Cake stopped while it moved the target, it first finishes the record of a merge that reached the target. A merge that did not reach it is finished only if the one who started it may still decide: the same merge manager, Cake in a project without one, or the user. Otherwise Cake takes it back and the work waits.
 - Work that was being corrected shows as `failed`. Its session has to declare readiness again.
 
 ## Tools
