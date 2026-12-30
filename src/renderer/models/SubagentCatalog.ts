@@ -13,7 +13,7 @@ export class SubagentCatalog extends Model {
   @id sessionId = "";
   metadataLoaded = false;
   observationError: string | undefined;
-  metadata: SubagentMetadata[] = observable([]);
+  readonly metadata: SubagentMetadata[] = observable([]);
   @transient readonly transcripts = observable(new Map<string, WorkerTranscript | null>());
   @transient readonly transcriptErrors = observable(new Map<string, string>());
 

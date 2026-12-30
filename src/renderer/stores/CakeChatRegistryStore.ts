@@ -1,14 +1,11 @@
 import type { Project } from "../models/Project";
 import type { CakeChatTodoList } from "../models/CakeChatTodoList";
-import { untracked, Store, child, computed, createStore, observable, snapshot } from "r-state-tree";
+import { Store, child, computed, createStore, observable, snapshot } from "r-state-tree";
 import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
 import type { ModelPreset } from "../../contracts/conversations/session-contract";
 import type { Conversation } from "../models/Conversation";
 import type { ArtifactCatalog } from "../models/ArtifactCatalog";
-import type { DiscussionCatalog } from "../models/DiscussionCatalog";
-import type { CakeChatControls } from "../models/CakeChatControls";
-import type { SubagentCatalog } from "../models/SubagentCatalog";
-import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
+import type { RootProjection } from "../models/RootProjection";
 import type { CakeChatPendingSessionsStore } from "./CakeChatPendingSessionsStore";
 import { CakeChatSessionStore } from "./CakeChatSessionStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
@@ -17,12 +14,8 @@ export interface CakeChatRegistryStoreProps {
   projectForChat?(sessionId: string): Project | undefined;
   cakeChatTodos?(): CakeChatTodoList;
   sharedFocusRevision?(scope: string): string;
-  sessionModel(sessionId: string): Conversation;
+  projection: Pick<RootProjection, "loadedCakeChat" | "ensureCakeChat">;
   artifactModel: ArtifactCatalog;
-  controlsModel(sessionId: string): CakeChatControls;
-  subagentCatalog(sessionId: string): SubagentCatalog;
-  scheduledMessageCatalog(sessionId: string): ScheduledMessageCatalog;
-  discussionCatalog(sessionId: string): DiscussionCatalog;
   discussionSessionModel(
     sessionId: string,
     workingDirectory: string,
@@ -39,10 +32,16 @@ export interface CakeChatRegistryStoreProps {
 /** Owns loaded Cake Chat target identities and their stable keyed Session Store instances. */
 export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
   @snapshot readonly targets: string[] = observable([]);
-  private readonly sessionsById = observable(new Map<string, CakeChatSessionStore>());
+  @computed private get sessionsById() {
+    // Read membership directly too: load() looks up the new child inside the
+    // same batch, before the child listener can invalidate the index.
+    const sessions = this.sessions;
+    return new Map(this.targets.map((id, index) => [id, sessions[index]!]));
+  }
 
   @child
   get sessions(): CakeChatSessionStore[] {
+    const { projection } = this.props;
     return this.targets.map((sessionId) =>
       createStore(CakeChatSessionStore, {
         key: sessionId,
@@ -50,12 +49,8 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
         project: () => this.props.projectForChat?.(sessionId),
         cakeChatTodos: () => this.props.cakeChatTodos?.(),
         sharedFocusRevision: this.props.sharedFocusRevision,
-        model: this.props.sessionModel(sessionId),
+        ...projection.loadedCakeChat(sessionId),
         artifactModel: this.props.artifactModel,
-        controls: this.props.controlsModel(sessionId),
-        subagentCatalog: this.props.subagentCatalog(sessionId),
-        scheduledMessageCatalog: this.props.scheduledMessageCatalog(sessionId),
-        discussionCatalog: this.props.discussionCatalog(sessionId),
         discussionSessionModel: this.props.discussionSessionModel,
         target: () => this.target(sessionId),
         pendingSessions: this.props.pendingSessions(),
@@ -71,7 +66,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
   get observationTargets(): ReadonlyArray<CakeChatTarget> {
     return this.sessions
       .filter((session) => {
-        const subagents = this.props.subagentCatalog(session.sessionId);
+        const subagents = session.props.subagentCatalog;
         return (
           !this.props.pendingSessions().isPending(session.sessionId) &&
           (this.props.isVisible(session.sessionId) ||
@@ -85,16 +80,13 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
   }
 
   find(sessionId: string) {
-    const cached = untracked(() => this.sessionsById.get(sessionId));
-    if (cached) return cached;
-    const session = this.sessions.find((candidate) => candidate.sessionId === sessionId);
-    if (session) this.sessionsById.set(sessionId, session);
-    return session;
+    return this.sessionsById.get(sessionId);
   }
 
   load(sessionId: string) {
     const existing = this.find(sessionId);
     if (existing) return existing;
+    this.props.projection.ensureCakeChat(sessionId);
     this.targets.push(sessionId);
     return this.find(sessionId)!;
   }
@@ -102,7 +94,6 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
   remove(sessionId: string) {
     const index = this.targets.indexOf(sessionId);
     if (index >= 0) this.targets.splice(index, 1);
-    this.sessionsById.delete(sessionId);
   }
 
   /** Reconciles pending identities against the authoritative catalog without replacing loaded Stores. */

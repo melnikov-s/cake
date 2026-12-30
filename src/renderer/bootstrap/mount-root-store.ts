@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { startupSnapshot } from "./startup-snapshot";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
@@ -11,6 +12,9 @@ import type { RootProjection } from "../models/RootProjection";
 import { migratePendingSessions } from "../persistence/migrate-pending-sessions";
 import { parkProjectSessionSnapshots } from "../persistence/project-session-snapshots";
 
+const chatTargets = Schema.is(Schema.Array(Schema.String));
+const automationTargets = Schema.is(Schema.Array(Schema.Struct({ sessionId: Schema.String })));
+
 export function mountRootStore(
   client: Client,
   snapshot: StoreSnapshot | undefined,
@@ -22,6 +26,18 @@ export function mountRootStore(
   browserHistory?: BrowserHistoryControls,
   artifactPage?: ArtifactWindowTarget,
 ) {
+  const initial = parkProjectSessionSnapshots(
+    startupSnapshot(migratePendingSessions(snapshot ?? {}), browserHost),
+  );
+  // Hydrated keyed children need the same models as explicitly loaded identities.
+  const chats = initial.children?.cakeChatCollectionStore;
+  const registry = !Array.isArray(chats) && chats?.children?.registry;
+  const targets = registry && !Array.isArray(registry) && registry.state?.targets;
+  if (chatTargets(targets)) for (const id of targets) projection.ensureCakeChat(id);
+  const automation = initial.children?.automationSessionsStore;
+  const identities = !Array.isArray(automation) && automation?.state?.identities;
+  if (automationTargets(identities))
+    for (const { sessionId } of identities) projection.automationConversation(sessionId);
   const root = mount(
     createStore(RootStore, {
       client: client,
@@ -33,11 +49,7 @@ export function mountRootStore(
       projection,
       flushWindowState,
     }),
-    {
-      snapshot: parkProjectSessionSnapshots(
-        startupSnapshot(migratePendingSessions(snapshot ?? {}), browserHost),
-      ),
-    },
+    { snapshot: initial },
   );
   if (import.meta.hot && !import.meta.env.SSR && import.meta.env.MODE !== "test")
     void import("../dev/inspector").then(({ registerRoot }) => {

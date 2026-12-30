@@ -17,14 +17,11 @@ import type { CakeChatSummary } from "../../contracts/cake-chats/cake-chat-data"
 import type { CakeChatCatalog } from "../models/CakeChatCatalog";
 import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import type { Conversation } from "../models/Conversation";
-import type { CakeChatControls } from "../models/CakeChatControls";
-import type { SubagentCatalog } from "../models/SubagentCatalog";
-import type { DiscussionCatalog } from "../models/DiscussionCatalog";
+import type { RootProjection } from "../models/RootProjection";
 import { CakeChatPendingSessionsStore } from "./CakeChatPendingSessionsStore";
 import { CakeChatRegistryStore } from "./CakeChatRegistryStore";
 import { ClientContext } from "./context/ClientContext";
 import { HostConnectionContext } from "./context/HostConnectionContext";
-import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
 import { SessionLayoutStore } from "./SessionLayoutStore";
 import { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 
@@ -34,11 +31,10 @@ export interface CakeChatCollectionStoreProps {
   projectForChat?(sessionId: string): Project | undefined;
   /** Global Cake Chat's own to-do list projection. */
   cakeChatTodos?(): CakeChatTodoList;
-  sessionModel(sessionId: string): Conversation;
-  controlsModel(sessionId: string): CakeChatControls;
-  subagentCatalog(sessionId: string): SubagentCatalog;
-  scheduledMessageCatalog(sessionId: string): ScheduledMessageCatalog;
-  discussionCatalog(sessionId: string): DiscussionCatalog;
+  projection: Pick<
+    RootProjection,
+    "loadedCakeChat" | "ensureCakeChat" | "findCakeChatConversation" | "findSubagentCatalog"
+  >;
   discussionSessionModel(
     sessionId: string,
     workingDirectory: string,
@@ -96,12 +92,8 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
               : [],
           ),
         ),
-      sessionModel: this.props.sessionModel,
+      projection: this.props.projection,
       artifactModel: this.props.artifactModel,
-      controlsModel: this.props.controlsModel,
-      subagentCatalog: this.props.subagentCatalog,
-      scheduledMessageCatalog: this.props.scheduledMessageCatalog,
-      discussionCatalog: this.props.discussionCatalog,
       discussionSessionModel: this.props.discussionSessionModel,
       pendingSessions: () => this.pendingSessions,
       operations: this.operations,
@@ -151,14 +143,18 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
   }
 
   activityFor(sessionId: string): SessionActivity | undefined {
-    const subagents = this.props.subagentCatalog(sessionId);
-    if (subagents.hasActiveWorkers) return "running";
+    const subagents = this.props.projection.findSubagentCatalog(sessionId);
+    if (subagents?.hasActiveWorkers) return "running";
     return this.ownActivityFor(sessionId);
   }
 
   /** The owner's own activity, deliberately excluding running descendants. */
   ownActivityFor(sessionId: string): SessionActivity | undefined {
-    const model = this.props.sessionModel(sessionId);
+    const model = this.props.projection.findCakeChatConversation(sessionId);
+    if (!model)
+      return sessionId === CAKE_CHAT_SESSION_ID && this.props.catalog.find(sessionId)?.unread
+        ? "unread"
+        : undefined;
     if (model.streaming || model.activeTurnIds.length > 0) return "running";
     const turn = model.settledTurns.at(-1);
     const settled = turn?.stopped
@@ -181,7 +177,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
   private markRead(sessionId = this.sessionId ?? CAKE_CHAT_SESSION_ID) {
     this.readSettledTurnRevisions.set(
       sessionId,
-      this.props.sessionModel(sessionId).settledTurnRevision,
+      this.props.projection.findCakeChatConversation(sessionId)?.settledTurnRevision ?? 0,
     );
     if (this.summaries.find((session) => session.sessionId === sessionId)?.unread)
       void this.setUnread(false, sessionId);
@@ -196,7 +192,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     if (!unread)
       this.readSettledTurnRevisions.set(
         sessionId,
-        this.props.sessionModel(sessionId).settledTurnRevision,
+        this.props.projection.findCakeChatConversation(sessionId)?.settledTurnRevision ?? 0,
       );
     this.unreadUpdates = this.unreadUpdates.then(async () => {
       if (this.signal.aborted) return;
@@ -255,8 +251,9 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
         const summary = await this.lookup(sessionId);
         // Preserve the fresh global chat's pending configuration, but reconcile an
         // already materialized identity using exact evidence, not the whole catalog.
-        const model = this.props.sessionModel(sessionId);
-        const live = !model.historyOnly && (model.readyForCommands || model.transcriptCurrent);
+        const model = this.props.projection.findCakeChatConversation(sessionId);
+        const live =
+          model && !model.historyOnly && (model.readyForCommands || model.transcriptCurrent);
         // A restored observation can materialize the runtime while lookup is in flight.
         if (summary.unstarted && !live) this.createPendingSession(sessionId);
         else this.registry.reconcile(new Set([sessionId]));
@@ -414,14 +411,16 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
         const selected = this.props.isSelected() ? this.sessionId : undefined;
         return [
           selected,
-          selected ? this.props.sessionModel(selected).settledTurnRevision : 0,
+          selected
+            ? (this.props.projection.findCakeChatConversation(selected)?.settledTurnRevision ?? 0)
+            : 0,
         ] as const;
       },
       ([selected], [previous]) => {
         if (previous)
           this.readSettledTurnRevisions.set(
             previous,
-            this.props.sessionModel(previous).settledTurnRevision,
+            this.props.projection.findCakeChatConversation(previous)?.settledTurnRevision ?? 0,
           );
         if (selected) this.markRead(selected);
       },

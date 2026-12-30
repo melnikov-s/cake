@@ -4,5 +4,5 @@ import type { CakeChatControlRequest } from "../../contracts/cake-chats/cake-cha
 /** Focused application-control request projection for one Cake Chat Session. */
 export class CakeChatControls extends Model {
   @id sessionId = "";
-  requests: CakeChatControlRequest[] = observable([]);
+  readonly requests: CakeChatControlRequest[] = observable([]);
 }

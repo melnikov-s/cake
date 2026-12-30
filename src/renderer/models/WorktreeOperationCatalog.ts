@@ -13,12 +13,12 @@ import { WorktreeOperation } from "./WorktreeOperation";
 
 /** Window projection of process-lifetime Managed Worktree operation progress. */
 export class WorktreeOperationCatalog extends Model {
-  autoMergeProjects: ProjectAutoMerge[] = observable([]);
-  autoMergeRequests: AutoMergeRequest[] = observable([]);
-  landingHolds: SessionLandingHold[] = observable([]);
-  mergeWaits: SessionMergeWait[] = observable([]);
-  mergeQueues: MergeQueue[] = observable([]);
-  mergeQueueWork: MergeQueueWork[] = observable([]);
+  readonly autoMergeProjects: ProjectAutoMerge[] = observable([]);
+  readonly autoMergeRequests: AutoMergeRequest[] = observable([]);
+  readonly landingHolds: SessionLandingHold[] = observable([]);
+  readonly mergeWaits: SessionMergeWait[] = observable([]);
+  readonly mergeQueues: MergeQueue[] = observable([]);
+  readonly mergeQueueWork: MergeQueueWork[] = observable([]);
 
   @child(WorktreeOperation) operations: WorktreeOperation[] = observable([]);
 

@@ -1,10 +1,10 @@
 import { Store, snapshot } from "r-state-tree";
-import { Predicate } from "effect";
 import { framePackets } from "../../contracts/dictation/opus-packets";
 import {
   MAX_APPENDED_PACKETS,
   MAX_RECORDED_PACKETS,
   RECORDED_PACKET_MS,
+  RecordedDictationError,
   type RecordedDictationAvailability,
   type RecordingProgress,
   type RecordingReport,
@@ -87,7 +87,7 @@ const unlessAborted = <Value>(promise: Promise<Value>, signal: AbortSignal) =>
   });
 const lacksAudio = (error: unknown) =>
   error instanceof ClientError &&
-  Predicate.hasProperty(error.cause, "code") &&
+  error.cause instanceof RecordedDictationError &&
   error.cause.code === "incomplete";
 
 /**

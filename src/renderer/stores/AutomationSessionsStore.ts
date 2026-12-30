@@ -33,8 +33,10 @@ export class AutomationSessionsStore extends Store<{
       createStore(AutomationSessionStore, {
         key: identity.sessionId,
         identity,
-        model: this.props.projection.automationConversation(identity.sessionId),
-        initialTitle:
+        model: this.props.projection.automationConversations.find(
+          (item) => item.sessionId === identity.sessionId,
+        )!,
+        initialTitle: () =>
           this.catalog.unresolvedSessions.find((item) => item.sessionId === identity.sessionId)
             ?.title ??
           this.catalog.automations.find((item) => item.id === identity.automationId)?.name ??
@@ -94,6 +96,7 @@ export class AutomationSessionsStore extends Store<{
       this.catalog.unresolvedSessions.find((session) => session.sessionId === sessionId)
         ?.identity ?? this.identities.find((item) => item.sessionId === sessionId);
     if (!identity) return undefined;
+    this.props.projection.automationConversation(sessionId);
     if (!this.identities.some((item) => item.sessionId === sessionId))
       this.identities.push(identity);
     return this.sessions.find((session) => session.sessionId === sessionId);
@@ -115,6 +118,7 @@ export class AutomationSessionsStore extends Store<{
       workingDirectory: run.workingDirectory,
       ...(run.reportOnly ? { reportOnly: run.reportOnly } : null),
     };
+    this.props.projection.automationConversation(run.sessionId);
     if (!this.identities.some((item) => item.sessionId === run.sessionId))
       this.identities.push(identity);
     const session = this.sessions.find((session) => session.sessionId === run.sessionId)!;

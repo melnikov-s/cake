@@ -9,5 +9,5 @@ export class DiscussionCatalog extends Model {
   /** Ownership/labels for cold navigation; never a replacement sidecar transcript. */
   observationError: string | undefined;
   metadataLoaded = false;
-  metadata: DiscussionThreadMetadata[] = observable([]);
+  readonly metadata: DiscussionThreadMetadata[] = observable([]);
 }

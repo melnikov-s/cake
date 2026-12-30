@@ -5,9 +5,20 @@ import type { JsonValue } from "../../../../src/contracts/serialization/json-con
 import type { Client } from "../../../../src/renderer/client/Client";
 import { createTestClient } from "../test-client";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
+import { browserWindowState } from "../../../../src/renderer/persistence/browser-window-state";
 import { WindowStatePersistence } from "../../../../src/renderer/persistence/WindowStatePersistence";
 import { storeSnapshotSchema } from "../../../../src/renderer/persistence/StoreSnapshot";
 import { defaultSpeechInputPreferences } from "../../../../src/utils/speech-input-settings";
+
+it.each(["{", "null", "denied"])("preserves a tab document after failed hydration: %s", (saved) => {
+  const write = vi.fn();
+  const tab = browserWindowState(() => {
+    if (saved === "denied") throw new Error("blocked");
+    return saved;
+  }, write);
+  expect(() => tab.save(() => ({}))).toThrow(/Saving is disabled/);
+  expect(write).not.toHaveBeenCalled();
+});
 
 it("accepts compact 0.13 snapshots, including empty keyed children and null array slots", () => {
   const compact = {
@@ -326,6 +337,51 @@ describe("WindowStatePersistence", () => {
     expect(idle.save).not.toHaveBeenCalled();
   });
 
+  it.each(["debounce", "flush", "newer edit"])(
+    "hands off the latest snapshot behind an in-flight save: %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      const h = await harness();
+      const first = deferredSave();
+      h.save.mockImplementationOnce(() => first.promise);
+      h.draft.setText("A");
+      const a = h.persistence.flush();
+      await Promise.resolve();
+      h.draft.setText("B");
+      const b = mode === "flush" ? h.persistence.flush() : undefined;
+      if (!b) await vi.advanceTimersByTimeAsync(2000);
+      expect(h.save).toHaveBeenCalledOnce();
+      if (mode === "newer edit") h.draft.setText("C");
+      const latest = h.expected();
+      h.persistence.saveBeforeUnload();
+      h.persistence[Symbol.dispose]();
+      expect(h.save).toHaveBeenCalledTimes(2);
+      expect(h.save).toHaveBeenLastCalledWith(latest);
+      first.resolve();
+      await Promise.all([a, b]);
+      await vi.runAllTimersAsync();
+      expect(h.save).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("rejects a queued checkpoint when its shutdown handoff failed", async () => {
+    const h = await harness();
+    const first = deferredSave();
+    h.save
+      .mockImplementationOnce(() => first.promise)
+      .mockRejectedValueOnce(new Error("Shutdown write failed"));
+    const earlier = h.persistence.flush();
+    await Promise.resolve();
+    h.draft.setText("B");
+    const queued = h.persistence.flush();
+    h.persistence.saveBeforeUnload();
+    h.persistence[Symbol.dispose]();
+    first.resolve();
+    await earlier;
+    await expect(queued).rejects.toThrow("Shutdown write failed");
+    expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
   it("omits visited sessions that have nothing of their own to restore", async () => {
     const save = vi.fn<Client["windowState"]["save"]>(async () => undefined);
     using fixture = createRendererStoreFixture({ client: { windowState: { save } } });
@@ -399,7 +455,9 @@ describe("WindowStatePersistence", () => {
     h.persistence[Symbol.dispose]();
     h.draft.setText("after disposal");
     firstSave.resolve();
-    await Promise.all([firstFlush, queuedFlush, h.persistence.flush()]);
+    await firstFlush;
+    await expect(queuedFlush).rejects.toThrow(/closed/);
+    await expect(h.persistence.flush()).rejects.toThrow(/unavailable/);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(h.save).toHaveBeenCalledOnce();
     expect(h.reportError).not.toHaveBeenCalled();

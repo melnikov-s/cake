@@ -32,11 +32,11 @@ export class ModelOption extends Model {
   name = "";
   reasoning = false;
   available: ModelOptionRecord["available"] = undefined;
-  availableThinkingLevels: ModelOptionRecord["availableThinkingLevels"] = observable([]);
+  readonly availableThinkingLevels: ModelOptionRecord["availableThinkingLevels"] = observable([]);
   fastMode = false;
-  input: ModelOptionRecord["input"] = observable([]);
+  readonly input: ModelOptionRecord["input"] = observable([]);
   authenticated = false;
   authSource: ModelOptionRecord["authSource"] = undefined;
   authLabel: ModelOptionRecord["authLabel"] = undefined;
-  authTypes: ModelOptionRecord["authTypes"] = observable([]);
+  readonly authTypes: ModelOptionRecord["authTypes"] = observable([]);
 }

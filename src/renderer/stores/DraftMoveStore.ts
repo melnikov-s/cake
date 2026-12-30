@@ -1,13 +1,15 @@
-import { Store } from "r-state-tree";
+import { batch, snapshot, Store } from "r-state-tree";
 import type { Attachment } from "../../contracts/conversations/session-contract";
 import type {
   CaptureDestination,
   CapturePreferences,
 } from "../../contracts/desktop/screen-capture-data";
+import type { WindowConversationSelection } from "./AppShellStore";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import type { NavigationStore } from "./NavigationStore";
+import { ClientError } from "../client/Client";
 import { ToastContext } from "./context/ToastContext";
 
 const capture = (draft: ComposerDraftStore) => {
@@ -26,6 +28,7 @@ const capture = (draft: ComposerDraftStore) => {
   };
 };
 type DraftCheckpoint = ReturnType<typeof capture>;
+type ForwardedDraft = { text: string; attachments: readonly Attachment[] };
 type DraftMoveDestination =
   | CaptureDestination
   | { kind: "new-project-session"; projectPath: string };
@@ -57,6 +60,7 @@ const checkLimits = (attachments: readonly Attachment[]) => {
  */
 export class DraftMoveStore extends Store<{
   registry: SessionRegistryStore;
+  active(): WindowConversationSelection | undefined;
   cakeChats(): CakeChatCollectionStore;
   navigation(): NavigationStore;
   routing(): Omit<CapturePreferences, "defaultDestination">;
@@ -99,53 +103,179 @@ export class DraftMoveStore extends Store<{
     return this.props.registry.load(destination.sessionId, directory).conversationSessionStore;
   }
 
-  /** Withdraw first: the runtime rejects a consumed item. Until that succeeds neither
-   * draft is touched. Afterwards the only copy belongs to the destination, even if
-   * saving it fails; never report a retryable failure that could forward it twice. */
+  /** The queue and window aren't a transaction. Checkpoint a manual recovery
+   * copy before withdrawal. Never replay an interrupted withdrawal or send. */
+  @snapshot private recovery: ForwardedDraft | undefined;
+
+  private current(destination: CaptureDestination) {
+    return destination.kind === "cake-chat"
+      ? this.props.cakeChats().registry.find(destination.sessionId)?.conversationSessionStore
+      : this.props.registry.peekSession(destination.sessionId)?.conversationSessionStore;
+  }
+
+  private checkTarget(
+    destination: CaptureDestination,
+    attachments: readonly Attachment[],
+    sourceId: string,
+  ) {
+    if (!this.available(destination, sourceId)) throw new Error("Choose another editable session.");
+    const composer = this.current(destination)?.composerStore;
+    if (!composer || composer.signal.aborted)
+      throw new Error("The destination session is no longer editable.");
+    if (composer.editingMessage)
+      throw new Error("Finish editing the destination message before moving a draft.");
+    const target = composer.draftStore;
+    if (target.pendingImageImports)
+      throw new Error("Wait for the destination images to finish loading, then try again.");
+    checkLimits([...target.submissionAttachments, ...attachments]);
+    return target;
+  }
+
+  offerRecovery(
+    reason = "Forwarding was interrupted. Check the queue and destination before restoring a copy.",
+  ) {
+    const content = this.recovery;
+    if (!content || this.signal.aborted) return;
+    ToastContext.consume(this)!.show({
+      title: "Recover forwarded message",
+      tone: "warning",
+      coalesceKey: "recover-forward",
+      message: reason + " Open an editable conversation to restore it as a draft.",
+      action: {
+        label: "Restore here",
+        run: async () => {
+          if (this.busy || this.recovery !== content) return;
+          const active = this.props.active();
+          if (!active || active.kind === "automation-session") return this.offerRecovery();
+          try {
+            const target = this.checkTarget(active, content.attachments, "");
+            this.busy = true;
+            await this.accept(active, target, content);
+          } catch (error) {
+            this.offerRecovery(error instanceof Error ? error.message : String(error));
+          } finally {
+            this.busy = false;
+          }
+        },
+      },
+    });
+  }
+
+  private async accept(
+    destination: CaptureDestination,
+    target: ComposerDraftStore,
+    content: ForwardedDraft,
+  ) {
+    const before = capture(target);
+    // One snapshot transition: a reload sees the recovery copy or the draft, never both.
+    batch(() => {
+      target.setText(joinText(target.text, content.text));
+      target.appendAttachments(content.attachments);
+      this.recovery = undefined;
+    });
+    try {
+      target.verifyPhoneCheckpoint();
+    } catch {
+      batch(() => {
+        restore(target, before);
+        this.recovery = content;
+      });
+      this.offerRecovery("The phone draft could not be saved.");
+      return false;
+    }
+    // A shutdown snapshot can overtake this save. If retirement removes the
+    // destination first, transfer ownership back before the next capture.
+    const retired = () => {
+      if (!this.signal.aborted) this.recovery = content;
+    };
+    target.signal.addEventListener("abort", retired, { once: true });
+    let saved = true;
+    try {
+      await this.props.persist();
+    } catch (error) {
+      saved = false;
+      if (!this.signal.aborted && !target.signal.aborted)
+        this.notify(
+          `Message kept in the destination draft, but could not be saved: ${error instanceof Error ? error.message : String(error)}. Keep this window open and save the draft before closing.`,
+          "warning",
+        );
+    } finally {
+      target.signal.removeEventListener("abort", retired);
+    }
+    if (
+      !this.signal.aborted &&
+      (target.signal.aborted || this.current(destination)?.composerStore.draftStore !== target)
+    ) {
+      this.recovery = content;
+      this.offerRecovery();
+      return false;
+    }
+    return saved;
+  }
+
   async forwardQueued(
     sourceId: string,
-    content: { text: string; attachments: readonly Attachment[] },
+    content: ForwardedDraft,
     destination: CaptureDestination,
+    source: AbortSignal,
     withdraw: () => Promise<void>,
   ): Promise<boolean> {
     if (this.busy) return false;
+    if (this.recovery) {
+      this.offerRecovery();
+      return false;
+    }
     this.busy = true;
     try {
       if (!this.available(destination, sourceId))
         throw new Error("Choose another editable session.");
-      const conversation = this.load(destination);
-      const composer = conversation.composerStore;
-      const target = composer.draftStore;
-      if (composer.editingMessage)
-        throw new Error("Finish editing the destination message before moving a draft.");
-      if (target.pendingImageImports)
-        throw new Error("Wait for the destination images to finish loading, then try again.");
-      checkLimits([...target.submissionAttachments, ...content.attachments]);
-      await withdraw();
-
-      // No await between confirmed withdrawal and retaining the edited payload.
-      // Append to the live draft, not a stale checkpoint or the source composer.
-      target.setText(joinText(target.text, content.text));
-      target.appendAttachments(content.attachments);
-      let warning: string | undefined;
+      this.load(destination);
+      const target = this.checkTarget(destination, content.attachments, sourceId);
+      this.recovery = content;
       try {
         await this.props.persist();
+        this.signal.throwIfAborted();
+        source.throwIfAborted();
+        if (this.checkTarget(destination, content.attachments, sourceId) !== target)
+          throw new Error("The destination changed. Nothing was moved.");
       } catch (error) {
-        warning = `Message removed from the source queue and kept in the destination draft, but could not be saved: ${error instanceof Error ? error.message : String(error)}. Keep this window open and save the draft before closing.`;
+        if (!this.signal.aborted) this.recovery = undefined;
+        throw error;
       }
-      // Loading above deliberately did not navigate away from an unsaved editor.
-      // Ordinary moves still use the same navigation and destination draft owner.
+      try {
+        await withdraw();
+      } catch (error) {
+        if (!this.signal.aborted) {
+          if (
+            source.aborted ||
+            (error instanceof ClientError &&
+              (error.kind === "transport" || error.kind === "interrupted"))
+          )
+            this.offerRecovery();
+          else this.recovery = undefined;
+        }
+        throw error;
+      }
+      if (this.signal.aborted) return true;
+      try {
+        if (this.checkTarget(destination, content.attachments, sourceId) !== target)
+          throw new Error("The destination changed.");
+      } catch {
+        this.offerRecovery("Message removed from the queue. The destination changed.");
+        return true;
+      }
+      const saved = await this.accept(destination, target, content);
+      if (this.signal.aborted || this.recovery) return true;
       try {
         await this.open(destination);
+        if (!target.signal.aborted) target.requestFocus({ explicit: true });
+        if (saved) this.notify("Open in the destination for review. Nothing was sent.", "info");
       } catch {
-        warning ??=
-          "Message removed from the source queue and kept in the destination draft. Open that session to review it. Nothing was sent.";
+        this.notify(
+          "Message removed from the source queue and kept in the destination draft. Open that session to review it. Nothing was sent.",
+          "warning",
+        );
       }
-      target.requestFocus({ explicit: true });
-      this.notify(
-        warning ?? "Open in the destination for review. Nothing was sent.",
-        warning ? "warning" : "info",
-      );
       return true;
     } finally {
       this.busy = false;
@@ -219,6 +349,7 @@ export class DraftMoveStore extends Store<{
       target.appendAttachments(from.attachments);
       const after = capture(target);
       try {
+        target.verifyPhoneCheckpoint();
         await this.props.persist();
       } catch (error) {
         if (unchanged(target, after)) restore(target, before);
@@ -229,7 +360,10 @@ export class DraftMoveStore extends Store<{
         await this.open(destination);
       }
       const destinationUnchanged = () =>
-        this.available(destination, sourceId) && unchanged(target, after);
+        this.available(destination, sourceId) &&
+        this.current(destination)?.composerStore === composer &&
+        !composer.editingMessage &&
+        unchanged(target, after);
       if (!unchanged(source, from) || !destinationUnchanged()) {
         this.notify(
           "A draft changed while saving. The destination was saved and the source was kept; review both drafts.",
@@ -241,6 +375,7 @@ export class DraftMoveStore extends Store<{
       const cleared = capture(source);
       let cleanupFailed = false;
       try {
+        source.verifyPhoneCheckpoint();
         await this.props.persist();
       } catch {
         // Destination is durable. A failed source cleanup may leave a duplicate
@@ -267,12 +402,14 @@ export class DraftMoveStore extends Store<{
               // Restore and save the source FIRST. If this fails, retain destination.
               restore(source, from);
               const restored = capture(source);
+              source.verifyPhoneCheckpoint();
               await this.props.persist();
               if (!unchanged(source, restored) || !destinationUnchanged())
                 throw new Error(
                   "A draft changed during Undo. The source copy was restored; the destination was kept.",
                 );
               restore(target, before);
+              target.verifyPhoneCheckpoint();
               await this.props.persist();
               source.requestFocus({ explicit: true });
               this.notify("Draft restored. Nothing was sent.", "info");

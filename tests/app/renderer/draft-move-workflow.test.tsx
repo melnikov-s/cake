@@ -5,7 +5,9 @@ import { StoreProvider } from "r-state-tree/react";
 import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
-import type { Client } from "../../../src/renderer/client/Client";
+import { ClientError, type Client } from "../../../src/renderer/client/Client";
+import { checkpoint } from "../../../src/renderer/persistence/WindowStatePersistence";
+import { browserWindowState } from "../../../src/renderer/persistence/browser-window-state";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -67,6 +69,7 @@ function setup(
     embedded?: boolean;
     snapshot?: StoreSnapshot;
     save?: () => Promise<void>;
+    phoneDrafts?: Client["phoneDrafts"];
     anotherProject?: boolean;
     attachments?: Attachment[];
     queued?: boolean;
@@ -110,6 +113,7 @@ function setup(
       await options.save?.();
     },
     client: {
+      phoneDrafts: options.phoneDrafts,
       electron: { showComposerContextMenu: showMenu },
       sessionChats: { prompt, removeQueuedMessage: withdraw, updateQueuedMessage: updateQueued },
     },
@@ -362,6 +366,51 @@ it("uses a persisted composer snapshot without replacing newer in-memory destina
   expect(fixture.destination.composerStore.draftStore.submissionAttachments).toContainEqual(image);
 });
 
+it("refuses a destructive move in a window without a writable checkpoint", async () => {
+  using fixture = setup({ save: () => checkpoint(undefined) });
+  await fixture.move();
+  await screen.findByText(/saving is disabled/);
+  expect(fixture.input("Source").value).toContain("Move me");
+  expect(fixture.input("Destination").value).toBe("Existing draft");
+});
+
+it("does not trust a tab checkpoint if the phone would restore older text", async () => {
+  const text = new Map<string, string>();
+  let full = false;
+  using fixture = setup({
+    phoneDrafts: {
+      read: (id) => text.get(id) ?? null,
+      write(id, value) {
+        if (full) throw new Error("Full");
+        text.set(id, value);
+      },
+    },
+  });
+  full = true;
+  await fixture.move();
+  await screen.findByText(/phone draft could not be saved/);
+  expect(fixture.input("Source").value).toContain("Move me");
+  expect(fixture.input("Destination").value).toBe("Existing draft");
+});
+
+it("keeps the destination on a tab quota failure during Undo", async () => {
+  let full = false;
+  const tab = browserWindowState(
+    () => null,
+    () => {
+      if (full) throw new Error("Tab full");
+    },
+  );
+  using fixture = setup({ save: async () => tab.save(() => toSnapshot(fixture.root)) });
+  await fixture.move();
+  await screen.findByText("Draft moved");
+  full = true;
+  await fixture.user.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByText("Tab full");
+  expect(fixture.input("Destination").value).toContain("Move me");
+  expect(fixture.input("Source").value).toContain("Move me");
+});
+
 it("leaves both original drafts intact when the destination save fails", async () => {
   using fixture = setup({
     save: async () => {
@@ -561,7 +610,11 @@ describe("forward from the queued-message editor", () => {
     });
     expect(toSnapshot(fixture.source.composerStore.draftStore)).toEqual(source);
     expect(toSnapshot(fixture.destination.composerStore.draftStore)).toEqual(target);
-    expect(fixture.snapshots).toHaveLength(0);
+    expect(fixture.snapshots).toHaveLength(1);
+    expect(fixture.snapshots[0]?.children?.draftMoveStore).toMatchObject({
+      state: { recovery: { text: "Retry these edits" } },
+    });
+    expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toBeUndefined();
   });
 
   it("retains an editor whose source was consumed while the picker was open, without forwarding it", async () => {
@@ -597,7 +650,11 @@ describe("forward from the queued-message editor", () => {
     );
     expect(editor.value).toBe("Race edits");
     expect(fixture.input("Destination").value).toBe("Existing draft");
-    expect(fixture.snapshots).toHaveLength(0);
+    expect(fixture.snapshots).toHaveLength(1);
+    expect(fixture.snapshots[0]?.children?.draftMoveStore).toMatchObject({
+      state: { recovery: { text: "Race edits" } },
+    });
+    expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toBeUndefined();
   });
 
   it("rejects source/destination restrictions and attachment limits before withdrawal", async () => {
@@ -633,10 +690,11 @@ describe("forward from the queued-message editor", () => {
   });
 
   it("does not lose or requeue a withdrawn message when destination persistence fails", async () => {
+    let saves = 0;
     using fixture = setup({
       queued: true,
       save: async () => {
-        throw new Error("Disk full");
+        if (++saves === 2) throw new Error("Disk full");
       },
     });
     await fixture.editQueue();
@@ -649,6 +707,151 @@ describe("forward from the queued-message editor", () => {
     );
     expect(fixture.withdraw).toHaveBeenCalledOnce();
     expect(fixture.prompt).not.toHaveBeenCalled();
+  });
+
+  it("does not withdraw without a durable recovery checkpoint", async () => {
+    using fixture = setup({ queued: true, save: () => checkpoint(undefined) });
+    await fixture.editQueue();
+    await fixture.forwardQueue();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/saving is disabled/);
+    expect(fixture.withdraw).not.toHaveBeenCalled();
+    expect(fixture.source.chatStore.queuedPrompts).toHaveLength(1);
+  });
+
+  it.each(["retired", "replaced", "editing", "importing", "over-limit"] as const)(
+    "offers one complete manual recovery if the destination is %s during withdrawal",
+    async (change) => {
+      const gate = deferred();
+      using fixture = setup({ queued: true, withdraw: () => gate.promise });
+      const editor = await fixture.editQueue();
+      fireEvent.change(editor, { target: { value: "My edits" } });
+      await fixture.forwardQueue();
+      await waitFor(() => expect(fixture.withdraw).toHaveBeenCalledOnce());
+      const target = fixture.destination.composerStore.draftStore;
+      act(() => {
+        if (change === "retired" || change === "replaced") {
+          fixture.root.sessionRegistry.removeSession(destinationId);
+          if (change === "replaced") fixture.root.sessionRegistry.load(destinationId, "/project");
+        } else if (change === "editing")
+          fixture.destination.composerStore.deliveryStore.editingEntryId = "edited";
+        else if (change === "importing") target.pendingImageImports++;
+        else
+          target.appendAttachments(
+            Array.from({ length: 18 }, (_, i) => ({
+              kind: "text",
+              name: String(i),
+              text: "retain",
+            })),
+          );
+      });
+      await act(async () => gate.resolve());
+      const recover = await screen.findByRole("button", { name: "Restore here" });
+      const current =
+        fixture.root.sessionRegistry.peekSession(destinationId)?.conversationSessionStore
+          .composerStore.draftStore;
+      expect(current?.text ?? "").not.toContain("My edits");
+      expect(fixture.input("Source").value).not.toContain("My edits");
+      await fixture.user.click(recover);
+      await waitFor(() => expect(fixture.input("Source").value).toContain("My edits"));
+      const draft = fixture.source.composerStore.draftStore;
+      expect(draft.text.split("My edits")).toHaveLength(2);
+      expect(draft.submissionAttachments.filter((a) => a.kind === "image")).toHaveLength(2);
+      expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toBeUndefined();
+      expect(fixture.withdraw).toHaveBeenCalledOnce();
+      expect(fixture.prompt).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retains a recoverable snapshot if retirement precedes the destination save acknowledgement", async () => {
+    const save = deferred();
+    let saves = 0;
+    using f = setup({
+      queued: true,
+      save: async () => {
+        if (++saves === 2) await save.promise;
+      },
+    });
+    await f.editQueue();
+    await f.forwardQueue();
+    await waitFor(() => expect(saves).toBe(2));
+    act(() => f.root.sessionRegistry.removeSession(destinationId));
+    // A pagehide at this point must not overwrite the only durable copy with an empty document.
+    const atShutdown = toSnapshot(f.root);
+    await act(async () => save.resolve());
+    expect(atShutdown?.children?.draftMoveStore).toMatchObject({
+      state: { recovery: { text: "Wrong queue", attachments: f.queued.queuedInput!.attachments } },
+    });
+    expect(await screen.findByRole("button", { name: "Restore here" })).toBeDefined();
+    expect(f.withdraw).toHaveBeenCalledOnce();
+    expect(f.prompt).not.toHaveBeenCalled();
+  });
+
+  it("appends exactly once to the edited destination after the withdrawal", async () => {
+    const gate = deferred();
+    using f = setup({ queued: true, withdraw: () => gate.promise });
+    await f.editQueue();
+    await f.forwardQueue();
+    await waitFor(() => expect(f.withdraw).toHaveBeenCalledOnce());
+    act(() => f.destination.composerStore.draftStore.setText("Newer text"));
+    await act(async () => gate.resolve());
+    await screen.findByText(/Open in the destination for review/);
+    expect(f.input("Destination").value).toBe("Newer text\n\nWrong queue");
+    expect(f.snapshots.at(-1)?.children?.draftMoveStore).not.toHaveProperty("state.recovery.text");
+    expect(f.withdraw).toHaveBeenCalledOnce();
+    expect(f.prompt).not.toHaveBeenCalled();
+  });
+
+  it("does not withdraw a changed source while the recovery checkpoint is being saved", async () => {
+    const gate = deferred();
+    using f = setup({ queued: true, save: () => gate.promise });
+    await f.editQueue();
+    await f.forwardQueue();
+    act(() =>
+      f.publishQueued([
+        {
+          ...f.queued,
+          text: "Changed",
+          queuedInput: { ...f.queued.queuedInput!, text: "Changed" },
+        },
+      ]),
+    );
+    await act(async () => gate.resolve());
+    await screen.findByRole("alert");
+    expect(f.withdraw).not.toHaveBeenCalled();
+    expect(f.source.chatStore.queuedPrompts[0]?.text).toBe("Changed");
+  });
+
+  it("retains a manual copy, not an automatic delivery, on an uncertain withdrawal", async () => {
+    using f = setup({
+      queued: true,
+      withdraw: async () => {
+        throw new ClientError("transport", "withdraw", "Lost connection", "");
+      },
+    });
+    await f.editQueue();
+    await f.forwardQueue();
+    await screen.findByRole("button", { name: "Restore here" });
+    expect(f.input("Destination").value).toBe("Existing draft");
+    expect(f.prompt).not.toHaveBeenCalled();
+    expect(f.withdraw).toHaveBeenCalledOnce();
+  });
+
+  it("recovers an interrupted withdrawal from the window snapshot without replay", async () => {
+    const gate = deferred();
+    const first = setup({ queued: true, withdraw: () => gate.promise });
+    const editor = await first.editQueue();
+    fireEvent.change(editor, { target: { value: "Interrupted edits" } });
+    await first.forwardQueue();
+    await waitFor(() => expect(first.withdraw).toHaveBeenCalledOnce());
+    const snapshot: StoreSnapshot = JSON.parse(JSON.stringify(first.snapshots[0]));
+    first[Symbol.dispose]();
+    using restored = setup({ snapshot });
+    act(() => restored.root.draftMoveStore.offerRecovery());
+    expect(restored.input("Destination").value).toBe("Existing draft");
+    await restored.user.click(await screen.findByRole("button", { name: "Restore here" }));
+    expect(restored.input("Source").value).toContain("Interrupted edits");
+    expect(restored.withdraw).not.toHaveBeenCalled();
+    expect(restored.prompt).not.toHaveBeenCalled();
   });
 
   it("forwards an attachments-only edit without substituting the composer draft", async () => {

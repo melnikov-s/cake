@@ -101,6 +101,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   constructor(props: MessageOutboxStore["props"]) {
     super(props);
     props.storage?.connect({
+      signal: this.signal,
       take: (messages) => messages.forEach((saved) => this.restore(saved)),
       drop: (id) => {
         const entry = this.find(id);
@@ -282,7 +283,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
 
   /** False once it was sent, dropped or returned. */
   private sending(entry: Entry) {
-    return this.find(entry.id) === entry && entry.refusal === undefined;
+    return !this.signal.aborted && this.find(entry.id) === entry && entry.refusal === undefined;
   }
 
   private add(
@@ -384,7 +385,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private async transmit(entry: Entry) {
     try {
       const answer = await this.withConnection(() => this.attempt(entry));
-      if (answer) this.settle(entry, () => entry.resolve(answer));
+      if (!this.signal.aborted && answer) this.settle(entry, () => entry.resolve(answer));
     } catch (error) {
       if (this.signal.aborted || !this.sending(entry)) return;
       if (!entry.unattended) return this.settle(entry, () => entry.reject(error));
@@ -409,7 +410,8 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
         // Only the recorded answer names the new side chat. Cake does not read the request again.
         const { attachments: _files, ...input } = message.input;
         message = { ...message, input };
-      } else if (!this.sending(entry)) return undefined;
+      }
+      if (!this.sending(entry)) return undefined;
     }
     if (entry.filesMissing && message.input.attachments?.some(hasContent))
       throw new Error("The page was reloaded before the attachment was saved. Add it again.");
@@ -426,16 +428,26 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   /** Repeats a request that is safe to repeat until an answer arrives. */
   private async withConnection<Value>(request: () => Promise<Value>): Promise<Value> {
     for (let attempt = 0; ; attempt += 1) {
+      this.signal.throwIfAborted();
       await this.props.connection.whenConnected(this.signal);
+      this.signal.throwIfAborted();
       try {
-        return await request();
+        const result = await request();
+        this.signal.throwIfAborted();
+        return result;
       } catch (error) {
         this.signal.throwIfAborted();
         if (!(error instanceof WaitForTakeBack) && !this.props.connectionLost(error)) throw error;
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.min(RETRY_MS * 2 ** attempt, MAX_RETRY_MS)),
-      );
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          this.signal.removeEventListener("abort", finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, Math.min(RETRY_MS * 2 ** attempt, MAX_RETRY_MS));
+        this.signal.addEventListener("abort", finish, { once: true });
+      });
     }
   }
 

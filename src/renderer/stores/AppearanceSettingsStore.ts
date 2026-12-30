@@ -84,7 +84,7 @@ export class AppearanceSettingsStore extends Store<AppearanceSettingsStoreProps>
   importError: string | undefined = undefined;
   importing = false;
   themeSource: ReadonlyMap<string, string> | undefined = undefined;
-  themeEntries: string[] = observable([]);
+  readonly themeEntries: string[] = observable([]);
   selectedEntry = "";
   /** Import-session deduplication only; rendered choices live in importedThemes. */
   private readonly importedEntries = observable(new Map<string, ColorThemeChoice>());

@@ -1,4 +1,4 @@
-import { Model, child, findModelById, observable } from "r-state-tree";
+import { transient, Model, child, findModelById, observable } from "r-state-tree";
 import { SessionSignals } from "./SessionSignals";
 import { SessionSummary } from "./SessionSummary";
 
@@ -6,8 +6,21 @@ import { SessionSummary } from "./SessionSummary";
 export class SessionCatalog extends Model {
   @child(SessionSummary) sessions: SessionSummary[] = observable([]);
   @child(SessionSignals) signals = SessionSignals.create();
-  resolvedHasMoreByProject: Record<string, boolean> = observable({});
-  resolvedTotalByProject: Record<string, number> = observable({});
+  readonly resolvedHasMoreByProject: Record<string, boolean> = observable({});
+  readonly resolvedTotalByProject: Record<string, number> = observable({});
+
+  /** Only outstanding exact reads need bookkeeping, including reads for absent rows. */
+  @transient private readonly lookups = observable(new Map<string, symbol>());
+
+  beginLookup(sessionId: string) {
+    const token = Symbol(sessionId);
+    this.lookups.set(sessionId, token);
+    return () => this.lookups.get(sessionId) === token && this.lookups.delete(sessionId);
+  }
+
+  observed(sessionId: string) {
+    this.lookups.delete(sessionId);
+  }
 
   find(sessionId: string): SessionSummary | undefined {
     // The tree maintains its reactive @id index across attach/detach and ID edits.

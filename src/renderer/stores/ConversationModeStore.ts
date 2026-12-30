@@ -281,7 +281,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   // Raw prose cursor, or the trusted origin of a background part admitted
   // since entry. A settled snapshot can correct the same render key.
   private readonly cursors = observable(new Map<string, { offset: number; background?: string }>());
-  private users = observable(new Set<string>());
+  private readonly users = observable(new Set<string>());
   /** The turns that the user started since voice mode is on. */
   private readonly asked = observable(new Set<string>());
   /** Replies to the current question, by render key. */

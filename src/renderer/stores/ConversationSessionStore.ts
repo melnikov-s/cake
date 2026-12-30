@@ -25,6 +25,7 @@ import { ContextInspectorStore } from "./ContextInspectorStore";
 import { ScheduleMessageStore } from "./ScheduleMessageStore";
 import type { EphemeralInstructionChange } from "../../contracts/cake-chats/ephemeral-instructions";
 import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteractionStore";
+import { queuedMessage, sessionMessage } from "../client/outbox-message";
 import { ClientContext } from "./context/ClientContext";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import { imageInputUnsupportedMessage } from "../../contracts/models/model-input";
@@ -240,16 +241,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         : undefined,
       deliver: (input) => this.deliver(input),
       outgoing: (input) => {
-        const { operation, input: message } = this.outgoing({
-          ...input,
-          attachments: outgoingAttachments(input.attachments),
-        });
         return {
-          message: {
-            operation: `sessionChats.${operation}` as const,
-            sessionId: this.sessionId,
-            input: message,
-          },
+          message: queuedMessage(
+            { ...input, attachments: outgoingAttachments(input.attachments) },
+            this.admissionDelivery(input),
+          ),
           // Only this page knows where its first message was going to start the session.
           held: this.startsOnSend ? "return" : "send",
         };
@@ -593,39 +589,14 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       if (!active) return false;
       if (this.startsOnSend) return start();
     }
-    const { operation, input: message } = this.outgoing({ ...input, attachments });
+    const { operation, input: message } = sessionMessage(
+      { ...input, attachments },
+      this.admissionDelivery(input),
+    );
     const turnId = await this.client.sessionChats[operation](message, {
       signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal,
     });
     return { turnId };
-  }
-
-  /** How a message for a session that already exists is sent. */
-  private outgoing(input: ComposerDeliveryInput) {
-    const delivery = this.admissionDelivery(input);
-    const operation: "prompt" | "steer" | "followUp" =
-      delivery === "follow-up" ? "followUp" : delivery;
-    return {
-      operation,
-      input: {
-        sessionId: input.sessionId,
-        text: input.text,
-        attachments: input.attachments,
-        ...(input.original === undefined ? null : { original: input.original }),
-        renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
-        responseMode: input.responseMode ?? "text",
-        ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
-        ...(input.clientId === undefined ? null : { clientId: input.clientId }),
-        ...(input.resumeQueue && delivery === "prompt" ? { resumeQueue: true } : null),
-        ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),
-        ...(input.artifactPresentation === undefined
-          ? null
-          : { artifactPresentation: input.artifactPresentation }),
-        ...(input.presentationMode === undefined
-          ? null
-          : { presentationMode: input.presentationMode }),
-      },
-    };
   }
 
   /**

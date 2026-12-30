@@ -51,7 +51,11 @@ export interface OutboxStorage {
    * `take` receives the messages of pages that are gone, now and whenever another page goes away.
    * `drop` names a message that another page took or that a sign-out removed.
    */
-  connect(page: { take(messages: readonly SavedMessage[]): void; drop(id: string): void }): void;
+  connect(page: {
+    signal: AbortSignal;
+    take(messages: readonly SavedMessage[]): void;
+    drop(id: string): void;
+  }): void;
   put(message: SavedMessage): void;
   remove(id: string): void;
   /** Removes every message of this account, also those of other open pages. */
@@ -149,21 +153,33 @@ export function browserOutboxStorage(
   const filesStore = async (mode: IDBTransactionMode) =>
     (await database).transaction(FILES, mode).objectStore(FILES);
   return {
-    connect: ({ take, drop }) => {
+    connect: ({ take, drop, signal }) => {
       const { locks } = navigator;
-      let closePage = () => {};
-      const openPage = () =>
-        void locks.request(lockOf(owner), () => new Promise<void>((done) => (closePage = done)));
+      let page = new AbortController();
+      const openPage = () => {
+        page = new AbortController();
+        const active = page.signal;
+        void locks
+          .request(lockOf(owner), { signal: active }, () => {
+            if (active.aborted) return;
+            return new Promise<void>((done) =>
+              active.addEventListener("abort", () => done(), { once: true }),
+            );
+          })
+          .catch(() => undefined);
+      };
       const awaited = new Set<string>();
       let hidden = new AbortController();
       const takeOver = () => {
-        if (document.visibilityState !== "visible") return;
+        if (page.signal.aborted || signal.aborted || document.visibilityState !== "visible") return;
         const left = mine().sort((one, other) => one.at - other.at);
         for (const { owner: other } of left) {
           if (other === owner || awaited.has(other)) continue;
           awaited.add(other);
+          const waiting = hidden.signal;
           void locks
-            .request(lockOf(other), { signal: hidden.signal }, () => {
+            .request(lockOf(other), { signal: waiting }, () => {
+              if (waiting.aborted) return;
               const messages = mine()
                 .filter((message) => message.owner === other)
                 .sort((one, next) => one.at - next.at);
@@ -176,22 +192,51 @@ export function browserOutboxStorage(
       };
       openPage();
       takeOver();
-      window.addEventListener("pagehide", () => closePage());
-      window.addEventListener("pageshow", ({ persisted }) => {
-        if (!persisted) return;
-        openPage();
-        // Another page may have continued with these messages while this one was away.
-        for (const message of stored()) if (message.owner !== owner) drop(message.id);
-      });
-      window.addEventListener("storage", ({ key, newValue }) => {
-        if (key?.startsWith(KEY) && newValue === null) drop(key.slice(KEY.length));
-        takeOver();
-      });
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") return takeOver();
+      const closePage = () => {
+        page.abort();
         hidden.abort();
-        hidden = new AbortController();
-      });
+      };
+      signal.addEventListener(
+        "abort",
+        () => {
+          closePage();
+          void database.then(
+            (db) => db.close(),
+            () => undefined,
+          );
+        },
+        { once: true },
+      );
+      window.addEventListener("pagehide", closePage, { signal });
+      window.addEventListener(
+        "pageshow",
+        ({ persisted }) => {
+          if (!persisted) return;
+          hidden = new AbortController();
+          openPage();
+          // Another page may have continued with these messages while this one was away.
+          for (const message of stored()) if (message.owner !== owner) drop(message.id);
+          takeOver();
+        },
+        { signal },
+      );
+      window.addEventListener(
+        "storage",
+        ({ key, newValue }) => {
+          if (key?.startsWith(KEY) && newValue === null) drop(key.slice(KEY.length));
+          takeOver();
+        },
+        { signal },
+      );
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (document.visibilityState === "visible") return takeOver();
+          hidden.abort();
+          hidden = new AbortController();
+        },
+        { signal },
+      );
     },
     put: (message) => write({ ...message, owner, account }),
     remove: forget,

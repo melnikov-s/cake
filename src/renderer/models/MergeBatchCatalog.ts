@@ -4,5 +4,5 @@ import type { MergeBatchRecord } from "../../contracts/worktrees/merge-queue-his
 /** The latest batches of the repository whose merge queue is open, newest first. */
 export class MergeBatchCatalog extends Model {
   projectPath: string | undefined;
-  batches: MergeBatchRecord[] = observable([]);
+  readonly batches: MergeBatchRecord[] = observable([]);
 }

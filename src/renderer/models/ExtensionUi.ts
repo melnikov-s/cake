@@ -16,7 +16,7 @@ export interface ExtensionCompanionProjection {
 /** Passive renderer projection of session-bound Pi Extension UI state. */
 export class ExtensionUi extends Model {
   title: string | undefined;
-  statuses: Array<ExtensionUiState["statuses"][number]> = observable([]);
-  companions: ExtensionCompanionProjection[] = observable([]);
-  compatibilityDiagnostics: ResourceDiagnostic[] = observable([]);
+  readonly statuses: Array<ExtensionUiState["statuses"][number]> = observable([]);
+  readonly companions: ExtensionCompanionProjection[] = observable([]);
+  readonly compatibilityDiagnostics: ResourceDiagnostic[] = observable([]);
 }

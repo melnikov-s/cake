@@ -90,6 +90,31 @@ function gate<T>() {
   return { promise, resolve };
 }
 
+it("keeps an unsubmitted edit out of following pages and a multi-page refresh", async () => {
+  const first = gate<ArtifactLineagePage>();
+  const catalog = vi.fn<Client["artifacts"]["catalog"]>(async ({ offset }) =>
+    offset ? page([summary(appendixId)]) : { ...page(), total: 2, hasMore: true },
+  );
+  using f = createRendererStoreFixture({ client: { artifacts: { catalog } } });
+  const store = f.root.artifactLibraryStore;
+  store.setSearch("A");
+  await store.load();
+  store.setSearch("B");
+  await store.loadMore();
+  expect(catalog.mock.calls.at(-1)?.[0]).toMatchObject({ search: "A", offset: 1 });
+  catalog.mockImplementationOnce(() => first.promise);
+  const refreshing = store.load({ keepLength: true });
+  store.setSearch("C");
+  first.resolve({ ...page(), hasMore: true, total: 2 });
+  await refreshing;
+  expect(catalog.mock.calls.slice(-2).map(([{ search, offset }]) => [search, offset])).toEqual([
+    ["A", 0],
+    ["A", 1],
+  ]);
+  await store.load();
+  expect(catalog.mock.calls.at(-1)?.[0]).toMatchObject({ search: "C", offset: 0 });
+});
+
 function renderLibrary(
   artifacts: Partial<Client["artifacts"]> = {},
   inlineWidgets: Partial<Client["inlineWidgets"]> = {},

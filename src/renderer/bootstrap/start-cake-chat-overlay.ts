@@ -25,7 +25,7 @@ export function startCakeChatOverlay(root: RootStore) {
   root.screenCaptureStore.cakeChatOnly = true;
   // The selection lands synchronously, before the handoff observer starts watching.
   const opening = root.navigationStore.openCakeChat(CAKE_CHAT_SESSION_ID);
-  reaction(
+  const stop = reaction(
     () => root.appShellStore.selection,
     (selection) => {
       const handoff = cakeChatOverlayHandoff(selection);
@@ -42,6 +42,7 @@ export function startCakeChatOverlay(root: RootStore) {
       void root.navigationStore.openCakeChat(CAKE_CHAT_SESSION_ID);
     },
   );
+  root.signal.addEventListener("abort", stop, { once: true });
   return opening;
 }
 

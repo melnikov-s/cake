@@ -10,6 +10,7 @@ export function applySessionSignalsUpdate(
   batch(() => {
     const signals = model.signals;
     if (update._tag === "TitleChanged") {
+      model.observed(update.sessionId);
       const existing = model.find(update.sessionId);
       if (existing) existing.title = update.title;
       return;
@@ -28,6 +29,8 @@ export function applySessionSignalsUpdate(
             ? [{ sessionId: update.session.sessionId, session: update.session, resolved: false }]
             : [{ sessionId: update.sessionId, resolved: update._tag === "Resolved" }];
       affected = new Set(entries.map(({ sessionId }) => sessionId));
+      for (const entry of entries)
+        if (!entry.session && !entry.resolved) model.observed(entry.sessionId);
       signals.sessions = [
         ...signals.sessions.filter(({ sessionId }) => !affected?.has(sessionId)),
         ...entries.flatMap((entry) => (entry.session ? [entry.session] : [])),
@@ -49,6 +52,7 @@ export function applySessionSignalsUpdate(
     for (let index = model.sessions.length - 1; index >= 0; index--) {
       const session = model.sessions[index]!;
       if (affected && !affected.has(session.sessionId)) continue;
+      model.observed(session.sessionId);
       const signal = signals.find(session.sessionId);
       session.purpose = signals.purposes[session.sessionId] ?? signal?.purpose ?? session.purpose;
       if (signal) {

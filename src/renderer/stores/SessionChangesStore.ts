@@ -25,7 +25,7 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
   loading = false;
   width = 334;
   error: string | undefined;
-  expandedCommits = observable(new Set<string>());
+  readonly expandedCommits = observable(new Set<string>());
   /** The same committed work by file or by commit. */
   committedView: "files" | "commits" = "files";
   uncommittedExpanded = true;
@@ -65,7 +65,10 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
       },
     );
     this.reaction(
-      () => this.props.worktreeOperation(),
+      () => {
+        const operation = this.props.worktreeOperation();
+        return operation && `${operation.operationId}:${operation.phase}`;
+      },
       () => {
         if (this.props.enabled()) void this.refresh();
       },

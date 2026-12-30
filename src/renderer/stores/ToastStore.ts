@@ -25,7 +25,7 @@ const ACTIONABLE_TOAST_TIMEOUT_MS = 20_000;
 
 /** Owns transient app-level toast notifications shown in the window corner. */
 export class ToastStore extends Store {
-  toasts: Toast[] = observable([]);
+  readonly toasts: Toast[] = observable([]);
   private readonly expiry = new ToastExpiry();
 
   constructor(props: Record<string, never>) {

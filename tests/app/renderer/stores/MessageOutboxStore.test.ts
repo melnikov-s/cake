@@ -75,6 +75,21 @@ const message = (id: string, text = "Hello", sessionId = "chat"): OutgoingMessag
   input: { clientId: id, text },
 });
 
+it("releases page ownership and never settles another page's stored message after disposal", async () => {
+  const { outbox, tab, send } = setup();
+  const pending = Promise.withResolvers<MessageAnswer>();
+  send.mockImplementationOnce(() => pending.promise);
+  void outbox.deliver(message(A));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  outbox[Symbol.dispose]();
+  tab.takenElsewhere(A);
+  pending.resolve(TurnId.make(A));
+  await pending.promise;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(tab.saved().map((m) => m.id)).toEqual([A]);
+  expect(outbox.state(A)).toBeDefined();
+});
+
 it("sends a message again under its own ID when the answer was lost", async () => {
   const { connection, network, outbox, received, attempts, tab } = setup();
   network.loseAnswer = true;

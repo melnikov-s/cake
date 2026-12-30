@@ -1032,6 +1032,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (!entry || !this.canForwardQueuedPrompt(entry))
       throw new Error("That queued message is no longer available to forward.");
     if (!text.trim() && !entry.attachments.length) return false;
+    const original = JSON.stringify(restoreOriginal(entry));
     return DraftMoveContext.consume(this)!.forwardQueued(
       this.id,
       // It becomes a draft again, so it goes back to what the user said, unless they edited it.
@@ -1039,9 +1040,14 @@ export class ChatStore extends Store<ChatStoreProps> {
         ? restoreOriginal(entry)
         : { text, attachments: entry.attachments.slice() },
       destination,
+      this.signal,
       async () => {
         const current = this.queuedPrompts.find((item) => item.id === id);
-        if (!current || !this.canForwardQueuedPrompt(current))
+        if (
+          !current ||
+          !this.canForwardQueuedPrompt(current) ||
+          JSON.stringify(restoreOriginal(current)) !== original
+        )
           throw new Error("That queued message is no longer available to forward.");
         await this.props.withdrawQueuedPrompt!(id);
       },

@@ -21,6 +21,7 @@ import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
 import { OptimisticUserMessagesStore } from "./OptimisticUserMessagesStore";
 import { HostConnectionContext } from "./context/HostConnectionContext";
+import { heldEdit, restoredDelivery } from "../client/outbox-message";
 import { ClientContext } from "./context/ClientContext";
 import { MessageDropped, MessageTakenBack, type OutgoingMessage } from "./MessageOutboxStore";
 import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
@@ -172,19 +173,14 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     const attachments = [...(input.attachments ?? [])];
     const entryId = "entryId" in input ? String(input.entryId) : undefined;
     // A side chat has its own transcript, which does not exist yet.
-    const shown =
-      operation !== "discussionSessions.start" && operation !== "cakeChats.startSideChat";
+    const delivery = restoredDelivery(operation);
     this.props.operations.start(this.props.operationOwner, id);
-    if (shown)
+    if (delivery)
       this.addPending(
         id,
         input.text,
         attachments,
-        operation === "sessionChats.steer"
-          ? "steer"
-          : operation === "sessionChats.followUp"
-            ? "follow-up"
-            : "prompt",
+        delivery,
         "renderUserMessageAsMarkdown" in input && input.renderUserMessageAsMarkdown === true,
         entryId,
       );
@@ -501,7 +497,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       ...(presentationMode === undefined ? null : { presentationMode }),
     };
     const { outbox } = this;
-    const message = { operation: "sessionChats.editMessage", sessionId, input } as const;
+    const message = heldEdit(input);
     outbox?.hold(operationId, message, "send");
     try {
       this.optimisticUserMessages.confirm(operationId, await this.props.editMessage(input));

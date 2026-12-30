@@ -12,14 +12,14 @@ import type { SubmitProblem } from "./SubmitProblem";
 export class AutomationSessionStore extends Store<{
   identity: AutomationSessionIdentity;
   model: Conversation;
-  initialTitle: string;
+  initialTitle(): string;
   currentTitle(): string | undefined;
   resolved(): boolean;
   operations: SessionOperationCoordinatorStore;
   modelPresets(): readonly ModelPreset[];
   openModelPresetSettings(): void;
 }> {
-  @snapshot title = this.props.initialTitle;
+  @snapshot title = this.props.initialTitle();
   lifecyclePending = false;
   error: string | undefined;
   private unreadUpdates: Promise<void> = Promise.resolve();

@@ -8,6 +8,7 @@ import {
   editorWorkingDirectory,
   renderEmbeddedEditor,
 } from "./embedded-editor-workflow-fixture";
+import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
 import { sessionSummary } from "./fixtures/catalog-fixtures";
 
 const changes: WorktreeChanges = {
@@ -144,6 +145,35 @@ function renderChanges(
   );
   return { ...fixture, inspectChanges, prepareFileLocation, reveal, open, openSourceControl };
 }
+
+it("inspects Git for phase transitions, not worktree presentation changes", async () => {
+  using fixture = renderChanges();
+  await screen.findByRole("button", { name: "Review changes, 2 commits" });
+  const catalog = fixture.models.worktreeOperations;
+  const operation = {
+    operationId: "landing",
+    sessionId: "editor",
+    workspacePath: editorWorkingDirectory,
+    kind: "landing",
+    phase: "stalled",
+    allowDirtyTarget: false,
+  } as const;
+  fixture.inspectChanges.mockClear();
+  await act(async () => applyWorktreeOperationCatalogUpdate(catalog, { operations: [operation] }));
+  expect(fixture.inspectChanges).toHaveBeenCalledOnce();
+  await act(async () =>
+    applyWorktreeOperationCatalogUpdate(catalog, {
+      operations: [{ ...operation, error: "new explanation" }],
+    }),
+  );
+  expect(fixture.inspectChanges).toHaveBeenCalledOnce();
+  await act(async () =>
+    applyWorktreeOperationCatalogUpdate(catalog, {
+      operations: [{ ...operation, phase: "landing" }],
+    }),
+  );
+  expect(fixture.inspectChanges).toHaveBeenCalledTimes(2);
+});
 
 async function openChanges(fixture: ReturnType<typeof renderChanges>, commits = 2) {
   const toggle = await screen.findByRole("button", {

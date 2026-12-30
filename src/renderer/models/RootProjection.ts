@@ -88,11 +88,14 @@ export class RootProjection extends Model {
       : findModelById(this, DiscussionCatalog, sessionId);
   }
 
+  findSubagentCatalog(sessionId: string) {
+    return this.subagentCatalogs.length === 0
+      ? undefined
+      : findModelById(this, SubagentCatalog, sessionId);
+  }
+
   subagentCatalog(sessionId: string) {
-    let model =
-      this.subagentCatalogs.length === 0
-        ? undefined
-        : findModelById(this, SubagentCatalog, sessionId);
+    let model = this.findSubagentCatalog(sessionId);
     if (!model) {
       model = SubagentCatalog.create({ sessionId });
       this.subagentCatalogs.push(model);
@@ -100,11 +103,14 @@ export class RootProjection extends Model {
     return model;
   }
 
+  findScheduledMessageCatalog(sessionId: string) {
+    return this.scheduledMessageCatalogs.length === 0
+      ? undefined
+      : findModelById(this, ScheduledMessageCatalog, sessionId);
+  }
+
   scheduledMessageCatalog(sessionId: string) {
-    let model =
-      this.scheduledMessageCatalogs.length === 0
-        ? undefined
-        : findModelById(this, ScheduledMessageCatalog, sessionId);
+    let model = this.findScheduledMessageCatalog(sessionId);
     if (!model) {
       model = ScheduledMessageCatalog.create({ sessionId });
       this.scheduledMessageCatalogs.push(model);
@@ -143,8 +149,32 @@ export class RootProjection extends Model {
     return model && this.projectConversationMembers.has(model) ? model : undefined;
   }
 
+  /** Only the load and hydration boundaries create these. Keyed children read them. */
+  loadedCakeChat(sessionId: string) {
+    const model = this.findCakeChatConversation(sessionId);
+    const controls = this.cakeChatControls.find((item) => item.sessionId === sessionId);
+    const subagentCatalog = this.findSubagentCatalog(sessionId);
+    const scheduledMessageCatalog = this.findScheduledMessageCatalog(sessionId);
+    const discussionCatalog = this.findDiscussionCatalog(sessionId);
+    if (!model || !controls || !subagentCatalog || !scheduledMessageCatalog || !discussionCatalog)
+      throw new Error("Cake Chat models missing for loaded session " + sessionId);
+    return { model, controls, subagentCatalog, scheduledMessageCatalog, discussionCatalog };
+  }
+
+  ensureCakeChat(sessionId: string) {
+    this.cakeChatConversation(sessionId);
+    this.controlsForCakeChat(sessionId);
+    this.subagentCatalog(sessionId);
+    this.scheduledMessageCatalog(sessionId);
+    this.discussionCatalog(sessionId);
+  }
+
+  findCakeChatConversation(sessionId: string) {
+    return this.cakeChatConversations.find((session) => session.sessionId === sessionId);
+  }
+
   cakeChatConversation(sessionId: string) {
-    const existing = this.cakeChatConversations.find((session) => session.sessionId === sessionId);
+    const existing = this.findCakeChatConversation(sessionId);
     if (existing) return existing;
     const session = Conversation.create({ sessionId });
     this.cakeChatConversations.push(session);

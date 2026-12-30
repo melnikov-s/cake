@@ -268,17 +268,23 @@ export class SessionCatalogStore extends Store<{
   async lookup(sessionId: string) {
     const existing = this.find(sessionId);
     if (existing?.pending) return existing;
-    const session = await ClientContext.consume(this)!.projectSessions.lookup(
-      { sessionId, ...(existing ? { workingDirectory: existing.workingDirectory } : null) },
-      { signal: this.signal },
-    );
-    this.signal.throwIfAborted();
-    applySessionCatalogGroupUpdate(
-      this.props.model,
-      { projectPath: session.projectPath, resolved: session.resolved },
-      { _tag: "Event", revision: 0, event: { _tag: "Upserted", session } },
-    );
-    return this.find(sessionId);
+    const finish = this.props.model.beginLookup(sessionId);
+    try {
+      const session = await ClientContext.consume(this)!.projectSessions.lookup(
+        { sessionId, ...(existing ? { workingDirectory: existing.workingDirectory } : null) },
+        { signal: this.signal },
+      );
+      this.signal.throwIfAborted();
+      if (!finish() || this.find(sessionId)?.pending) return this.find(sessionId);
+      applySessionCatalogGroupUpdate(
+        this.props.model,
+        { projectPath: session.projectPath, resolved: session.resolved },
+        { _tag: "Event", revision: 0, event: { _tag: "Upserted", session } },
+      );
+      return this.find(sessionId);
+    } finally {
+      finish();
+    }
   }
 
   get sessionsById(): ReadonlyMap<string, SessionSummary | PendingSessionSummary> {

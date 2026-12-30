@@ -13,6 +13,18 @@ const SAVE_DELAY_MS = 2_000;
 /** The longest a change waits while others keep arriving; also what a crash can lose. */
 const MAX_SAVE_DELAY_MS = 5_000;
 
+export function checkpoint(persistence: WindowStatePersistence | undefined) {
+  if (!persistence)
+    return Promise.reject(new Error("Window-state saving is disabled for this window."));
+  return persistence.flush();
+}
+
+interface Checkpoint {
+  readonly content: string;
+  readonly save: Promise<void>;
+  dispatched?: Promise<void>;
+}
+
 /** One-way mounted Store snapshot persistence owned by the renderer window. */
 export class WindowStatePersistence implements Disposable {
   private root: Store | undefined;
@@ -20,8 +32,8 @@ export class WindowStatePersistence implements Disposable {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** When the oldest unsaved change arrived. */
   private changedAt: number | undefined;
-  /** The newest state handed to storage. Scrolling and other activity often change nothing in it. */
-  private saved: { readonly content: string; readonly save: Promise<void> } | undefined;
+  /** Equal checkpoints share a result, but a queued checkpoint hasn't reached main yet. */
+  private latest: Checkpoint | undefined;
   private saveQueue: Promise<void> = Promise.resolve();
   private disposed = false;
 
@@ -31,23 +43,28 @@ export class WindowStatePersistence implements Disposable {
   ) {}
 
   observe(root: Store) {
+    if (this.disposed) throw new Error("Window-state saving is unavailable.");
     if (this.unsubscribe) throw new Error("Window State persistence is already observing a Store");
     this.root = root;
     this.unsubscribe = onSnapshot(root, () => this.schedule());
   }
 
-  flush() {
+  async flush() {
     this.cancelTimer();
-    return this.root ? this.enqueue(this.root) : Promise.resolve();
+    if (!this.root) throw new Error("Window-state saving is unavailable.");
+    return this.enqueue(this.root);
   }
 
   /** Sends unsaved changes at once: a reloading page cannot wait for earlier saves to finish. */
   saveBeforeUnload() {
-    if (!this.timer || !this.root) return;
+    if (!this.root || (!this.timer && (!this.latest || this.latest.dispatched))) return;
     this.cancelTimer();
     const { snapshot, content } = this.capture(this.root);
-    if (content !== this.saved?.content)
-      void this.client.windowState.save(snapshot).catch(() => undefined);
+    if (this.latest?.dispatched && content === this.latest.content) return;
+    // Main serializes writes. Bypass the renderer queue while IPC is still live.
+    const handoff = this.client.windowState.save(snapshot);
+    void handoff.catch(() => undefined);
+    if (this.latest?.content === content) this.latest.dispatched = handoff;
   }
 
   [Symbol.dispose]() {
@@ -98,18 +115,24 @@ export class WindowStatePersistence implements Disposable {
 
   private enqueue(root: Store) {
     const { snapshot, content } = this.capture(root);
-    if (this.saved?.content === content) return this.saved.save;
-    const save = this.saveQueue
-      .then(() => {
-        if (!this.disposed) return this.client.windowState.save(snapshot);
-      })
-      .catch((error) => {
-        if (this.saved?.save === save) this.saved = undefined;
-        if (!this.disposed) this.reportError(error);
-        throw error;
-      });
-    this.saved = { content, save };
-    this.saveQueue = save.catch(() => undefined);
-    return save;
+    if (this.latest?.content === content) return this.latest.save;
+    const entry: Checkpoint = {
+      content,
+      save: this.saveQueue
+        .then(() => {
+          if (entry.dispatched) return entry.dispatched;
+          if (this.disposed) throw new Error("Window closed before the checkpoint was saved.");
+          entry.dispatched = this.client.windowState.save(snapshot);
+          return entry.dispatched;
+        })
+        .catch((error) => {
+          if (this.latest === entry) this.latest = undefined;
+          if (!this.disposed) this.reportError(error);
+          throw error;
+        }),
+    };
+    this.latest = entry;
+    this.saveQueue = entry.save.catch(() => undefined);
+    return entry.save;
   }
 }

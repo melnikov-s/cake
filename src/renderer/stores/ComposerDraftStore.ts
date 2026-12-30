@@ -127,6 +127,15 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
     ];
   }
 
+  /** A phone reload prefers its text record to the tab snapshot. Never clear the
+   * other draft when that record is missing, stale, or inaccessible. */
+  verifyPhoneCheckpoint() {
+    const storage = this.client.phoneDrafts;
+    const { sessionId } = this.props;
+    if (storage && sessionId && (storage.read(sessionId) ?? "") !== this.text)
+      throw new Error("The phone draft could not be saved.");
+  }
+
   setText(value: string) {
     this.text = value;
   }

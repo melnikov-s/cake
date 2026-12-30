@@ -205,6 +205,27 @@ function renderSessions(selectedSessionId = "parent", landing: "merge" | "pull-r
 afterEach(cleanup);
 
 describe("Worktree landing completion toasts", () => {
+  it.each(["landed", "complete"] as const)(
+    "retries a failed %s acknowledgement without repeating presentation",
+    async (phase) => {
+      using f = renderSessions("standalone");
+      const store = f.root.sessionRegistry.findSession("standalone")!.worktreeStore;
+      // Settle initial status demand before injecting the terminal projection.
+      await act(async () => store.refresh());
+      f.cancelLanding.mockRejectedValueOnce(new Error("offline"));
+      await f.publish({ ...landed("op", "/standalone", "standalone"), phase });
+      await waitFor(() => expect(f.cancelLanding).toHaveBeenCalledOnce());
+      expect(f.toasts()).toHaveLength(phase === "landed" ? 1 : 0);
+      act(() => {
+        for (const { id } of [...f.toasts()]) f.root.toastStore.dismiss(id);
+      });
+      await act(async () => store.refresh());
+      expect(f.cancelLanding).toHaveBeenCalledTimes(2);
+      await act(async () => store.refresh());
+      expect(f.cancelLanding).toHaveBeenCalledTimes(2);
+      expect(f.toasts()).toHaveLength(0);
+    },
+  );
   it.each(["event-first", "snapshot-first", "resolution-failed"] as const)(
     "announces auto-merge with session identity once across family observers and event paths: %s",
     async (order) => {

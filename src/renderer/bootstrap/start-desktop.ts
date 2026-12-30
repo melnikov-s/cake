@@ -31,7 +31,7 @@ import { observeDictation } from "../observers/dictation";
 import { observeSignedInBrowsers } from "../observers/signed-in-browsers";
 import { observeSpeechOutput } from "../observers/speech-output";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
-import { WindowStatePersistence } from "../persistence/WindowStatePersistence";
+import { checkpoint, WindowStatePersistence } from "../persistence/WindowStatePersistence";
 import { makeRemoteRuntime, makeRuntime, type Runtime } from "../runtime";
 import { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
 import { mountRootStore } from "./mount-root-store";
@@ -108,6 +108,7 @@ export async function startDesktop(
   window.addEventListener(
     "pagehide",
     () => {
+      client.outbox?.[Symbol.dispose]();
       connection[Symbol.dispose]();
       void runtime.dispose();
     },
@@ -152,7 +153,7 @@ async function mountDesktop(
   const rootStore = mountRootStore(
     client,
     snapshot,
-    () => persistenceRef.current?.flush() ?? Promise.resolve(),
+    () => checkpoint(persistenceRef.current),
     projection,
     connection,
     connection.remote ? connection : undefined,
@@ -269,11 +270,23 @@ async function mountDesktop(
   );
   // The window is already visible; the model loads in main's speech process, off this thread.
   if (!overlay) rootStore.dictationStore.preloadOnLaunch();
+  // Remote connections install their runtime teardown before the async mount finishes.
+  // Capture runs before either host tears down IPC, regardless of registration order.
+  if (persistence)
+    window.addEventListener(
+      "pagehide",
+      () => {
+        try {
+          persistence.saveBeforeUnload();
+        } finally {
+          persistence[Symbol.dispose]();
+        }
+      },
+      { capture: true, once: true },
+    );
   window.addEventListener(
     "pagehide",
     () => {
-      persistence?.saveBeforeUnload();
-      persistence?.[Symbol.dispose]();
       stopObservingConnection();
       stopObservingSharing();
       stopObservingSignedInBrowsers();

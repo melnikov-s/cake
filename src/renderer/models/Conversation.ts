@@ -64,9 +64,9 @@ export class Conversation extends Model {
   /** Originals explicitly paged by the user, never persisted in window snapshots. */
   @transient earlierParts: UiPart[] = observable([]);
   @transient transcriptSnapshotRevision = 0;
-  @transient incomingAnchors: IncomingPartAnchor[] = observable([]);
+  @transient readonly incomingAnchors: IncomingPartAnchor[] = observable([]);
   /** Rebuilt from durable inbox state on observation/reconnect; never window-persisted. */
-  @transient incomingParts: UiPart[] = observable([]);
+  @transient readonly incomingParts: UiPart[] = observable([]);
 
   reconcileIncomingOrder(parts: readonly UiPart[]) {
     const ids = new Set(parts.map((part) => part.id));
@@ -82,25 +82,25 @@ export class Conversation extends Model {
   /** Sessions with the same models share one catalog, owned by RootProjection. */
   @modelRef(ModelOptionCatalog) modelCatalog: ModelOptionCatalog | undefined;
   thinkingLevel: ThinkingLevel = "off";
-  availableThinkingLevels: readonly ThinkingLevel[] = observable([]);
+  readonly availableThinkingLevels: readonly ThinkingLevel[] = observable([]);
   piSettings: ConversationSnapshot["piSettings"] = undefined;
   streaming = false;
   queuePaused = false;
   /** Pi-accepted turns bridge command acceptance to the first streaming event. */
-  activeTurnIds: string[] = observable([]);
+  readonly activeTurnIds: string[] = observable([]);
   /** Window-local ordering marker for turn settlements observed after this Model was created. */
   @transient settledTurnRevision = 0;
   /** Bounded window-local acknowledgement projection for correlated coordination turns. */
   @transient
-  settledTurns: Array<{
+  readonly settledTurns: Array<{
     turnId: string;
     outcome: "complete" | "failed" | "aborted";
     stopped?: boolean;
   }> = observable([]);
   /** Skills and temporary instructions active in this permanent chat. Durable state is Cake's. */
   @transient ephemeralInstructions: readonly EphemeralInstruction[] = [];
-  diagnostics: string[] = observable([]);
-  commands: ConversationSnapshot["commands"] = observable([]);
+  readonly diagnostics: string[] = observable([]);
+  readonly commands: ConversationSnapshot["commands"] = observable([]);
   usage: ConversationSnapshot["usage"] = undefined;
   /** When each background job last wrote something. Which jobs there are is in the session list. */
   @transient backgroundOutput: BackgroundOutputTimes = {};

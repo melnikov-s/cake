@@ -10,6 +10,13 @@ export function browserStorage() {
   const storage: OutboxStorage = {
     connect: (page) => {
       drop = page.drop;
+      page.signal.addEventListener(
+        "abort",
+        () => {
+          if (drop === page.drop) drop = () => undefined;
+        },
+        { once: true },
+      );
       page.take(saved());
     },
     put: (item) => void messages.set(item.id, JSON.stringify(item)),

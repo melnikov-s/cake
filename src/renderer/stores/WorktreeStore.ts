@@ -68,13 +68,47 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
   private readonly refreshingWorkspacePaths = observable(new Set<string>());
   private readonly refreshAgainWorkspacePaths = observable(new Set<string>());
   private observedWorkspacePath: string | undefined;
+  private presentedOperationId: string | undefined;
   private completedOperationId: string | undefined;
 
   constructor(props: WorktreeStore["props"]) {
     super(props);
     this.reaction(
-      () => this.props.operation(),
+      () => {
+        const operation = this.props.operation();
+        if (!operation) return undefined;
+        const {
+          operationId,
+          phase,
+          error,
+          cleanupFailures,
+          resolvedSessionIds,
+          resolveAfterLanding,
+        } = operation;
+        return {
+          operationId,
+          phase,
+          error,
+          cleanupFailures,
+          resolvedSessionIds,
+          resolveAfterLanding,
+        };
+      },
       (operation, previous) => {
+        if (
+          operation &&
+          previous &&
+          operation.operationId === previous.operationId &&
+          operation.phase === previous.phase
+        ) {
+          const current = this.props.operation();
+          if (current) this.applyOperationPresentation(current);
+          if (
+            (operation.phase !== "landed" && operation.phase !== "complete") ||
+            this.completedOperationId === operation.operationId
+          )
+            return;
+        }
         if (!operation && previous) this.forgetOperation(previous.operationId);
         const workspacePath = this.props.workspacePath();
         if (workspacePath) void this.refresh(workspacePath);
@@ -240,6 +274,7 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
     this.stalled = false;
     this.error = undefined;
     this.completedOperationId = undefined;
+    this.presentedOperationId = undefined;
   }
 
   async refresh(requestedWorkspacePath?: string) {
@@ -489,7 +524,6 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
     }
     this.applyOperationPresentation(operation);
     if (operation.phase === "landed" && this.completedOperationId !== operation.operationId) {
-      this.completedOperationId = operation.operationId;
       await this.finishLanded(workspacePath, {
         operationId: operation.operationId,
         resolved:
@@ -504,13 +538,14 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
       operation.phase === "complete" &&
       this.completedOperationId !== operation.operationId
     ) {
-      this.completedOperationId = operation.operationId;
+      const { operationId } = operation;
       await this.managedWorktrees.cancelLanding({
-        operationId: operation.operationId,
+        operationId,
         workspacePath,
         intent: "acknowledge",
       });
-      if (!this.signal.aborted) {
+      if (!this.signal.aborted && this.props.workspacePath() === workspacePath) {
+        this.completedOperationId = operationId;
         this.operationId = undefined;
         this.phase = "idle";
         await this.refresh(workspacePath);
@@ -573,7 +608,12 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
       Reflect.deleteProperty(record, "pendingAutomaticLanding");
       Reflect.deleteProperty(record, "pendingLandingOperationId");
       this.status = { ...currentStatus, merged: true, record };
-      await this.props.onLanded(record, { ...result, manualResolution });
+      if (this.presentedOperationId !== result.operationId) {
+        // Presentation may have emitted a notice before an asynchronous handoff fails.
+        this.presentedOperationId = result.operationId;
+        await this.props.onLanded(record, { ...result, manualResolution });
+      }
+      if (this.signal.aborted || this.props.workspacePath() !== workspacePath) return;
     }
     this.operationId = undefined;
     await this.managedWorktrees.cancelLanding({
@@ -581,6 +621,8 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
       workspacePath,
       intent: "acknowledge",
     });
+    if (!this.signal.aborted && this.props.workspacePath() === workspacePath)
+      this.completedOperationId = result.operationId;
   }
 
   private assertCanStart(allowAutomaticPause = false) {

@@ -6,6 +6,7 @@ import { applySnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { SessionCatalogUpdate } from "../../../src/contracts/application/catalog-data";
+import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
@@ -31,6 +32,50 @@ function deferred<Value>() {
   });
   return { promise, resolve };
 }
+it.each(["later lookup", "title", "background title", "activity", "removal"] as const)(
+  "keeps %s evidence over a delayed lookup",
+  async (change) => {
+    const old = deferred<SessionSummaryFixture>();
+    const lookup = vi
+      .fn<Client["projectSessions"]["lookup"]>(async () => summary(sessionId, { title: "latest" }))
+      .mockImplementationOnce(() => old.promise);
+    using f = createRendererStoreFixture({
+      sessions: [summary(sessionId)],
+      client: { projectSessions: { lookup } },
+    });
+    const catalog = f.root.sessionCatalogStore;
+    const read = catalog.lookup(sessionId);
+    if (change === "later lookup") await catalog.lookup(sessionId);
+    else if (change === "background title")
+      applySessionSignalsUpdate(f.models.sessionCatalog, {
+        _tag: "TitleChanged",
+        sessionId,
+        title: "latest",
+      });
+    else
+      applySessionCatalogGroupUpdate(
+        f.models.sessionCatalog,
+        { projectPath, resolved: false },
+        {
+          _tag: "Event",
+          revision: 1,
+          event:
+            change === "title"
+              ? { _tag: "TitleChanged", sessionId, title: "latest" }
+              : change === "activity"
+                ? { _tag: "ActivityChanged", sessionId, running: true }
+                : { _tag: "Removed", sessionId },
+        },
+      );
+    old.resolve(summary(sessionId, { title: "obsolete" }));
+    const result = await read;
+    if (change === "removal") expect(result).toBeUndefined();
+    else if (change === "activity") expect(result?.running).toBe(true);
+    else expect(result?.title).toBe("latest");
+    expect(catalog.find(sessionId)).toBe(result);
+  },
+);
+
 async function renderCatalog(
   options: {
     sessions?: SessionSummaryFixture[];

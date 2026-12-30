@@ -3,13 +3,14 @@ import { observeBrowserPageLifecycle } from "./lib/browser-page-lifecycle";
 import { createRoot } from "react-dom/client";
 import { createStore, effect, mount, onSnapshot, toSnapshot } from "r-state-tree";
 import { ConnectionStore } from "./stores/ConnectionStore";
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 import { makeNetworkRuntime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
 import { browserOutboxStorage } from "./persistence/outbox-storage";
 import { BrowserFiles } from "./client/BrowserFiles";
 import { makeWidgetDownloads } from "./client/widget-downloads";
-import { checkBrowserAuthentication } from "./client/BrowserAuthentication";
+import { browserWindowState } from "./persistence/browser-window-state";
+import { pollBrowserAuthentication } from "./client/BrowserAuthentication";
 import { BrowserMenuStore } from "./stores/BrowserMenuStore";
 import { ContextActionMenu } from "./components/ui/context-action-menu";
 import { RootProjection } from "./models/RootProjection";
@@ -38,7 +39,6 @@ import { observeArtifactEvents } from "./observers/artifact-events";
 import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
 import { observeRecordedDictation } from "./observers/recorded-dictation";
 import { observeTerminalEvents } from "./observers/terminal-events";
-import { storeSnapshotSchema } from "./persistence/StoreSnapshot";
 import "streamdown/styles.css";
 import "./styles.css";
 
@@ -54,20 +54,15 @@ const signedInAccount = () =>
   (signInRequired && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
 const account = signedInAccount();
 const snapshotKey = "cake.browser.presentation.v1" + (account ? ":" + account : "");
-const snapshot = (() => {
-  try {
-    const saved = sessionStorage.getItem(snapshotKey);
-    return saved ? Schema.decodeUnknownSync(storeSnapshotSchema)(JSON.parse(saved)) : undefined;
-  } catch {
-    sessionStorage.removeItem(snapshotKey);
-    return undefined;
-  }
-})();
+const tab = browserWindowState(
+  () => sessionStorage.getItem(snapshotKey),
+  (content) => sessionStorage.setItem(snapshotKey, content),
+);
+const { snapshot } = tab;
 const url = new URL("/rpc", window.location.href);
 url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 const connection = mount(createStore(ConnectionStore));
 connection.setOnline(navigator.onLine);
-const authenticationAbort = new AbortController();
 let started = false;
 const runtime = makeNetworkRuntime(url.href, (value) => {
   if (value && signedInAccount() !== account) return window.location.reload();
@@ -87,11 +82,9 @@ const runtime = makeNetworkRuntime(url.href, (value) => {
 const SIGN_IN_CHECK_MS = 5_000;
 const stopCheckingSignIn = effect(() => {
   if (!signInRequired || connection.connected || connection.signedOut) return;
-  const check = () =>
-    void checkBrowserAuthentication(authenticationAbort.signal, () => connection.signInExpired());
-  if (connection.everConnected) check();
-  const timer = setInterval(check, SIGN_IN_CHECK_MS);
-  return () => clearInterval(timer);
+  return pollBrowserAuthentication(connection.everConnected, SIGN_IN_CHECK_MS, () =>
+    connection.signInExpired(),
+  );
 });
 const files = new BrowserFiles();
 const fullscreenSurfaces = new Set<string>();
@@ -164,7 +157,7 @@ const client = makeClient(runtime, {
 const rootStore = mountRootStore(
   client,
   browserInitialSnapshot(snapshot, isPhoneLayout()),
-  async () => persist(),
+  async () => tab.save(() => toSnapshot(rootStore)),
   projection,
   undefined,
   connection,
@@ -209,10 +202,17 @@ if (import.meta.hot && !import.meta.env.SSR && import.meta.env.MODE !== "test")
     registerRoot("BrowserMenus", menus, menus.signal);
     registerRoot("BrowserHistory", history, history.signal);
   });
+if (tab.blocked)
+  rootStore.toastStore.show({
+    tone: "warning",
+    title: "Tab state unavailable",
+    message: tab.blocked.message,
+  });
 function persist() {
+  if (tab.blocked) return;
   try {
     // Browser navigation and drafts are tab-local; never write the desktop window record.
-    sessionStorage.setItem(snapshotKey, JSON.stringify(toSnapshot(rootStore) ?? {}));
+    tab.save(() => toSnapshot(rootStore));
   } catch (error) {
     rootStore.toastStore.show({
       tone: "warning",
@@ -298,7 +298,6 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     runtime.reconnect();
   },
   dispose: () => {
-    authenticationAbort.abort();
     stopPageLifecycle();
     window.removeEventListener("popstate", onPopState);
     stopThemeColor();

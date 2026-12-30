@@ -143,6 +143,8 @@ export function applySessionCatalogGroupUpdate(
             model.sessions.splice(index, 1);
           }
         }
+        for (const id of incomingIds) model.observed(id);
+        for (const { session } of removed) model.observed(session.sessionId);
         if (update._tag === "Snapshot" && query.resolved) {
           model.resolvedHasMoreByProject[query.projectPath] = update.hasMore ?? false;
           if (update.total === undefined) delete model.resolvedTotalByProject[query.projectPath];
@@ -184,7 +186,10 @@ export function applySessionCatalogGroupUpdate(
       });
   }
   batch(() => {
+    if ("sessionId" in event) model.observed(event.sessionId);
+    if (event._tag === "RemovedBatch") for (const id of event.sessionIds) model.observed(id);
     for (const session of incoming) {
+      model.observed(session.sessionId);
       const existing = model.find(session.sessionId);
       if (existing) applySnapshot(existing, session);
       else model.sessions.push(SessionSummary.create(session));

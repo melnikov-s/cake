@@ -240,6 +240,7 @@ export class RootStore extends Store<{
     return createStore(DraftMoveStore, {
       registry: this.sessionRegistry,
       cakeChats: () => this.cakeChatCollectionStore,
+      active: () => this.appShellStore.activeConversation,
       navigation: () => this.navigationStore,
       routing: () => this.screenCaptureStore.destinations,
       persist: () => this.props.flushWindowState(),
@@ -658,30 +659,6 @@ export class RootStore extends Store<{
         ?.projectPath ?? this.sessionCatalogStore.backgroundSession(sessionId)?.projectPath
     );
   }
-  private worktreeOperation(workspacePath: string) {
-    const operation = this.props.projection.worktreeOperations.find(workspacePath);
-    if (!operation) return undefined;
-    return {
-      operationId: operation.operationId,
-      workspacePath: operation.workspacePath,
-      sessionId: operation.sessionId,
-      kind: operation.kind,
-      phase: operation.phase,
-      confirmAgentPrompts: operation.confirmAgentPrompts,
-      promptConfirmation: operation.promptConfirmation,
-      queue: operation.queue,
-      strategy: operation.strategy,
-      allowDirtyTarget: operation.allowDirtyTarget,
-      resolveAfterLanding: operation.resolveAfterLanding,
-      automatic: operation.automatic,
-      cancellationRequested: operation.cancellationRequested,
-      resolvedSessionIds: operation.resolvedSessionIds,
-      cleanupFailures: operation.cleanupFailures,
-      pauseReason: operation.pauseReason,
-      error: operation.error,
-    };
-  }
-
   private requireProjectSessionWorkingDirectory(sessionId: string) {
     const workingDirectory = this.sessionMetadataStore.workingDirectory(sessionId);
     if (!workingDirectory) throw new Error("Cake could not find that session");
@@ -750,6 +727,7 @@ export class RootStore extends Store<{
 
   initialize() {
     this.applicationControlStore.start();
+    this.draftMoveStore.offerRecovery();
     return Promise.resolve();
   }
 
@@ -844,7 +822,8 @@ export class RootStore extends Store<{
         const active = this.appShellStore.activeConversation;
         return active?.kind === "project-session" ? [active.sessionId] : [];
       },
-      worktreeOperation: (workspacePath) => this.worktreeOperation(workspacePath),
+      worktreeOperation: (workspacePath) =>
+        this.props.projection.worktreeOperations.find(workspacePath),
       persistNow: () => this.props.flushWindowState(),
       modelPresets: () => this.settingsStore.modelPresets.presets,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),
@@ -1492,12 +1471,7 @@ export class RootStore extends Store<{
       cakeChatTodos: () => this.props.projection.cakeChatTodos,
       artifactModel: this.props.projection.artifacts,
       isSelected: () => this.appShellStore.selection.kind === "cake-chat",
-      sessionModel: (sessionId) => this.props.projection.cakeChatConversation(sessionId),
-      controlsModel: (sessionId) => this.props.projection.controlsForCakeChat(sessionId),
-      subagentCatalog: (sessionId) => this.props.projection.subagentCatalog(sessionId),
-      scheduledMessageCatalog: (sessionId) =>
-        this.props.projection.scheduledMessageCatalog(sessionId),
-      discussionCatalog: (sessionId) => this.props.projection.discussionCatalog(sessionId),
+      projection: this.props.projection,
       discussionSessionModel: (sessionId, workingDirectory, parentSessionId) =>
         this.props.projection.discussionConversation(sessionId, workingDirectory, parentSessionId),
       modelPresets: () => this.settingsStore.modelPresets.presets,

@@ -1,5 +1,28 @@
 import { expect, it, vi } from "vitest";
-import { checkBrowserAuthentication } from "../../../src/renderer/client/BrowserAuthentication";
+import {
+  pollBrowserAuthentication,
+  checkBrowserAuthentication,
+} from "../../../src/renderer/client/BrowserAuthentication";
+
+it("does not overlap sign-in checks or expire a reconnected page", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = Promise.withResolvers<Response>();
+    const request = vi.fn<typeof fetch>(() => pending.promise);
+    const expire = vi.fn();
+    const stop = pollBrowserAuthentication(true, 5000, expire, request);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(request).toHaveBeenCalledOnce();
+    stop();
+    expect(request.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+    pending.resolve(new Response(null, { status: 401 }));
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(expire).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("reports an expired sign-in only when the host confirms an expired or revoked session", async () => {
   const signal = new AbortController().signal;

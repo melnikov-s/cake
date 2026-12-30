@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { applySnapshot } from "r-state-tree";
+import { applySnapshot, toSnapshot } from "r-state-tree";
 import { observer, StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -20,6 +20,23 @@ import { researchOrigin, researchMarkdown } from "../../fixtures/subagent-report
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { historicalSubagentRuns } from "../../../src/utils/subagent-runs";
+
+it("keeps passive chat activity reads out of the projection and restores loaded models before children", () => {
+  using fixture = createRendererStoreFixture();
+  const { root, models } = fixture;
+  const chats = root.cakeChatCollectionStore;
+  const id = "project-chat:" + "a".repeat(64);
+  expect(chats.activityFor(id)).toBeUndefined();
+  expect(models.findCakeChatConversation(id)).toBeUndefined();
+  expect(models.findSubagentCatalog(id)).toBeUndefined();
+  const session = chats.registry.load(id);
+  session.conversationSessionStore.composerStore.draftStore.setText("Keep me");
+  const snapshot = toSnapshot(root);
+  using next = createRendererStoreFixture({ snapshot });
+  const restored = next.root.cakeChatCollectionStore.registry.find(id)!;
+  expect(restored.model).toBe(next.models.findCakeChatConversation(id));
+  expect(restored.conversationSessionStore.composerStore.draftStore.text).toBe("Keep me");
+});
 
 const Surface = observer(function Surface({ root }: { root: RootStore }) {
   const chat = root.cakeChatCollectionStore.activeSession;

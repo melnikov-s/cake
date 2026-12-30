@@ -27,6 +27,8 @@ export class ArtifactLibraryStore extends Store<{
   activeSessionId: string | undefined;
   boardPreviews: Record<string, string> = {};
   private visibleLineageIds: ReadonlyArray<string> = [];
+  private committedSearch = "";
+  private cursor: { search: string; globalOnly: boolean } | undefined;
   private request = 0;
   private previewRequests: Record<string, number> = {};
   private controller: AbortController | undefined;
@@ -87,7 +89,7 @@ export class ArtifactLibraryStore extends Store<{
 
   setGlobalOnly(globalOnly: boolean) {
     this.globalOnly = globalOnly;
-    void this.load();
+    void this.read(0, 0);
   }
 
   receiveBoardChange(lineageId?: string) {
@@ -136,14 +138,18 @@ export class ArtifactLibraryStore extends Store<{
 
   /** Reads the list from the start. An update keeps as many artifacts as were shown. */
   load({ keepLength = false } = {}) {
+    if (!keepLength) this.committedSearch = this.search;
     return this.read(0, keepLength ? this.loadedCount : 0);
   }
 
   loadMore() {
-    return this.read(this.loadedCount, 0);
+    const sameQuery =
+      this.cursor?.search === this.committedSearch && this.cursor.globalOnly === this.globalOnly;
+    return this.read(sameQuery ? this.loadedCount : 0, 0);
   }
 
   private async read(from: number, atLeast: number) {
+    const query = { search: this.committedSearch, globalOnly: this.globalOnly };
     const request = ++this.request;
     this.controller?.abort();
     const controller = new AbortController();
@@ -158,10 +164,10 @@ export class ArtifactLibraryStore extends Store<{
       do {
         page = await this.client.artifacts.catalog(
           {
-            search: this.search,
+            search: query.search,
             offset: from + items.length,
             limit: pageSize,
-            ...(this.globalOnly ? { global: true } : null),
+            ...(query.globalOnly ? { global: true } : null),
           },
           { signal },
         );
@@ -170,6 +176,7 @@ export class ArtifactLibraryStore extends Store<{
       } while (page.hasMore && page.items.length && items.length < atLeast);
       batch(() => {
         for (const item of items) this.props.model.upsertSummary(item);
+        this.cursor = query;
         const kept = from ? this.visibleLineageIds : [];
         // An artifact published since the last page shifts the ones after it.
         this.visibleLineageIds = [...new Set([...kept, ...items.map((item) => item.id)])];

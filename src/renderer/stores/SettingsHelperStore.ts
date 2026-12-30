@@ -59,8 +59,8 @@ export class SettingsHelperStore extends Store<{
 }> {
   open = false;
   draft = "";
-  turns: HelperTurn[] = observable([]);
-  changes: HelperChange[] = observable([]);
+  readonly turns: HelperTurn[] = observable([]);
+  readonly changes: HelperChange[] = observable([]);
   /** He is at a setting, away from his conversation. */
   away = false;
   /** Controls on screen that show their change, with Undo. */

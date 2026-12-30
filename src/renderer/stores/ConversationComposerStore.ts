@@ -24,6 +24,7 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import { PromptPostProcessingContext } from "./context/PromptPostProcessingContext";
+import { heldPrompt } from "../client/outbox-message";
 import { ClientContext } from "./context/ClientContext";
 
 export type ComposerDeliveryInput = ConversationDeliveryInput;
@@ -313,12 +314,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       const heldId = crypto.randomUUID();
       const sessionId = this.props.sessionId();
       this.draftStore.clearForSubmit();
-      if (sessionId)
-        outbox?.hold(
-          heldId,
-          { operation: "sessionChats.prompt", sessionId, input: { text, attachments } },
-          "return",
-        );
+      if (sessionId) outbox?.hold(heldId, heldPrompt(sessionId, { text, attachments }), "return");
       const pruned = await this.props.toolPruneSession?.(entryId).finally(() => {
         // The transcript the text continues from may be gone, so it is not sent unseen.
         if (this.signal.aborted) outbox?.abandon(heldId);
@@ -326,11 +322,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       });
       if (!pruned) {
         if (!this.signal.aborted && sessionId)
-          this.deliveryStore.giveBack(heldId, {
-            operation: "sessionChats.prompt",
-            sessionId,
-            input: { text, attachments },
-          });
+          this.deliveryStore.giveBack(heldId, heldPrompt(sessionId, { text, attachments }));
         return { handled: true, result: false };
       }
       if (this.signal.aborted) return { handled: true, result: false };

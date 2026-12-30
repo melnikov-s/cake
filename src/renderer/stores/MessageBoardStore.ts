@@ -23,6 +23,7 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
   private request = 0;
   private pending = false;
   private controller: AbortController | undefined;
+  private bodyRequests: Record<number, number> = {};
   private receiptRequests: Record<number, number> = {};
 
   constructor(props: MessageBoardStore["props"]) {
@@ -40,6 +41,7 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
         this.receipts = {};
         this.expanded = [];
         this.showingReceipts = [];
+        this.bodyRequests = {};
         this.receiptRequests = {};
         this.after = 0;
         this.hasMore = false;
@@ -106,6 +108,8 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
     }
   }
   async toggleBody(sequence: number) {
+    const revision = (this.bodyRequests[sequence] ?? 0) + 1;
+    this.bodyRequests = { ...this.bodyRequests, [sequence]: revision };
     if (this.expanded.includes(sequence)) {
       this.expanded = this.expanded.filter((value) => value !== sequence);
       return;
@@ -119,9 +123,10 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
         { lineageId: boardId, sequence },
         { signal: this.operationSignal },
       );
-      if (this.isCurrent(request, boardId)) this.bodies = { ...this.bodies, [sequence]: body };
+      if (this.isCurrent(request, boardId) && this.bodyRequests[sequence] === revision)
+        this.bodies = { ...this.bodies, [sequence]: body };
     } catch (error) {
-      if (this.isCurrent(request, boardId)) {
+      if (this.isCurrent(request, boardId) && this.bodyRequests[sequence] === revision) {
         this.error = error instanceof Error ? error.message : String(error);
         this.readingMore = false;
         this.expanded = this.expanded.filter((value) => value !== sequence);

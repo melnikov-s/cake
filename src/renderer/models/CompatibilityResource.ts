@@ -18,8 +18,8 @@ export class CompatibilityResource extends Model {
   source = "";
   scope: CompatibilityResourceRecord["scope"] = "user";
   origin: CompatibilityResourceRecord["origin"] = "top-level";
-  commands: string[] = observable([]);
-  tools: string[] = observable([]);
+  readonly commands: string[] = observable([]);
+  readonly tools: string[] = observable([]);
   enabled = true;
 
   get value(): CompatibilityResourceRecord {

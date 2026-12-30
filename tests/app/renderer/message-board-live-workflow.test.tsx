@@ -128,6 +128,31 @@ async function setup(
 afterEach(cleanup);
 
 describe("live Workboard workflow", () => {
+  it("ignores an earlier body failure after the same entry reopened successfully", async () => {
+    const release = deferred<void>();
+    let attempts = 0;
+    const f = await setup((backend, id) => ({
+      boardBody: async ({ sequence }) => {
+        if (!attempts++) {
+          await release.promise;
+          throw new Error("Old failure");
+        }
+        return backend.runPromise(boards.browseBody(id, sequence));
+      },
+    }));
+    try {
+      const row = screen.getByRole("button", { name: "First finding" });
+      await f.user.click(row);
+      await f.user.click(row);
+      await f.user.click(row);
+      await screen.findByText("Stable evidence");
+      await act(async () => release.resolve());
+      expect(screen.getByText("Stable evidence")).toBeDefined();
+      expect(screen.queryByText("Old failure")).toBeNull();
+    } finally {
+      await f.dispose();
+    }
+  });
   it("catches an invalidation during a page query, preserves expanded evidence and retries failed updates", async () => {
     const requested = deferred<void>();
     const release = deferred<void>();
