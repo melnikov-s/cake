@@ -64,6 +64,7 @@ import {
 import { openSideChatList } from "../../tests/electron/fixtures/side-chats";
 import {
   createSessionInProject,
+  openArtifactLibrary,
   showSessions,
   showTodos,
 } from "../../tests/electron/fixtures/workspace-navigation";
@@ -2378,6 +2379,8 @@ const inlineArtifactScenario: VisualCaptureScenario = {
     "presentation-chat",
     "popup",
     "menu-fullscreen",
+    "library",
+    "library-fullscreen",
   ],
   async seed(paths, theme) {
     const source = `import React, { useState } from "react";
@@ -2433,6 +2436,35 @@ export default function Visual() {
     );
   },
   async prepare(page, state) {
+    if (state === "library" || state === "library-fullscreen") {
+      await openArtifactLibrary(page);
+      await page
+        .getByRole("navigation", { name: "Artifacts", exact: true })
+        .getByRole("button", { name: /Inline visualization/ })
+        .click();
+      const frame = page.locator('[data-artifact-id="inline-visual"] iframe');
+      const detail = "Expanded detail stays in this view.";
+      const explore = frame.contentFrame().getByRole("button", { name: "Explore detail" });
+      await pointAtWidgetControl(explore);
+      await explore.click();
+      await expect(frame.contentFrame().getByText(detail)).toBeVisible();
+      const width = await frame.evaluate((node) => node.clientWidth);
+      const open = page.getByRole("button", { name: "View Inline visualization fullscreen" });
+      await open.click();
+      const viewer = page.getByRole("dialog", { name: "Inline visualization", exact: true });
+      const expanded = viewer.locator("iframe");
+      await expect(expanded.contentFrame().getByText(detail)).toBeVisible();
+      await expect.poll(() => expanded.evaluate((node) => node.clientWidth)).toBeGreaterThan(width);
+      if (state === "library") {
+        await expanded.contentFrame().getByRole("button", { name: "Hide detail" }).press("Escape");
+        await expect(viewer).not.toBeAttached();
+        await expect(open).toBeFocused();
+        await expect(frame.contentFrame().getByText(detail)).toBeVisible();
+        await expect.poll(() => frame.evaluate((node) => node.clientWidth)).toBe(width);
+      }
+      await page.mouse.move(1, 1);
+      return;
+    }
     await openArtifactScenarioSession(page);
     await page
       .locator(".transcript")
@@ -2539,6 +2571,7 @@ export default function Visual() {
     await page.mouse.move(1, 1);
   },
   region(page, state) {
+    if (state === "library" || state === "library-fullscreen") return page.locator("body");
     if (state === "footer") return page.locator(inlineArtifactEmbed);
     return state === "menu-fullscreen" ||
       state === "popup" ||

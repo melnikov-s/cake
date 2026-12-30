@@ -18,7 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ArtifactIcon, CopyIcon, RestoreIcon } from "@/components/ui/icons";
+import { ArtifactIcon, CopyIcon, ExpandIcon, RestoreIcon } from "@/components/ui/icons";
 import { LoadingState } from "@/components/ui/loading-state";
 import { Select } from "@/components/ui/select";
 import {
@@ -59,6 +59,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
   onOpenSourceLocation?(location: SourceLocation): void;
   wrapArtifact?(artifactId: string, children: ReactNode): ReactNode;
 }) {
+  const [fullscreen, setFullscreen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const lineage = store.selectedLineage;
   if (!lineage)
@@ -112,6 +113,8 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
     <ArtifactHost
       record={record}
       viewingSurface="library"
+      fullscreen={fullscreen}
+      onClose={() => setFullscreen(false)}
       stateSessionId={currentLink ? activeSessionId : undefined}
       messageBoard={store.messageBoardStore}
       inlineWidgets={inlineWidgets}
@@ -150,10 +153,26 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               )}
             </p>
           </div>
-          <OpenArtifactWindowButton
-            artifact={{ id: lineage.id, title: lineage.title }}
-            sessionId={currentLink ? activeSessionId : undefined}
-          />
+          <div className="flex items-center gap-1">
+            {record && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                aria-label={`View ${record.artifact.title ?? lineage.id} fullscreen`}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setFullscreen(true);
+                }}
+              >
+                <ExpandIcon /> Fullscreen
+              </Button>
+            )}
+            <OpenArtifactWindowButton
+              artifact={{ id: lineage.id, title: lineage.title }}
+              sessionId={currentLink ? activeSessionId : undefined}
+            />
+          </div>
           <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/80 bg-muted/40 p-0.5">
             <span className="flex items-center gap-1 px-2 text-xs font-medium text-muted-foreground select-none">
               <CopyIcon /> Copy

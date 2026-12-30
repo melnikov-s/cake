@@ -126,6 +126,7 @@ function renderLibrary(
     ],
     client: {
       inlineWidgets,
+      electron: { setFullscreenSurfaceOpen: async () => undefined },
       artifacts: {
         catalog: async () => page(),
         detail: async (id) => detail(id),
@@ -152,12 +153,14 @@ function renderLibrary(
   const events = artifactObserverWorkflowEvents(fixture.root);
   const view = render(
     <StoreProvider store={fixture.root}>
-      <ArtifactLibrary
-        store={fixture.root.artifactLibraryStore}
-        referencePreviews={fixture.root.artifactReferencePreviewStore}
-        sessions={fixture.root.sessionCatalogStore}
-        inlineWidgets={fixture.root.inlineWidgetStore}
-      />
+      <StoreProvider store={fixture.root.fullscreenSurfaceStore}>
+        <ArtifactLibrary
+          store={fixture.root.artifactLibraryStore}
+          referencePreviews={fixture.root.artifactReferencePreviewStore}
+          sessions={fixture.root.sessionCatalogStore}
+          inlineWidgets={fixture.root.inlineWidgetStore}
+        />
+      </StoreProvider>
     </StoreProvider>,
   );
   return {
@@ -185,6 +188,35 @@ async function confirmRestore(user: ReturnType<typeof userEvent.setup>) {
 afterEach(cleanup);
 
 describe("Artifact library workflow", () => {
+  it("opens the selected revision from the header and restores focus on Escape and close", async () => {
+    await using fixture = renderLibrary();
+    const { user } = fixture;
+    await openReport(user);
+    const revisions = screen.getByRole("combobox", { name: "Selected artifact revision" });
+    await user.selectOptions(revisions, "1");
+    const draft = await screen.findByText("report content r1");
+    const open = screen.getByRole("button", { name: "View Original draft title fullscreen" });
+    expect(open.closest("header")).not.toBeNull();
+    expect(open.textContent).toContain("Fullscreen");
+
+    for (const exit of ["Escape", "button"]) {
+      await user.click(open);
+      const viewer = screen.getByRole("dialog", { name: "Original draft title" });
+      const close = within(viewer).getByRole("button", {
+        name: "Exit fullscreen Original draft title",
+      });
+      expect(document.activeElement).toBe(close);
+      // Browsers without moveBefore (including jsdom) expand the original content in place.
+      expect(viewer.contains(draft) || draft.closest("[data-shown-in-place]") !== null).toBe(true);
+      if (exit === "Escape") await user.keyboard("{Escape}");
+      else await user.click(close);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(open);
+      expect(screen.getByText("report content r1")).toBe(draft);
+      expect((revisions as HTMLSelectElement).value).toBe("1");
+    }
+  });
+
   it.each([
     ["project-chat:" + "a".repeat(64), "Project Chat"],
     [CAKE_CHAT_SESSION_ID, "Cake Chat"],

@@ -146,6 +146,7 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
       </aside>
       <section className="min-h-0 overflow-hidden bg-background">
         <ArtifactLineageDetail
+          key={store.detailStore.selectedLineageId}
           store={store.detailStore}
           referencePreviews={referencePreviews}
           activeSessionId={store.activeSessionId}

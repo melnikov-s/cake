@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { Markdown, fencedCode } from "@/components/ai-elements/markdown";
 import { ArtifactPresentationSurface } from "./artifact-presentation-surface";
 import { ArtifactAttachmentMenu } from "./artifact-attachment-menu";
@@ -34,6 +34,8 @@ interface ArtifactHostProps {
   record: ArtifactRecord;
   presentation?: "workspace" | "inline" | "fullscreen" | "side-panel" | "page";
   viewingSurface?: "library";
+  /** The library puts its fullscreen control in the revision header. */
+  fullscreen?: boolean;
   onClose?(): void;
   wrapContent?(content: ReactNode): ReactNode;
   inlineWidgets?: InlineWidgetStore;
@@ -50,6 +52,7 @@ export const ArtifactHost = observer(function ArtifactHost({
   talk,
   presentation = "workspace",
   viewingSurface,
+  fullscreen: controlledFullscreen,
   onClose,
   wrapContent,
   inlineWidgets,
@@ -60,7 +63,8 @@ export const ArtifactHost = observer(function ArtifactHost({
   onOpenSourceLocation,
 }: ArtifactHostProps) {
   const artifact = record.artifact;
-  const [fullscreen, setFullscreen] = useState(false);
+  const [localFullscreen, setFullscreen] = useState(false);
+  const fullscreen = controlledFullscreen ?? localFullscreen;
   const viewing = useArtifactViewing({
     lineageId: decodeArtifactLineageId(artifact.id),
     revision: decodeArtifactRevisionNumber(artifact.revision),
@@ -142,6 +146,19 @@ export const ArtifactHost = observer(function ArtifactHost({
     );
   }
 
+  const renderExpanded = fullscreen
+    ? (targetRef: Ref<HTMLDivElement>) => (
+        <ArtifactPresentationSurface
+          record={record}
+          sessionId={stateSessionId}
+          openedFrom={openedFrom}
+          onClose={closeFullscreen}
+        >
+          <div ref={targetRef} className="h-full min-h-0 w-full" />
+        </ArtifactPresentationSurface>
+      )
+    : undefined;
+
   if (presentation === "side-panel") {
     const canvas = artifact.kind === "widget" || artifact.kind === "html";
     const content =
@@ -174,24 +191,7 @@ export const ArtifactHost = observer(function ArtifactHost({
           </>
         }
       >
-        <ResizableSurface
-          label={title}
-          fill
-          renderExpanded={
-            fullscreen
-              ? (targetRef) => (
-                  <ArtifactPresentationSurface
-                    record={record}
-                    sessionId={stateSessionId}
-                    openedFrom={openedFrom}
-                    onClose={closeFullscreen}
-                  >
-                    <div ref={targetRef} className="h-full min-h-0 w-full" />
-                  </ArtifactPresentationSurface>
-                )
-              : undefined
-          }
-        >
+        <ResizableSurface label={title} fill renderExpanded={renderExpanded}>
           <article
             {...viewing}
             className={
@@ -242,6 +242,11 @@ export const ArtifactHost = observer(function ArtifactHost({
     );
   }
 
+  // Keep live frames, table filters and media playback in the same mounted view.
+  // Workboard state lives in its store; each board binds to its own scroll container.
+  const moveContent =
+    artifact.kind === "widget" ||
+    (viewingSurface === "library" && artifact.kind !== "message-board");
   return (
     <article
       {...viewing}
@@ -249,40 +254,36 @@ export const ArtifactHost = observer(function ArtifactHost({
       data-artifact-id={artifact.id}
       data-artifact-kind={artifact.kind}
     >
-      {artifact.kind !== "diagram" && artifact.kind !== "message-board" && (
-        <FullscreenButton
-          className="absolute top-0 right-0 z-10 bg-background/85"
-          label={`View ${title} fullscreen`}
-          onClick={() => setFullscreen(true)}
-        />
-      )}
-      {artifact.kind === "widget" ? (
+      {viewingSurface !== "library" &&
+        artifact.kind !== "diagram" &&
+        artifact.kind !== "message-board" && (
+          <FullscreenButton
+            className="absolute top-0 right-0 z-10 bg-background/85"
+            label={`View ${title} fullscreen`}
+            onClick={() => setFullscreen(true)}
+          />
+        )}
+      {moveContent ? (
         <ResizableSurface
           label={title}
+          fill={artifact.kind !== "widget"}
           subtleGrip={presentation === "inline"}
-          renderExpanded={
-            fullscreen
-              ? (targetRef) => (
-                  <ArtifactPresentationSurface
-                    record={record}
-                    sessionId={stateSessionId}
-                    openedFrom={openedFrom}
-                    onClose={closeFullscreen}
-                  >
-                    <div ref={targetRef} className="h-full min-h-0 w-full" />
-                  </ArtifactPresentationSurface>
-                )
-              : undefined
-          }
+          renderExpanded={renderExpanded}
         >
-          <WidgetArtifact
-            artifact={artifact}
-            stateSessionId={stateSessionId}
-            inlineWidgets={inlineWidgets}
-            onInteraction={viewing.onPointerDownCapture}
-            fill
-            presentation={fullscreen ? "workspace" : presentation}
-          />
+          {artifact.kind === "widget" ? (
+            <WidgetArtifact
+              artifact={artifact}
+              stateSessionId={stateSessionId}
+              inlineWidgets={inlineWidgets}
+              onInteraction={viewing.onPointerDownCapture}
+              fill
+              presentation={fullscreen ? "workspace" : presentation}
+            />
+          ) : (
+            <div className={fullscreen ? "h-full min-h-0 overflow-auto" : undefined}>
+              {renderArtifact(fullscreen)}
+            </div>
+          )}
         </ResizableSurface>
       ) : (
         renderArtifact()
@@ -312,7 +313,7 @@ export const ArtifactHost = observer(function ArtifactHost({
           Built with {widgetBuilderLabel(builder)}
         </p>
       )}
-      {fullscreen && artifact.kind !== "widget" && (
+      {fullscreen && !moveContent && (
         <ArtifactPresentationSurface
           record={record}
           sessionId={stateSessionId}
