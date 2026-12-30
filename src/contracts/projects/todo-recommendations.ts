@@ -36,7 +36,7 @@ const uniqueIds = Schema.makeFilter(
 export const RANKING_LIMIT = 10;
 /** A brief handoff, not a copy of the exchange. Expiry follows the conversation, not the ranking. */
 export const DISCUSSION_AGE_MS = 48 * 60 * 60 * 1000;
-export const DISCUSSION_LIMIT = 5;
+const DISCUSSION_LIMIT = 5;
 const discussion = Schema.Struct({
   subjectId: ChatSubjectId,
   reason: line,
