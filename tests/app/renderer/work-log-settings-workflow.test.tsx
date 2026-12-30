@@ -1,15 +1,26 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
+import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
+import { configurationSnapshot } from "./chat-configuration-workflow-fixture";
 import { createCommandClientFinishFixture } from "./command-client-finish-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { addedFile, readFile } from "./work-log-presentation-workflow-fixture";
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function renderSettings(snapshot?: StoreSnapshot) {
   const fixture = createRendererStoreFixture({ snapshot });
@@ -109,4 +120,95 @@ it("lets agents read and change the options that Settings shows", async () => {
   });
   expect(choices()).toEqual({ view: "log", detail: "expanded" });
   view.unmount();
+});
+
+/** The app with one chat, whose work log has a read and an edit. */
+async function renderChatWithEdits() {
+  const fixture = renderAppShellNavigation({}, { names: ["alpha"], history: ["alpha"] });
+  const { root, user } = fixture;
+  const parts: UiPart[] = [readFile("first"), addedFile()];
+  root.sessionRegistry
+    .findSession("alpha")!
+    .conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition({
+      kind: "top",
+    });
+  act(() => {
+    applyConversationUpdate(fixture.models.projectConversation("alpha", "/alpha"), {
+      _tag: "Snapshot",
+      revision: 2,
+      snapshot: { ...configurationSnapshot("alpha", []), parts },
+    });
+  });
+  const title = () => screen.findByText("Work log", { exact: true });
+  await title();
+  const leaveSettings = async () => {
+    await user.click(screen.getByRole("button", { name: "Back to chat" }));
+    return within((await title()).closest("details")!);
+  };
+  const openSettings = async () => {
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(screen.queryByText("Work log", { exact: true })).toBeNull());
+  };
+  return {
+    user,
+    log: async () => within((await title()).closest("details")!),
+    // The message list takes no clicks until its first layout is done.
+    toggleLog: () => waitFor(async () => user.click(await title())),
+    async visitSettings() {
+      await openSettings();
+      return leaveSettings();
+    },
+    async chooseDetail(detail: "Collapsed" | "Compact" | "Full") {
+      await openSettings();
+      await user.click(await screen.findByRole("button", { name: "Appearance" }));
+      await user.selectOptions(screen.getByRole("combobox", { name: "Work log detail" }), detail);
+      return leaveSettings();
+    },
+    [Symbol.dispose]: () => fixture[Symbol.dispose](),
+  };
+}
+
+type Log = ReturnType<typeof within>;
+/** Whether a step in the log is open. The list draws its steps shortly after it appears. */
+const stepOpen = async (log: Log, name: string) =>
+  (await log.findByRole("button", { name })).getAttribute("aria-expanded") === "true";
+const showSteps = (log: Log) => log.getByRole("button", { name: /View steps$/ });
+const hideSteps = (log: Log) => log.getByRole("button", { name: /Hide steps$/ });
+const expectDiff = (log: Log) =>
+  expect(log.getByRole("region", { name: "File changes to src/added.ts" })).toBeDefined();
+
+it("shows every step of a log with edits on Full, and only the diff on Compact", async () => {
+  using chat = await renderChatWithEdits();
+  let log = await chat.chooseDetail("Compact");
+  expectDiff(log);
+  // Closing the steps before Full is chosen says nothing about Full.
+  await chat.user.click(showSteps(log));
+  await chat.user.click(hideSteps(log));
+  expect(showSteps(log)).toBeDefined();
+
+  log = await chat.chooseDetail("Full");
+  expectDiff(log);
+  expect(await stepOpen(log, "read")).toBe(true);
+  expect(await stepOpen(log, "write")).toBe(true);
+  expect(log.getByText("Contents of first")).toBeDefined();
+
+  // Steps that the user closes on Full stay closed.
+  await chat.user.click(hideSteps(log));
+  log = await chat.visitSettings();
+  expectDiff(log);
+  expect(showSteps(log)).toBeDefined();
+});
+
+it("keeps the steps the user opened in a log with edits through a visit to Settings", async () => {
+  using chat = await renderChatWithEdits();
+  await chat.toggleLog();
+  let log = await chat.log();
+  await chat.user.click(showSteps(log));
+  await chat.user.click(await log.findByRole("button", { name: "read" }));
+  expect(await stepOpen(log, "read")).toBe(true);
+
+  log = await chat.visitSettings();
+  expect(await stepOpen(log, "read")).toBe(true);
+  expect(await stepOpen(log, "write")).toBe(false);
+  expect(log.getByText("Contents of first")).toBeDefined();
 });

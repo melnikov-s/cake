@@ -155,7 +155,7 @@ export const ActivityGroup = observer(function ActivityGroup({
   const viewMode = behavior.store.workLogPresentation.viewMode;
   const showDiff = hasDiff && (viewMode === "diff" || viewMode === "auto");
   const open = behavior.store.workLogPresentation.groupOpen(groupId, hasDiff);
-  const [activityStripOpen, setActivityStripOpen] = useState(false);
+  const stepsOpen = behavior.store.workLogPresentation.stepsOpen(groupId);
   const [logElement, setLogElement] = useState<HTMLDivElement | null>(null);
   const logScrollState = useRef<WorkLogScrollState | undefined>(undefined);
   const diffScrollState = useRef<WorkLogScrollState | undefined>(undefined);
@@ -381,11 +381,13 @@ export const ActivityGroup = observer(function ActivityGroup({
                 firstPartId={firstPartId}
                 lastPartId={lastPartId}
                 activityCountLabel={activityCountLabel}
-                open={activityStripOpen}
-                onToggle={() => setActivityStripOpen(!activityStripOpen)}
+                open={stepsOpen}
+                onToggle={() =>
+                  behavior.store.workLogPresentation.setStepsOpen(groupId, !stepsOpen)
+                }
               />
             </div>
-            {activityStripOpen && (
+            {stepsOpen && (
               <div
                 ref={attachLog}
                 data-slot="work-log-scroll"

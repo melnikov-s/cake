@@ -6,22 +6,22 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { nestedAssistant } from "../../tests/fixtures/nested-tool-activity";
 import { store, windowStateDocument } from "../../tests/fixtures/window-state";
-import { openSession } from "../../tests/electron/fixtures/workspace-navigation";
+import { openSession, openSettings } from "../../tests/electron/fixtures/workspace-navigation";
 import type { VisualCaptureScenario } from "./scenarios";
 
 const prompt = "1. this should have been removed! Uh";
 const reply = `That's the **“Ask the companion...”** input. The previous change removed the face icon but explicitly retained Companion shortcuts.`;
 const followUp = "Can the shortcuts stay without it?";
 const command = String.raw`cd /Users/user/dev/cake && git status -sb | head -3; git grep -in 'message companion\|ask the companion' -- src/renderer`;
+const editPrompt = "Show the shortcuts without the input.";
 const assistant = { ...nestedAssistant, model: "claude-sonnet-4-6" };
 
 export const workLogTimelineScenario: VisualCaptureScenario = {
   name: "work-log-timeline",
   description:
-    "Borderless work log in chat with a long command and Reasoning, and a log with only reasoning",
-  states: ["default", "expanded", "titles"],
+    "Borderless work log in chat with a long command and Reasoning, a log with only reasoning, and a log with an edit on Full",
+  states: ["default", "expanded", "titles", "full-edits"],
   async seed({ cakeHome, project, userData }, theme) {
-    const sessionId = "work-log-timeline";
     const timestamp = new Date(0).toISOString();
     const directory = cakeWorkspaceSessionDirectory(project, join(cakeHome, "pi", "sessions"));
     await Promise.all([
@@ -43,7 +43,14 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
         projects: [{ path: project, name: "Cake", addedAt: timestamp, lastOpenedAt: timestamp }],
       }),
     );
-    const entries: SessionEntry[] = [];
+    let entries: SessionEntry[] = [];
+    const save = (sessionId: string) =>
+      writeFile(
+        join(directory, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
+        [{ type: "session", version: 3, id: sessionId, timestamp, cwd: project }, ...entries]
+          .map((entry) => JSON.stringify(entry))
+          .join("\n") + "\n",
+      );
     const append = (id: string, message: Extract<SessionEntry, { type: "message" }>["message"]) => {
       entries.push({
         type: "message",
@@ -105,14 +112,64 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
         { type: "text", text: "Yes. The shortcuts do not depend on the input." },
       ],
     });
-    await writeFile(
-      join(directory, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
-      [{ type: "session", version: 3, id: sessionId, timestamp, cwd: project }, ...entries]
-        .map((entry) => JSON.stringify(entry))
-        .join("\n") + "\n",
-    );
+    await save("work-log-timeline");
+
+    entries = [];
+    append("edit-prompt", { role: "user", content: editPrompt, timestamp: 0 });
+    append("edit-calls", {
+      ...assistant,
+      content: [
+        { type: "toolCall", id: "read", name: "read", arguments: { path: "src/companion.ts" } },
+        {
+          type: "toolCall",
+          id: "edit",
+          name: "edit",
+          arguments: {
+            path: "src/companion.ts",
+            edits: [
+              {
+                oldText: "export const shortcuts = input.visible;",
+                newText: "export const shortcuts = true;",
+              },
+            ],
+          },
+        },
+      ],
+    });
+    for (const [toolName, text] of [
+      ["read", "export const shortcuts = input.visible;"],
+      ["edit", "Successfully replaced text in src/companion.ts"],
+    ] as const)
+      append(`result-${toolName}`, {
+        role: "toolResult",
+        toolCallId: toolName,
+        toolName,
+        content: [{ type: "text", text }],
+        isError: false,
+        timestamp: 2,
+      });
+    append("edit-reply", {
+      ...assistant,
+      stopReason: "stop",
+      timestamp: 3,
+      content: [{ type: "text", text: "The shortcuts now show without the input." }],
+    });
+    await save("work-log-edits");
   },
   async prepare(page, state) {
+    if (state === "full-edits") {
+      await openSession(page, editPrompt);
+      await openSettings(page);
+      await page.getByRole("button", { name: "Appearance", exact: true }).click();
+      await page.getByRole("combobox", { name: "Work log detail" }).selectOption("Full");
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+      const log = page.locator('[data-slot="activity-group"]');
+      await expect(log.locator('[data-slot="tool-details"]')).toHaveCount(2);
+      await expect(log.locator('[data-slot="work-log-diff-scroll"]')).toBeVisible();
+      await page.waitForFunction(() => document.fonts.status === "loaded");
+      await page.mouse.move(10, 10);
+      return;
+    }
     await openSession(page, prompt);
     const workspaceToggle = page.getByRole("button", { name: "Close Workspace", exact: true });
     if (await workspaceToggle.isVisible()) await workspaceToggle.click();
@@ -149,7 +206,7 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
     }
   },
   region(page, state) {
-    return state === "expanded"
+    return state === "expanded" || state === "full-edits"
       ? page.locator('[data-slot="activity-group"]').first()
       : page.locator(".transcript");
   },

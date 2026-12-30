@@ -40,6 +40,8 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
   private localExpansion: WorkLogsExpansion = "collapsed";
   readonly itemOverrides = observable(new Map<string, boolean>());
   readonly groupOverrides = observable(new Map<string, boolean>());
+  /** Logs with edits whose steps the user showed or hid above the diff. */
+  readonly stepsOverrides = observable(new Map<string, boolean>());
   readonly timers = observable(new Map<string, WorkLogTimerState>());
   private tickNow = 0;
   private tickInterval: ReturnType<typeof setInterval> | undefined;
@@ -63,11 +65,8 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
     );
     this.reaction(
       () => this.expansion,
-      () => {
-        // A shared preference change resets every chat, not just its initiating control.
-        this.itemOverrides.clear();
-        this.groupOverrides.clear();
-      },
+      // A shared preference change resets every chat, not just its initiating control.
+      () => this.resetOverrides(),
     );
     this.effect(() => () => this.stopTick());
     this.effect(() => {
@@ -137,10 +136,11 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
       if (!retainedPartIds.has(partId)) this.itemOverrides.delete(partId);
     }
     const retainedGroupIds = new Set(workLogGroupKeys(parts));
-    for (const groupId of this.groupOverrides.keys()) {
-      if (isPositionalGroupKey(groupId) && !retainedGroupIds.has(groupId))
-        this.groupOverrides.delete(groupId);
-    }
+    for (const overrides of [this.groupOverrides, this.stepsOverrides])
+      for (const groupId of overrides.keys()) {
+        if (isPositionalGroupKey(groupId) && !retainedGroupIds.has(groupId))
+          overrides.delete(groupId);
+      }
     if (this.timingActive) this.startTick();
     else this.stopTick();
   }
@@ -209,8 +209,15 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
   setExpansion(expansion: WorkLogsExpansion) {
     if (this.presentation?.setExpansion) this.presentation.setExpansion(expansion);
     else this.localExpansion = expansion;
+    this.resetOverrides();
+  }
+
+  private resetOverrides() {
     this.itemOverrides.clear();
     this.groupOverrides.clear();
+    // Shown steps stay shown on every setting. Hidden ones must not stay hidden on Full.
+    for (const [groupId, open] of this.stepsOverrides)
+      if (!open) this.stepsOverrides.delete(groupId);
   }
 
   cycleExpansion() {
@@ -233,6 +240,15 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
 
   setGroupOpen(groupId: string, open: boolean) {
     this.groupOverrides.set(groupId, open);
+  }
+
+  /** Whether a log that shows its diff also lists its steps. */
+  stepsOpen(groupId: string): boolean {
+    return this.stepsOverrides.get(groupId) ?? this.expansion === "fully-expanded";
+  }
+
+  setStepsOpen(groupId: string, open: boolean) {
+    this.stepsOverrides.set(groupId, open);
   }
 
   itemOpen(partId: string): boolean {
