@@ -108,7 +108,9 @@ Escape. New or changed items never open or close a list or move focus; only the 
 
 [`ConversationActivity`](../../src/renderer/components/conversation-activity.tsx) is the one place
 for what goes on in a chat without the user. Its button in the message box says how much works
-("12 working") or, while nothing does, what waits ("2 messages", "1 scheduled", "3 waiting");
+("12 working") or, while nothing does, what waits in the queue ("2 messages", "3 waiting").
+Scheduled messages always have their own clock and count on that button, with the word
+"scheduled" when alone. Narrow message boxes keep the icons and counts without the words.
 [`activitySummary`](../../src/renderer/lib/activity-summary.ts) has the rule, and the accessible name
 says all of it. The list has up to three parts: Working now, Messages from other sessions and
 Scheduled messages. The first shows three rows and "Show N more", so that the others stay in view.

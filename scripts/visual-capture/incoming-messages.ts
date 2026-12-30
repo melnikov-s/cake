@@ -159,8 +159,9 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
     async prepare(page, state, application) {
       const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
       await expect(composer).toBeVisible({ timeout: 20_000 });
-      const idle = page.getByRole("button", { name: "3 waiting: 2 messages, 1 scheduled" });
+      const idle = page.getByRole("button", { name: "2 messages, 1 scheduled" });
       await expect(idle).toBeVisible({ timeout: 30_000 });
+      await expect(idle.getByText("1", { exact: true })).toBeVisible();
       if (state !== "default") {
         const { width, height } = await page.evaluate(() => ({
           width: innerWidth,
@@ -203,6 +204,8 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
         const activity = page.getByRole("button", { name: "6 working, 2 messages, 1 scheduled" });
         await expect(activity).toBeVisible({ timeout: 20_000 });
         await resize(width, height);
+        await expect(activity.getByText("6", { exact: true })).toBeVisible();
+        await expect(activity.getByText("1", { exact: true })).toBeVisible();
         await expect(
           page.getByRole("button", { name: `Open attention: ${attention}` }),
         ).toBeVisible();

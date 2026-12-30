@@ -215,29 +215,37 @@ export const ActivityButton = observer(function ActivityButton({
   // Without a message box nothing can wait for it.
   const messages = chat?.composerVisible ? chat.incomingPrompts.length : 0;
   const schedule = chat?.scheduledMessageInteraction;
-  const scheduled = schedule?.messages.length ?? 0;
   const queued = working.filter((item) => item.waiting).length;
   const summary = activitySummary({
     working: working.length - queued,
     queued,
     messages,
-    scheduled,
+    scheduled: schedule?.messages.length ?? 0,
   });
   if (!summary) return null;
-  const { count, noun, icon, name } = summary;
+  const { primary, scheduled, name } = summary;
   const trigger = (
     <>
-      <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
-        {icon === "working" ? (
-          <StatusDot status="running" />
-        ) : icon === "messages" ? (
-          <InboxIcon />
-        ) : (
+      {primary && (
+        <>
+          <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
+            {primary.icon === "messages" ? (
+              <InboxIcon />
+            ) : (
+              <StatusDot status={primary.icon === "working" ? "running" : "pending"} />
+            )}
+          </span>
+          <span>{primary.count}</span>
+          <span className="@max-[28rem]/context-composer:sr-only">{primary.noun}</span>
+        </>
+      )}
+      {scheduled > 0 && (
+        <span className="flex items-center gap-1 not-first:border-l not-first:border-foreground/15 not-first:pl-1.5">
           <ClockIcon />
-        )}
-      </span>
-      <span>{count}</span>
-      <span className="@max-[28rem]/context-composer:sr-only">{noun}</span>
+          <span>{scheduled}</span>
+          {!primary && <span className="@max-[28rem]/context-composer:sr-only">scheduled</span>}
+        </span>
+      )}
     </>
   );
   const list = (close: () => void) => (

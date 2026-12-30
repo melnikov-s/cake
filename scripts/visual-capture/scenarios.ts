@@ -8754,7 +8754,7 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
       await expect(
         page.getByRole("list", { name: "Queued prompts" }).getByRole("listitem"),
       ).toHaveCount(1);
-      await page.getByRole("button", { name: "3 waiting: 1 message, 2 scheduled" }).click();
+      await page.getByRole("button", { name: "1 message, 2 scheduled" }).click();
       await expect(
         page.getByRole("region", { name: "Scheduled messages" }).getByRole("listitem"),
       ).toHaveCount(2);

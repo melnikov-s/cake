@@ -63,7 +63,7 @@ function fromCake(
 /** Opens one chat of the app. The Client stands in for the backend that holds the queue. */
 async function openChat(
   kind: ChatKind,
-  options: { running?: boolean; needsAttention?: boolean; scheduled?: string } = {},
+  options: { running?: boolean; needsAttention?: boolean } = {},
 ) {
   let waiting: QueuePart[] = [];
   const change = async (next: QueuePart[]) => {
@@ -216,19 +216,20 @@ async function openChat(
     root.sessionLayoutStore.showSession(ownerId);
     publish([]);
   }
-  if (options.scheduled)
-    applyScheduledMessageUpdate(models.scheduledMessageCatalog(ownerId), {
-      _tag: "Snapshot",
-      revision: 1,
-      messages: [
-        {
-          id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
+  let scheduleRevision = 0;
+  const publishSchedules = (...texts: string[]) =>
+    act(() => {
+      applyScheduledMessageUpdate(models.scheduledMessageCatalog(ownerId), {
+        _tag: "Snapshot",
+        revision: ++scheduleRevision,
+        messages: texts.map((text, index) => ({
+          id: `8de1a807-dc99-49ee-8d35-7a3ed20bef0${index}`,
           targetSessionId: ownerId,
-          text: options.scheduled,
+          text,
           sendAt: "2099-01-01T00:00:00.000Z",
           createdAt: "2026-01-01T00:00:00.000Z",
-        },
-      ],
+        })),
+      });
     });
   const view = render(
     <StoreProvider store={root}>
@@ -246,6 +247,7 @@ async function openChat(
     /** Everything in this chat, without the chat it was opened from. */
     chat: within(panel ? screen.getByRole("complementary", { name: panel }) : view.container),
     publish,
+    publishSchedules,
     /** What the backend would deliver, in its order. */
     waiting: () => waiting.map((part) => part.text),
     [Symbol.dispose]() {
@@ -274,7 +276,8 @@ const part = (chat: Chat, name: string) =>
   within(within(activity(chat)!).getByRole("region", { name }));
 
 it("keeps the user's own and admitted messages in the queue", async () => {
-  using view = await openChat("Project Session", { scheduled: "Check the build tomorrow" });
+  using view = await openChat("Project Session");
+  view.publishSchedules("Check the build tomorrow");
   view.publish([
     fromSession(1, "Steering from a session", "steering"),
     fromWorker(2, "Steering from a worker", "steering"),
@@ -301,7 +304,8 @@ it("keeps the user's own and admitted messages in the queue", async () => {
     "Needs attention: Review merge fix",
     "My scheduled message",
   ]);
-  const button = activityButton(view.chat, "7 waiting: 6 messages, 1 scheduled");
+  const button = activityButton(view.chat, "6 messages, 1 scheduled");
+  expect(button.textContent).toBe("6messages1");
   await view.user.click(button);
   expect(part(view.chat, messagesTitle).getAllByRole("listitem")).toHaveLength(6);
   expect(part(view.chat, "Scheduled messages").getByText("Check the build tomorrow")).toBeDefined();
@@ -316,13 +320,13 @@ it.each(["Project Session", "Project Chat"] as const)(
     using view = await openChat(kind, {
       running: true,
       needsAttention: kind === "Project Chat",
-      scheduled: "Check the build tomorrow",
     });
     const { chat, user } = view;
+    view.publishSchedules("Check the build tomorrow");
     view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
     const button = activityButton(chat, "1 working, 2 messages, 1 scheduled");
-    // It says how much works, and stays out of the bar of the next to-do.
-    expect(button.textContent).toBe("1working");
+    // The schedule stays visible beside the work count, outside the next to-do.
+    expect(button.textContent).toBe("1working1");
     expect(button.closest('[data-slot="next-todo"]')).toBeNull();
     expect(chat.queryAllByRole("group", { name: "Next to-do" })).toHaveLength(
       kind === "Project Chat" ? 1 : 0,
@@ -341,6 +345,33 @@ it.each(["Project Session", "Project Chat"] as const)(
     expect(part(chat, "Scheduled messages").getByText("Check the build tomorrow")).toBeDefined();
   },
 );
+
+it("updates the closed clock count as schedules arrive and leave during work", async () => {
+  using view = await openChat("Project Chat", { running: true });
+  const button = activityButton(view.chat, "1 working");
+  expect(button.querySelector("svg")).toBeNull();
+  view.publishSchedules("Recheck the build", "Read the report");
+  expect(activityButton(view.chat, "1 working, 2 scheduled")).toBe(button);
+  expect(button.textContent).toBe("1working2");
+  expect(button.querySelector("svg")).not.toBeNull();
+  view.publishSchedules("Recheck the build");
+  expect(button.textContent).toBe("1working1");
+  view.publishSchedules();
+  expect(activityButton(view.chat, "1 working")).toBe(button);
+  expect(button.textContent).toBe("1working");
+  expect(button.querySelector("svg")).toBeNull();
+  expect(activity(view.chat)).toBeNull();
+});
+
+it("shows the clock and label alone until the last schedule leaves", async () => {
+  using view = await openChat("Project Session");
+  view.publishSchedules("Recheck the build");
+  const button = activityButton(view.chat, "1 scheduled");
+  expect(button.textContent).toBe("1scheduled");
+  expect(button.querySelector("svg")).not.toBeNull();
+  view.publishSchedules();
+  expect(button.isConnected).toBe(false);
+});
 
 it.each(["Project Session", "Project Chat", "Cake Chat", "side chat", "worker chat"] as const)(
   "has the button in a %s only while something waits",
