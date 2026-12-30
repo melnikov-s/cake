@@ -75,8 +75,13 @@ export default {
     // Widget runtime source read as text and evaluated as an AsyncFunction body, not a module.
     "tests/fixtures/widgets/*.runtime.js",
   ],
-  // The native Effect compiler loads this plugin name from tsconfig; its package is @effect/tsgo.
-  ignoreDependencies: ["vscode", "@effect/language-service"],
+  ignoreDependencies: [
+    "vscode",
+    // The native Effect compiler loads this plugin name from tsconfig; its package is @effect/tsgo.
+    "@effect/language-service",
+    // r-state-tree/lint/v2 requires this alias for the TypeScript 6 compiler API alongside TS 7.
+    "typescript-compiler",
+  ],
   ignoreBinaries: ["swift"],
   ignoreExportsUsedInFile: false,
   compilers: {
