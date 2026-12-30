@@ -59,7 +59,7 @@ afterEach(() => {
 // React proves their user-visible result and subsequent user interactions.
 // Native input/focus, selection gestures and portal geometry are not claimed.
 describe("Application command to renderer workflows", () => {
-  it("commits window settings before acknowledging, updates the real settings controls, and lets the user edit them afterward", async () => {
+  it("commits Cake appearance settings before acknowledging, updates the real settings controls, and lets the user edit them afterward", async () => {
     const persisted = Promise.withResolvers<void>();
     const flush = vi.fn(() => persisted.promise);
     using fixture = renderCommandClientFinish({}, flush);
@@ -91,11 +91,12 @@ describe("Application command to renderer workflows", () => {
     expect(flush).toHaveBeenCalledOnce();
     expect(completed).toBe(false);
     await act(async () => persisted.resolve());
-    expect(await saving).toMatchObject({ ok: true, scope: "window", settings: { theme: "dark" } });
+    expect(await saving).toMatchObject({ ok: true, scope: "cake", settings: { theme: "dark" } });
     await fixture.user.click(screen.getByRole("button", { name: "Light" }));
     await fixture.user.click(screen.getByRole("switch", { name: "Show session characters" }));
     expect(await fixture.invoke("settings.window.get", { section: "appearance" })).toMatchObject({
       ok: true,
+      scope: "cake",
       settings: {
         theme: "light",
         sidebarCharactersEnabled: false,

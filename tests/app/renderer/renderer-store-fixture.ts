@@ -102,13 +102,14 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     options.artifactPage,
   );
 
-  startAppearance(root, options.snapshot, cakeAppearance.current());
-
+  // Starting appearance creates the settings and dictation stores. Dictation wraps its
+  // microphone at construction, so install the fixture's media services first.
   updateStore(root, {
     microphone: options.microphone,
     opusRecorder: options.opusRecorder,
     speechPlayback: options.speechPlayback,
   });
+  startAppearance(root, options.snapshot, cakeAppearance.current());
   return {
     client,
     cakeAppearance,
