@@ -52,6 +52,7 @@ interface Module {
     canvas: HTMLCanvasElement,
     layer: Pick<MarkLayer, "begin" | "move" | "end">,
     panning: () => boolean,
+    interrupted: (interruption: Record<string, unknown>) => void,
   ): () => void;
   groupMarks(strokes: readonly Stroke[]): Mark[];
   MarkLayer: new (canvas: {
@@ -194,6 +195,12 @@ it("tells the shapes that a mark is on from those that are only close", () => {
       picked: [],
       nearby: ["green"],
     });
+  const scribble = mark(line([20, 112], [40, 122], [50, 112], [70, 122], [80, 112]));
+  expect(ids(template.markedShapes(scribble, [far, green]))).toEqual({
+    picked: [],
+    nearby: ["green"],
+  });
+  expect(ids(template.markedShapes(scribble, []))).toEqual({ picked: [], nearby: [] });
 });
 
 it("uses the real form of a shape, not the box around it", () => {
@@ -339,7 +346,7 @@ it("keeps marks in the scene while it scrolls and zooms, and undoes each step", 
   expect(marks.canUndo).toBe(false);
 });
 
-it("keeps every stroke that the system interrupts, and continues one that changes from pen to mouse", () => {
+it("keeps every stroke that the system interrupts, and says how, but never where", () => {
   const { marks } = layer();
   const canvas = Object.assign(new EventTarget(), {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
@@ -348,15 +355,15 @@ it("keeps every stroke that the system interrupts, and continues one that change
     },
     focus: () => undefined,
   }) as unknown as HTMLCanvasElement;
-  const stop = template.followPen(canvas, marks, () => false);
+  const interrupted = vi.fn();
+  const stop = template.followPen(canvas, marks, () => false, interrupted);
+  type Pointer = readonly [id: number, type: "pen" | "touch" | "mouse"];
+  const pen: Pointer = [2, "pen"];
+  const mouse: Pointer = [1, "mouse"];
   let time = 0;
-  const send = (
-    type: string,
-    x: number,
-    { id = 1, pointerType = "pen", buttons = 1 }: Partial<Record<string, any>> = {},
-  ) => {
-    const event = Object.assign(new Event(`pointer${type}`, { cancelable: true }), {
-      pointerId: id,
+  const send = (type: string, [pointerId, pointerType]: Pointer, x: number, buttons = 1) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      pointerId,
       pointerType,
       buttons,
       button: 0,
@@ -364,30 +371,97 @@ it("keeps every stroke that the system interrupts, and continues one that change
       clientY: 0,
     });
     Object.defineProperty(event, "timeStamp", { value: (time += 10) });
-    (type === "down" ? canvas : template.window).dispatchEvent(event);
+    const onCanvas = type === "pointerdown" || type === "lostpointercapture";
+    (onCanvas ? canvas : template.window).dispatchEvent(event);
   };
-  const ends = () => marks.strokes.map(({ points }) => points.at(-1)!.x);
-  const start = (x: number) => {
-    send("down", x);
-    send("move", x + 10);
+  const draw = (pointer: Pointer, x: number) => {
+    send("pointerdown", pointer, x);
+    send("pointermove", pointer, x + 20);
   };
-  start(0);
-  send("cancel", 0);
-  start(100);
-  send("move", 120, { id: 2, pointerType: "mouse" });
-  send("up", 130, { id: 2, pointerType: "mouse", buttons: 0 });
-  // The end never came, and the pen hovers.
-  start(200);
-  send("move", 250, { buttons: 0 });
-  start(300);
-  canvas.dispatchEvent(Object.assign(new Event("lostpointercapture"), { pointerId: 1 }));
-  send("move", 330);
-  // A resting hand is no part of it, and the next stroke does not take it back.
-  send("move", 390, { id: 9, pointerType: "touch" });
-  start(400);
-  send("up", 420, { buttons: 0 });
-  expect(ends()).toEqual([10, 130, 210, 330, 420]);
+  const kept = (...ends: number[]) =>
+    expect(marks.strokes.map(({ points }) => points.at(-1)!.x)).toEqual(ends);
+
+  // Each way to interrupt a stroke, with the next stroke right behind it.
+  draw(pen, 100);
+  send("pointercancel", pen, 0, 0);
+  kept(120);
+  draw([7, "touch"], 400);
+  send("pointercancel", [7, "touch"], 0, 0);
+  kept(120, 420);
+  // Lost capture alone doesn't end the stroke.
+  draw(mouse, 700);
+  send("lostpointercapture", mouse, 720);
+  send("pointermove", mouse, 760);
+  send("pointerup", mouse, 760, 0);
+  kept(120, 420, 760);
+  // Chromium on macOS can end a pen stroke as the mouse. The pen then hovers without its capture.
+  draw(pen, 1000);
+  send("pointerup", mouse, 1025, 0);
+  send("lostpointercapture", pen, 1025, 0);
+  send("pointermove", pen, 1090, 0);
+  kept(120, 420, 760, 1025);
+  // The pen can also come back with a new ID, or never say that it was lifted.
+  draw(pen, 1300);
+  send("pointermove", [3, "pen"], 1340);
+  draw([4, "pen"], 1600);
+  send("pointermove", [4, "pen"], 1690, 0);
+  kept(120, 420, 760, 1025, 1340, 1620);
+  expect(interrupted.mock.calls.map(([{ event, from, to }]) => `${event} ${from} ${to}`)).toEqual([
+    "pointercancel pen pen",
+    "pointercancel touch touch",
+    "pointerup mouse mouse",
+    "pointerup pen mouse",
+    "pointerdown pen pen",
+    "pointermove pen pen",
+  ]);
+  expect(interrupted.mock.calls[3]![0]).toEqual({
+    event: "pointerup",
+    from: "pen",
+    to: "mouse",
+    idChanged: true,
+    captureLost: false,
+    buttons: 0,
+    durationMs: 20,
+  });
+
+  // A resting hand neither ends nor takes over the stroke of the pen.
+  interrupted.mockClear();
+  draw(pen, 1900);
+  draw([8, "touch"], 2500);
+  send("pointerup", [8, "touch"], 2500, 0);
+  send("pointerup", pen, 1930, 0);
+  const six = [120, 420, 760, 1025, 1340, 1620];
+  kept(...six, 1930);
+  expect(interrupted).not.toHaveBeenCalled();
+
+  // One step each, also in the middle of a stroke.
+  marks.undo();
+  kept(...six);
+  draw(pen, 1900);
+  kept(...six, 1920);
+  marks.undo();
+  kept(...six);
+  send("pointerup", pen, 1930, 0);
+  kept(...six);
+
+  // What an interrupted Move or Erase already shows stays, and is one step as well.
+  const placed = marks.strokes;
+  marks.choose("Move");
+  send("pointerdown", pen, 110);
+  send("pointermove", pen, 160);
+  send("pointercancel", pen, 0, 0);
+  kept(170, 420, 760, 1025, 1340, 1620);
+  marks.undo();
+  expect(marks.strokes).toEqual(placed);
+  marks.choose("Erase");
+  send("pointerdown", pen, 110);
+  send("pointercancel", pen, 0, 0);
+  kept(420, 760, 1025, 1340, 1620);
+  marks.undo();
+  expect(marks.strokes).toEqual(placed);
+
+  marks.choose("Draw");
   stop();
-  send("down", 500);
-  expect(marks.strokes).toHaveLength(5);
+  draw(pen, 3000);
+  expect(marks.strokes).toEqual(placed);
 });

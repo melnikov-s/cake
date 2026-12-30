@@ -55,6 +55,7 @@ export class WidgetViewsStore extends Store<{
   constructor(props: WidgetViewsStore["props"]) {
     super(props);
     this.effect(() => {
+      if (!this.views.some(({ recording }) => recording)) return;
       const closing = (event: BeforeUnloadEvent) => {
         if (!this.holdRecordings().length) return;
         event.preventDefault();

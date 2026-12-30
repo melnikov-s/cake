@@ -242,6 +242,27 @@ test("a portable skill and added library create independent native drawings with
         expect.objectContaining({ id: label.id, originalText: "Hello Universe" }),
       ]),
     );
+    // The same folder works as a template of Cake's own. A later version of it reaches the drawing.
+    await packages("install", "@excalidraw/excalidraw@0.18.1");
+    const own = join(cakeHome, "widget-templates/excalidraw-artifacts");
+    await cp(join(repositoryRoot, ".agents/skills/excalidraw-artifacts"), own, { recursive: true });
+    const editor = join(own, "assets/editor.tsx");
+    await writeFile(editor, `${await readFile(editor, "utf8")}\n// A later version\n`);
+    const saved = (await invoke<State>("artifacts.state.read", scope)).value.elements;
+    expect(await invoke("widgets.update-from-template", scope)).toMatchObject({
+      updated: true,
+      template: "excalidraw-artifacts",
+      artifactRevision: 2,
+    });
+    iframe = await open("Hello World", hello.artifactId);
+    await expect(iframe.contentFrame().locator(".excalidraw canvas").first()).toBeVisible();
+    expect((await invoke<State>("artifacts.state.read", scope)).value.elements).toEqual(saved);
+    expect(await invoke("widgets.update-from-template", scope)).toMatchObject({ updated: false });
+    expect(
+      await invoke("widgets.instantiate", { ...examples[0].input, id: "from-home" }),
+    ).toMatchObject({
+      execution: { reusedFrom: "template:excalidraw-artifacts", generated: false },
+    });
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((w) => !w.isVisible() && !w.isFocused()),

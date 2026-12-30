@@ -858,6 +858,12 @@ const readMarksTool = {
         },
       },
       elements: { type: "array", items: { type: "object" } },
+      interruptions: {
+        type: "array",
+        items: { type: "object" },
+        description:
+          "How the system cut the first strokes of this view short, if it did. The strokes stay.",
+      },
     },
   },
 };
@@ -1086,6 +1092,18 @@ export class MarkLayer {
   }
 }
 
+/** How the system cut a gesture short. Never where it was or what was said. */
+export type Interruption = {
+  event: string;
+  from: string;
+  to: string;
+  idChanged: boolean;
+  captureLost: boolean;
+  buttons: number;
+  durationMs: number;
+};
+const keptInterruptions = 5;
+
 /**
  * Chromium on macOS decides for each event whether it is a pen or the mouse. One stroke of an Apple
  * Pencil through Sidecar can go on, or end, as the mouse with another ID, or lose its end. So a
@@ -1095,8 +1113,11 @@ export function followPen(
   canvas: HTMLCanvasElement,
   layer: Pick<MarkLayer, "begin" | "move" | "end">,
   panning: () => boolean,
+  interrupted: (interruption: Interruption) => void,
 ) {
-  let active: { id: number; type: string; lost: boolean } | undefined;
+  let active:
+    | { id: number; type: string; since: number; idChanged: boolean; lost: boolean }
+    | undefined;
   const at = (event: PointerEvent) => {
     const { left, top } = canvas.getBoundingClientRect();
     return { x: event.clientX - left, y: event.clientY - top };
@@ -1113,34 +1134,54 @@ export function followPen(
     // A second finger or a resting hand never continues a stroke.
     if (event.pointerType === "touch" || active.type === "touch") return false;
     active.id = event.pointerId;
+    active.idChanged = true;
     capture(event.pointerId);
     return true;
   };
-  const finish = () => {
+  const finish = (event: PointerEvent) => {
+    if (!active) return;
+    const { type, since, idChanged, lost } = active;
     active = undefined;
     layer.end();
+    if (event.type === "pointerup" && !idChanged && !lost) return;
+    interrupted({
+      event: event.type,
+      from: type,
+      to: event.pointerType,
+      idChanged,
+      captureLost: lost,
+      buttons: event.buttons,
+      durationMs: Math.round(event.timeStamp - since),
+    });
   };
   const down = (event: PointerEvent) => {
     if (event.button > 1 || (active && !active.lost && !belongs(event))) return;
+    finish(event);
     event.preventDefault();
     canvas.focus();
-    active = { id: event.pointerId, type: event.pointerType, lost: false };
+    active = {
+      id: event.pointerId,
+      type: event.pointerType,
+      since: event.timeStamp,
+      idChanged: false,
+      lost: false,
+    };
     capture(event.pointerId);
     layer.begin(at(event), event.timeStamp, panning() || event.button === 1 ? "Pan" : undefined);
   };
   const move = (event: PointerEvent) => {
     if (!belongs(event)) return;
     // Nothing is pressed any more, so the end of the stroke was missed.
-    if (event.buttons === 0) finish();
+    if (event.buttons === 0) finish(event);
     else layer.move(at(event), event.timeStamp);
   };
   const up = (event: PointerEvent) => {
     if (!belongs(event)) return;
     layer.move(at(event), event.timeStamp);
-    finish();
+    finish(event);
   };
   const cancel = (event: PointerEvent) => {
-    if (event.pointerId === active?.id) finish();
+    if (event.pointerId === active?.id) finish(event);
   };
   // Capture only says where events go. The stroke goes on until something else ends it.
   const lost = (event: PointerEvent) => {
@@ -1277,6 +1318,7 @@ function TalkAndDraw({
   const session = useRef<{ chat: string; title: string } | null>(null);
   const message = useRef({ id: "", content: "" });
   const sentMarks = useRef<readonly SentMarks[]>([]);
+  const interruptions = useRef<Interruption[]>([]);
   const marks = useMemo(() => groupMarks(layer.strokes), [layer.strokes]);
 
   useEffect(() => {
@@ -1357,6 +1399,7 @@ function TalkAndDraw({
           message: kept?.message ?? null,
           messages: sentMarks.current.map((candidate) => candidate.message),
           ...readMarks<ExcalidrawElement>(marks, elements, words, options),
+          ...(interruptions.current.length > 0 && { interruptions: interruptions.current }),
         };
       },
     },
@@ -1476,7 +1519,16 @@ function TalkAndDraw({
       const at = { x: event.clientX - left, y: event.clientY - top };
       layer.wheel(at, event.deltaX, event.deltaY, event.ctrlKey || event.metaKey);
     };
-    const unfollow = followPen(canvas, layer, () => space.current);
+    const unfollow = followPen(
+      canvas,
+      layer,
+      () => space.current,
+      (interruption) => {
+        if (interruptions.current.length === keptInterruptions) return;
+        interruptions.current.push(interruption);
+        console.warn("A Talk & Draw stroke was interrupted", interruption);
+      },
+    );
     window.addEventListener("keydown", key);
     window.addEventListener("keyup", release);
     window.addEventListener("blur", release);

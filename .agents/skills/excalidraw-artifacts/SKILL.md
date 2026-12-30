@@ -450,6 +450,8 @@ enough, for example to see where an arrow begins and ends:
   `shapes` adds the full elements of the shapes that the marks are on or near.
 - `messages` in the result lists what can still be read: the last 10 messages of this view.
   They are gone when the view closes or reloads. The message itself then has the facts.
+- `interruptions` says how the system cut strokes short, for example a pen that ended as the
+  mouse. The strokes stay. Use it when the user says that lines are missing or broken.
 - `artifacts.tools` lists the open views of a drawing. If several are open, pass `view`.
 
 ## Installation and renderer changes (not ordinary creation)
@@ -464,9 +466,10 @@ Do not install this library into Cake's application/project dependencies.
 `widget.json` opts it into Cake's generic widget-template preparation. Other
 skills/libraries can use the same mechanism. Renderer changes need real rendering and interaction verification;
 ordinary new diagrams only supply JSON state. Template changes apply after skill
-preparation to newly instantiated drawings, not already accepted widgets. Existing
-widgets retain their published browser output until an explicit source revision;
-do not replace their source or drawing state without authorization.
+preparation to newly instantiated drawings, not already accepted widgets. An existing
+drawing keeps the program it was made with, so one from an older version may lack Talk &
+Draw or a later fix. When the user wants it, call `widgets.update-from-template {lineageId}`:
+the drawing, its links and its ID stay. Never change its source by hand for that.
 
 Talk & Draw is code of this template too. It uses the widget SDK's toolbar actions,
 dictation, chat messages and view tools; Cake has no code for drawings. Keep these properties: marks

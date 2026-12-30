@@ -1474,6 +1474,7 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
       // An agent reads the unsaved marks of this view through the sandbox, without a picture.
       type Marks = {
         messages: string[];
+        interruptions?: object[];
         marks: { number: number; shapes: { id: string }[]; strokes?: { points: unknown[] }[] }[];
         elements?: { id: string }[];
       };
@@ -1505,6 +1506,9 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
         [],
       ]);
       expect(unsent.marks.map(({ strokes: lines }) => lines!.length)).toEqual([1, 2]);
+      expect(unsent.interruptions).toMatchObject([
+        { event: "pointerup", from: "pen", to: "mouse" },
+      ]);
       // The chat and the panel show this drawing too.
       await expect(readMarks({})).rejects.toThrow("Repeat the call with `view`");
 
