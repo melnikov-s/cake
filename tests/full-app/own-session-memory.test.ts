@@ -252,13 +252,14 @@ it("shows in a to-do what was said in Project Chat and in the user's own session
     "Plan the kitchen": ["The grout is sage green.", "Sage green it is."],
   });
   await showTodo(cake, "Plan the kitchen");
-  // A reply to the to-do moves into Focus, which shows what was said before.
   await inProjectChat(cake, "The tap should be brass.", "Brass it is.");
   await shows("The tap should be brass.");
   await shows("The grout is sage green.");
   await shows("Sage green it is.");
 
-  await cake.user.click(screen.getByRole("button", { name: "Exit Focus" }));
+  await cake.user.click(screen.getByRole("button", { name: "All messages" }));
+  await shows("The tap should be brass.");
+  expect(conversation().queryByText("The grout is sage green.")).toBeNull();
   await showTodo(cake, "Plan the kitchen");
   await shows("The tap should be brass.");
   await shows("The grout is sage green.");

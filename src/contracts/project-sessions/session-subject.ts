@@ -5,7 +5,6 @@ import { ChatSubjectId, isChatTopicId, type ChatSubjectTarget } from "../cake-ch
 export const SessionSubject = Schema.Struct({
   chatId: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
   subjectId: ChatSubjectId,
-  mode: Schema.Literals(["focus", "continue"]),
 });
 export interface SessionSubject extends Schema.Schema.Type<typeof SessionSubject> {}
 

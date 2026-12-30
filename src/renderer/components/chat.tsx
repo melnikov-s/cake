@@ -288,10 +288,9 @@ const ChatView = observer(function ChatView({
     () => (composerVisible ? store.retainComposer() : undefined),
     [composerVisible, store],
   );
-  // The to-do selection bar names the conversation while it is focused on one to-do.
+  // The to-do selection bar names the conversation while it is focused on one to-do or topic.
   const showHeader =
-    Boolean(header) &&
-    !(isCakeChatSessionId(store.id) && transcriptBehavior?.todos?.focusedItems.length);
+    Boolean(header) && !(isCakeChatSessionId(store.id) && transcriptBehavior?.todos?.openSubject);
   const composerConfiguration = store.composerConfiguration;
   const recordedDictation = root?.recordedDictationStore;
   useComposerEnterContinuation(
@@ -432,25 +431,6 @@ const ChatView = observer(function ChatView({
           embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
         )}
       >
-        {subject?.mode === "focus" && root && (
-          <div className="pointer-events-auto mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void root.navigationStore.openSession(subject.chatId)}
-            >
-              Exit Focus
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={root.projectSessionCreationStore.finishingFocus(store.id)}
-              onClick={() => root.projectSessionCreationStore.finishFocus(store.id, "promote")}
-            >
-              Continue in My Sessions
-            </Button>
-          </div>
-        )}
         {handoff && root && <HandoffNotice root={root} {...handoff} />}
         {composerVisible && <DictationSubmission store={store} />}
         {composerVisible && (

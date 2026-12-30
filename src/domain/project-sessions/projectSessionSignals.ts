@@ -11,7 +11,6 @@ import type {
 import {
   familyMember,
   familyMemberIds,
-  focusSessionIds,
   type SessionFamily,
   type SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
@@ -88,7 +87,6 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
   const configuration = yield* ProjectSessionConfiguration;
   const locations = [...(yield* projectSessionLocations.locations({ includeInactive: true }))];
   const families = yield* (yield* SessionFamilyStorage).state();
-  const focus = focusSessionIds(families);
   const registered = new Set(locations.map((location) => location.projectPath));
   const familyMembers = new Set<string>();
   const resolution = yield* archive.resolutionSnapshot();
@@ -133,8 +131,7 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
       // A member's own storage bit is not lifecycle authority, even on reconnect.
       if (
         !(familyMembers.has(id) ? resolvedSessionIds.has(id) : resolved.has(id)) &&
-        !isCakeChatSessionId(id) &&
-        !focus.has(id)
+        !isCakeChatSessionId(id)
       )
         signals.set(id, yield* signalFor(id, location, families));
     }
@@ -145,11 +142,11 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
       _tag: "Snapshot",
       purposes: Object.fromEntries(
         (families.sessionPurposes ?? [])
-          .filter((item) => registered.has(item.projectPath) && !focus.has(item.sessionId))
+          .filter((item) => registered.has(item.projectPath))
           .map((item) => [item.sessionId, item.purpose]),
       ),
       sessions: [...signals.values()],
-      resolvedSessionIds: [...resolvedSessionIds].filter((id) => !focus.has(id)),
+      resolvedSessionIds: [...resolvedSessionIds],
     } satisfies ProjectSessionSignalsUpdate,
   };
 });
@@ -173,14 +170,8 @@ const reconcile = Effect.fn("ProjectSessions.reconcileSignals")(function* (
     .projects.some(({ path }) => path === change.projectPath);
   const entries: Reconciled["entries"][number][] = [];
   const seen = new Set<string>();
-  const focus = focusSessionIds(families);
   for (const target of change._tag === "ProjectSessionChanged" ? [change] : change.sessions) {
-    if (
-      seen.has(target.sessionId) ||
-      isCakeChatSessionId(target.sessionId) ||
-      focus.has(target.sessionId)
-    )
-      continue;
+    if (seen.has(target.sessionId) || isCakeChatSessionId(target.sessionId)) continue;
     const family = families.families.find((family) => familyMember(family, target.sessionId));
     const locate = (sessionId: string, workingDirectory: string) =>
       archive.locate(sessionId, {
@@ -249,7 +240,6 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
     const configuration = yield* ProjectSessionConfiguration;
     const archive = yield* SessionArchiveStorage;
     const families = yield* (yield* SessionFamilyStorage).state();
-    if (focusSessionIds(families).has(change.sessionId)) return;
     const family = families.families.find((family) => familyMember(family, change.sessionId));
     const workingDirectory =
       (family && familyMember(family, change.sessionId)?.workingDirectory) ??

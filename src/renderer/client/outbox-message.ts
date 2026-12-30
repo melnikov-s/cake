@@ -18,6 +18,7 @@ export function sessionMessage(input: ConversationDeliveryInput, delivery: Conve
       renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
       responseMode: input.responseMode ?? "text",
       ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
+      ...(input.openSubjectId === undefined ? null : { openSubjectId: input.openSubjectId }),
       ...(input.clientId === undefined ? null : { clientId: input.clientId }),
       ...(input.resumeQueue && delivery === "prompt" ? { resumeQueue: true } : null),
       ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),

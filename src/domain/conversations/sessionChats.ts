@@ -224,7 +224,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
 ) {
   const coordinator = isCakeChatSessionId(input.sessionId);
   if (
-    input.selectedTodoId !== undefined &&
+    (input.selectedTodoId !== undefined || input.openSubjectId !== undefined) &&
     (origin !== "human" ||
       input.applicationGenerated ||
       input.crossSession ||
@@ -232,7 +232,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
   )
     return yield* new SessionChatError({
       operation: "deliver",
-      message: "To-do conversations require a human message in the owning chat.",
+      message: "To-do and topic conversations require a human message in the owning chat.",
     });
   if (delivery === "fyi") {
     if (!input.crossSession || input.attachments.length)
@@ -374,6 +374,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       // never as part of the visible, editable queue row. The sender's id becomes the turn id.
       const admissionId =
         input.selectedTodoId !== undefined ||
+        input.openSubjectId !== undefined ||
         passive.length ||
         reportPage.length ||
         reviewContext ||
@@ -418,6 +419,9 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
                   ...(input.selectedTodoId === undefined
                     ? null
                     : { selectedTodoId: input.selectedTodoId }),
+                  ...(input.openSubjectId === undefined
+                    ? null
+                    : { openSubjectId: input.openSubjectId }),
                   ...(reviewContext === undefined ? null : { reviewContext }),
                 },
                 ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),

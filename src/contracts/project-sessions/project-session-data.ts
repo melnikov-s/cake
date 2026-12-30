@@ -230,12 +230,6 @@ export interface ProjectSessionPromptInput extends Schema.Schema.Type<
   typeof ProjectSessionPromptInput
 > {}
 
-export const FinishFocusInput = Schema.Struct({
-  sessionId: boundedId,
-  action: Schema.Literals(["exit", "promote"]),
-});
-export interface FinishFocusInput extends Schema.Schema.Type<typeof FinishFocusInput> {}
-
 export const ProjectSessionStartInput = Schema.Struct({
   subject: Schema.optionalKey(SessionSubject),
   purpose: Schema.optionalKey(SessionPurpose),

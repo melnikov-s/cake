@@ -1,6 +1,5 @@
 import { Cause, Context, Effect, Exit, Option, Schedule, Stream } from "effect";
 import { authorizedSubject, currentDraftSubjectId } from "./subjectSessions";
-export { finishFocus } from "./subjectSessions";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
@@ -424,8 +423,6 @@ const startSession = Effect.fn("ProjectSessions.startSession")(function* (
         ? relationship.projectPath !== location.projectPath ||
           relationship.subject?.chatId !== subject.chatId ||
           relationship.subject.subjectId !== subject.subjectId ||
-          relationship.subject.mode !== subject.mode ||
-          relationship.focusExited ||
           (relationship.subjectIntegration && relationship.subjectIntegration !== integration)
         : started || bound)
     )

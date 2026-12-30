@@ -10,7 +10,6 @@ import type { cakeRpcPayloadSchemas } from "../../contracts/application/cake-rpc
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { discover } from "../project-sessions/sessionReferences";
-import { focusSessionIds } from "../../contracts/session-families/session-family-document";
 import { selectProjectWidgets } from "./projectWidgets";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ArtifactError } from "../../contracts/artifacts/artifact-data";
@@ -107,8 +106,7 @@ export const projectWidgets = Effect.fn("Artifacts.projectWidgets")(function* ({
   // Identity-only discovery includes standalone sessions, retired worktrees and
   // archived sessions. No sidebar catalogs, transcript reads or runtime acquisition.
   const { roster, familyState } = yield* discover(projectPath).pipe(asError("projectWidgets"));
-  const privateIds = focusSessionIds(familyState);
-  const sessions = roster.map((entry) => entry.sessionId).filter((id) => !privateIds.has(id));
+  const sessions = roster.map((entry) => entry.sessionId);
   return selectProjectWidgets(
     yield* storage.catalog(),
     projectChatSessionId(projectPath),

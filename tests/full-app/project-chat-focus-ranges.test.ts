@@ -44,24 +44,14 @@ it("shows only the focused to-do's messages, live, while switching and after a r
     if (row().getAttribute("aria-pressed") !== "true") await user.click(row());
     await waitFor(() => expect(row().getAttribute("aria-pressed")).toBe("true"));
   };
-  // Explicit attachments in All messages attribute work in the permanent chat. Sending
-  // from the filtered composer itself opens a separate, temporary Project Session.
-  const send = async (text: string, title: string) => {
-    const todos = await showTodos(cake);
-    await user.click(todos.getByRole("button", { name: "Attach to-do as context: " + title }));
-    await user.click(chat().getByRole("button", { name: "All messages" }));
-    await user.type(
-      chat().getByRole("combobox", { name: "Message Project Chat" }),
-      `${text}{Enter}`,
-    );
-    await focus(title);
-  };
+  const send = (text: string) =>
+    user.type(chat().getByRole("combobox", { name: "Message Project Chat" }), `${text}{Enter}`);
   const idle = () =>
     waitFor(() => expect(chat().queryByRole("button", { name: "Stop" })).toBeNull());
 
   await openProjectChat(cake);
   await focus(first);
-  await send("Range alpha one", first);
+  await send("Range alpha one");
   const turn = await model.nextTurn();
   await waitFor(() => expect(working()).not.toBeNull());
   turn.think("Visible work on the first A range.");
@@ -73,6 +63,8 @@ it("shows only the focused to-do's messages, live, while switching and after a r
   await transcript().findByText("No messages yet for this to-do.");
   expect(transcript().queryByText("Range alpha one")).toBeNull();
   expect(working()).toBeNull();
+  // The chat still works on the first to-do, so this waits its turn.
+  await send("Range charlie");
   turn.call("cake", { command: "todos.read", input: { id: todo("11", first).id } }).end();
   const afterTool = await model.nextTurn();
 
@@ -84,15 +76,18 @@ it("shows only the focused to-do's messages, live, while switching and after a r
   await transcript().findByText("First A reply is streaming");
   afterTool.say(" and now complete.").end();
   await transcript().findByText("First A reply is streaming and now complete.");
+  (await model.nextTurn()).say("Answer for charlie.").end();
+  await focus(second);
+  await transcript().findByText("Answer for charlie.");
+  expect(transcript().queryByText("Range alpha one")).toBeNull();
   await idle();
 
-  await focus(second);
-  await send("Range bravo", second);
+  await send("Range bravo");
   (await model.nextTurn()).say("Answer for bravo.").end();
   await transcript().findByText("Answer for bravo.");
   await idle();
   await focus(first);
-  await send("Range alpha two", first);
+  await send("Range alpha two");
   (await model.nextTurn()).call("cake", { command: "projects.list", input: {} }).end();
   (await model.nextTurn()).say("Answer for alpha two.").end();
   await transcript().findByText("Answer for alpha two.");
@@ -107,6 +102,8 @@ it("shows only the focused to-do's messages, live, while switching and after a r
   // Focus shows the saved dialogue. The work behind it is in the whole chat.
   await waitFor(() => expect(workLogs()).toHaveLength(0));
   await user.click(chat().getByRole("button", { name: "All messages" }));
+  for (const text of ["Range alpha one", "Range charlie", "Range bravo", "Range alpha two"])
+    expect(await transcript().findAllByText(text)).toHaveLength(1);
   await transcript().findByText("Answer for bravo.");
   await waitFor(() => expect(workLogs()).toHaveLength(2));
   for (const log of workLogs()) if (!log.open) await user.click(log.querySelector("summary")!);

@@ -21,6 +21,8 @@ export const InternalInput = Schema.TaggedUnion({
     /** What the person said before Cake cleaned it up. */
     original: Schema.optionalKey(OriginalInput),
     selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
+    /** What was open in the chat when the person sent it. */
+    openSubjectId: Schema.optionalKey(ChatSubjectId),
     reviewContext: Schema.optionalKey(ReviewChatContext),
   },
   /** Timer-delivered batch of deferred updates; carries no user text. */

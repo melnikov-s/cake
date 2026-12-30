@@ -6,7 +6,6 @@ export const ProjectSessionCreationContext =
   createContext<
     Pick<
       ProjectSessionCreationStore,
-      | "finishFocus"
       | "start"
       | "request"
       | "checkDefault"

@@ -7,7 +7,6 @@ import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-ident
 import type { ProjectWidget } from "../../contracts/artifacts/artifact-lineage";
 import type { WidgetDirectoryStore } from "./WidgetDirectoryStore";
 import type { WidgetAttachmentStore } from "./WidgetAttachmentStore";
-import type { ConversationComposerStore } from "./ConversationComposerStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 
 import {
@@ -25,11 +24,7 @@ export class WorkspaceNavigatorStore extends Store<{
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
   todoLayout?(): TodoListLayout;
-  openFocusedTodo(
-    chatId: string,
-    item: { id: string; title: string },
-    mode: "focus" | "continue",
-  ): ConversationComposerStore | undefined;
+  continueOpenSubject(chatId: string, subject: { id: string; title: string }): void;
   openProjectTodo(scope: string, id: string): Promise<boolean>;
   attachTodoContext(scope: string, id: string, name: string, text: string): Promise<void>;
   companionSession():
@@ -281,8 +276,8 @@ export class WorkspaceNavigatorStore extends Store<{
     return this.props.attachTodoContext(scope, id, name, text);
   }
 
-  openFocusedTodo(chatId: string, item: { id: string; title: string }, mode: "focus" | "continue") {
-    return this.props.openFocusedTodo(chatId, item, mode);
+  continueOpenSubject(chatId: string, subject: { id: string; title: string }) {
+    this.props.continueOpenSubject(chatId, subject);
   }
 
   /** Beside a Project Session, open the owning chat. In Cake Chat, keep Focus local. */

@@ -88,7 +88,6 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
         }),
       ),
     ),
-  "projectSessions.finishFocus": projectSessionOperations.finishFocus,
   "projectSessions.attach": (input) => projectSessionOperations.attach(input),
   "projectSessions.open": (target) =>
     withConnection((connectionId) =>

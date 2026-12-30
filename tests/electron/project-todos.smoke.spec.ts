@@ -388,13 +388,12 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await expect
       .poll(() => requests.some((request) => latestUser(request).includes("INPUT_SELECTED")))
       .toBe(true);
-    // A message sent from Focus opens a session of its own (9ddf27d89).
+    // It is an ordinary message of the Project Chat, whose composer stays.
+    await expect(input).toHaveValue("");
+    await expect(reviewFocus).toHaveAttribute("aria-pressed", "true");
     const pane = page.locator('[data-slot="session-pane"]');
     const transcript = pane.locator(".transcript").last();
     const selected = transcript.getByText("INPUT_SELECTED", { exact: true });
-    const exitFocus = page.getByRole("button", { name: "Exit Focus", exact: true });
-    await expect(exitFocus).toBeVisible();
-    await expect(input).toHaveCount(0);
     await expect(selected).toBeVisible();
     expect(
       JSON.stringify(
@@ -408,12 +407,9 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     finish.resolve();
     const answer = transcript.getByText("Streaming selected answer complete.", { exact: true });
     await expect(answer).toBeVisible();
-    await exitFocus.click();
-    await expect(input).toHaveValue("");
-    await showTodos(page);
+    await pane.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(reviewFocus).toHaveAttribute("aria-pressed", "false");
-    // The exchange belongs to the to-do, not to the Project Chat it started from.
-    await expect(selected).toHaveCount(0);
+    await expect(selected).toBeVisible();
     await review.hover();
     await review
       .getByRole("button", { name: "Attach to-do as context: Review conversations" })

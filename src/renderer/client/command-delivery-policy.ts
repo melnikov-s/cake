@@ -168,7 +168,6 @@ const deliveries = {
   "piSettings.update": "action",
   "planUsage.list": "read",
   "planUsage.read": "read",
-  "projectSessions.finishFocus": "action",
   "projectSessions.attach": "action",
   "projectSessions.callCakeOperation": "action",
   "projectSessions.dispatchExtensionCompanionAction": "action",

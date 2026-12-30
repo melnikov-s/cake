@@ -19,7 +19,6 @@ import {
 import type { ScheduledMessage } from "../../contracts/scheduled-messages/scheduled-message-data";
 import {
   familyMemberIds,
-  focusSessionIds,
   landingHoldReason,
   NOTICE_DELIVERY_MAX_FAILURES,
   STALL_PREFIX,
@@ -113,7 +112,6 @@ function delegationsOf(
   const children = new Set(
     document.families.flatMap((family) => family.children.map(({ sessionId }) => sessionId)),
   );
-  const focused = focusSessionIds(document);
   const spawns = new Map(document.spawnedSessions.map((spawn) => [spawn.sessionId, spawn]));
   const open = new Map<string, ProjectTodo>();
   for (const list of [cakeChatTodos, ...projects.map((project) => project.todos)])
@@ -130,8 +128,7 @@ function delegationsOf(
       chatId &&
       isCakeChatSessionId(chatId) &&
       registered.has(projectPath) &&
-      !children.has(sessionId) &&
-      !focused.has(sessionId)
+      !children.has(sessionId)
       ? [{ sessionId, projectPath, chatId, spawn, todo: open.get(sessionId) }]
       : [];
   });

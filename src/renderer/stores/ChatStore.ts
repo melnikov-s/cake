@@ -2,7 +2,7 @@ import { restoreOriginal, type OriginalInput } from "../../contracts/conversatio
 import type { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
-import type { ConversationComposerStore } from "./ConversationComposerStore";
+import type { MessageSubject, OpenSubject } from "./ConversationDeliveryStore";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
 import type { CaptureDestination } from "../../contracts/desktop/screen-capture-data";
 import { CaptureDestinationPickerStore } from "./CaptureDestinationPickerStore";
@@ -163,8 +163,8 @@ export interface ChatStoreProps {
   setDraft?(value: string): void;
   canSubmit(draft: string, unselected?: boolean): boolean;
   submitProblem?(): SubmitProblem | undefined;
-  selectedTodoId?(): string | undefined;
-  captureFocus?(): (() => ConversationComposerStore | undefined) | undefined;
+  /** Permanent chats only: the to-do or topic shown in place of all messages. */
+  openSubject?(): OpenSubject | undefined;
   submit(
     draft: string,
     options?: {
@@ -174,7 +174,7 @@ export interface ChatStoreProps {
       onSubmitted?(): void;
       resumeQueue?: boolean;
       postProcessPrompt?: boolean;
-      selectedTodoId?: string | null;
+      subject?: MessageSubject;
       unselected?: boolean;
     },
   ): Promise<boolean | void | { turnId: string }>;
@@ -196,7 +196,7 @@ export interface ChatStoreProps {
   updateAnnotation?(id: string, update: Partial<Omit<Annotation, "id">>): void;
   removeAnnotation?(id: string): void;
   /** Sends one annotation as its own message and leaves the draft alone. */
-  sendAnnotation?(annotation: Omit<Annotation, "id">, selectedTodoId?: string): void;
+  sendAnnotation?(annotation: Omit<Annotation, "id">, subject?: MessageSubject): void;
   suggestFiles?(prefix: string): Promise<ReadonlyArray<FileSuggestion>>;
   focusRequestRevision?(): number;
   focusRequestIsExplicit?(): boolean;
@@ -671,9 +671,10 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (!question) return;
     this.transcriptInteraction.noteSentMessage();
     SentMessageContext.consume(this)?.(this.id);
+    const open = this.props.openSubject?.();
     this.props.sendAnnotation?.(
       { messageId: part.id, entryId: part.entryId, ...question, comment: label },
-      this.props.selectedTodoId?.(),
+      open && { open },
     );
   }
 
@@ -1122,10 +1123,10 @@ export class ChatStore extends Store<ChatStoreProps> {
     }
   }
 
-  private submissionTodoId() {
-    if (!this.props.selectedTodoId) return;
-    const selected = this.props.selectedTodoId();
-    if (selected) return selected;
+  private submissionSubject(): MessageSubject | undefined {
+    if (!this.props.openSubject) return;
+    const open = this.props.openSubject();
+    if (open) return { open };
     const targets = new Set(
       this.props
         .composerDraft?.()
@@ -1133,7 +1134,9 @@ export class ChatStore extends Store<ChatStoreProps> {
           replyTodo?.sessionId === this.id ? [replyTodo.id] : [],
         ),
     );
-    return targets.size > 1 ? null : targets.values().next().value;
+    const [selectedTodoId] = targets;
+    if (selectedTodoId === undefined) return;
+    return { selectedTodoId: targets.size > 1 ? null : selectedTodoId };
   }
 
   async submit(
@@ -1187,9 +1190,8 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (pausedSubmission) this.cancelEnterContinuation();
     if (composerSubmission) this.lastComposerTurnId = undefined;
     const conversationId = this.id;
-    const selectedTodoId = this.submissionTodoId();
-    // Capture the destination before dictation or other asynchronous preparation can change the filter.
-    const focus = this.props.captureFocus?.();
+    // Before dictation or other asynchronous preparation, during which the person can open another.
+    const subject = this.submissionSubject();
     this.submittingLocally = true;
     let submission: DictationSubmission | undefined;
     let accepted = false;
@@ -1219,20 +1221,6 @@ export class ChatStore extends Store<ChatStoreProps> {
         if (this.enterContinuation?.generation === options?.enterContinuation)
           this.cancelEnterContinuation();
         return false;
-      }
-      if (focus && !this.editingMessage) {
-        const destination = focus();
-        if (!destination) return false;
-        accepted = true;
-        return (
-          (await destination.submit(
-            undefined,
-            options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
-            undefined,
-            true,
-            Boolean(composerSubmission && options?.composer !== "voice"),
-          )) !== false
-        );
       }
       // Capture the actual admitted input after final recognition, before delivery
       // can clear the draft/attachments or end an edit. Only Enter carries this signal.
@@ -1267,7 +1255,7 @@ export class ChatStore extends Store<ChatStoreProps> {
         ...(options?.steer ? { steer: true } : null),
         ...(options?.unselected ? { unselected: true } : null),
         onSubmitted: revealSubmission,
-        ...(selectedTodoId === undefined ? null : { selectedTodoId }),
+        ...(subject ? { subject } : null),
         postProcessPrompt: Boolean(composerSubmission && options?.composer !== "voice"),
         ...(composerSubmission ? { resumeQueue: true } : null),
       });

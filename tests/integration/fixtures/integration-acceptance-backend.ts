@@ -316,7 +316,7 @@ try {
         const retry = {
           sessionId: crypto.randomUUID(),
           workingDirectory: project,
-          subject: { chatId, subjectId: "topic-linked", mode: "continue" as const },
+          subject: { chatId, subjectId: "topic-linked" },
           clientId: crypto.randomUUID(),
           text: "Refuse this first send",
           attachments: [],
@@ -339,7 +339,7 @@ try {
         yield* start({
           sessionId,
           workingDirectory: project,
-          subject: { chatId, subjectId: "topic-linked", mode: "continue" },
+          subject: { chatId, subjectId: "topic-linked" },
           configuration: scripted,
           clientId: crypto.randomUUID(),
           text: "Remember the lilac door",

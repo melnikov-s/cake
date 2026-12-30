@@ -1,18 +1,11 @@
-import { Cache, Clock, Effect, Option } from "effect";
+import { Cache, Effect, Option } from "effect";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { isChatTopicId, type ChatMessage } from "../../contracts/cake-chats/chat-memory";
-import {
-  ProjectSessionError,
-  type FinishFocusInput,
-} from "../../contracts/project-sessions/project-session-data";
-import {
-  linkedSubjectTarget,
-  type SessionSubject,
-} from "../../contracts/project-sessions/session-subject";
+import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
+import type { SessionSubject } from "../../contracts/project-sessions/session-subject";
 import type { SessionFamilyDocument } from "../../contracts/session-families/session-family-document";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
-import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { allowedTodoProject, findSharedTodo } from "../cake-chats/sharedTodoConversation";
 
@@ -165,52 +158,3 @@ export const subjectDialogue = Effect.fn("SubjectSessions.dialogue")(function* (
   });
   return (maxChars?: number) => Cache.get(cache, subjectBudget(maxChars));
 });
-
-/** Observation and execution each own a lease. Leaving drops the view, not the
- * execution lease, which the runtime releases when the turn and queue settle. */
-export const finishFocus = Effect.fn("SubjectSessions.finishFocus")(
-  function* ({ sessionId, action }: FinishFocusInput) {
-    const families = yield* SessionFamilyStorage;
-    yield* families.withCreationLock(
-      sessionId,
-      Effect.gen(function* () {
-        const state = yield* families.state();
-        const current = state.sessionPurposes?.find((item) => item.sessionId === sessionId);
-        if (!current?.subject || !current.subjectIntegration) return yield* unavailable();
-        const { subject, projectPath } = current;
-        if (current.focusExited || subject.mode !== "focus") {
-          if (
-            (current.focusExited && action === "exit") ||
-            (subject.mode === "continue" && action === "promote")
-          )
-            return;
-          return yield* unavailable();
-        }
-        const target = linkedSubjectTarget(state, sessionId, projectChatSessionId(projectPath));
-        if (!target) return yield* unavailable();
-        const title = yield* authorizedSubject(projectPath, subject, [sessionId]);
-        if (action === "exit") {
-          yield* (yield* storage()).addNote({
-            key: `focus:${sessionId}`,
-            chatId: subject.chatId,
-            createdAt: yield* Clock.currentTimeMillis,
-            title: `Focus: ${title}`,
-            text: `New dialogue in Focus. Read subject ${target.id} in memory if needed.`,
-          });
-        }
-        yield* families.transitionSubject(sessionId, action);
-        if (action === "promote")
-          yield* (yield* SessionCatalogChanges).publish({
-            _tag: "ProjectSessionChanged",
-            sessionId,
-            projectPath,
-            workingDirectory: projectPath,
-            resolved: false,
-          });
-      }),
-    );
-  },
-  Effect.mapError(
-    (error) => new ProjectSessionError({ operation: "finishFocus", message: error.message }),
-  ),
-);

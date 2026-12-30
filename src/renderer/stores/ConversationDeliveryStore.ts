@@ -30,6 +30,20 @@ import type { ProjectSessionPresentationMode } from "../../contracts/project-ses
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 
+/** What a message is about, taken when the person sends it. */
+export interface MessageSubject {
+  /** The to-do they attached or replied to. Null if there are several. */
+  selectedTodoId?: string | null;
+  /** The to-do or topic that the chat showed alone. */
+  open?: OpenSubject;
+}
+
+export interface OpenSubject {
+  readonly id: string;
+  readonly title: string;
+  readonly kind: "todo" | "topic";
+}
+
 /** Busy integrations queue follow-ups natively; steering interrupts the running turn. */
 export type ConversationDelivery = "prompt" | "steer" | "follow-up";
 
@@ -45,6 +59,7 @@ export interface ConversationDeliveryInput {
   artifactPresentation?: ViewContext | null;
   reviewContext?: ReviewChatContext;
   selectedTodoId?: string | null;
+  openSubjectId?: string;
   /** Captured once per input; implementation carries it through existing delivery, not a new queue. */
   responseMode?: ConversationResponseMode;
   /** Aborted when the person cancels a send that is taking too long. */
@@ -264,7 +279,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     renderUserMessageAsMarkdown: boolean,
     resumeQueue?: boolean,
     postProcessPrompt?: MessageCleanup,
-    selectedTodoId?: string | null,
+    subject?: MessageSubject,
   ): Promise<boolean | { turnId: string }> {
     const sessionId = this.props.sessionId();
     if (!sessionId || (!text && attachments.length === 0)) return false;
@@ -287,7 +302,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
           ? "queued"
           : this.deliveryState(delivery);
     // Slash input can complete without creating any Pi transcript message.
-    if (selectedTodoId || !text.startsWith("/")) {
+    if (subject?.selectedTodoId || subject?.open || !text.startsWith("/")) {
       this.optimisticUserMessages.add(
         operationId,
         text,
@@ -301,7 +316,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
               resumeQueue: resumeOnAdmission,
             }
           : undefined,
-        selectedTodoId,
+        subject,
       );
     }
     const input: ConversationDeliveryInput = {
@@ -313,7 +328,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       responseMode: this.props.responseMode?.() ?? "text",
       artifactPresentation: ArtifactPresentationContext.consume(this)?.capture(sessionId),
       reviewContext: this.props.captureReviewContext?.(),
-      selectedTodoId,
+      selectedTodoId: subject?.selectedTodoId,
+      openSubjectId: subject?.open?.id,
       signal: controller.signal,
       clientId: operationId,
       ...(resumeOnAdmission ? { resumeQueue: true } : null),

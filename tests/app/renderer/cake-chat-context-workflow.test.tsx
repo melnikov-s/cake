@@ -116,12 +116,17 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>();
   const first = Promise.withResolvers<TurnId>();
   const start = vi.fn<Client["projectSessions"]["start"]>(() => first.promise);
-  const finishFocus = vi.fn<Client["projectSessions"]["finishFocus"]>(async () => {});
+  const focus = vi.fn<Client["projectTodos"]["focus"]>(async () => ({
+    ranges: [],
+    before: null,
+    linkedRefs: [],
+  }));
   const f = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
     client: {
       sessionChats: { chatSubjects, subjectMessages, inspect, prompt },
-      projectSessions: { start, finishFocus },
+      projectSessions: { start },
+      projectTodos: { focus },
       workspaces: { loadStagedSlashCommands: async () => [] },
     },
   });
@@ -181,6 +186,7 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
         <Chat
           key={session.sessionId}
           store={session.conversationSessionStore.chatStore}
+          transcriptBehavior={session === owner ? { todos: owner.todos } : undefined}
           compact
           embedded
           composerFocusEnabled={false}
@@ -199,7 +205,7 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
     models: f.models,
     owner,
     start,
-    finishFocus,
+    focus,
     resolve: () => first.resolve(TurnId.make("10000000-0000-4000-8000-000000000002")),
     chatSubjects,
     subjectMessages,
@@ -213,7 +219,6 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
   };
 }
 const continueLabel = "Continue in a new session";
-const promoteLabel = "Continue in My Sessions";
 async function openSubject(action: string, title = "Release schedule") {
   fireEvent.click(screen.getByRole("button", { name: "Browse context" }));
   fireEvent.click(await screen.findByText("Topics"));
@@ -271,7 +276,6 @@ it("continues a project topic as a named, restorable My Session without starting
   expect(restored.root.sessionCatalogStore.find(id)?.subject).toEqual({
     chatId: chats[1],
     subjectId: topicId,
-    mode: "continue",
   });
   expect(restored.root.projectSessionCreationStore.request(id)?.configuration).toMatchObject({
     provider: "openai",
@@ -283,19 +287,19 @@ it("continues a project topic as a named, restorable My Session without starting
     workingDirectory: "/project",
     text: "draft",
     configuration: { modelId: "other" },
-    subject: { chatId: chats[1], subjectId: topicId, mode: "continue" },
+    subject: { chatId: chats[1], subjectId: topicId },
   });
   await act(async () => f.resolve());
   expect(f.root.projectSessionObservationTargets.map((t) => t.sessionId)).toContain(id);
 });
 
-it("restarts open Focus history at the converted to-do instead of mixing pages", async () => {
+it("restarts open continuation history at the converted to-do instead of mixing pages", async () => {
   using f = fixture(chats[1]);
   f.subjectMessages.mockResolvedValue({
     messages: [message("Before", { chatId: chats[1]! })],
     before: "earlier",
   });
-  await openSubject("Focus");
+  await openSubject(continueLabel);
   expect(await screen.findByText("Before")).toBeTruthy();
   f.subjectMessages.mockResolvedValueOnce({
     redirectedSubjectId: todoId,
@@ -319,15 +323,15 @@ it("restarts open Focus history at the converted to-do instead of mixing pages",
   expect(f.subjectMessages.mock.lastCall?.[0]).toMatchObject({ subjectId: todoId, before: "more" });
 });
 
-it("promotes an unsent Focus in place without exposing private or duplicate dialogue", async () => {
+it("shows an unsent continuation its history without private or duplicate dialogue", async () => {
   using f = fixture(chats[1]);
   f.subjectMessages.mockImplementation(async () => ({
     messages: [
       message("Shared plan", { chatId: chats[1]! }),
       message("Previous visit", {
         id: 5,
-        chatId: "earlier-focus",
-        sourceSessionId: "earlier-focus",
+        chatId: "earlier-session",
+        sourceSessionId: "earlier-session",
       }),
       message("Private plan", { id: 2, chatId: chats[1]!, sideChatId: "private" }),
       message("Another project", { id: 3, chatId: projectChatSessionId("/other") }),
@@ -338,24 +342,41 @@ it("promotes an unsent Focus in place without exposing private or duplicate dial
       }),
     ],
   }));
-  await openSubject("Focus");
+  await openSubject(continueLabel);
   expect(await screen.findByText("Shared plan")).toBeTruthy();
   expect(screen.getByText("Previous visit")).toBeTruthy();
   expect(screen.queryByText("Private plan")).toBeNull();
   expect(screen.queryByText("Another project")).toBeNull();
   expect(screen.queryByText("Already in this transcript")).toBeNull();
-  const id = f.root.projectWorkbenchStore.activeSession!.sessionId;
-  expect(f.root.appShellStore.recentVisits.some((row) => row.sessionId === id)).toBe(false);
-  const user = userEvent.setup();
-  await user.type(screen.getByRole("combobox"), "Unsent");
-  await user.click(screen.getByRole("button", { name: promoteLabel }));
-  expect(f.root.projectWorkbenchStore.activeSession?.sessionId).toBe(id);
-  expect(f.root.sessionCatalogStore.find(id)?.subject?.mode).toBe("continue");
-  expect(screen.getByRole("combobox")).toHaveProperty("value", "Unsent");
   expect(f.start).not.toHaveBeenCalled();
-  expect(f.finishFocus).not.toHaveBeenCalled();
   expect(f.root.projectSessionObservationTargets).toEqual([]);
 });
+
+it.each(["focus", "continue"])(
+  "opens an unsent %s session from the window state of an earlier Cake",
+  async (mode) => {
+    using f = fixture(chats[1]);
+    await openSubject(continueLabel);
+    const id = f.root.projectWorkbenchStore.activeSession!.sessionId;
+    await userEvent.type(screen.getByRole("combobox"), "Unsent");
+    const saved = JSON.stringify(toSnapshot(f.root));
+    const subject = `"subjectId":"${topicId}"`;
+    expect(saved).toContain(subject);
+    using restored = createRendererStoreFixture({
+      projects: [projectRecord({ path: "/project" })],
+      snapshot: JSON.parse(saved.replaceAll(subject, `${subject},"mode":"${mode}"`)),
+    });
+    expect(restored.root.sessionCatalogStore.find(id)).toMatchObject({
+      title: "Release schedule",
+      subject: { chatId: chats[1], subjectId: topicId },
+    });
+    expect(restored.root.conversationNavigatorStore.mySessionsTotal).toBe(1);
+    expect(
+      restored.root.sessionRegistry.findSession(id)?.conversationSessionStore.composerStore
+        .draftStore.text,
+    ).toBe("Unsent");
+  },
+);
 
 function filterProjectTodo(f: ReturnType<typeof fixture>) {
   const todo = {
@@ -386,7 +407,7 @@ it("continues a filtered to-do in My Sessions with the unsent draft and returns 
   await user.type(screen.getByRole("combobox"), "Unsent");
   await user.click(screen.getByRole("button", { name: continueLabel }));
   const session = f.root.projectWorkbenchStore.activeSession!;
-  expect(session.subject).toEqual({ chatId: chats[1], subjectId: todoId, mode: "continue" });
+  expect(session.subject).toEqual({ chatId: chats[1], subjectId: todoId });
   expect(f.root.sessionCatalogStore.find(session.sessionId)?.title).toBe("Write release notes");
   expect(f.root.projectSessionObservationTargets).toEqual([]);
   expect(f.start).not.toHaveBeenCalled();
@@ -394,96 +415,105 @@ it("continues a filtered to-do in My Sessions with the unsent draft and returns 
   expect(f.owner.todos.focusedItems).toEqual([]);
 });
 
-it("routes a filtered Project Chat reply and its attachments only through a fresh Focus, including retry", async () => {
-  using f = fixture(chats[1]);
-  filterProjectTodo(f);
-  const source = f.owner.conversationSessionStore;
-  act(() => source.composerStore.draftStore.addReplyContext("Notes", "Release plan"));
-  f.start.mockRejectedValueOnce(new Error("Admission failed"));
-  const user = userEvent.setup();
-  await user.type(screen.getByRole("combobox"), "Summarize{Enter}");
-  const focused = f.root.projectWorkbenchStore.activeSession!;
-  const sessionId = focused.sessionId;
-  expect(f.start.mock.calls[0]?.[0]).toMatchObject({
-    sessionId,
-    text: "Summarize",
-    attachments: [{ kind: "text", text: "Release plan" }],
-    subject: { chatId: chats[1], subjectId: todoId, mode: "focus" },
-  });
-  expect(f.prompt).not.toHaveBeenCalled();
-  expect(source.chatStore.draft).toBe("");
-  expect(source.chatStore.queuedPrompts).toEqual([]);
-  expect(source.chatStore.parts).toEqual([]);
-  expect(screen.getByRole("combobox")).toHaveProperty("value", "Summarize");
-  expect(f.root.sessionCatalogStore.find(sessionId)).toBeUndefined();
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(f.start.mock.calls[1]?.[0]).toMatchObject({
-    sessionId,
-    text: "Summarize",
-    attachments: [{ kind: "text", text: "Release plan" }],
-    subject: { chatId: chats[1], subjectId: todoId, mode: "focus" },
-  });
-  await act(async () => f.resolve());
-  await user.click(screen.getByRole("button", { name: "Exit Focus" }));
-  expect(f.root.appShellStore.activeConversation?.sessionId).toBe(chats[1]);
-  expect(f.owner.todos.focusedItems).toEqual([]);
-  expect(screen.queryByRole("button", { name: "All messages" })).toBeNull();
+const page = (text: string) => ({
+  ranges: [
+    {
+      id: text,
+      sessionId: chats[1]!,
+      parts: [{ kind: "text", id: text, role: "user", text, status: "complete" } satisfies UiPart],
+    },
+  ],
+  before: null,
+  linkedRefs: [],
 });
 
-it("exits a started Focus without aborting the turn or leaving an entry in history", async () => {
-  using f = fixture(chats[1]);
-  await openSubject("Focus");
-  const id = f.root.projectWorkbenchStore.activeSession!.sessionId;
-  const user = userEvent.setup();
-  await user.type(screen.getByRole("combobox"), "Check");
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  await act(async () => f.resolve());
-  expect(f.root.projectSessionObservationTargets.map((target) => target.sessionId)).toContain(id);
-  expect(f.root.sessionCatalogStore.find(id)).toBeUndefined();
-  expect(f.root.appShellStore.recentVisits.some((row) => row.sessionId === id)).toBe(false);
-  await user.click(screen.getByRole("button", { name: "Exit Focus" }));
-  expect(f.finishFocus.mock.calls.map(([input]) => input)).toEqual([
-    { sessionId: id, action: "exit" },
-  ]);
-  expect(f.root.sessionLayoutStore.history).not.toContain(id);
-  expect(f.root.sessionRegistry.findTarget(id)).toBeUndefined();
-  expect(f.root.appShellStore.activeConversation?.sessionId).toBe(chats[1]);
-});
-
-it.each(["exit", "promote"])(
-  "keeps Focus isolated, then handles %s during first send without restarting",
-  async (action) => {
+it.each([
+  ["topic", topicId, "Release schedule"],
+  ["to-do", todoId, "Write release notes"],
+])(
+  "shows only an open %s and sends from it to the Project Chat itself, including a retry",
+  async (kind, id, title) => {
     using f = fixture(chats[1]);
-    await openSubject("Focus", "Write release notes");
-    const id = f.root.projectWorkbenchStore.activeSession!.sessionId;
-    expect(f.root.conversationNavigatorStore.mySessionsTotal).toBe(0);
-    expect(f.root.projectSessionObservationTargets).toEqual([]);
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("combobox"), "Check");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(f.start.mock.calls[0]?.[0]).toMatchObject({
-      sessionId: id,
-      subject: { chatId: chats[1], subjectId: todoId, mode: "focus" },
+    filterProjectTodo(f);
+    act(() => f.owner.todos.clearFocus());
+    f.focus.mockResolvedValue(page("Prior plan"));
+    const chat = f.owner.conversationSessionStore;
+    act(() => chat.composerStore.draftStore.addReplyContext("Notes", "Release plan"));
+    await openSubject("Focus", title);
+    expect(await screen.findByText("Prior plan", { selector: ".transcript *" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(f.focus.mock.lastCall?.[0]).toMatchObject({
+      sessionId: chats[1],
+      scope: "/project",
+      id,
     });
+    const composer = () => screen.getByRole("combobox");
+    expect(composer().getAttribute("placeholder")).toBe(`Reply about this ${kind}…`);
+
+    f.prompt.mockRejectedValueOnce(new Error("Admission failed"));
+    const user = userEvent.setup();
+    await user.type(composer(), "Summarize{Enter}");
+    const request = {
+      sessionId: chats[1],
+      text: "Summarize",
+      attachments: [{ kind: "text", text: "Release plan" }],
+      openSubjectId: id,
+    };
+    expect(f.prompt.mock.lastCall?.[0]).toMatchObject(request);
+    expect(composer()).toHaveProperty("value", "Summarize");
+    f.prompt.mockResolvedValue(TurnId.make("10000000-0000-4000-8000-000000000001"));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(f.prompt).toHaveBeenCalledTimes(2);
+    expect(f.prompt.mock.lastCall?.[0]).toMatchObject(request);
+    const sent = () => screen.queryByText("Summarize", { selector: ".transcript *" });
+    expect(sent()).toBeTruthy();
+
+    // The composer is the chat's own, so a draft stays when the full chat is back.
+    await user.type(composer(), "Next");
+    await user.click(screen.getByRole("button", { name: "All messages" }));
+    expect(composer()).toHaveProperty("value", "Next");
+    expect(sent()).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(f.prompt.mock.lastCall?.[0]).toMatchObject({ sessionId: chats[1], text: "Next" });
+    expect(f.prompt.mock.lastCall?.[0].openSubjectId).toBeUndefined();
+
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.root.projectWorkbenchStore.activeSession).toBeUndefined();
     expect(f.root.conversationNavigatorStore.mySessionsTotal).toBe(0);
-    await user.click(
-      screen.getByRole("button", { name: action === "exit" ? "Exit Focus" : promoteLabel }),
-    );
-    expect(f.finishFocus).not.toHaveBeenCalled();
-    await act(async () => f.resolve());
-    expect(f.finishFocus.mock.calls.map(([input]) => input)).toEqual([{ sessionId: id, action }]);
-    expect(f.start).toHaveBeenCalledOnce();
-    expect(f.root.conversationNavigatorStore.mySessionsTotal).toBe(action === "exit" ? 0 : 1);
-    if (action === "promote")
-      expect(f.root.projectWorkbenchStore.activeSession?.sessionId).toBe(id);
-    else {
-      await openSubject("Focus", "Write release notes");
-      expect(f.root.projectWorkbenchStore.activeSession?.sessionId).not.toBe(id);
-      await user.click(screen.getByRole("button", { name: "Exit Focus" }));
-      expect(f.finishFocus).toHaveBeenCalledOnce();
-    }
   },
 );
+
+it("continues an open topic with the unsent draft, and leaves it in the chat", async () => {
+  using f = fixture(chats[1]);
+  await openSubject("Focus");
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("combobox"), "Unsent");
+  await user.click(screen.getByRole("button", { name: continueLabel }));
+  const session = f.root.projectWorkbenchStore.activeSession!;
+  expect(session.subject).toEqual({ chatId: chats[1], subjectId: topicId });
+  expect(screen.getByRole("combobox")).toHaveProperty("value", "Unsent");
+  expect(f.owner.todos.openSubject).toBeUndefined();
+  expect(f.owner.conversationSessionStore.chatStore.draft).toBe("");
+  expect(f.prompt).not.toHaveBeenCalled();
+});
+
+it("follows an open topic to the to-do it became", async () => {
+  using f = fixture(chats[1]);
+  filterProjectTodo(f);
+  act(() => f.owner.todos.clearFocus());
+  f.focus.mockImplementation(async ({ id }) =>
+    id === topicId
+      ? { ranges: [], before: null, linkedRefs: [], movedTo: todoId }
+      : page("Moved plan"),
+  );
+  await openSubject("Focus");
+  expect(await screen.findByText("Moved plan", { selector: ".transcript *" })).toBeTruthy();
+  expect(f.owner.todos.openSubject).toEqual({
+    id: todoId,
+    title: "Write release notes",
+    kind: "todo",
+  });
+});
 
 function frozenTime() {
   vi.useFakeTimers({ shouldAdvanceTime: true });

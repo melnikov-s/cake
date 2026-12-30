@@ -1,6 +1,7 @@
 import { widgetItemPart } from "../../utils/widget-item-parts";
 import { Store, batch, computed, observable } from "r-state-tree";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
+import type { MessageSubject } from "./ConversationDeliveryStore";
 import { restoreOriginal, type OriginalInput } from "../../contracts/conversations/original-input";
 
 interface PendingUserMessage {
@@ -41,6 +42,14 @@ export interface OptimisticUserMessagesStoreProps {
   canonicalParts(): UiPart[];
   /** The agent is done with this input, whether or not the transcript shows it. */
   isTurnSettled(turnId: string): boolean;
+}
+
+/** As the saved message will have it. */
+function subjectLabel({ selectedTodoId, open }: MessageSubject = {}) {
+  if (open?.kind === "topic")
+    return { taskTodoId: null, topic: { id: open.id, title: open.title } };
+  const taskTodoId = open ? open.id : selectedTodoId;
+  return taskTodoId === undefined ? null : { taskTodoId };
 }
 
 /** Shows each sent message until its turn ID is in the transcript or queue, or its turn settles. */
@@ -157,7 +166,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     renderUserMessageAsMarkdown: boolean,
     replacingEntryId?: string,
     options?: Pick<PendingUserMessage, "preparation" | "resumeQueue">,
-    selectedTodoId?: string | null,
+    subject?: MessageSubject,
   ) {
     const attached = attachmentParts(id, attachments);
     const parts: UiPart[] = [
@@ -171,7 +180,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
               status: "complete" as const,
               renderAs: renderUserMessageAsMarkdown ? ("markdown" as const) : undefined,
               deliveryState,
-              ...(selectedTodoId === undefined ? null : { taskTodoId: selectedTodoId }),
+              ...subjectLabel(subject),
             },
           ]
         : []),

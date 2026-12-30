@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { makeCakeChatHandlers } from "../../../src/ipc/server/CakeChatHandlers";
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -388,6 +389,21 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
       } finally {
         db.close();
       }
+    },
+    /** Changes the saved session families of a stopped server, to what an earlier Cake saved. */
+    editFamilies: (
+      change: (document: {
+        sessionPurposes: {
+          sessionId: string;
+          subject?: { mode?: string };
+          focusExited?: boolean;
+        }[];
+      }) => void,
+    ) => {
+      const saved = JSON.parse(readFileSync(paths.sessionFamilies, "utf8"));
+      assert.equal(saved.journal, undefined);
+      change(saved.data);
+      writeFileSync(paths.sessionFamilies, JSON.stringify(saved));
     },
     /** Stops the backend. The returned function starts it again on the same data. */
     stop: async () => {

@@ -60,7 +60,7 @@ it("shows a first send immediately, isolates pending work across switches and re
       submission = chat.submit(text);
     });
     expect(await screen.findByText(text, { selector: ".transcript *" })).toBeDefined();
-    expect(prompt.mock.calls[0]![0].selectedTodoId).toBe(a.id);
+    expect(prompt.mock.calls[0]![0]).toMatchObject({ openSubjectId: a.id });
     await user.click(screen.getByRole("button", { name: "Other" }));
     expect(screen.queryByText(text, { selector: ".transcript *" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Empty" }));
@@ -82,7 +82,6 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
   async (sessionId) => {
     const a = task("00000000-0000-4000-8000-000000000011", "Task A");
     const b = task("00000000-0000-4000-8000-000000000012", "Task B");
-    const projectChat = sessionId !== CAKE_CHAT_SESSION_ID;
     const originalDescription = b.description;
     const admitted = Promise.withResolvers<TurnId>();
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(() => admitted.promise);
@@ -215,15 +214,13 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
       ).toBeDefined();
       await user.click(screen.getByRole("button", { name: "Remove Reply to message" }));
       await user.click(panel.getByRole("button", { name: "Attach to-do as context: Task B" }));
-      // In Project Chat an explicit attachment from All messages still queues on the
-      // permanent chat. A filtered reply would instead start a dedicated Focus.
-      const clear = () => user.click(screen.getByRole("button", { name: "All messages" }));
-      if (projectChat) await clear();
       await user.click(screen.getByRole("button", { name: "Send" }));
       expect(prompt).toHaveBeenCalledTimes(1);
       const submitted = prompt.mock.calls[0]![0];
       expect(submitted.text).toBe("Keep my draft");
-      expect(submitted.selectedTodoId).toBe(projectChat ? b.id : a.id);
+      // It is about the to-do that is open, not the one attached.
+      expect(submitted.openSubjectId).toBe(a.id);
+      expect(submitted.selectedTodoId).toBeUndefined();
       expect(submitted.attachments).toEqual([
         {
           kind: "text",
@@ -233,7 +230,6 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
       ]);
       expect(screen.queryByRole("button", { name: "Remove To-do · Task B" })).toBeNull();
       expect(screen.getByRole("list", { name: "Queued prompts" })).toBeDefined();
-      if (projectChat) await user.click(focusA());
       expect(focusA().getAttribute("aria-pressed")).toBe("true");
 
       // A different next-message attachment and later live edits cannot rewrite the queued snapshot.
@@ -256,15 +252,13 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
         expect.objectContaining({ text: expect.stringContaining("Changed after send") }),
       );
 
-      if (projectChat) await clear();
       prompt.mockRejectedValueOnce(new Error("Admission failed"));
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "Retry this" } });
       await user.click(screen.getByRole("button", { name: "Send" }));
       expect(prompt).toHaveBeenCalledTimes(2);
       expect((screen.getByRole("combobox") as HTMLTextAreaElement).value).toBe("Retry this");
       expect(screen.getByRole("button", { name: "Remove To-do · Task A" })).toBeDefined();
-      expect(prompt.mock.calls[1]![0].selectedTodoId).toBe(projectChat ? a.id : b.id);
-      if (projectChat) await user.click(panel.getByRole("button", { name: "Task B" }));
+      expect(prompt.mock.calls[1]![0].openSubjectId).toBe(b.id);
       expect(panel.getByRole("button", { name: "Task B" }).getAttribute("aria-pressed")).toBe(
         "true",
       );
@@ -284,7 +278,9 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
         expect(request.text).toBe(text);
         return request;
       };
-      expect((await send("Retry from All messages")).selectedTodoId).toBe(a.id);
+      const retried = await send("Retry from All messages");
+      expect(retried.selectedTodoId).toBe(a.id);
+      expect(retried.openSubjectId).toBeUndefined();
       const attach = (title: string) =>
         user.click(panel.getByRole("button", { name: `Attach to-do as context: ${title}` }));
       await attach(b.title);

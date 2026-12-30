@@ -11406,12 +11406,14 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   sessionArtifactScenario,
   contextOutlineScenario,
   {
-    name: "subject-session",
-    description: "Project Chat subject actions, isolated Focus and continuation in My Sessions",
-    states: ["default", "focus", "continue", "promote"],
+    name: "open-subject",
+    description:
+      "A topic or to-do open in Project Chat, a message sent from it in both views, and its continuation",
+    states: ["default", "topic", "todo", "full-chat", "continue"],
     async seed(paths, theme) {
       await assistantMarkdownCode.seed(paths, theme);
       const at = Date.UTC(2026, 11, 16, 16);
+      const todoId = "00000000-0000-4000-8000-000000000011";
       await seedPermanentChat(
         paths.cakeHome,
         [
@@ -11422,51 +11424,89 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
           ),
           asked("Who can test it?", at + 60_000),
           replied("Maya can check the phone layout on Thursday morning.", at + 70_000),
+          asked("What goes in the release notes?", at + 120_000, { todoId }),
+          replied("The new navigation, the shortcuts and the two fixed bugs.", at + 130_000),
         ],
         { project: paths.project },
       );
-      return openRequestInspectorFixture(paths, { script: () => "hold" });
+      const close = await openRequestInspectorFixture(paths, {
+        script: () => [
+          { role: "assistant", content: "I added the keyboard shortcuts as the second item." },
+        ],
+      });
+      const file = join(paths.cakeHome, "state", "application.json");
+      const application = JSON.parse(await readFile(file, "utf8"));
+      application.data.projects[0].todos = {
+        ...emptyProjectTodos(),
+        items: [
+          {
+            id: todoId,
+            title: "Write the release notes",
+            description: "",
+            status: "",
+            state: "open",
+            revision: 0,
+            associations: [],
+          },
+        ],
+      };
+      await writeFile(file, JSON.stringify(application));
+      return close;
     },
     async prepare(page, state) {
       await openSeededProjectChat(page);
+      if (state === "todo" || state === "full-chat") {
+        const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
+        if (!(await workspace.isVisible()))
+          await page.locator('[data-slot="shell-workspace-toggle"]').click();
+        await workspace.getByRole("button", { name: /^To-dos\b/ }).click();
+        await workspace
+          .getByRole("button", { name: "Write the release notes", exact: true })
+          .click();
+        const transcript = page.locator(".transcript:visible");
+        await expect(transcript.getByText("What goes in the release notes?")).toBeVisible();
+        await expect(transcript.getByText("Who can test it?")).toHaveCount(0);
+        const input = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
+        await input.fill("Mention the keyboard shortcuts too.");
+        await input.press("Enter");
+        await expect(
+          transcript.getByText("I added the keyboard shortcuts as the second item."),
+        ).toBeVisible({ timeout: 15000 });
+        await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+        if (state === "full-chat") {
+          await page.getByRole("button", { name: "All messages", exact: true }).click();
+          await expect(transcript.getByText("Who can test it?")).toBeVisible();
+        }
+        await expect(transcript.getByText("Mention the keyboard shortcuts too.")).toHaveCount(1);
+        await page.mouse.move(1, 1);
+        return;
+      }
       await page.getByRole("button", { name: "Browse context", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Context", exact: true });
       await dialog.getByText("Topics", { exact: true }).click();
       await dialog.getByText("Release schedule", { exact: true }).click();
       await expect(dialog.getByText("Who can test it?")).toBeVisible();
-      if (state !== "default") {
+      if (state === "topic") {
+        await dialog.getByRole("button", { name: "Focus", exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        const transcript = page.locator(".transcript:visible");
+        await expect(transcript.getByText("Who can test it?")).toBeVisible();
+        await expect(transcript.getByText("What goes in the release notes?")).toHaveCount(0);
+      } else if (state === "continue") {
         await dialog
-          .getByRole("button", {
-            name: state === "continue" ? "Continue in a new session" : "Focus",
-            exact: true,
-          })
+          .getByRole("button", { name: "Continue in a new session", exact: true })
           .click();
         await expect(
           page.getByRole("region", { name: "Subject history" }).getByText("Who can test it?"),
         ).toBeVisible();
-        if (state === "promote") {
-          await page
-            .getByRole("combobox", { name: "Message", exact: true })
-            .fill("Draft a checklist for Maya.");
-          await page.getByRole("button", { name: "Send", exact: true }).click();
-          await expect(
-            page.getByText("Working…", { exact: true }),
-            "Focus should stream before promotion",
-          ).toBeVisible({ timeout: 15000 });
-          await page.getByRole("button", { name: "Continue in My Sessions" }).click();
-          await expect(page.getByRole("button", { name: "Exit Focus" })).toHaveCount(0);
-          await expect(page.getByText("Working…", { exact: true })).toBeVisible();
-        }
-        if (state !== "focus") {
-          await expect(
-            page.getByRole("button", { name: /^My Sessions,/, pressed: true }),
-          ).toBeVisible();
-          await expect(
-            page
-              .getByRole("region", { name: "My Sessions" })
-              .getByText("Release schedule", { exact: true }),
-          ).toBeVisible();
-        }
+        await expect(
+          page.getByRole("button", { name: /^My Sessions,/, pressed: true }),
+        ).toBeVisible();
+        await expect(
+          page
+            .getByRole("region", { name: "My Sessions" })
+            .getByText("Release schedule", { exact: true }),
+        ).toBeVisible();
       }
       await page.mouse.move(1, 1);
     },

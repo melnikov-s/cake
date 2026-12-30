@@ -384,7 +384,8 @@ export class BrowserHistoryStore extends Store<{
     const chat = collection.registry.load(sessionId);
     const sideChat = chat.conversationSessionStore.sideChatStore;
     if (sideChat.target && !sideChats && !subagent) sideChat.close();
-    if (!todo && chat.todos.focusedItemIds.length) chat.todos.clearFocus();
+    if (!todo && (chat.todos.focusedItemIds.length || chat.todos.openSubject))
+      chat.todos.clearFocus();
     await this.root.navigationStore.openCakeChat(sessionId);
     if (!current()) return;
     if (sessionId !== CAKE_CHAT_SESSION_ID) {

@@ -98,12 +98,6 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     return this.subjects[sessionId];
   }
 
-  focusTitle(sessionId: string) {
-    if (this.subject(sessionId)?.mode !== "focus") return undefined;
-    const entry = this.sessionsById[sessionId];
-    return entry?.phase === "unlisted" ? entry.summary.title : this.conversation(sessionId)?.title;
-  }
-
   linkedSubject(sessionId: string) {
     return this.subject(sessionId) ?? this.props.catalog?.find(sessionId)?.subject;
   }
@@ -115,7 +109,6 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
   get summaries(): readonly PendingSessionSummary[] {
     return Object.entries(this.sessionsById).flatMap(([sessionId, entry]) => {
       const subject = this.subject(sessionId);
-      if (subject?.mode === "focus") return [];
       if (!subject && entry.phase !== "submitting" && entry.phase !== "unlisted") return [];
       const session = this.props.target(sessionId);
       const facts = entry.phase === "unlisted" ? entry.summary : this.conversation(sessionId);
@@ -343,7 +336,6 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
    */
   private reconcileUnlisted(presence: ProjectPendingSessionsStore["unlistedPresence"]) {
     for (const { sessionId, listed, signalled } of presence) {
-      if (this.subject(sessionId)?.mode === "focus") continue;
       if (listed || (!signalled && this.signalledSessions.has(sessionId)))
         this.clearSummary(sessionId);
       else if (signalled) this.signalledSessions.add(sessionId);

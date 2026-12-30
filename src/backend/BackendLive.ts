@@ -22,6 +22,7 @@ import * as delegatedStalls from "../domain/session-families/delegatedStalls";
 import * as delegatedCompletionReviews from "../domain/worktrees/delegatedCompletionReviews";
 import * as sessionFamilies from "../domain/session-families/sessionFamilies";
 import * as runtimeRecovery from "../domain/project-sessions/runtimeRecovery";
+import { resolveClosedFocusSessions } from "../domain/project-sessions/closedFocusSessions";
 import * as subagentRecovery from "../domain/subagents/subagentRecovery";
 import { SubagentStorage, makeSubagentStorageLive } from "../services/storage/SubagentStorage";
 import {
@@ -567,6 +568,11 @@ export const makeBackendLive = <HostServices, HostError>(
         Effect.forkScoped,
       );
       yield* delegatedStalls.runWorker.pipe(Effect.forkScoped);
+      // Resolving can open the integration that owns a session, so Cake doesn't wait for it.
+      yield* resolveClosedFocusSessions(recoverable).pipe(
+        Effect.catch((error) => Effect.logError("Closed Focus sessions were not resolved", error)),
+        Effect.forkScoped,
+      );
       // Reads every resolved session and runs Git in each checkout, so not while Cake starts.
       yield* managedWorktrees.retryResolved().pipe(
         Effect.delay("30 seconds"),

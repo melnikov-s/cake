@@ -133,14 +133,14 @@ export function chatSections(items: readonly TranscriptItem[]) {
   return sections;
 }
 
-/** The rows of the discussions of these to-dos, with the activity and reports in them. */
-export function todoParts(parts: readonly UiPart[], todoIds: readonly string[]) {
+/** The rows of the discussions of these to-dos and topics, with the activity and reports in them. */
+export function subjectParts(parts: readonly UiPart[], subjectIds: readonly string[]) {
   const sections = chatSections(parts);
   return parts.filter((part, index) => {
-    const todoId = sections[index]?.todoId;
+    const id = subjectKey(sections[index] ?? {});
     return (
-      todoId !== undefined &&
-      todoIds.includes(todoId) &&
+      id !== undefined &&
+      subjectIds.includes(id) &&
       !part.pendingIncoming &&
       !(
         part.kind === "text" &&
@@ -150,12 +150,12 @@ export function todoParts(parts: readonly UiPart[], todoIds: readonly string[]) 
   });
 }
 
-/** The newest turn, if it is about this to-do. */
-export function runningTodoParts(parts: readonly UiPart[], todoId: string) {
+/** The newest turn, if it is about this to-do or topic. */
+export function runningSubjectParts(parts: readonly UiPart[], subjectId: string) {
   const start = parts.findLastIndex(
     (part) => part.kind === "text" && part.role === "user" && !part.queuedInput,
   );
-  const own = new Set(todoParts(parts, [todoId]));
+  const own = new Set(subjectParts(parts, [subjectId]));
   return parts.slice(Math.max(0, start)).filter((part) => own.has(part));
 }
 

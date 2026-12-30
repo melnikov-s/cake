@@ -295,10 +295,24 @@ const isFromUser = (input: IntegrationInput) => {
   return isOpenedSubject(internal) || isTopicHumanInput(input.text, internal);
 };
 const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
-/** The reminders sent with a message repeat its old text. What the user said first stays. */
+/** The reminders sent with a message repeat its old text. What the user said first stays, and so
+ * does the to-do or topic they said it about. */
 const withText = (input: IntegrationInput, text: string): IntegrationInput => {
   const { metadata } = input;
-  const internal = cleanedInput(text, originalInputOf(internalOf(input)));
+  const before = internalOf(input);
+  const { selectedTodoId, openSubjectId } =
+    before?._tag === "UserWithReminders"
+      ? before
+      : { selectedTodoId: undefined, openSubjectId: undefined };
+  const cleaned = cleanedInput(text, originalInputOf(before));
+  const internal: InternalInput | undefined =
+    selectedTodoId === undefined && openSubjectId === undefined
+      ? cleaned
+      : {
+          ...(cleaned ?? { _tag: "UserWithReminders", text, notices: [], userText: text }),
+          ...(selectedTodoId === undefined ? null : { selectedTodoId }),
+          ...(openSubjectId === undefined ? null : { openSubjectId }),
+        };
   return {
     ...Struct.omit(input, ["displayText", "metadata"]),
     text,
@@ -1027,13 +1041,19 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (reason) yield* start(reason, turnId);
   });
 
-  const notes = Effect.fn("PermanentChat.notes")(function* (previousId?: string) {
+  const notes = Effect.fn("PermanentChat.notes")(function* (
+    previousId?: string,
+    /** The subject that was open when the user sent the message. */
+    openId?: string,
+  ) {
     const subject = yield* memory.currentSubject(memoryScope);
     const [view] = subject ? yield* describeSubjects([subject]) : [];
     const pending = main ? yield* memory.pendingNotes(chatId) : [];
     const added = (yield* memory.ephemeralInstructions(memoryScope)).filter(
       (item) => isActiveInstruction(item) && item.sourceSessionId !== current?.source.sessionId,
     );
+    const open = openId !== undefined && openId === view?.id;
+    const wasOpen = yield* memory.toldOpen(memoryScope);
     const latest = yield* guidance;
     const changed = current && changedGuidance(current.told, latest);
     // The agent can do without it, so it never keeps a message from being sent.
@@ -1058,32 +1078,46 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             ? { ...recommended, title: recommended.item.title }
             : undefined,
           previousId,
+          open ? "open" : wasOpen ? "left" : undefined,
         ),
         ...(pending.length ? [chatNotesText(pending)] : []),
         ...(brokenLinks.size ? [brokenCakeLinksNote([...brokenLinks])] : []),
       ],
       keys: pending.map(({ key }) => key),
       instructions: added,
+      ...(open === wasOpen ? null : { open }),
     };
   });
-  const noNotes = { told: undefined, texts: [], keys: [], instructions: [] };
+  const noNotes = { told: undefined, texts: [], keys: [], instructions: [], open: undefined };
+  const toldPlace = ({ open }: { readonly open?: boolean | undefined }) =>
+    open === undefined ? Effect.void : memory.saveToldOpen(memoryScope, open);
+
+  const openSubjectOf = ({ internal }: RuntimeRecoveryInput) =>
+    internal?._tag === "UserWithReminders" ? internal.openSubjectId : undefined;
 
   /** The subject the user wrote from, or opened in the chat. */
   const pickedSubject = ({
     internal,
   }: RuntimeRecoveryInput): Effect.Effect<
-    ChatSubjectTarget | undefined,
+    Exclude<ChatSubjectTarget, { _tag: "NewTopic" }> | undefined,
     ChatMemoryError,
     ApplicationState
   > => {
     const id =
       internal?._tag === "UserWithReminders"
-        ? internal.selectedTodoId
+        ? (internal.openSubjectId ?? internal.selectedTodoId)
         : isOpenedSubject(internal)
           ? openedSubjectId(internal)
           : undefined;
-    if (id && isChatTopicId(id)) return Effect.succeed({ _tag: "Topic", id });
-    return id ? todoTarget(chatId, id) : Effect.succeed(undefined);
+    if (!id) return Effect.succeed(undefined);
+    if (!isChatTopicId(id)) return todoTarget(chatId, id);
+    // While the message waited, the topic can have become a to-do, or have lost its last message.
+    return Effect.gen(function* () {
+      const todoId = yield* memory.convertedTopic(chatId, id);
+      if (todoId) return yield* todoTarget(chatId, todoId);
+      const [topic] = yield* memory.subjects([id], memoryScope.sideChatId);
+      return topic?.chatId === chatId ? ({ _tag: "Topic", id } as const) : undefined;
+    });
   };
 
   const remember = Effect.fn("PermanentChat.remember")(function* (
@@ -1164,7 +1198,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       picked && main && runtime.recommendedTodo && !received
         ? (yield* memory.discussionSubjects(chatId, [])).current
         : undefined;
-    const read = human && !received ? notes(previous) : Effect.succeed(noNotes);
+    const openId = openSubjectOf(input) && picked?.id;
+    const read = human && !received ? notes(previous, openId) : Effect.succeed(noNotes);
     const earlier = picked ? undefined : yield* read;
     let before: ReadonlySet<string> | undefined;
     if (!steers) {
@@ -1229,6 +1264,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         }
         if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, item.turnId);
         yield* ephemeral.given(memoryScope, added.instructions, source.sessionId);
+        yield* toldPlace(added);
         if (added.texts.length) brokenLinks.clear();
       }
       yield* Effect.tryPromise({
@@ -1328,7 +1364,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     running.set(turnId, { ...turn, work, ...(expansion ? { expansion } : null) });
     yield* start("context-limit");
     const input = yield* originalInput(turn.input);
-    const added = isDialogue(input) ? yield* notes() : noNotes;
+    const openId = openSubjectOf(input) && (yield* pickedSubject(input))?.id;
+    const added = isDialogue(input) ? yield* notes(undefined, openId) : noNotes;
     // Stopped meanwhile.
     if (continuing !== reply || !current) return;
     for (const id of reply.turnIds) {
@@ -1366,6 +1403,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (continuing === reply) continuing = undefined;
     if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, turnId);
     yield* ephemeral.given(memoryScope, added.instructions, owner.source.sessionId);
+    yield* toldPlace(added);
     if (added.texts.length) brokenLinks.clear();
     yield* publish;
   }).pipe(

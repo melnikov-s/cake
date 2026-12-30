@@ -398,6 +398,40 @@ describe("ChatMemoryStorage", () => {
       }),
   );
 
+  it.effect("keeps what its agent was told is open, also in a file from before it could", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const opened = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
+        Effect.flatMap(ChatMemoryStorage, use).pipe(
+          Effect.provide(makeChatMemoryStorageLive(path)),
+        );
+      yield* opened((memory) =>
+        memory
+          .startSource({
+            sessionId: "s1",
+            chatId,
+            integration: "pi",
+            startedAt: 1,
+            reason: "first",
+          })
+          .pipe(Effect.andThen(memory.save([user("t1", 10, newTopic("main"))]))),
+      );
+      const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
+      db.exec("DROP TABLE told_open; PRAGMA user_version = 12;");
+      db.close();
+      const told = (scope: { chatId: string; sideChatId?: string }) =>
+        opened((memory) => memory.toldOpen(scope));
+      expect(yield* told({ chatId })).toBe(false);
+      for (const open of [true, true])
+        yield* opened((memory) => memory.saveToldOpen({ chatId }, open));
+      expect(yield* told({ chatId })).toBe(true);
+      expect(yield* told({ chatId, sideChatId: "aside" })).toBe(false);
+      yield* opened((memory) => memory.saveToldOpen({ chatId }, false));
+      expect(yield* told({ chatId })).toBe(false);
+      expect(yield* opened((memory) => memory.turns({ chatId }, ["t1"]))).toEqual(["t1"]);
+    }),
+  );
+
   it.effect("closes what had reached its end time, and keeps the rest without one", () =>
     Effect.gen(function* () {
       const path = yield* directory;

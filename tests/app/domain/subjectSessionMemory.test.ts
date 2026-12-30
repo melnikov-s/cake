@@ -25,7 +25,7 @@ import {
 } from "../helpers/permanentChatFixture";
 
 it.effect(
-  "files Focus and Continue into their registered subject once with distinct native session provenance",
+  "files continued sessions into their registered subject once with distinct native session provenance",
   () =>
     withPermanentChats(
       Effect.gen(function* () {
@@ -35,14 +35,14 @@ it.effect(
         yield* ask(chat, "start", 1, { subject: topicNamed("tiles") });
         yield* Effect.gen(function* () {
           const families = yield* SessionFamilyStorage;
-          for (const mode of ["focus", "continue"] as const) {
-            const sessionId = `original-${mode}`;
+          for (const name of ["first", "second"]) {
+            const sessionId = `original-${name}`;
             yield* families.registerPurpose({
               sessionId,
               projectPath: project,
               purpose: "user",
               createdPurpose: "user",
-              subject: { chatId: chat.chatId, subjectId, mode },
+              subject: { chatId: chat.chatId, subjectId },
             });
             const live = yield* sessionCapture(sessionId, chat.chatId);
             if (!live) throw new Error("Missing live capture");
@@ -51,7 +51,7 @@ it.effect(
                 id: "native",
                 role: "user" as const,
                 text: "Choose tiles",
-                timestamp: mode === "focus" ? 2 : 3,
+                timestamp: name === "first" ? 2 : 3,
               },
             ];
             yield* live.capture({ integration: "pi", entries });
@@ -59,10 +59,10 @@ it.effect(
             yield* memory.capture({
               ...chat,
               sessionId,
-              title: mode,
+              title: name,
               integration: "pi",
               ...filing,
-              ...sessionDialogue(sessionId, mode, entries),
+              ...sessionDialogue(sessionId, name, entries),
             });
             expect(
               (yield* Effect.flip(sessionFiling(sessionId, otherChat.chatId))).message,
@@ -70,8 +70,8 @@ it.effect(
           }
           const visit = yield* subjectDialogue(
             project,
-            { chatId: chat.chatId, subjectId, mode: "continue" },
-            ["original-continue"],
+            { chatId: chat.chatId, subjectId },
+            ["original-second"],
             () => "native handoff",
           );
           const history = yield* visit(2000);
@@ -89,8 +89,8 @@ it.effect(
         const page = yield* memory.subjectMessages({ chatId: chat.chatId, subjectId, limit: 10 });
         expect(page.messages.map((row) => row.sourceSessionId)).toEqual([
           "session",
-          "original-focus",
-          "original-continue",
+          "original-first",
+          "original-second",
         ]);
         expect(page.messages.slice(1).map((row) => row.messageId)).toEqual(["native", "native"]);
         expect(yield* memory.subjectIds(chat)).toEqual([subjectId]);
@@ -110,7 +110,7 @@ it.effect(
         const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
         const memory = yield* ChatMemoryStorage;
         const subjectId = "topic-long";
-        const subject = { chatId: chat.chatId, subjectId, mode: "focus" as const };
+        const subject = { chatId: chat.chatId, subjectId };
         yield* ask(chat, "start", 1, { subject: topicNamed("long") });
         const save = (key: string, text: string, createdAt: number) => ({
           chatId: chat.chatId,
@@ -157,12 +157,7 @@ it.effect(
 
           const huge = "latest <tag> " + "🔥".repeat(150_000);
           yield* memory.save([save("huge", huge, 500)]);
-          const visit = yield* subjectDialogue(
-            project,
-            { ...subject, mode: "continue" },
-            ["live"],
-            () => "handoff",
-          );
+          const visit = yield* subjectDialogue(project, subject, ["live"], () => "handoff");
           const cut = yield* visit(900);
           expect(cut.length).toBeLessThanOrEqual(900);
           expect(cut).toContain("latest \\u003ctag\\u003e");

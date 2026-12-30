@@ -181,7 +181,7 @@ export const sessionFiling = Effect.fn("SessionMemory.filing")(function* (
   const state = yield* (yield* SessionFamilyStorage).state();
   const { child, parentSessionId, sideChatId } = ancestry(state, sessionId);
   const visibility = sideChatId ? { sideChatId } : {};
-  // Focus and Continue are bound before their first input, including handoff successors.
+  // A continued subject is bound before their first input, including handoff successors.
   // Never reinterpret an invalid binding as an ordinary standalone session.
   const relationship = state.sessionPurposes?.find((row) => row.sessionId === sessionId);
   if (relationship?.subject) {

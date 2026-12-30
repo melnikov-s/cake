@@ -200,6 +200,9 @@ complete conversation ranges assigned to that to-do, with the same visible work 
 live replies as All messages. For a project-owned to-do, Focus stays in the chat that opened it. Cake Chat and
 its owning Project Chat show the same paged ranges in chronological order, with a
 source link on each range. All messages returns to that chat's own transcript.
+Focus on a topic, from the Topics list, does the same. Focus is a view of the chat, not a chat of
+its own: the composer, its draft and its model are the chat's, and a message sent there is in both
+views. **Continue in a new session** is the way to work on a subject separately.
 Explicit original links may contribute exact history, never nearby turns or a whole
 chat. Shared agent recall reads the same authorized dialogue as quoted evidence;
 it does not import a transcript or grant access to other chats.

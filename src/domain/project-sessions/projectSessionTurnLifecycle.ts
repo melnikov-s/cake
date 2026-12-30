@@ -18,7 +18,6 @@ import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
-import { focusSessionIds } from "../../contracts/session-families/session-family-document";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { setSessionUnread } from "../application/application";
 import { publishProjectSession as publishProjectAutomationEvent } from "../automations/automationSourceEvents";
@@ -272,8 +271,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         const receipt = yield* coordination
           .settleTurn(event.turnId, event.outcome)
           .pipe(Effect.result);
-        const focus = focusSessionIds(familyState).has(sessionId);
-        if (!focus && event.outcome !== "aborted") yield* markFinishedTurnUnread;
+        if (event.outcome !== "aborted") yield* markFinishedTurnUnread;
         // The runtime owns settlement, not each observing window. Publish once,
         // including headless/failed/aborted turns, after the recovery journal and unread flag.
         yield* catalogs.publish({
@@ -289,7 +287,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         // Retained answers are evidence, not another request to summarize or deliver.
         const todoReport =
           parked || familyTurn?.report ? undefined : substantiveTurnResult(event.result);
-        if (!focus && event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
+        if (event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
           yield* todoReports.value.offer({
             projectPath: location.projectPath,
             sessionId,

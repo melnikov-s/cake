@@ -69,8 +69,7 @@ type ConfigurationCapabilities = Omit<
 >;
 
 interface ConversationChatCapabilities {
-  selectedTodoId?: ChatStoreProps["selectedTodoId"];
-  captureFocus?: ChatStoreProps["captureFocus"];
+  openSubject?: ChatStoreProps["openSubject"];
   canReplyToTodo?(id: string): boolean;
   sendQueuedToSideChat?(sessionId: string, partId: string): Promise<void>;
   contextUsage?: boolean;
@@ -404,8 +403,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       configuration: () => this.configurationStore,
       commands: capabilities.commands,
       placeholder: capabilities.placeholder,
-      selectedTodoId: capabilities.selectedTodoId,
-      captureFocus: capabilities.captureFocus,
+      openSubject: capabilities.openSubject,
       inputLabel: capabilities.inputLabel,
       canSubmit: (_draft, unselected) => this.maySubmit(unselected),
       submitProblem: () => this.submitProblem,
@@ -416,7 +414,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           options?.onSubmitted,
           options?.resumeQueue,
           options?.postProcessPrompt,
-          options?.selectedTodoId,
+          options?.subject,
           options?.unselected,
         ),
       userMessagePresentation: {
@@ -461,8 +459,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       updateAnnotation: (id, update) =>
         this.composerStore.draftStore.annotationDraft.update(id, update),
       removeAnnotation: (id) => this.composerStore.draftStore.annotationDraft.remove(id),
-      sendAnnotation: (annotation, selectedTodoId) =>
-        void this.composerStore.sendAnnotation(annotation, selectedTodoId),
+      sendAnnotation: (annotation, subject) =>
+        void this.composerStore.sendAnnotation(annotation, subject),
       suggestFiles: capabilities.suggestFiles,
       focusRequestRevision: () => this.composerStore.draftStore.focusRequestRevision,
       focusRequestIsExplicit: () => this.composerStore.draftStore.focusRequestIsExplicit,

@@ -565,17 +565,14 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         history: this.history,
         projectChatScrollNavigator: this.projectChatScrollNavigator,
         commands: () => this.model.commands,
-        selectedTodoId: () => this.todos.focusedItems[0]?.id,
-        captureFocus: () => {
-          const open = this.todos.focusedProjectSubject;
-          return open && (() => open("focus"));
-        },
+        openSubject: () => this.todos.openSubject,
         canReplyToTodo: this.isProjectChat
           ? (id) =>
               !!this.todos.value?.items.some((todo) => todo.id === id && todo.state === "open")
           : undefined,
         placeholder: () => {
-          if (this.todos.focusedItems.length) return "Reply about this to-do…";
+          const open = this.todos.openSubject;
+          if (open) return `Reply about this ${open.kind === "todo" ? "to-do" : "topic"}…`;
           return this.sessionId.startsWith("project-chat:")
             ? "Talk about this project…"
             : "Ask Cake to find or control a task…";
@@ -605,6 +602,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         ...(input.original === undefined ? null : { original: input.original }),
         ...(input.clientId === undefined ? null : { clientId: input.clientId }),
         ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
+        ...(input.openSubjectId === undefined ? null : { openSubjectId: input.openSubjectId }),
         newSession,
       },
       { signal: this.signal },

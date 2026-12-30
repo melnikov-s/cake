@@ -31,7 +31,7 @@ export const ProjectTodoRpc = RpcGroup.make(
     payload: Schema.Struct({
       sessionId: Schema.String,
       scope,
-      id: ProjectTodo.fields.id,
+      id: ChatSubjectId,
       before: Schema.optionalKey(Schema.String),
     }),
     success: SharedTodoPage,

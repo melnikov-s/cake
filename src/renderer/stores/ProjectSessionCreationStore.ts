@@ -13,8 +13,6 @@ import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import { SessionRegistryContext } from "./context/SessionRegistryContext";
 import { ProjectSessionNavigationContext } from "./context/ProjectSessionNavigationContext";
-import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
-import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { ProjectOpenContext } from "./context/ProjectOpenContext";
 import { WorktreeCreationStore } from "./WorktreeCreationStore";
 
@@ -363,48 +361,6 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     } finally {
       this.releaseGitChecks(sessionId);
       this.starting.set(sessionId, this.starting.get(sessionId)! - 1);
-      const finish = this.finishing.get(sessionId);
-      if (finish && !this.starting.get(sessionId) && !this.signal.aborted)
-        void this.completeFocus(sessionId, finish);
-    }
-  }
-
-  private readonly finishing = observable(new Map<string, "exit" | "promote">());
-
-  finishingFocus(sessionId: string) {
-    return this.finishing.has(sessionId);
-  }
-
-  finishFocus(sessionId: string, action: "exit" | "promote") {
-    if (this.finishing.has(sessionId) || this.pending.subject(sessionId)?.mode !== "focus") return;
-    // Keep the same Store, including the submit signal, until admission settles.
-    this.finishing.set(sessionId, action);
-    if (!this.starting.get(sessionId)) void this.completeFocus(sessionId, action);
-  }
-
-  private async completeFocus(sessionId: string, action: "exit" | "promote") {
-    try {
-      const subject = this.pending.subject(sessionId);
-      if (!this.pending.isTemporary(sessionId))
-        await this.client.projectSessions.finishFocus(
-          { sessionId, action },
-          { signal: this.signal },
-        );
-      if (this.signal.aborted) return;
-      if (action === "exit") this.registry.removeSession(sessionId);
-      else {
-        if (subject && this.pending.subject(sessionId))
-          this.pending.linkSubject(sessionId, { ...subject, mode: "continue" });
-        if (
-          ProjectSessionNavigationContext.consume(this)!.activeSessionId === sessionId &&
-          !workspaceAccessoryOverlays()
-        )
-          WorkspaceNavigatorContext.consume(this)!.show("my-sessions");
-      }
-    } catch (error) {
-      if (!this.signal.aborted) this.props.reportError(error);
-    } finally {
-      this.finishing.delete(sessionId);
     }
   }
 

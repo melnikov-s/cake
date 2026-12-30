@@ -184,6 +184,7 @@ another session's baseline.
 | `notes`                                              | What happened outside the main chat, for its agent and its transcript                        |
 | `chosen_configurations`                              | The model each chat or side chat was last set to                                             |
 | `ephemeral_instructions`                             | The skills and temporary instructions of each chat or side chat, with the text of each       |
+| `told_open`                                          | The chats and side chats whose agent was last told that the user has a subject open          |
 | `side_chat_todos`                                    | To-dos created in a side chat, until a note reports them                                     |
 | `project_sources`                                    | Session owner, originating subject, title, reconciliation checkpoint, fingerprint and status |
 | `record_links`                                       | Additional subject memberships by stable message ID, without copying dialogue                |
@@ -434,8 +435,12 @@ The interface reads the same memory and saves nothing of its own.
   older ones. `ChatMemoryStorage.changes` announces every write, so a heading changes at once when
   a message is moved, a topic is renamed or a side chat is merged.
 - `sessionChats.chatSections` indexes the messages of all sources for the section navigator, with
-  the page each one is on. `projectTodos.focus` reads a to-do's dialogue from every chat it was
-  discussed in.
+  the page each one is on. `projectTodos.focus` reads the dialogue of a to-do or topic from every
+  chat and session it was discussed in.
+- A message sent with a to-do or topic open carries `openSubjectId`. It is an ordinary message of
+  the chat, filed under that subject. The `<cake-subject>` note with it tells the agent what is
+  open, and the first message after that says that the user is back in the full chat. Opening and
+  leaving send nothing. The note is in neither the transcript nor chat memory.
 - `usage.chatContext` in a snapshot holds the limit and whether another model waits for the next
   message. The meter adds the tokens and cache of the current source, and asks `sessionEnd` what
   the next message will do. The inspector lists subjects with `sessionChats.chatSubjects`.

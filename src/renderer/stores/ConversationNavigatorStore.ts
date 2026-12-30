@@ -495,9 +495,7 @@ export class ConversationNavigatorStore extends Store<{
     const home = projection.cakeChatCatalog.sessions.find((chat) => chat.sessionId === sessionId);
     if (home || sessionId === CAKE_CHAT_SESSION_ID) return this.homeLineage(home?.projectPath);
     const pending = this.props.registry.pendingSessions;
-    const title =
-      pending.focusTitle(sessionId) ??
-      (pending.isStaged(sessionId) ? pending.conversation(sessionId)?.title : undefined);
+    const title = pending.isStaged(sessionId) ? pending.conversation(sessionId)?.title : undefined;
     if (title) {
       const projectPath = this.projectPathForSession(sessionId);
       if (projectPath)

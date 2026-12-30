@@ -33,7 +33,11 @@ export const todoScopeOf = Effect.fn("ChatMemory.todoScopeOf")(function* (chatId
 export const todoTarget = Effect.fn("ChatMemory.todoTarget")(function* (
   chatId: string,
   todoId: string,
-): Effect.fn.Return<ChatSubjectTarget | undefined, ChatMemoryError, ApplicationState> {
+): Effect.fn.Return<
+  Extract<ChatSubjectTarget, { _tag: "Todo" }> | undefined,
+  ChatMemoryError,
+  ApplicationState
+> {
   const own = yield* todoScopeOf(chatId);
   const projects =
     chatId === CAKE_CHAT_SESSION_ID

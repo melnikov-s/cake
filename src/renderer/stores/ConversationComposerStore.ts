@@ -19,6 +19,7 @@ import {
   type ConversationDeliveryInput,
   type ConversationDeliveryStoreProps,
   type MessageCleanup,
+  type MessageSubject,
 } from "./ConversationDeliveryStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
@@ -126,7 +127,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     onSubmitted?: () => void,
     resumeQueue?: boolean,
     postProcessPrompt = false,
-    selectedTodoId?: string | null,
+    subject?: MessageSubject,
     unselected?: boolean,
   ) {
     if (!this.props.canSubmit(unselected)) return;
@@ -171,7 +172,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         postProcessPrompt && PromptPostProcessingContext.consume(this)?.()
           ? this.messageCleanup(sessionId, text, attachments)
           : undefined,
-        selectedTodoId,
+        subject,
       );
       onSubmitted?.();
       return delivery;
@@ -179,7 +180,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
   }
 
   /** A failure is only reported: the message still offers the answer, and the draft is not touched. */
-  sendAnnotation(annotation: Omit<Annotation, "id">, selectedTodoId?: string) {
+  sendAnnotation(annotation: Omit<Annotation, "id">, subject?: MessageSubject) {
     return this.deliveryStore.send(
       "",
       [
@@ -193,7 +194,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       false,
       true,
       undefined,
-      selectedTodoId,
+      subject,
     );
   }
 

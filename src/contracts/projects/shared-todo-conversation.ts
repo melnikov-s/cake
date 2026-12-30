@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { ChatSubjectId } from "../cake-chats/project-chat-topic";
 import { uiPartSchema } from "../conversations/session-contract";
 
 /** Consecutive messages of one chat. */
@@ -13,6 +14,8 @@ export const SharedTodoPage = Schema.Struct({
   ranges: Schema.Array(SharedTodoMessages),
   before: Schema.NullOr(Schema.String),
   linkedRefs: Schema.Array(Schema.String),
+  /** The topic is this to-do now. The page has no messages. */
+  movedTo: Schema.optionalKey(ChatSubjectId),
 });
 export interface SharedTodoPage extends Schema.Schema.Type<typeof SharedTodoPage> {}
 

@@ -196,8 +196,7 @@ export class SessionFamilyStorage extends Context.Service<
       change:
         | { integration: string }
         | { retiredId: string; replacement: string }
-        | "exit"
-        | "promote",
+        | { focusExited: false },
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** One atomic purpose transition; never touches Pi or running work. */
     readonly setPurpose: (
@@ -2737,16 +2736,12 @@ export const makeSessionFamilyStorageLive = (
           update((document) => {
             const sessionPurposes = document.sessionPurposes?.map((item) => {
               if (item.sessionId !== sessionId || !item.subject) return item;
-              if (change !== "promote" && change !== "exit") {
-                if ("integration" in change)
-                  return { ...item, subjectIntegration: change.integration };
-                return item.subject.subjectId === change.retiredId
-                  ? { ...item, subject: { ...item.subject, subjectId: change.replacement } }
-                  : item;
-              }
-              return change === "promote"
-                ? { ...item, subject: { ...item.subject, mode: "continue" as const } }
-                : { ...item, focusExited: true as const };
+              if ("focusExited" in change) return Struct.omit(item, ["focusExited"]);
+              if ("integration" in change)
+                return { ...item, subjectIntegration: change.integration };
+              return item.subject.subjectId === change.retiredId
+                ? { ...item, subject: { ...item.subject, subjectId: change.replacement } }
+                : item;
             });
             return sessionPurposes ? { ...document, sessionPurposes } : document;
           }),

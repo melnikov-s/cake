@@ -4,10 +4,9 @@ import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
-import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
+import { ChatSubjectId } from "../../src/contracts/cake-chats/project-chat-topic";
 import { ChatMemoryStorage } from "../../src/services/storage/ChatMemoryStorage";
 import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
-import { acquireOptions } from "../../src/domain/project-sessions/projectSessionRuntime";
 import { findLocation } from "../../src/domain/project-sessions/projectSessionMetadata";
 import { acquireMaintenanceTarget } from "../../src/domain/project-sessions/projectSessionOperations";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
@@ -99,7 +98,7 @@ describe("Project Chat subject sessions", () => {
     ["interrupted", true],
   ] as const)
     it(
-      "reopens a continuation and exits Focus after to-do deletion, conversion=" +
+      "reopens continuations after to-do deletion, conversion=" +
         conversion +
         ", erase=" +
         eraseMemories,
@@ -108,12 +107,12 @@ describe("Project Chat subject sessions", () => {
         let id = "00000000-0000-4000-8000-000000000001";
         const original =
           conversion === "none" ? id : (await linked(cake, "continue")).input.subject.subjectId;
-        const start = async (mode: "continue" | "focus", subjectId: string, question: string) => {
+        const start = async (subjectId: string, question: string) => {
           const input = message(question);
           await cake.request(
             projectSessionHandlers["projectSessions.start"]({
               ...input,
-              subject: { mode, chatId, subjectId },
+              subject: { chatId, subjectId },
               workingDirectory: cake.project,
               name: "linked",
             }),
@@ -140,13 +139,13 @@ describe("Project Chat subject sessions", () => {
             },
             { timeout: 10000 },
           );
-        const sessionId = await start("continue", original, "original");
-        const focusId = await start("focus", original, "temporary");
+        const sessionId = await start(original, "original");
+        const secondId = await start(original, "temporary");
         await pair(original, sessionId, "original");
-        await pair(original, focusId, "temporary");
+        await pair(original, secondId, "temporary");
         if (conversion !== "none") {
-          const exitId = await start("focus", original, "converted");
-          await pair(original, exitId, "converted");
+          const thirdId = await start(original, "converted");
+          await pair(original, thirdId, "converted");
           const before = await records(original);
           await expect(
             cake.request(
@@ -185,26 +184,20 @@ describe("Project Chat subject sessions", () => {
             await crash(cake);
           }
           const links = await cake.request(Effect.flatMap(SessionFamilyStorage, (f) => f.state()));
-          for (const source of [sessionId, focusId])
+          for (const source of [sessionId, secondId])
             expect(
               links.sessionPurposes?.find((row) => row.sessionId === source)?.subject?.subjectId,
             ).toBe(id);
           const currentPage = await cake.request(
             sessionChatHandlers["sessionChats.subjectMessages"]({
               sessionId: chatId,
-              linkedSessionId: focusId,
+              linkedSessionId: secondId,
               subjectId: original,
               before: "stale",
             }),
           );
           expect(currentPage.redirectedSubjectId).toBe(id);
           expect(currentPage.messages.some((m) => m.text === "Question original")).toBe(true);
-          await cake.request(
-            projectSessionHandlers["projectSessions.finishFocus"]({
-              sessionId: exitId,
-              action: "exit",
-            }),
-          );
           const moved = await records(id);
           for (const row of before)
             expect(
@@ -216,7 +209,7 @@ describe("Project Chat subject sessions", () => {
               ),
             ).toHaveLength(1);
           for (const [source, q] of [
-            [focusId, "focused"],
+            [secondId, "second"],
             [sessionId, "continued"],
           ] as const) {
             await cake.request(sessionChatHandlers["sessionChats.prompt"](message(q, source)));
@@ -226,8 +219,8 @@ describe("Project Chat subject sessions", () => {
           await replay(cake, sessionId);
           await pair(id, sessionId, "original");
           await pair(id, sessionId, "continued");
-          await pair(id, focusId, "focused");
-          await pair(id, exitId, "converted");
+          await pair(id, secondId, "second");
+          await pair(id, thirdId, "converted");
           expect(await records(original)).toEqual([]);
         }
         await cake.request(
@@ -251,12 +244,6 @@ describe("Project Chat subject sessions", () => {
         if (eraseMemories) expect(history.messages).toEqual([]);
         else expect(history.messages.some((m) => m.text === "Question original")).toBe(true);
         await crash(cake);
-        await cake.request(
-          projectSessionHandlers["projectSessions.finishFocus"]({
-            sessionId: focusId,
-            action: "exit",
-          }),
-        );
         const reopen = async () =>
           cake.request(projectSessionHandlers["projectSessions.lookup"]({ sessionId }));
         const replacement = (await reopen())?.subject?.subjectId;
@@ -270,7 +257,7 @@ describe("Project Chat subject sessions", () => {
         await replay(cake, sessionId);
         expect((await reopen())?.subject?.subjectId).toBe(replacement);
         await pair(replacement, sessionId, "afterdelete");
-        const visit = await start("focus", replacement, "later");
+        const visit = await start(replacement, "later");
         await pair(replacement, visit, "later");
         const prompt = cake.model.requests.at(-1)!;
         expect(prompt.split("Done afterdelete.")).toHaveLength(2);
@@ -278,12 +265,12 @@ describe("Project Chat subject sessions", () => {
           "Done original.",
           "Done temporary.",
           conversion === "none" ? "Earlier answer 281" : "Earlier answer 298",
-          ...(conversion === "none" ? [] : ["Done continued.", "Done focused."]),
+          ...(conversion === "none" ? [] : ["Done continued.", "Done second."]),
         ])
           expect(prompt.split(text)).toHaveLength(eraseMemories ? 1 : 2);
         if (!eraseMemories) {
           await pair(replacement, sessionId, "original");
-          await pair(replacement, focusId, "temporary");
+          await pair(replacement, secondId, "temporary");
         } else {
           const ids = await cake.request(
             Effect.flatMap(ChatMemoryStorage, (m) => m.subjectIds({ chatId })),
@@ -292,47 +279,39 @@ describe("Project Chat subject sessions", () => {
           for (const topic of ids) {
             const text = (await records(topic)).map((m) => m.text).join("\n");
             expect(text).not.toMatch(
-              /Done (original|temporary|focused|continued|converted)\.|Earlier answer 281/,
+              /Done (original|temporary|second|continued|converted)\.|Earlier answer 281/,
             );
             if (conversion !== "none") expect(text).not.toContain("Earlier answer 298");
           }
         }
-        await cake.request(
-          projectSessionHandlers["projectSessions.finishFocus"]({
-            sessionId: visit,
-            action: "exit",
-          }),
-        );
       }),
       60000,
     );
 
-  const linked = async (cake: Cake, mode: "continue" | "focus") => {
+  const linked = async (cake: Cake, question: string) => {
     const chatId = cake.projectChatId;
     const { subjects } = await cake.request(
       sessionChatHandlers["sessionChats.chatSubjects"]({ sessionId: chatId, limit: 50 }),
     );
     const topic = subjects.find((item) => item.title === "Topic 298");
     if (!topic) throw new Error("Missing seeded subject");
-    const subject = { chatId, subjectId: topic.id, mode };
-    const input = { ...message(mode), name: topic.title, subject, workingDirectory: cake.project };
+    const subject = { chatId, subjectId: topic.id };
+    const input = {
+      ...message(question),
+      name: topic.title,
+      subject,
+      workingDirectory: cake.project,
+    };
     const send = () => cake.request(projectSessionHandlers["projectSessions.start"](input));
-    const finish = (action: "exit" | "promote") =>
-      cake.request(
-        projectSessionHandlers["projectSessions.finishFocus"]({
-          sessionId: input.sessionId,
-          action,
-        }),
-      );
     const lookup = () =>
       cake.request(
         projectSessionHandlers["projectSessions.lookup"]({ sessionId: input.sessionId }),
       );
-    return { input, send, finish, lookup };
+    return { input, send, lookup };
   };
   for (const destination of ["new", "existing"] as const)
     it(
-      "binds unsent Focus and restored Continue on first send after conversion to " + destination,
+      "binds unsent and restored continuations on first send after conversion to " + destination,
       withCake(async (cake) => {
         const persistent = await linked(cake, "continue");
         const draft = structuredClone({
@@ -346,7 +325,7 @@ describe("Project Chat subject sessions", () => {
         });
         const submitRestored = () =>
           cake.request(projectSessionHandlers["projectSessions.start"](draft));
-        const focus = await linked(cake, "focus");
+        const visit = await linked(cake, "visit");
         const erased = await linked(cake, "continue");
         const { chatId, subjectId: topicId } = persistent.input.subject;
         const existing = "00000000-0000-4000-8000-000000000001";
@@ -386,36 +365,35 @@ describe("Project Chat subject sessions", () => {
             ),
           ),
         ).toBeUndefined();
-        const page = await history(focus.input.sessionId);
+        const page = await history(visit.input.sessionId);
         expect(page.redirectedSubjectId).toBe(id);
         expect(page.messages.filter((m) => m.text === "Earlier answer 298")).toHaveLength(1);
         await expect(
           cake.request(
             projectSessionHandlers["projectSessions.start"]({
-              ...focus.input,
-              subject: { ...focus.input.subject, chatId: CAKE_CHAT_SESSION_ID },
+              ...visit.input,
+              subject: { ...visit.input.subject, chatId: CAKE_CHAT_SESSION_ID },
             }),
           ),
         ).rejects.toThrow();
         expect(cake.model.questions).toEqual([]);
-        expect(await focus.send()).toBe(focus.input.clientId);
-        await answered(cake, focus.input.sessionId, "focus");
-        await focus.finish("exit");
+        expect(await visit.send()).toBe(visit.input.clientId);
+        await answered(cake, visit.input.sessionId, "visit");
         await crash(cake);
         expect((await history(persistent.input.sessionId)).redirectedSubjectId).toBe(id);
         expect(await submitRestored()).toBe(persistent.input.clientId);
         await answered(cake, persistent.input.sessionId, "continue");
         expect(await submitRestored()).toBe(persistent.input.clientId);
-        expect(cake.model.questions).toEqual(["focus", "continue"]);
+        expect(cake.model.questions).toEqual(["visit", "continue"]);
         expect(cake.model.requests.at(-1)?.split("Earlier answer 298")).toHaveLength(2);
-        expect(cake.model.requests.at(-1)?.split("Done focus.")).toHaveLength(2);
+        expect(cake.model.requests.at(-1)?.split("Done visit.")).toHaveLength(2);
         await replay(cake, persistent.input.sessionId);
         const moved = await history(persistent.input.sessionId);
-        for (const visit of [focus, persistent]) {
-          const source = visit.input.sessionId;
+        for (const session of [visit, persistent]) {
+          const source = session.input.sessionId;
           expect(
             (await state()).sessionPurposes?.find((row) => row.sessionId === source)?.subject,
-          ).toEqual({ ...visit.input.subject, subjectId: id });
+          ).toEqual({ ...session.input.subject, subjectId: id });
           expect(moved.messages.filter((m) => m.sourceSessionId === source)).toHaveLength(2);
         }
         if (destination === "new") {
@@ -448,14 +426,14 @@ describe("Project Chat subject sessions", () => {
         expect(
           (await state()).sessionPurposes?.some((row) => row.sessionId === erased.input.sessionId),
         ).toBe(false);
-        expect(cake.model.questions).toEqual(["focus", "continue"]);
+        expect(cake.model.questions).toEqual(["visit", "continue"]);
       }),
       60000,
     );
   it(
-    "preserves a promoted visit's live entries through replay and a later Focus",
+    "keeps a continuation's live entries through replay and a later continuation",
     withCake(async (cake) => {
-      const { send, input, finish } = await linked(cake, "focus");
+      const { send, input } = await linked(cake, "visit");
       const { sessionId, subject } = input;
       const read = async () =>
         (
@@ -467,36 +445,32 @@ describe("Project Chat subject sessions", () => {
           )
         ).messages.filter((m) => m.sourceSessionId === sessionId);
       await send();
-      await answered(cake, sessionId, "focus");
+      await answered(cake, sessionId, "visit");
       await vi.waitFor(async () =>
         expect((await read()).map((m) => m.text)).toEqual([
-          "Question focus",
-          "Answering focus. Done focus.",
+          "Question visit",
+          "Answering visit. Done visit.",
         ]),
       );
-      await finish("promote");
-      await cake.request(
-        sessionChatHandlers["sessionChats.prompt"](message("promoted", sessionId)),
-      );
-      await answered(cake, sessionId, "promoted");
+      await cake.request(sessionChatHandlers["sessionChats.prompt"](message("later", sessionId)));
+      await answered(cake, sessionId, "later");
       await vi.waitFor(async () =>
         expect((await read()).map((m) => m.text)).toEqual([
-          "Question focus",
-          "Answering focus. Done focus.",
-          "Question promoted",
-          "Answering promoted. Done promoted.",
+          "Question visit",
+          "Answering visit. Done visit.",
+          "Question later",
+          "Answering later. Done later.",
         ]),
       );
       const live = await read();
       expect(new Set(live.map((m) => m.messageId).filter(Boolean)).size).toBe(4);
       await replay(cake, sessionId);
       expect(await read()).toEqual(live);
-      const visit = await linked(cake, "focus");
+      const visit = await linked(cake, "visit");
       await visit.send();
-      await answered(cake, visit.input.sessionId, "focus");
-      for (const text of ["Done focus.", "Done promoted."])
+      await answered(cake, visit.input.sessionId, "visit");
+      for (const text of ["Done visit.", "Done later."])
         expect(cake.model.requests.at(-1)?.split(text)).toHaveLength(2);
-      await visit.finish("exit");
       expect(await read()).toEqual(live);
     }),
     60000,
@@ -528,77 +502,81 @@ describe("Project Chat subject sessions", () => {
     60000,
   );
   it(
-    "keeps a Focus family out of catalogs and signals across exit and restart until promotion",
+    "opens what an earlier Cake left of its Focus sessions, and resolves the closed ones once",
     withCake(async (cake) => {
-      const members = async () => {
+      const listed = async (resolved: boolean) => {
         const [catalog] = await cake.request(
           projectSessionHandlers["projectSessions.observeCatalog"]({
             projectPath: cake.project,
-            resolved: false,
+            resolved,
           }).pipe(Stream.take(1), Stream.runCollect),
         );
-        const [signals] = await cake.request(
-          projectSessionHandlers["projectSessions.observeSignals"]().pipe(
-            Stream.take(1),
-            Stream.runCollect,
-          ),
-        );
-        if (catalog?._tag !== "Snapshot" || signals?._tag !== "Snapshot")
-          throw new Error("Missing session projection");
-        return [
-          catalog.sessions.map((item) => item.sessionId),
-          signals.sessions.map((item) => item.sessionId),
-          Object.keys(signals.purposes ?? {}),
-        ];
+        if (catalog?._tag !== "Snapshot") throw new Error("Missing session catalog");
+        return catalog.sessions.map((item) => item.sessionId).sort();
       };
-      const hidden: string[] = [];
-      for (const action of ["exit", "promote"] as const) {
-        const { input, send, finish } = await linked(cake, "focus");
-        const { sessionId } = input;
+      const visit = async (question: string) => {
+        const { input, send } = await linked(cake, question);
         await send();
-        await answered(cake, sessionId, "focus");
-        const child = await cake.request(
-          Effect.gen(function* () {
-            const location = yield* findLocation({ sessionId });
-            const options = yield* acquireOptions({ location, sessionId, newSession: false });
-            const create = options.runtime.currentSessionControl?.createChildSession;
-            if (!create) throw new Error("Child creation missing");
-            const receipt = yield* Effect.promise((signal) =>
-              create(
-                {
-                  requestId: randomUUID(),
-                  title: "Focus helper",
-                  assignment: { description: "Check", body: "Question helper" },
-                  model: {
-                    provider: "openai",
-                    modelId: "test",
-                    thinkingLevel: "off",
-                    fastMode: false,
-                  },
-                  resultDelivery: "ignore",
-                  open: false,
-                  senderContext: { usedTokens: 100, windowTokens: 1000 },
-                },
-                signal,
-              ),
-            );
-            expect(receipt).toMatchObject({ launch: { status: "accepted" } });
-            const family = yield* (yield* SessionFamilyStorage).familyForMember(sessionId);
-            return family?.children[0]?.sessionId;
+        return input;
+      };
+      const open = await visit("open");
+      const closed = await visit("closed");
+      for (const { sessionId, text } of [open, closed])
+        await answered(cake, sessionId, text.slice("Question ".length));
+      cake.model.hold();
+      const working = await visit("working");
+      const closedWorking = await visit("closedworking");
+      const asked = [open, closed, working, closedWorking];
+      await vi.waitFor(() => expect(cake.model.questions).toHaveLength(4));
+      const start = await cake.stop();
+      cake.editFamilies((document) => {
+        for (const row of document.sessionPurposes) {
+          if (!row.subject) continue;
+          row.subject.mode = "focus";
+          if ([closed.sessionId, closedWorking.sessionId].includes(row.sessionId))
+            row.focusExited = true;
+        }
+      });
+      // Both interrupted replies run again, and the closed one is still working at the check.
+      await start();
+      const purposes = async () =>
+        (await cake.request(Effect.flatMap(SessionFamilyStorage, (f) => f.state())))
+          .sessionPurposes ?? [];
+      await vi.waitFor(
+        async () => {
+          expect((await purposes()).filter((row) => row.focusExited)).toEqual([]);
+          expect(cake.model.questions).toHaveLength(6);
+        },
+        { timeout: 15_000 },
+      );
+      cake.model.release();
+      const visible = [open, working, closedWorking].map(({ sessionId }) => sessionId).sort();
+      expect(await listed(false)).toEqual(visible);
+      expect(await listed(true)).toEqual([closed.sessionId]);
+      for (const { sessionId, text } of [open, working, closedWorking])
+        await answered(cake, sessionId, text.slice("Question ".length));
+      await vi.waitFor(async () => {
+        const { messages } = await cake.request(
+          sessionChatHandlers["sessionChats.subjectMessages"]({
+            sessionId: cake.projectChatId,
+            subjectId: open.subject.subjectId,
           }),
         );
-        if (!child) throw new Error("Child missing");
-        await answered(cake, child, "helper");
-        for (const ids of await members()) expect(ids).toEqual([]);
-        await finish(action);
-        if (action === "exit") hidden.push(sessionId, child);
-        for (const ids of await members())
-          expect(ids.sort()).toEqual(action === "promote" ? [sessionId, child].sort() : []);
-        await crash(cake);
-        for (const ids of await members()) {
-          expect(ids.sort()).toEqual(action === "promote" ? [sessionId, child].sort() : []);
-          for (const id of hidden) expect(ids).not.toContain(id);
+        for (const { text } of asked) {
+          const question = text.slice("Question ".length);
+          for (const expected of [text, `Answering ${question}. Done ${question}.`])
+            expect(messages.filter((item) => item.text === expected)).toHaveLength(1);
         }
+      });
+      // The user reopens a resolved one. The next start leaves it alone.
+      await cake.request(
+        projectSessionHandlers["projectSessions.restore"]({ sessionId: closed.sessionId }),
+      );
+      await crash(cake);
+      expect(await listed(false)).toEqual([...visible, closed.sessionId].sort());
+      for (const { sessionId } of [open, closed]) {
+        await cake.request(sessionChatHandlers["sessionChats.prompt"](message("later", sessionId)));
+        await answered(cake, sessionId, "later");
       }
     }),
     60000,
@@ -609,7 +587,6 @@ describe("Project Chat subject sessions", () => {
       const subject = {
         chatId: cake.projectChatId,
         subjectId: "00000000-0000-4000-8000-000000000001",
-        mode: "continue" as const,
       };
       const sessionId = randomUUID();
       const send = (text: string) =>
@@ -637,54 +614,186 @@ describe("Project Chat subject sessions", () => {
     }),
     60000,
   );
+});
+
+describe("A to-do or topic open in Project Chat", () => {
+  const todoId = "00000000-0000-4000-8000-000000000001";
+  const topicOf = async (cake: Cake, title: string) => {
+    const { subjects } = await cake.request(
+      sessionChatHandlers["sessionChats.chatSubjects"]({
+        sessionId: cake.projectChatId,
+        limit: 50,
+      }),
+    );
+    const topic = subjects.find((item) => item.title === title);
+    if (!topic) throw new Error("Missing seeded topic");
+    return topic.id;
+  };
+  const read = async (cake: Cake, id: string) =>
+    cake.request(
+      projectTodoHandlers["projectTodos.focus"]({
+        sessionId: cake.projectChatId,
+        scope: cake.project,
+        id: ChatSubjectId.make(id),
+      }),
+    );
+  /** What the open to-do or topic shows. */
+  const shown = async (cake: Cake, id: string) =>
+    (await read(cake, id)).ranges.flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])),
+    );
+  const ask = (cake: Cake, question: string, openSubjectId?: string) =>
+    cake.request(
+      sessionChatHandlers["sessionChats.prompt"]({
+        ...message(question, cake.projectChatId),
+        ...(openSubjectId && { openSubjectId: ChatSubjectId.make(openSubjectId) }),
+      }),
+    );
+  /** The newest note that the agent got when it was asked this. */
+  const note = (cake: Cake, question: string) => {
+    const at = cake.model.questions.lastIndexOf(question);
+    expect(at).toBeGreaterThanOrEqual(0);
+    return cake.model.requests[at]!.match(/<cake-subject>[\s\S]*?<\/cake-subject>/g)?.at(-1) ?? "";
+  };
+  const isOpen = "The user has it open";
+  const hasLeft = "The user is back in the full chat";
+
   it(
-    "exits during streaming without waking main, or promotes the live visit in place",
+    "sends to the chat itself, shows the turn in both views and tells the agent what is open",
     withCake(async (cake) => {
-      const notes = () =>
-        cake.request(
-          Effect.flatMap(ChatMemoryStorage, (memory) => memory.notes(cake.projectChatId)),
+      const chatId = cake.projectChatId;
+      const topicId = await topicOf(cake, "Topic 298");
+      await ask(cake, "todo", todoId);
+      await answered(cake, chatId, "todo");
+      expect(note(cake, "todo")).toContain(isOpen);
+      expect(note(cake, "todo")).toContain("To-do 1");
+      expect(note(cake, "todo")).toContain(todoId.slice(0, 8));
+
+      // A restart changes neither what is filed nor what the agent was told.
+      await crash(cake);
+      await ask(cake, "topic", topicId);
+      await answered(cake, chatId, "topic");
+      expect(note(cake, "topic")).toContain(isOpen);
+      expect(note(cake, "topic")).toContain("Topic 298");
+      await crash(cake);
+      await ask(cake, "full");
+      await answered(cake, chatId, "full");
+      expect(note(cake, "full")).toContain(hasLeft);
+      expect(note(cake, "full")).not.toContain(isOpen);
+      await ask(cake, "again");
+      await answered(cake, chatId, "again");
+      expect(note(cake, "again")).not.toMatch(/has it open|back in the full chat/);
+
+      // Looking at a to-do and leaving without a message is nothing to tell, and wakes no agent.
+      const asked = cake.model.questions.length;
+      await read(cake, todoId);
+      await ask(cake, "after");
+      await answered(cake, chatId, "after");
+      expect(note(cake, "after")).not.toMatch(/has it open|back in the full chat/);
+      expect(cake.model.questions).toHaveLength(asked + 1);
+
+      expect(await questions(cake, chatId)).toEqual(["todo", "topic", "full", "again", "after"]);
+      for (const [id, question] of [
+        [todoId, "todo"],
+        [topicId, "topic"],
+      ] as const)
+        await vi.waitFor(async () => {
+          const texts = await shown(cake, id);
+          for (const text of [`Question ${question}`, `Answering ${question}. Done ${question}.`])
+            expect(texts.filter((item) => item === text)).toHaveLength(1);
+        });
+      expect(await shown(cake, todoId)).not.toContain("Question topic");
+      const visible = [
+        ...(await cake.transcript(chatId)).map(({ text }) => text),
+        ...(await shown(cake, todoId)),
+        ...(await shown(cake, topicId)),
+      ].join("\n");
+      expect(visible).not.toMatch(/cake-subject|has it open|back in the full chat/);
+      const { sessionPurposes = [] } = await cake.request(
+        Effect.flatMap(SessionFamilyStorage, (f) => f.state()),
+      );
+      expect(sessionPurposes).toEqual([]);
+    }),
+    60000,
+  );
+
+  it(
+    "queues and steers while the chat works, and files each message where it was written",
+    withCake(async (cake) => {
+      const chatId = cake.projectChatId;
+      const topicId = await topicOf(cake, "Topic 298");
+      const otherTopicId = await topicOf(cake, "Topic 296");
+      cake.model.hold();
+      try {
+        await ask(cake, "running");
+        await vi.waitFor(() => expect(cake.model.questions).toEqual(["running"]));
+        await cake.request(
+          sessionChatHandlers["sessionChats.followUp"]({
+            ...message("queued", chatId),
+            openSubjectId: ChatSubjectId.make(topicId),
+          }),
         );
-      const listed = async (id: string) => {
-        const changes = await cake.request(
-          projectSessionHandlers["projectSessions.observeCatalog"]({
-            projectPath: cake.project,
-            resolved: false,
-          }).pipe(Stream.take(1), Stream.runCollect),
+        // The topic becomes a to-do while its message waits.
+        await cake.request(
+          projectTodoHandlers["projectTodos.convertTopic"]({
+            scope: cake.project,
+            topicId,
+            title: "Converted",
+          }),
         );
-        const batch = changes[0];
-        if (batch?._tag !== "Snapshot") throw new Error("Missing initial catalog");
-        return batch.sessions.some((item) => item.sessionId === id);
-      };
-      for (const action of ["exit", "promote"] as const) {
-        const { send, input, finish, lookup } = await linked(cake, "focus");
-        cake.model.hold();
-        try {
-          await send();
-          await vi.waitFor(() => expect(cake.model.questions.at(-1)).toBe("focus"));
-          expect(await listed(input.sessionId)).toBe(false);
-          await finish(action);
-          await finish(action);
-        } finally {
-          cake.model.release();
-        }
-        await answered(cake, input.sessionId, "focus");
-        expect(await listed(input.sessionId)).toBe(action === "promote");
-        if (action === "promote")
-          expect(await lookup()).toMatchObject({ subject: { ...input.subject, mode: "continue" } });
-        expect(await questions(cake, input.sessionId)).toEqual(["focus"]);
-        if (action === "exit") {
-          const current = Effect.gen(function* () {
-            const location = yield* findLocation({ sessionId: input.sessionId });
-            return yield* (yield* CakeSessionRuntimes).hasCurrent({
-              ...location,
-              sessionId: input.sessionId,
-            });
-          });
-          await vi.waitFor(async () => expect(await cake.request(current)).toBe(false));
-        }
+        await cake.request(
+          sessionChatHandlers["sessionChats.steer"]({
+            ...message("steered", chatId),
+            openSubjectId: ChatSubjectId.make(otherTopicId),
+          }),
+        );
+        expect(cake.model.questions).toEqual(["running"]);
+      } finally {
+        cake.model.release();
       }
-      expect(cake.model.questions).toEqual(["focus", "focus"]);
-      expect((await notes()).filter((note) => note.text.includes("topic-"))).toHaveLength(1);
+      await answered(cake, chatId, "queued");
+      expect(note(cake, "steered")).toContain("Topic 296");
+      expect(note(cake, "queued")).toContain("Converted");
+      for (const question of ["steered", "queued"]) expect(note(cake, question)).toContain(isOpen);
+
+      const page = await read(cake, topicId);
+      expect(page.ranges).toEqual([]);
+      if (!page.movedTo) throw new Error("The open topic does not say where it went");
+      await vi.waitFor(async () => {
+        expect(await shown(cake, page.movedTo!)).toEqual(
+          expect.arrayContaining(["Question queued", "Answering queued. Done queued."]),
+        );
+        expect(await shown(cake, otherTopicId)).toEqual(
+          expect.arrayContaining(["Question steered", "Answering steered. Done steered."]),
+        );
+      });
+    }),
+    60000,
+  );
+
+  it(
+    "keeps a topic to its own chat, and takes only the user's messages from it",
+    withCake(async (cake) => {
+      const topicId = ChatSubjectId.make(await topicOf(cake, "Topic 298"));
+      const page = (sessionId: string, scope: string, id: typeof ChatSubjectId.Type = topicId) =>
+        cake.request(projectTodoHandlers["projectTodos.focus"]({ sessionId, scope, id }));
+      expect((await page(cake.projectChatId, cake.project)).ranges).not.toEqual([]);
+      for (const [caller, scope, id] of [
+        ["project-chat:other", cake.project, topicId],
+        [cake.projectChatId, "/other", topicId],
+        [cake.projectChatId, cake.project, ChatSubjectId.make("topic-000000000000")],
+      ] as const)
+        await expect(page(caller, scope, id)).rejects.toThrow(/not available/);
+      await expect(
+        cake.request(
+          sessionChatHandlers["sessionChats.prompt"]({
+            ...message("generated", cake.projectChatId),
+            openSubjectId: topicId,
+            applicationGenerated: true,
+          }),
+        ),
+      ).rejects.toThrow(/require a human message/);
+      expect(cake.model.questions).toEqual([]);
     }),
     60000,
   );

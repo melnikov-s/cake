@@ -110,7 +110,6 @@ import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   familyMember,
-  focusSessionIds,
   landingHoldReason,
   mergesDirectly,
 } from "../../contracts/session-families/session-family-document";
@@ -666,9 +665,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
             Option.isNone(recoveryStorage)
           )
             throw new Error("Child assignment launch storage is unavailable");
-          // Don't create a temporary sidebar row even for a background child.
-          // If promotion races launch, catalog publication reveals the family.
-          const inFocus = focusSessionIds(await run(families.state())).has(sessionId);
           const result = await run(
             Effect.scoped(
               sessionFamilyAdmission
@@ -732,7 +728,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           );
           // Register background children for live observation too; opening them is optional.
           // This best-effort client request is not an admission dependency.
-          if (result.launch.status !== "failed" && !inFocus)
+          if (result.launch.status !== "failed")
             void runtimeIntegrations
               .requestApplicationControl(
                 {

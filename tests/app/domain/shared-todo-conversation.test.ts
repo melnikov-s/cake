@@ -169,11 +169,7 @@ it("pages what both chats said about a to-do, and checks access for every page",
           [global, other],
         ] as const)
           assert.match(String(yield* Effect.flip(focus(caller, project, id))), /not available/);
-        const visit = yield* subjectDialogue(
-          scope,
-          { chatId: project, subjectId: id, mode: "continue" },
-          ["live"],
-        );
+        const visit = yield* subjectDialogue(scope, { chatId: project, subjectId: id }, ["live"]);
         const history = yield* visit(800);
         assert.match(history, /message 48"\nuser: "message 49"/);
         assert.ok(!history.includes('message 0"'));

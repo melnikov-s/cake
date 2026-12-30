@@ -287,13 +287,13 @@ export const ChatSubjects = observer(function ChatSubjects({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => root.navigationStore.openSubject(chatId, selected, "focus")}
+                onClick={() => void root.navigationStore.showSubject(chatId, selected)}
               >
                 Focus
               </Button>
               <IconButton
                 tooltip="Continue in a new session"
-                onClick={() => root.navigationStore.openSubject(chatId, selected, "continue")}
+                onClick={() => root.navigationStore.continueSubject(chatId, selected)}
               >
                 <NewSessionIcon />
               </IconButton>

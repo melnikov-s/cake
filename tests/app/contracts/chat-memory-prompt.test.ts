@@ -72,6 +72,19 @@ describe("chat memory prompt", () => {
     expect(note).not.toContain("\n");
     expect(chatSubjectNote(topic, clock)).not.toContain("recommends");
   });
+  it("says in the same line whether the user has the subject open, or left it", () => {
+    const note = (place?: "open" | "left") =>
+      chatSubjectNote(topic, clock, undefined, undefined, place);
+    expect(note("open")).toContain("topic topic-a");
+    expect(note("open")).toMatch(/has it open and sees only its conversation: memory\.read \{subj/);
+    expect(note("left")).toMatch(/back in the full chat\. Do not assume/);
+    for (const text of [note("open"), note("left")]) {
+      expect(text).not.toContain("\n");
+      expect(text.match(/<\/cake-subject>$/g)).toHaveLength(1);
+    }
+    expect(note()).toBe(chatSubjectNote(topic, clock));
+    expect(note()).not.toMatch(/has it open|full chat/);
+  });
   it("asks for a name only while the topic has none", () => {
     expect(chatSubjectNote(topic, clock)).not.toContain("memory.rename-topic");
     expect(chatSubjectNote({ ...topic, title: UNTITLED_TOPIC_TITLE }, clock)).toContain(

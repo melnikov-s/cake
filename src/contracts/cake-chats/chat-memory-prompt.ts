@@ -96,6 +96,8 @@ export function chatSubjectNote(
     readonly reason: string;
   },
   previousId?: string,
+  /** Whether the user sent it with the subject open, or is back in the full chat since. */
+  place?: "open" | "left",
 ) {
   const subject = !current
     ? "There is no current subject. Call memory.set-subject before anything else."
@@ -111,7 +113,13 @@ export function chatSubjectNote(
   const composer = recommended
     ? ` The composer recommends ${recommended.from === "discussion" ? "resuming discussion" : "to-do"} ${shortId(recommended.id)} ${quoted(recommended.title)}: ${quoted(recommended.reason)}`
     : "";
-  return `<cake-subject>${chatDate(clock.now, clock)}. ${subject}${transition}${composer}</cake-subject>`;
+  const shown =
+    place === "open"
+      ? " The user has it open and sees only its conversation: memory.read {subjectId} has the earlier messages."
+      : place === "left"
+        ? " The user is back in the full chat. Do not assume that this message is still about the same subject."
+        : "";
+  return `<cake-subject>${chatDate(clock.now, clock)}. ${subject}${shown}${transition}${composer}</cake-subject>`;
 }
 
 const PROJECT_RULE = {
@@ -128,6 +136,8 @@ const PROJECT_RULE = {
 export function chatMemoryInstructions(chat: "Project Chat" | "Cake Chat") {
   return `## File each message under a to-do or topic
 Every message has one subject: a to-do (work to finish) or a topic (anything else). The <cake-subject> note on a user message names the current one. The message is filed there unless you move it.
+- The note can say that the user has the subject open. They see only its conversation then, so "this" means that to-do or topic. If you miss earlier messages, read them with memory.read {subjectId}.
+- The note says once that the user is back in the full chat. Their message can be about the same subject or another one: decide from what they say.
 - Same subject, including follow-ups, corrections and examples: do nothing.
 - Another subject: call memory.set-subject before anything else, with exactly one of
   {todoId}: a to-do, open or done

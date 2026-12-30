@@ -198,6 +198,9 @@ export class ChatMemoryStorage extends Context.Service<
     /** The skills and temporary instructions of a chat or side chat, oldest first. Closed ones stay
      * until its agent's context is without them. */
     readonly ephemeralInstructions: (scope: ChatScope) => Result<readonly EphemeralInstruction[]>;
+    /** Whether its agent was last told that the user has a to-do or topic open. */
+    readonly toldOpen: (scope: ChatScope) => Result<boolean>;
+    readonly saveToldOpen: (scope: ChatScope, open: boolean) => Result<void>;
     /** Changes them in one step, and returns them as they are then. */
     readonly changeEphemeralInstructions: (
       scope: ChatScope,
@@ -415,7 +418,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 12;
+const version = 13;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
 ) STRICT;
@@ -457,6 +460,8 @@ const withoutEndTimes = `UPDATE ephemeral_instructions SET items = (
     ELSE json_remove(value, '$.endsAt') END) ORDER BY key)
   FROM json_each(items)
 ) WHERE items LIKE '%"endsAt"%';`;
+/** Version 13 added the chats whose agent was last told that the user has a subject open. */
+const toldOpenSchema = `CREATE TABLE IF NOT EXISTS told_open (address TEXT PRIMARY KEY) STRICT;`;
 /** Version 2 added these. Nothing that version 1 saved changes. */
 const agentMessageSchema = `
   CREATE TABLE agent_messages (
@@ -548,7 +553,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} ${ephemeralInstructionsSchema} ${saved < 12 ? withoutEndTimes : ""} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} ${ephemeralInstructionsSchema} ${toldOpenSchema} ${saved < 12 ? withoutEndTimes : ""} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -1078,6 +1083,16 @@ function makeOperations(db: DatabaseSync) {
         .prepare("SELECT configuration FROM chosen_configurations WHERE address = ?")
         .get(sideChatId ?? chatId);
       return saved ? decodeConfiguration(saved.configuration) : undefined;
+    },
+    toldOpen: ({ chatId, sideChatId }: ChatScope) =>
+      db.prepare("SELECT 1 FROM told_open WHERE address = ?").get(sideChatId ?? chatId) !==
+      undefined,
+    saveToldOpen({ chatId, sideChatId }: ChatScope, open: boolean) {
+      db.prepare(
+        open
+          ? "INSERT OR IGNORE INTO told_open VALUES (?)"
+          : "DELETE FROM told_open WHERE address = ?",
+      ).run(sideChatId ?? chatId);
     },
     ephemeralInstructions,
     changeEphemeralInstructions: (
@@ -1854,6 +1869,8 @@ export const makeChatMemoryStorageLive = (
         saveContinues: effect("saveContinues"),
         chooseConfiguration: effect("chooseConfiguration"),
         chosenConfiguration: effect("chosenConfiguration"),
+        toldOpen: effect("toldOpen"),
+        saveToldOpen: effect("saveToldOpen"),
         ephemeralInstructions: effect("ephemeralInstructions"),
         changeEphemeralInstructions: (scope, change) =>
           writing(effect("changeEphemeralInstructions")(scope, change), () => [scope.chatId]),

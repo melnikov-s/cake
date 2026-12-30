@@ -61,7 +61,7 @@ import {
 } from "../lib/project-chat-scroll-navigator";
 import {
   chatSections,
-  todoParts,
+  subjectParts,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../lib/transcript-task-sections";
@@ -167,15 +167,15 @@ export const ChatTranscript = observer(function ChatTranscript(
   const visible = useContext(TranscriptVisibilityContext);
   const todos = props.behavior?.todos;
   const scope = todos?.sharedFocusScope;
-  const todo = todos?.focusedItems[0];
-  if (todos?.ownsConversation(props.store.id) && scope && todo)
+  const subject = todos?.openSubject;
+  if (todos?.ownsConversation(props.store.id) && scope && subject)
     return (
       <SharedTodoFocus
-        key={JSON.stringify([props.store.id, scope, todo.id])}
+        key={JSON.stringify([props.store.id, scope, subject.id])}
         store={props.store}
         todos={todos}
         scope={scope}
-        todo={todo}
+        subject={subject}
         behavior={props.behavior}
         footer={props.footer}
         errorOverride={props.error}
@@ -280,7 +280,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     initialFocusPending || (history?.hasMore && focusHistory.page?.kind !== "exhausted");
   const discussed = new Set(
     focused
-      ? todoParts(
+      ? subjectParts(
           store.parts,
           focusedTodos.map(({ id }) => id),
         )

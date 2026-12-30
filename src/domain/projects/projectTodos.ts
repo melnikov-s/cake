@@ -1265,16 +1265,14 @@ export const recoverTopicMoves = Effect.fn("ProjectTodos.recoverTopicMoves")(fun
       .convertSubject(chatId, topicId, todoId, (path) => projectChatSessionId(path) === chatId)
       .pipe(mapError);
     if (Option.isSome(catalogs))
-      for (const item of changed) {
-        if (item.subject?.mode === "continue")
-          yield* catalogs.value.publish({
-            _tag: "ProjectSessionChanged",
-            sessionId: item.sessionId,
-            projectPath: item.projectPath,
-            workingDirectory: item.projectPath,
-            resolved: false,
-          });
-      }
+      for (const item of changed)
+        yield* catalogs.value.publish({
+          _tag: "ProjectSessionChanged",
+          sessionId: item.sessionId,
+          projectPath: item.projectPath,
+          workingDirectory: item.projectPath,
+          resolved: false,
+        });
     yield* memory.value.acknowledgeTopicMove(topicId).pipe(mapError);
   }
 });
@@ -1336,7 +1334,7 @@ export const recoverTodoDeletions = Effect.fn("ProjectTodos.recoverTodoDeletions
               yield* families.value
                 .transitionSubject(item.sessionId, { retiredId: id, replacement })
                 .pipe(mapError);
-              if (item.subject.mode === "continue" && Option.isSome(catalogs))
+              if (Option.isSome(catalogs))
                 yield* catalogs.value.publish({
                   _tag: "ProjectSessionChanged",
                   sessionId: item.sessionId,

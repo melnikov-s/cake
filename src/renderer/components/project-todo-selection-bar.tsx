@@ -13,34 +13,38 @@ export const ProjectTodoSelectionBar = observer(function ProjectTodoSelectionBar
   todos: ProjectTodosStore;
 }) {
   const title = useChatTitle(true);
-  const item = todos.focusedItems[0];
-  if (!item) return null;
-  const openSubject = todos.focusedProjectSubject;
-  const done = item.state === "done";
+  const subject = todos.openSubject;
+  if (!subject) return null;
+  const continueSubject = todos.continueOpenSubject;
+  const done = todos.focusedItems[0]?.state === "done";
   return (
     <SelectionBar
       leading={title && <div className="max-w-2/5 min-w-0">{title}</div>}
       action={
         <>
-          {openSubject && (
-            <IconButton tooltip="Continue in a new session" onClick={() => openSubject("continue")}>
+          {continueSubject && (
+            <IconButton tooltip="Continue in a new session" onClick={continueSubject}>
               <NewSessionIcon />
             </IconButton>
           )}
           {title && <PrimaryChatActions />}
         </>
       }
-      label="To-do:"
+      label={subject.kind === "todo" ? "To-do:" : "Topic:"}
       status={
-        <span
-          role="img"
-          aria-label={done ? "Done" : "Open"}
-          className={cn("flex shrink-0 text-muted-foreground", done && "text-success")}
-        >
-          <IconSizeProvider size="inline">{done ? <CheckIcon /> : <CircleIcon />}</IconSizeProvider>
-        </span>
+        subject.kind === "todo" && (
+          <span
+            role="img"
+            aria-label={done ? "Done" : "Open"}
+            className={cn("flex shrink-0 text-muted-foreground", done && "text-success")}
+          >
+            <IconSizeProvider size="inline">
+              {done ? <CheckIcon /> : <CircleIcon />}
+            </IconSizeProvider>
+          </span>
+        )
       }
-      title={item.title}
+      title={subject.title}
       clearLabel="All messages"
       onClear={() => todos.clearFocus()}
     />

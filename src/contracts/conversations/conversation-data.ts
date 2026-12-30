@@ -2,6 +2,7 @@ import { ArtifactPresentationContext } from "../artifacts/artifact-presentation-
 import { integrationSelectionFields } from "../models/integration-model-data";
 import { PresetContext } from "../model-presets/preset-context";
 import { Schema } from "effect";
+import { ChatSubjectId } from "../cake-chats/project-chat-topic";
 import { ReviewChatContext } from "../reviews/review-chat-context";
 import { attachmentSchema, uiPartSchema } from "./session-contract";
 import { ThinkingLevel } from "../pi/model-data";
@@ -54,6 +55,9 @@ export const SessionChatPromptInput = Schema.Struct({
   original: Schema.optionalKey(OriginalInput),
   /** A human choice for this input only. Null keeps multi-task replies unassigned. */
   selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
+  /** The to-do or topic that was open in the chat, which then showed only its conversation. The
+   * message is filed there, and its agent is told. */
+  openSubjectId: Schema.optionalKey(ChatSubjectId),
   presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),
   /** Submission-time response style; omitted inputs use text, never inherited voice mode. */
   responseMode: Schema.optionalKey(ConversationResponseMode),

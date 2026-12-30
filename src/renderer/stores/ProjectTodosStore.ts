@@ -34,6 +34,7 @@ import { TodoArchiveStore } from "./TodoArchiveStore";
 import { TodoReferencesStore } from "./TodoReferencesStore";
 import type { MergeQueueWait } from "../lib/session-wait";
 import { describeError } from "../lib/error-details";
+import type { OpenSubject } from "./ConversationDeliveryStore";
 import { isActiveSessionActivity, isBackgroundActivity } from "../lib/session-activity";
 
 export type ProjectTodoFilter = "all" | "needs_me" | "running" | "idle";
@@ -150,6 +151,8 @@ export class ProjectTodosStore extends Store<{
   /** Window-local conversation; each submitted message captures its own owner. */
   focusedItemIds: string[] = [];
   private focusedScope: string | undefined;
+  /** A Project Chat's topic, shown instead of a focused to-do. */
+  private openTopic: { readonly id: string; readonly title: string } | undefined;
   /** One-shot explicit navigation, resolved against the committed transcript task sections. */
   transcriptFocusRequest: { todoId: string } | undefined;
   paneRequest: { id: string; scroll: "top" | "nearest" | "none"; focus: boolean } | undefined;
@@ -472,25 +475,40 @@ export class ProjectTodosStore extends Store<{
       return this.allSources.find((source) => source.scope === this.focusedScope);
     return this.paneSources.find((source) => source.owner.todos.items.includes(item));
   }
-  /** Filtering is local to this chat. Only a single project-owned choice can become a session. */
-  get focusedProjectSubject() {
+  /** What the chat shows in place of all messages. A message sent meanwhile is about this. */
+  get openSubject(): OpenSubject | undefined {
+    if (this.openTopic) return { ...this.openTopic, kind: "topic" };
+    const item = this.focusedItems[0];
+    return item && { id: item.id, title: item.title, kind: "todo" };
+  }
+  showTopic(topic: { readonly id: string; readonly title: string }) {
+    this.clearFocus();
+    this.openTopic = { id: topic.id, title: topic.title };
+  }
+  /** The open topic became this to-do, and its conversation moved there. */
+  async followTopic(topicId: string, todoId: string) {
+    const found = await this.find(todoId);
+    if (this.signal.aborted || this.openTopic?.id !== topicId) return;
+    if (found) this.selectConversation(todoId, found.item, found.scope);
+    else this.clearFocus();
+  }
+  /** Only what belongs to this project can continue in a session of its own. */
+  get continueOpenSubject() {
     const chatId = this.props.conversationId;
+    const subject = this.openSubject;
     if (
       !chatId ||
       !isProjectChatSessionId(chatId) ||
-      this.focusedItemIds.length !== 1 ||
+      !subject ||
       !this.source ||
-      this.focusedScope !== this.source.scope
+      this.sharedFocusScope !== this.source.scope
     )
       return;
-    const item = this.focusedItems[0];
-    if (!item) return;
-    const subject = { id: item.id, title: item.title };
-    return (mode: "focus" | "continue") =>
-      WorkspaceNavigatorContext.consume(this)!.openFocusedTodo(chatId, subject, mode);
+    return () => WorkspaceNavigatorContext.consume(this)!.continueOpenSubject(chatId, subject);
   }
 
   get sharedFocusScope() {
+    if (this.openTopic) return this.source?.scope;
     const scope = this.focusedScope;
     const sessionId = this.props.conversationId;
     return scope &&
@@ -966,6 +984,7 @@ export class ProjectTodosStore extends Store<{
   }
   selectConversation(id: string, row?: ProjectTodo, scope = this.source?.scope) {
     const item = row ?? this.transcriptTodos.get(id);
+    this.openTopic = undefined;
     this.clearInspection();
     if (!item && this.value?.archiveRevision) {
       // An aggregate archive row opened its Project Chat. Demand this ID there,
@@ -1007,6 +1026,7 @@ export class ProjectTodosStore extends Store<{
     this.requestPane(item, "none", true);
   }
   clearFocus() {
+    this.openTopic = undefined;
     this.focusedItemIds = [];
     this.focusedScope = undefined;
     this.selectedSnapshot = undefined;

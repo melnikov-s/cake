@@ -7,10 +7,10 @@ import {
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
 import type { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
-import type { ProjectTodo } from "../../contracts/projects/project-todos";
-import { runningTodoParts } from "../lib/transcript-task-sections";
+import { runningSubjectParts, subjectKey } from "../lib/transcript-task-sections";
 import { groupTranscriptParts, type TranscriptItem } from "../../utils/chat-transcript-items";
 import type { ChatStore } from "../stores/ChatStore";
+import type { OpenSubject } from "../stores/ConversationDeliveryStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { describeError } from "../lib/error-details";
 import { MarkdownLink } from "./ai-elements/markdown";
@@ -33,7 +33,7 @@ import { TodoFocusSources } from "./todo-focus-sources";
 export const SharedTodoFocus = observer(function SharedTodoFocus({
   store,
   todos,
-  todo,
+  subject,
   scope,
   behavior,
   footer,
@@ -43,7 +43,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
 }: {
   store: ChatStore;
   todos: ProjectTodosStore;
-  todo: ProjectTodo;
+  subject: OpenSubject;
   scope: string;
   behavior?: ChatTranscriptBehavior;
   footer?: ReactNode;
@@ -67,8 +67,10 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
     setScrollArea(node);
   }, []);
   const revision = todos.sharedFocusRevision;
+  const itemRevision = todos.focusedItems[0]?.revision;
+  const name = subject.kind === "todo" ? "to-do" : "topic";
   const streaming = store.streaming;
-  // Follow a question we watched leave this to-do while it was being answered.
+  // Follow a question we watched leave this subject while it was being answered.
   // Opening focus during an unrelated turn must not pull the user back out.
   const answering = useRef<string | undefined>(undefined);
   const question = store.parts.findLast(
@@ -76,18 +78,28 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
       part.kind === "text" && part.role === "user" && !part.queuedInput && !part.pendingIncoming,
   );
   const questionId = question?.id;
-  const questionTodo = question?.kind === "text" ? question.taskTodoId : undefined;
+  const questionSubject =
+    question?.kind === "text"
+      ? (subjectKey({ todoId: question.taskTodoId ?? undefined, topic: question.topic }) ??
+        question.taskTodoId)
+      : undefined;
+  // A topic can have become a to-do, which is then the one to follow. Only the next read knows.
+  const leaving = useRef(false);
   useLayoutEffect(() => {
     if (
       visible &&
       answering.current === questionId &&
       questionId &&
-      questionTodo !== undefined &&
-      questionTodo !== todo.id
-    )
-      todos.clearFocus();
-    answering.current = visible && streaming && questionTodo === todo.id ? questionId : undefined;
-  }, [questionId, questionTodo, streaming, todo.id, todos, visible]);
+      questionSubject !== undefined &&
+      questionSubject !== subject.id
+    ) {
+      if (subject.kind === "todo") todos.clearFocus();
+      else leaving.current = true;
+    }
+    if (questionSubject === subject.id) leaving.current = false;
+    answering.current =
+      visible && streaming && questionSubject === subject.id ? questionId : undefined;
+  }, [questionId, questionSubject, streaming, subject.id, subject.kind, todos, visible]);
   const reportedError = errorOverride ?? store.error;
   const errorKey = reportedError?.message ? footerNoticeKey(reportedError) : undefined;
   useEffect(() => store.observeFooterNotice(errorKey), [store, errorKey]);
@@ -138,15 +150,32 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
     void (async () => {
       let before;
       for (let index = 0; index < depth; index++) {
-        const page = await todos.readSharedFocus(scope, todo.id, store.id, request.signal, before);
+        const page = await todos.readSharedFocus(
+          scope,
+          subject.id,
+          store.id,
+          request.signal,
+          before,
+        );
+        if (page.movedTo) {
+          await todos.followTopic(subject.id, page.movedTo);
+          return;
+        }
         next.push(page);
         before = page.before ?? undefined;
         if (!before) break;
       }
-      if (!request.signal.aborted) setPages(next);
+      if (request.signal.aborted) return;
+      if (leaving.current) todos.clearFocus();
+      else setPages(next);
     })()
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
+        // A topic whose last message moved away is gone.
+        if (leaving.current) {
+          todos.clearFocus();
+          return;
+        }
         // Keep only what this read authorized again, never a stale page.
         setPages(next);
         setError(describeError(cause).message);
@@ -155,7 +184,19 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
         if (!request.signal.aborted) setLoading(false);
       });
     return () => request.abort();
-  }, [depth, retry, revision, scope, store.id, streaming, todo.id, todo.revision, todos, visible]);
+  }, [
+    depth,
+    itemRevision,
+    questionSubject,
+    retry,
+    revision,
+    scope,
+    store.id,
+    streaming,
+    subject.id,
+    todos,
+    visible,
+  ]);
   const ranges = pages.toReversed().flatMap((page) => page.ranges);
   // Memory has the message being answered, but not yet its reply or its ID in the session.
   // When the reply is saved, both have it until the chat stops streaming.
@@ -164,12 +205,15 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
       parts.flatMap((part) => (part.kind === "text" && part.entryId ? [part.entryId] : [])),
     ),
   );
-  const newestTurn = pages.length ? runningTodoParts(store.parts, todo.id) : [];
-  const active = store.streaming
-    ? newestTurn.filter(
-        (part) => !(part.kind === "text" && part.entryId && saved.has(part.entryId)),
-      )
-    : [];
+  const newestTurn = pages.length ? runningSubjectParts(store.parts, subject.id) : [];
+  // A message on its way, or one that could not leave, is in no memory yet.
+  const unsaved = newestTurn.some((part) => part.kind === "text" && part.deliveryState);
+  const active =
+    store.streaming || unsaved
+      ? newestTurn.filter(
+          (part) => !(part.kind === "text" && part.entryId && saved.has(part.entryId)),
+        )
+      : [];
   const working =
     newestTurn.length > 0 &&
     chatWorkIsActive(
@@ -253,7 +297,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
           )}
           {loading && !pages.length && (
             <div className="mx-auto max-w-3xl py-4">
-              <LoadingState label="Loading to-do messages" />
+              <LoadingState label={`Loading ${name} messages`} />
             </div>
           )}
           {Boolean(pages[0]?.linkedRefs.length) && (
@@ -281,7 +325,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
           )}
           {!loading && !error && !ranges.length && !live.length && !pages[0]?.linkedRefs.length && (
             <p className="mx-auto max-w-3xl py-4 text-sm text-muted-foreground">
-              No messages yet for this to-do.
+              No messages yet for this {name}.
             </p>
           )}
           {ranges.map(({ id, sessionId, sourceTitle, parts }) => {

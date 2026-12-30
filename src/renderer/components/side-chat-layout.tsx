@@ -36,7 +36,7 @@ export const SideChatLayout = observer(function SideChatLayout({
   const chatTitle = useChatTitle();
   const owner = root?.workspaceSession;
   // The to-do bar above this layout already names the chat and has its buttons.
-  const todoBar = owner instanceof CakeChatSessionStore && owner.todos.focusedItems.length > 0;
+  const todoBar = owner instanceof CakeChatSessionStore && owner.todos.openSubject !== undefined;
   const target = hideArtifact && store.target?.artifact ? undefined : store.target;
   const parentChatStore = target?.chatStore ? target.parentChatStore : undefined;
   const registerPrimaryVisibility = useCallback(

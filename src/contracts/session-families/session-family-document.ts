@@ -263,6 +263,8 @@ export interface SessionParent extends Schema.Schema.Type<typeof SessionParent> 
 
 export const SessionRelationship = Schema.Struct({
   subject: Schema.optionalKey(SessionSubject),
+  /** Saved by an earlier Cake, which hid the temporary session the user had left. Startup
+   * resolves it once and clears this. */
   focusExited: Schema.optionalKey(Schema.Literal(true)),
   /** Pi has no binding record. Don't admit a second owner before its first transcript appears. */
   subjectIntegration: Schema.optionalKey(BoundedId),
@@ -328,19 +330,3 @@ export const mergesDirectly = (
 ) => spawnedSessions.some((spawn) => spawn.sessionId === sessionId && spawn.mergeDirectly);
 
 export const landingHeld = (reason: string) => `Project Chat holds it: ${reason}`;
-
-/** Family membership survives closing Focus. Only promotion publishes this
- * visit and its descendants; a child's own purpose is still delegated. */
-export function focusSessionIds(state: SessionFamilyDocument) {
-  const ids = new Set(
-    state.sessionPurposes
-      ?.filter((item) => item.subject?.mode === "focus")
-      .map((item) => item.sessionId),
-  );
-  if (ids.size)
-    for (const family of state.families) {
-      if (ids.has(family.parentSessionId))
-        for (const member of family.children) ids.add(member.sessionId);
-    }
-  return ids;
-}

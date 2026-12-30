@@ -1,6 +1,7 @@
 import { Context, Effect, Stream } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { ChatSubjectId, isChatTopicId } from "../../contracts/cake-chats/project-chat-topic";
 import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
@@ -114,27 +115,54 @@ const focusLinkedSources = Effect.fn("SharedTodo.linkedSources")(function* (
 /** Messages in one page of a to-do's conversation. */
 const pageSize = 40;
 
-/** What was said about a project to-do in its Project Chat and in Cake Chat, by time. */
+/** Whether the caller can read this topic of the project's own chat. */
+const readsTopic = Effect.fn("SharedTodo.readsTopic")(function* (
+  memory: ChatMemoryStorage["Service"],
+  caller: string,
+  scope: string,
+  id: string,
+) {
+  if (!(yield* allowedTodoProject(caller, scope))) return false;
+  const [topic] = yield* memory.subjects([id]).pipe(Effect.mapError(wrapSourceError));
+  return topic?.chatId === projectChatSessionId(scope);
+});
+
+/** What was said about a project's to-do or topic in all chats and sessions, by time. */
 export const focus = Effect.fn("SharedTodo.focus")(function* (
   caller: string,
   scope: string,
   id: string,
   before?: string,
 ) {
-  const match = yield* findSharedTodo(caller, id, scope);
-  if (!match) return yield* denied();
+  const isTopic = isChatTopicId(id);
+  const match = isTopic ? undefined : yield* findSharedTodo(caller, id, scope);
+  if (isTopic ? !(yield* allowedTodoProject(caller, scope)) : !match) return yield* denied();
   yield* chatStorage(projectChatSessionId(scope)).pipe(Effect.mapError(wrapSourceError));
   const storage = yield* chatStorage(CAKE_CHAT_SESSION_ID).pipe(Effect.mapError(wrapSourceError));
-  const page = yield* Context.get(storage, ChatMemoryStorage)
+  const memory = Context.get(storage, ChatMemoryStorage);
+  if (isTopic) {
+    const movedTo = yield* memory
+      .convertedTopic(projectChatSessionId(scope), id)
+      .pipe(Effect.mapError(wrapSourceError));
+    if (movedTo)
+      return { ranges: [], before: null, linkedRefs: [], movedTo: ChatSubjectId.make(movedTo) };
+    if (!(yield* readsTopic(memory, caller, scope, id))) return yield* denied();
+  }
+  const page = yield* memory
     .subjectMessages({
       subjectId: id,
       limit: pageSize,
       ...(before === undefined ? null : { before }),
     })
     .pipe(Effect.mapError(wrapSourceError));
-  const linkedRefs = yield* focusLinkedSources(scope, match.todo);
-  // Reading the links takes time, in which access can end.
-  if (!(yield* findSharedTodo(caller, id, scope))) return yield* denied();
+  const linkedRefs = match ? yield* focusLinkedSources(scope, match.todo) : [];
+  // Reading takes time, in which access can end.
+  if (
+    !(isTopic
+      ? yield* readsTopic(memory, caller, scope, id)
+      : yield* findSharedTodo(caller, id, scope))
+  )
+    return yield* denied();
   const ranges: { id: string; sessionId: string; sourceTitle?: string; parts: UiPart[] }[] = [];
   for (const message of page.messages) {
     const last = ranges.at(-1);

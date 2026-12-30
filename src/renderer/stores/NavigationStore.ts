@@ -1,5 +1,4 @@
-import { ChatSubjectId } from "../../contracts/cake-chats/chat-memory";
-import { ProjectSessionCreationContext } from "./context/ProjectSessionCreationContext";
+import { ChatSubjectId, type ChatSubjectView } from "../../contracts/cake-chats/chat-memory";
 import { Store, batch, child, createStore, effect as reactiveEffect } from "r-state-tree";
 import type { Conversation } from "../models/Conversation";
 import { subagentTitle } from "../lib/subagent-title";
@@ -86,40 +85,37 @@ export class NavigationStore extends Store<{
   /** A browser has one history, its own. */
   browserHistory?: BrowserHistoryControls;
 }> {
-  constructor(props: NavigationStore["props"]) {
-    super(props);
-    this.reaction(
-      () => this.props.shell.activeConversation?.sessionId,
-      (current, previous) => {
-        if (
-          !previous ||
-          previous === current ||
-          this.props.registry.pendingSessions.subject(previous)?.mode !== "focus"
-        )
-          return;
-        this.props.layout.removeSessions([previous]);
-        this.props.shell.removeSessionsFromHistory([previous]);
-        ProjectSessionCreationContext.consume(this)!.finishFocus(previous, "exit");
-      },
-    );
+  /** Shows only this to-do's or topic's conversation, in the Project Chat it was listed in. */
+  async showSubject(chatId: string, subject: ChatSubjectView) {
+    const { todos, conversationSessionStore } = this.props.cakeChat().registry.load(chatId);
+    if (subject.kind === "topic") todos.showTopic(subject);
+    else {
+      const found = await todos.find(subject.id).catch(() => undefined);
+      if (this.signal.aborted) return;
+      todos.selectConversation(subject.id, found?.item, found?.scope);
+    }
+    conversationSessionStore.contextInspectorStore.close();
+    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
   }
 
-  openFocusedTodo(chatId: string, item: { id: string; title: string }, mode: "focus" | "continue") {
+  /** Continues what is open in a Project Chat in a session of its own, with the unsent draft. */
+  continueOpenSubject(chatId: string, subject: { id: string; title: string }) {
     const owner = this.props.cakeChat().registry.find(chatId);
     if (!owner) return;
     const draft = owner.conversationSessionStore.composerStore.draftStore;
-    return batch(() => {
-      const session = this.openSubject(chatId, item, mode);
+    batch(() => {
+      const session = this.continueSubject(chatId, subject);
       if (!session) return;
-      const destination = session.conversationSessionStore.composerStore;
-      destination.draftStore.restore(draft.text, draft.submissionAttachments);
+      session.conversationSessionStore.composerStore.draftStore.restore(
+        draft.text,
+        draft.submissionAttachments,
+      );
       draft.clearForSubmit();
       owner.todos.clearFocus();
-      return destination;
     });
   }
 
-  openSubject(chatId: string, subject: { id: string; title: string }, mode: "focus" | "continue") {
+  continueSubject(chatId: string, subject: { id: string; title: string }) {
     if (!isProjectChatSessionId(chatId)) return undefined;
     const collection = this.props.cakeChat();
     const path = collection.summaries.find((item) => item.sessionId === chatId)?.projectPath;
@@ -130,14 +126,14 @@ export class NavigationStore extends Store<{
     const pending = this.props.registry.pendingSessions;
     return batch(() => {
       const session = pending.prepareStaged(path, sessionId);
-      pending.linkSubject(sessionId, { chatId, subjectId: ChatSubjectId.make(subject.id), mode });
+      pending.linkSubject(sessionId, { chatId, subjectId: ChatSubjectId.make(subject.id) });
       const conversation = pending.conversation(sessionId)!;
       conversation.setName(subject.title);
       if (configuration) conversation.setConfiguration(configuration);
       this.workbench.openSubjectSession(path, sessionId);
       const workspace = WorkspaceNavigatorContext.consume(this)!;
       if (workspaceAccessoryOverlays()) workspace.close();
-      else if (mode === "continue") workspace.show("my-sessions");
+      else workspace.show("my-sessions");
       return session;
     });
   }
