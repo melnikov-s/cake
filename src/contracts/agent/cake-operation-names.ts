@@ -41,8 +41,8 @@ const operations = {
     set-model set-purpose steer-queued thread tool-prune update-queued usage
   `,
   settings: `
-    cake-chat.get cake-chat.update desktop.get desktop.reconnect desktop.select-host
-    desktop.sharing dictation.get dictation.update dictation.vocabulary.change
+    cake-chat.get cake-chat.update desktop.get desktop.reconnect desktop.screen-capture
+    desktop.select-host desktop.sharing dictation.get dictation.update dictation.vocabulary.change
     dictation.vocabulary.list get integrations.install integrations.list integrations.remove
     integrations.set-enabled integrations.set-icon integrations.update labels.get
     labels.update list mcp.get mcp.native mcp.update models.get open pi.reload presets.create
