@@ -307,7 +307,9 @@ const NeedsYou = observer(function NeedsYou({
 });
 
 /** Refresh a suggestion that stays on screen through its first day. */
-function useSuggestionDetails({ reason, reasonVisibleAt, nextStep }: RecommendedNext) {
+function useSuggestionDetails(suggestion: RecommendedNext) {
+  const { reason, nextStep } = suggestion;
+  const reasonVisibleAt = suggestion.from === "discussion" ? undefined : suggestion.reasonVisibleAt;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (reasonVisibleAt === undefined || now >= reasonVisibleAt) return;
