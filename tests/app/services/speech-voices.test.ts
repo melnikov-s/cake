@@ -65,7 +65,7 @@ it.live("speaks with the voice of an installed integration that has no agent", (
     yield* registry.register({
       id: "model",
       name: "Model",
-      voicesOnly: true,
+      noAgent: true,
       open: () => Promise.reject(new Error("unused")),
       voices: {
         list: async () => [
