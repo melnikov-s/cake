@@ -124,11 +124,9 @@ type FailureReason = Extract<
   | "setup"
 >;
 
-/** Shown in the chat until the user dismisses it. The user's own exits need no explanation. */
+/** Shown in the chat until the user dismisses it. Exiting or leaving the chat needs no explanation. */
 function stopMessage(reason: VoiceExitReason) {
   switch (reason) {
-    case "chat-changed":
-      return "Voice mode ended because you left the chat.";
     case "dictation-started":
       return "Voice mode ended because dictation started.";
     case "other-window":

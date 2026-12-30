@@ -136,7 +136,9 @@ function fixture(
     microphone,
     speechPlayback: playback,
     projects: [projectRecord({ path: "/project", name: "Project" })],
-    sessions: [sessionSummary({ sessionId: "one", projectPath: "/project" })],
+    sessions: ["one", "two"].map((sessionId) =>
+      sessionSummary({ sessionId, projectPath: "/project" }),
+    ),
     client: {
       dictation: {
         prepare: options.prepare ?? (async () => {}),
@@ -2424,9 +2426,29 @@ describe("every answer is spoken or has a reason", () => {
     await act(async () => f.root.conversationModeStore.exit());
     await f.user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/Voice mode ended/)).toBeNull();
+  });
+  it("ends without a notice in either chat when the user opens another one", async () => {
+    using f = fixture();
     await f.enter();
-    act(() => f.root.appShellStore.showSettings());
-    expect(screen.getByText("Voice mode ended because you left the chat.")).toBeDefined();
+    const opened = f.root.sessionRegistry.load("two", "/project");
+    await act(async () => {
+      f.root.navigationStore.selectProjectSession("two");
+      f.root.projectWorkbenchStore.showLoadedSession("two");
+    });
+    render(
+      <StoreProvider store={f.root.dictationStore}>
+        <Chat
+          store={opened.conversationSessionStore.chatStore}
+          embedded
+          composerFocusEnabled={false}
+        />
+      </StoreProvider>,
+    );
+    expect(screen.getAllByRole("combobox", { name: "Message" })).toHaveLength(2);
+    expect(f.root.conversationModeStore.phase).toBe("off");
+    expect(f.stopCapture).toHaveBeenCalled();
+    expect(f.traced().at(-1)).toMatchObject({ step: "ended", reason: "chat-changed" });
+    expect(screen.queryAllByText(/Voice mode ended/)).toEqual([]);
   });
   it("stops with a reason when another Cake window starts listening", async () => {
     using f = fixture();

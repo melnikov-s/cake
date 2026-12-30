@@ -30,8 +30,8 @@ of its own outside its window.
 These end voice mode: switching chats, starting dictation, locking the screen, sleep, closing
 the drop-down Cake Chat, listening in another Cake window, and failures. The chat then shows the
 reason above the composer until the user dismisses it, sends a message or enters voice mode
-again. Lock and sleep come from Electron's `powerMonitor` as `voice-stop-requested`, which goes
-only to this Mac's windows.
+again. Switching chats shows no reason. Lock and sleep come from Electron's `powerMonitor` as
+`voice-stop-requested`, which goes only to this Mac's windows.
 
 A microphone that drops out is opened again after 0.5, 1.5 and 4 seconds, with the same policy
 as dictation. The voice keeps speaking and the button shows **Reconnecting microphone**. A
