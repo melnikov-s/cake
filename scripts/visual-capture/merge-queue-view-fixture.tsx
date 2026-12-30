@@ -301,6 +301,7 @@ const scenes: Record<string, Scene> = {
       {
         ...failedBatch,
         startedAt: ago(30),
+        sessions: [inBatch("passkey"), { ...inBatch("usage"), joinedAt: ago(1.3) }],
         earlierAgents: [
           {
             sessionId: "repair-lint",

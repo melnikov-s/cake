@@ -200,6 +200,8 @@ export const MergeBatchRecord = Schema.Struct({
       landedCommit: Schema.optionalKey(Schema.String),
       reason: Schema.optionalKey(Schema.String),
       checkId: Schema.optionalKey(Schema.String),
+      /** It waited while the batch ran, and joined it after a repair. */
+      joinedAt: Schema.optionalKey(Milliseconds),
     }),
   ),
   checks: Schema.Array(MergeCheckRun),

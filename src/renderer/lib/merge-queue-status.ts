@@ -27,6 +27,9 @@ export const mergeQueueActivityLabels = {
   merging: "Merging",
 } satisfies Record<MergeQueueActivity, string>;
 
+/** Work that was not in the batch when it started. */
+export const joinedLabel = "Joined after a repair";
+
 export const mergeBatchStartLabels = {
   automatic: "Automatically",
   manual: "When I start it",

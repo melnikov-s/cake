@@ -20,6 +20,7 @@ import {
 import type { WhenUncertain } from "../../services/worktrees/MergeCheckProcesses";
 import type { CheckedCommit } from "../../services/worktrees/WorktreeLandingCoordinator";
 import * as history from "./mergeBatchHistory";
+import type { StepAhead } from "./mergeBatchJoining";
 
 /** How often a check runs if it fails each time while the computer sleeps. */
 export const RUNS_WITH_SLEEP = 3;
@@ -373,39 +374,20 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     );
   });
 
-  /**
-   * Checks a commit, but only what does not count for it yet. Steps that the command lets run at the
-   * same time all finish, whatever the others show. If tests fail and the command says which, only
-   * these run again, once and with nothing beside them: they often fail because the computer is
-   * busy. Undefined if the check was not wanted any more.
-   */
-  const checkNew = Effect.fn("MergeBatchChecks.checkNew")(function* <E, R>(
-    subject: CheckSubject,
+  const countsIn = (results: Known["results"], step: number) =>
+    results[step] === "passed" || results[step] === "decided";
+  /** What has to run for a commit with these results, and what the agent decided about the rest. */
+  const plannedSteps = (
+    { projectPath, check, target }: Pick<CheckSubject, "projectPath" | "check" | "target">,
     plan: CheckPlan | undefined,
-    wanted: Effect.Effect<boolean, E, R>,
-  ) {
-    const { projectPath, check, commit, target } = subject;
-    const commands = stepsOf(check.script);
-    const entry = entryOf({ projectPath, script: check.script, commit, target });
-    if (!plan || entry.plan === plan) {
-      const verdict = failed(entry.verdict);
-      if (verdict) return verdict;
-    }
-    if (plan && entry.plan !== plan) {
-      entry.plan = plan;
-      entry.open = [];
-      entry.results.forEach((result, step) => {
-        if (result === "decided") entry.results[step] = "not-run";
-      });
-    }
-    const counts = (step: number) =>
-      entry.results[step] === "passed" || entry.results[step] === "decided";
+    results: Known["results"],
+  ) => {
     const basis = plan && known.get(keyOf(projectPath, check.script, plan.commit));
     const parts: CheckPart[] = [];
     const decisions = new Map<number, MergeStepDecision>();
     const kept: number[] = [];
-    commands.forEach((step, index) => {
-      if (counts(index)) return;
+    stepsOf(check.script).forEach((step, index) => {
+      if (countsIn(results, index)) return;
       const planned = plan?.steps.find(
         (item) => item.step === step && (item.projectPath ?? plan.projectPath) === projectPath,
       );
@@ -433,6 +415,36 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       decisions.clear();
       parts.push(...kept.splice(0).map((step) => ({ step })));
     }
+    return { parts, decisions, kept };
+  };
+
+  /**
+   * Checks a commit, but only what does not count for it yet. Steps that the command lets run at the
+   * same time all finish, whatever the others show. If tests fail and the command says which, only
+   * these run again, once and with nothing beside them: they often fail because the computer is
+   * busy. Undefined if the check was not wanted any more.
+   */
+  const checkNew = Effect.fn("MergeBatchChecks.checkNew")(function* <E, R>(
+    subject: CheckSubject,
+    plan: CheckPlan | undefined,
+    wanted: Effect.Effect<boolean, E, R>,
+  ) {
+    const { projectPath, check, commit, target } = subject;
+    const commands = stepsOf(check.script);
+    const entry = entryOf({ projectPath, script: check.script, commit, target });
+    if (!plan || entry.plan === plan) {
+      const verdict = failed(entry.verdict);
+      if (verdict) return verdict;
+    }
+    if (plan && entry.plan !== plan) {
+      entry.plan = plan;
+      entry.open = [];
+      entry.results.forEach((result, step) => {
+        if (result === "decided") entry.results[step] = "not-run";
+      });
+    }
+    const counts = (step: number) => countsIn(entry.results, step);
+    const { parts, decisions, kept } = plannedSteps(subject, plan, entry.results);
     for (const step of kept) entry.results[step] = "decided";
     if (!parts.length) return { passed: true as const };
     const together = checkStepsOf(check.script)?.together ?? commands.length;
@@ -546,6 +558,20 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
   return {
     settle,
     check,
+    /** What would run of each step on a commit. Undefined if something of it ran there already. */
+    ahead: (
+      subject: Pick<CheckSubject, "projectPath" | "check" | "target" | "commit">,
+      plan: CheckPlan,
+    ): ReadonlyArray<StepAhead["runs"]> | undefined => {
+      const { projectPath, check, commit } = subject;
+      const entry = known.get(keyOf(projectPath, check.script, commit));
+      if (entry?.results.some((result) => result !== "not-run")) return undefined;
+      const { parts } = plannedSteps(subject, plan, []);
+      return stepsOf(check.script).map((_, step) => {
+        const part = parts.find((item) => item.step === step);
+        return !part ? "kept" : part.command === undefined ? "all" : "part";
+      });
+    },
     /** What is known so far, for whoever decides how the batch goes on. */
     checked: () =>
       [...known.values()].map(

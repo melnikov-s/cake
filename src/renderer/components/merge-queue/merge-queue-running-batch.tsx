@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { groupRuns, type MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
-import { mergeQueueProblem, useNow, useTimeLeft } from "../../lib/merge-queue-status";
+import { joinedLabel, mergeQueueProblem, useNow, useTimeLeft } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
 import { MenuButton } from "../ui/context-menu";
@@ -217,6 +217,11 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
                 <MergeQueueSession
                   key={sessionId}
                   sessionId={sessionId}
+                  facts={[
+                    batch?.sessions.some(
+                      (item) => item.sessionId === sessionId && item.joinedAt !== undefined,
+                    ) && joinedLabel,
+                  ]}
                   actions={
                     // A merge that Cake has to finish first cannot lose a session any more.
                     !queue.stopping &&

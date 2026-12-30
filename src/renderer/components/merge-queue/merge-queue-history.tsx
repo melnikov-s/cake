@@ -5,7 +5,7 @@ import {
   mergedUnchecked,
   type MergeBatchRecord,
 } from "../../../contracts/worktrees/merge-queue-history";
-import { mergeBatchOutcome } from "../../lib/merge-queue-status";
+import { joinedLabel, mergeBatchOutcome } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { DisclosureTrigger } from "../ui/disclosure-trigger";
 import { MetaList } from "../ui/meta-list";
@@ -66,13 +66,14 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
           )}
           <MergeBatchRepair batch={batch} />
           <ul aria-label="Sessions in this batch">
-            {batch.sessions.map(({ sessionId, title, outcome, reason, landedCommit }) => (
+            {batch.sessions.map(({ sessionId, title, outcome, reason, landedCommit, joinedAt }) => (
               <MergeQueueSession
                 key={sessionId}
                 sessionId={sessionId}
                 title={title}
                 facts={[
                   outcomes[outcome ?? "left"],
+                  joinedAt !== undefined && joinedLabel,
                   landedCommit && <code className="font-mono">{landedCommit.slice(0, 9)}</code>,
                 ]}
                 note={reason}

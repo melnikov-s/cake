@@ -61,6 +61,7 @@ import {
   type BranchReplay,
   type MergeAuthorization,
 } from "../../services/worktrees/ManagedWorktrees";
+import { checkStepsOf } from "../../services/worktrees/check-steps";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
 import {
   WorktreeLandingCoordinator,
@@ -103,6 +104,7 @@ import {
 } from "./mergeBatchChecks";
 import * as history from "./mergeBatchHistory";
 import * as mergeBatchResults from "./mergeBatchResults";
+import { joiningPays, stepDurations } from "./mergeBatchJoining";
 import { batchOf, updateBatch } from "./mergeBatchState";
 import { managerProblem } from "./mergeManagerStatus";
 import { nextBatchStart, type WaitingWork } from "./mergeBatchTiming";
@@ -723,6 +725,8 @@ interface Plan extends CheckPlan {
   readonly target: string;
   readonly combined: string;
   readonly repair?: MergeRepair;
+  /** Joined after the agent decided. The rest goes on as decided if one of them leaves. */
+  readonly joined?: ReadonlySet<string>;
 }
 /** A repair as a commit of its own on top of a combined commit. */
 interface Repaired {
@@ -764,6 +768,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const application = yield* ApplicationState;
   const { batchId } = starter;
   let ids: ReadonlySet<string> = new Set(saved.requestIds);
+  /** Work that joined after a repair, in this order behind the rest, so that it only conflicts itself. */
+  const joined: string[] = [];
+  let joins = 0;
+  /** The last decision that waiting work could join. */
+  let offered: Plan | undefined;
   const checkouts = new Map(saved.checkouts);
   const replays = new Map<string, BranchReplay>(saved.tips.map(([key, tip]) => [key, { tip }]));
   const findings = new Map(saved.findings);
@@ -1174,6 +1183,159 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     }
   });
 
+  /**
+   * Lets ready work that waits into this batch before its check runs again, if that shortens the
+   * average wait. Nothing runs at this moment, and only work that fits on top of the batch and under
+   * its repairs joins. A batch that somebody chose stays as it is.
+   */
+  const joinWaiting = Effect.fn("MergeQueue.joinWaiting")(function* (
+    decided: Plan,
+    line: ReadonlyArray<LineItem>,
+    commit: string,
+    repairs: ReadonlyArray<Repaired>,
+  ) {
+    const last = line.at(-1);
+    if (!last || starter.by === "manager" || "requestIds" in starter) return false;
+    const { baseBranch } = last.member.record;
+    const state = yield* batchOf(key);
+    const beside = (yield* batchOf(besideKey(repository)))?.running;
+    const elsewhere = [state?.selected, state?.now, beside];
+    const { autoMergeRequests = [], spawnedSessions } =
+      yield* (yield* SessionFamilyStorage).state();
+    const others = autoMergeRequests
+      .filter(isQueued)
+      .map(operationIdOf)
+      .filter((id) => !ids.has(id) && !elsewhere.some((item) => item?.requestIds.has(id)));
+    if (!others.length) return false;
+    const projects = new Map(line.map(({ member }) => [member.projectPath, member]));
+    // Another project, or another command, would bring a check of its own.
+    const waiting = (yield* eligibleAmong(new Set(others), { by: "timer" }, mayStartWith)).filter(
+      ({ record, projectPath, check }) =>
+        record.baseBranch === baseBranch &&
+        projects.get(projectPath)?.check.script === check.script,
+    );
+    const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+    const ahead = [...projects.values()].map(({ projectPath, check }) => {
+      const runs = checks.ahead({ projectPath, check, commit, target: decided.target }, decided);
+      const steps = checkStepsOf(check.script);
+      const durations = stepDurations(batches, projectPath, stepsOf(check.script));
+      return (
+        runs && {
+          steps: runs.map((runs, step) => ({ runs, duration: durations[step] })),
+          together: steps?.together,
+        }
+      );
+    });
+    const known = ahead.filter((item) => item !== undefined);
+    // What passed on this very commit counts, so only the rest of a check is left.
+    if (known.length !== ahead.length) return false;
+    const pays = (count: number) =>
+      joiningPays({ running: line.length, waiting: count, joined: joins, checks: known });
+    if (!pays(waiting.length)) {
+      if (waiting.length)
+        yield* Effect.logInfo("Merge batch goes on without waiting work", {
+          batchId,
+          running: line.length,
+          waiting: waiting.length,
+          joins,
+          checks: known,
+        });
+      return false;
+    }
+    const checkout = yield* checkoutFor(last.member);
+    const fits = Effect.fnUntraced(function* (tip: string) {
+      let onto = tip;
+      for (const item of repairs) {
+        const change = { from: item.onto, commit: item.commit };
+        onto = yield* putRepair(checkout, onto, change, item);
+      }
+    });
+    let { tip } = last;
+    const joining: Member[] = [];
+    for (const member of waiting) {
+      const { workspacePath, commit: source } = member.request;
+      // Whatever is wrong with it, it waits for the next batch, which finds that out.
+      const next = yield* Effect.gen(function* () {
+        const { problem, head } = yield* inspectReadyHead(workspacePath);
+        if (problem !== undefined || head !== source) return undefined;
+        const { tip: replayed } = yield* replay(member, tip);
+        if (replayed !== undefined) yield* fits(replayed);
+        return replayed;
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      if (next === undefined) continue;
+      tip = next;
+      joining.push(member);
+    }
+    if (!pays(joining.length)) return false;
+    const joiningIds = joining.map(({ request }) => operationIdOf(request));
+    // Whoever holds, sends back or merges work waits for this, or this sees that.
+    const taken = yield* whileSwitchHeld(
+      joining.map(({ projectPath }) => projectPath),
+      Effect.gen(function* () {
+        const still = yield* eligibleAmong(new Set(joiningIds), { by: "timer" }, mayStartWith);
+        if (still.length !== joining.length || !(yield* agent.stands)) return false;
+        const accepted = yield* SubscriptionRef.modify(
+          (yield* WorktreeLandingCoordinator).state,
+          (state) => {
+            const batch = state.mergeBatches?.get(key);
+            const { running } = batch ?? {};
+            const beside = state.mergeBatches?.get(besideKey(repository))?.running;
+            if (
+              !running ||
+              running.stoppedBy ||
+              running.mergeNow ||
+              [batch?.selected, batch?.now, beside].some((item) =>
+                joiningIds.some((id) => item?.requestIds.has(id)),
+              )
+            )
+              return [false, state];
+            const requestIds = new Set([...ids, ...joiningIds]);
+            return [
+              true,
+              {
+                ...state,
+                mergeBatches: new Map(state.mergeBatches).set(key, {
+                  ...batch,
+                  running: { ...running, requestIds },
+                }),
+              },
+            ];
+          },
+        );
+        if (accepted)
+          yield* history.join(
+            batchId,
+            joining.map(({ request: { sessionId, commit }, projectPath }) => ({
+              sessionId,
+              projectPath,
+              commit,
+              title: titleOf(spawnedSessions, sessionId),
+            })),
+          );
+        return accepted;
+      }),
+    );
+    if (!taken) return false;
+    joins += 1;
+    joined.push(...joiningIds);
+    ids = new Set([...ids, ...joiningIds]);
+    // No result counts for the new commit, so the complete check runs.
+    plan = {
+      ...decided,
+      steps: [],
+      joined: new Set([...(decided.joined ?? []), ...joiningIds]),
+    };
+    offered = plan;
+    yield* Effect.logInfo("Waiting work joined a merge batch", {
+      batchId,
+      running: line.length,
+      sessionIds: joining.map(({ request }) => request.sessionId),
+      joins,
+      checks: known,
+    });
+    return true;
+  });
+
   /** Says of all work that is left in the batch why the user's merge does not have it. */
   const leftBehind = Effect.fn("MergeQueue.leftBehind")(function* (now: MergeNow) {
     if ((yield* batchOf(key))?.running?.stoppedBy) return [];
@@ -1232,10 +1394,10 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             : lost,
           target: lastFailures?.target,
         };
-      const members = yield* eligibleAmong(
-        now ? ids : (plan?.requestIds ?? ids),
-        authority,
-        mayGoOnWith,
+      const wanted = now || !plan ? ids : new Set([...plan.requestIds, ...(plan.joined ?? [])]);
+      const members = (yield* eligibleAmong(wanted, authority, mayGoOnWith)).toSorted(
+        (a, b) =>
+          joined.indexOf(operationIdOf(a.request)) - joined.indexOf(operationIdOf(b.request)),
       );
       const first = members[0];
       if (!first) {
@@ -1376,7 +1538,10 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         );
         continue;
       }
-      if (!now && plan && (plan.target !== target.commit || plan.requestIds.size !== line.length)) {
+      const decidedOn = line.filter(
+        ({ member }) => !plan?.joined?.has(operationIdOf(member.request)),
+      ).length;
+      if (!now && plan && (plan.target !== target.commit || plan.requestIds.size !== decidedOn)) {
         // The agent compared other code than what would merge now.
         const { repair } = plan;
         plan = undefined;
@@ -1434,6 +1599,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         }
         commit = repaired.commit;
       }
+      if (!now && plan && offered !== plan) {
+        offered = plan;
+        const repairs = [...earlierRepairs, ...(repair && repaired ? [repaired] : [])];
+        if (yield* joinWaiting(plan, line, commit, repairs)) continue;
+      }
       const checked = line.map(({ member, tip }) => checkedOf(member, tip));
       combinedOn = target.commit;
       yield* history.recordCombined(
@@ -1489,8 +1659,18 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           failures.map(({ run, failedTests }) => ({ command: failedCommand(run), failedTests })),
           problem.summary.toLowerCase(),
         ] as const;
+        const newcomers = line.flatMap(({ member: { request } }) =>
+          plan?.joined?.has(operationIdOf(request)) ? [request.sessionId] : [],
+        );
         yield* consult(
-          failureOf(failures, checkedBy.check.script, commit),
+          [
+            failureOf(failures, checkedBy.check.script, commit),
+            ...(newcomers.length
+              ? [
+                  `This work waited in the queue and joined the batch before this check: ${newcomers.join(", ")}. No check ran on it before.`,
+                ]
+              : []),
+          ].join("\n\n"),
           {
             projectPath: checkedBy.projectPath,
             task: repairTask("the merge check", ...what),
@@ -2062,7 +2242,6 @@ const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
 ) {
   const { batchId } = starter;
   const mergeNow = "mergeNow" in starter ? starter.mergeNow : undefined;
-  const ids = new Set(saved.chosen);
   const end: BatchEnd = yield* mergeBatch(repository, saved, starter, key, carried).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
@@ -2078,7 +2257,9 @@ const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
     ),
   );
   const failed = end.problem;
-  const stoppedBy = (yield* batchOf(key))?.running?.stoppedBy;
+  const { stoppedBy, requestIds } = (yield* batchOf(key))?.running ?? {};
+  // Work can have joined.
+  const ids = new Set([...saved.chosen, ...(requestIds ?? [])]);
   const unconfirmed = (yield* batchRecordsOf(repository)).some(
     (record) => record.mergeBatch?.publishing,
   );

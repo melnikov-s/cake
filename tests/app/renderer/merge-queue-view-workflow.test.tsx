@@ -1291,6 +1291,41 @@ it("merges the running batch now after one confirmation of what is skipped", asy
   ).toBeNull();
 });
 
+it("says which work joined the batch after a repair, and merges it now with the rest", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: batch("first", "second"), activity: "checking" });
+  const joined = record({
+    combined,
+    sessions: [member("first"), { ...member("second"), joinedAt: Date.now() - 60_000 }],
+    checks: [failedCheck],
+  });
+  fixture.showBatches(joined);
+  await fixture.open();
+  const current = part("Current batch");
+  const label = "Joined after a repair";
+  expect(current.getAllByText(label)).toHaveLength(1);
+  expect(current.getByText(label).closest("li")?.textContent).toContain("second");
+  await fixture.user.click(current.getByRole("button", { name: "Merge now…" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Merge 2 sessions now" }));
+  await fixture.user.click(dialog.getByRole("button", { name: "Merge now" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fixture.mergeNow.mock.calls).toEqual([
+    [cake, { batchId: "batch", joinedSessionIds: ["second"] }],
+  ]);
+
+  fixture.show();
+  fixture.showBatches({
+    ...joined,
+    endedAt: Date.now(),
+    sessions: joined.sessions.map((session) => ({ ...session, outcome: "merged" as const })),
+  });
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
+  await fixture.user.click(part("History").getAllByRole("button")[0]!);
+  const rows = within(part("History").getByRole("list", { name: "Sessions in this batch" }));
+  expect(rows.getAllByText(label)).toHaveLength(1);
+  expect(rows.getByText(label).closest("li")?.textContent).toContain("second");
+});
+
 it("shows the holds and the repair of a stopped queue before it merges that now", async () => {
   using fixture = setup();
   fixture.show({

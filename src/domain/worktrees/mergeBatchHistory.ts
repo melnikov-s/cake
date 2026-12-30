@@ -293,6 +293,23 @@ export const settle = (
     ),
   }));
 
+/** Waiting work is in this running batch now. Work that had left it before is there only once. */
+export const join = Effect.fn("MergeBatchHistory.join")(function* (
+  batchId: string,
+  sessions: ReadonlyArray<Omit<Session, "joinedAt">>,
+) {
+  const joinedAt = yield* Clock.currentTimeMillis;
+  yield* change(batchId, (batch) => ({
+    ...batch,
+    sessions: [
+      ...batch.sessions.filter((item) =>
+        sessions.every(({ sessionId }) => sessionId !== item.sessionId),
+      ),
+      ...sessions.map((session) => ({ ...session, joinedAt })),
+    ],
+  }));
+});
+
 /** Says why work left a batch that still runs. */
 export const leave = (
   repository: string,

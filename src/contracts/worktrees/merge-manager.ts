@@ -74,6 +74,8 @@ export const MergeNowInput = Schema.Struct({
   sessions: Schema.optionalKey(StartMergeBatchInput.fields.sessions),
   /** Sessions that merge although they are on hold. The user has seen the reasons. */
   heldSessionIds: Schema.optionalKey(Schema.Array(SessionId).check(Schema.isMaxLength(100))),
+  /** Sessions that joined the running batch after a repair. The user has seen that they are in it. */
+  joinedSessionIds: Schema.optionalKey(Schema.Array(SessionId).check(Schema.isMaxLength(100))),
   /** The target commit that the user agreed to, after Cake said that the target moved. */
   target: Schema.optionalKey(ReviewedCommit),
 });

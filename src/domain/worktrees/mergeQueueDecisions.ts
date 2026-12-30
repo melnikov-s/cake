@@ -604,6 +604,7 @@ const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
   batchId: string,
   target: string | undefined,
   heldSessionIds: ReadonlyArray<string>,
+  joinedSessionIds: ReadonlyArray<string>,
 ) {
   const ended =
     "that batch is not running any more. Look at the history of the merge queue for what it merged";
@@ -640,6 +641,25 @@ const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
           problems.push({ sessionId: request.sessionId, reason: obstacle.reason });
       }
       yield* refuseObstacles(decider, problems);
+      const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+      const unseen = (batches.find((batch) => batch.id === batchId)?.sessions ?? []).filter(
+        (item) =>
+          item.joinedAt !== undefined &&
+          item.outcome === undefined &&
+          !joinedSessionIds.includes(item.sessionId),
+      );
+      if (unseen.length)
+        return yield* refuse(
+          `Nothing changed: waiting work has joined this batch after a repair, and would merge too: ${unseen
+            .map(({ sessionId, title }) =>
+              decider.by === "user" ? `“${title}”` : `“${title}” (${sessionId})`,
+            )
+            .join(", ")}. ${
+            decider.by === "user"
+              ? "Choose Merge now again if you want that."
+              : "Tell the user. If the user wants that, call again with these sessions in joinedSessionIds."
+          }`,
+        );
       if (!first)
         return yield* refuse("Nothing changed: nothing is left in this batch that could merge.");
       const running = (yield* batchOf(repository))?.running;
@@ -750,7 +770,7 @@ const mergeWaiting = Effect.fn("MergeQueue.mergeWaiting")(function* (
  */
 export const mergeNow = Effect.fn("MergeQueue.mergeNow")(function* (
   decider: MergeQueueDecider,
-  { batchId, sessions, target, heldSessionIds = [] }: MergeNowInput,
+  { batchId, sessions, target, heldSessionIds = [], joinedSessionIds = [] }: MergeNowInput,
 ): Effect.fn.Return<
   MergeNowResult,
   WorktreeLandingError,
@@ -767,7 +787,7 @@ export const mergeNow = Effect.fn("MergeQueue.mergeNow")(function* (
     sessions && batchId === undefined
       ? mergeWaiting(decider, sessions, target, heldSessionIds)
       : batchId !== undefined && !sessions
-        ? mergeRunning(decider, batchId, target, heldSessionIds)
+        ? mergeRunning(decider, batchId, target, heldSessionIds, joinedSessionIds)
         : refuse("Nothing was merged. Pass either batchId or sessions.");
   const result = yield* merge.pipe(asRefusal);
   yield* Effect.logInfo("The user merges without the complete check", {

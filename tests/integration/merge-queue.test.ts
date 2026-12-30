@@ -720,3 +720,56 @@ it("shows only the agent's own changes, also on a new combination of its batch",
     "Base",
   ]);
 });
+
+it("puts waiting work under the repair of a batch, and leaves out what conflicts", async () => {
+  const steps = ["true", "sh -c '! git grep -l FAILING'"];
+  const project = setup({ mergeCheckCommand: steps.join(" && ") });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      project.agent.act = (text) =>
+        Effect.gen(function* () {
+          const combined = /Combined commit, without any repair: ([0-9a-f]{40})/.exec(text)?.[1];
+          if (!combined) throw new Error("The agent was told no combined commit");
+          yield* cake.join("clash", { "fix.txt": "from clash\n" }, { minutesAgo: 3 });
+          yield* cake.join("fits", { "fits.txt": "fits\n" }, { minutesAgo: 2 });
+          const { worktree } = project.agent;
+          git(worktree, "reset", "-q", "--hard", combined);
+          writeFileSync(join(worktree, "alpha.txt"), "fixed\n");
+          writeFileSync(join(worktree, "fix.txt"), "fix\n");
+          git(worktree, "add", "-A");
+          git(worktree, "commit", "-qm", "Fix the tests");
+          const { commit: checked } = yield* lastCheck(cake);
+          yield* cake.as("agent").goOn({
+            sessions: [yield* cake.reviewed("alpha")],
+            repair: {
+              target: project.main(),
+              commit: git(worktree, "rev-parse", "HEAD"),
+              reason: "Fix",
+            },
+            recheck: { commit: checked, steps: steps.map((step) => ({ step, run: "all" })) },
+          });
+          return "complete" as const;
+        });
+      yield* cake.until(() =>
+        cake.batches.pipe(Effect.map((batches) => batches.at(-1)?.endedAt !== undefined)),
+      );
+      const batch = (yield* cake.batches).at(-1);
+      expect(batch?.problem).toBeUndefined();
+      expect(batch?.sessions).toMatchObject([
+        { sessionId: "alpha", outcome: "merged" },
+        { sessionId: "fits", outcome: "merged" },
+      ]);
+      expect(batch?.checks.at(-1)?.sessionIds).toEqual(["alpha", "fits"]);
+      expect(project.agent.asked).toHaveLength(1);
+    }),
+  );
+  expect(project.subjects()).toEqual([
+    "Merge queue repair: Fix",
+    "Work of fits",
+    "Work of alpha",
+    "Base",
+  ]);
+  expect(project.read("fix.txt")).toBe("fix\n");
+  expect(project.status()).toBe("");
+});

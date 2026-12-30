@@ -360,6 +360,9 @@ export class MergeQueueStore extends Store<{
       count: members.length,
       sessions,
       holds,
+      joined: (running?.sessions ?? []).flatMap(({ sessionId, joinedAt }) =>
+        joinedAt === undefined ? [] : [sessionId],
+      ),
       skipped: running ? skippedSteps(running) : failedBefore(batches, sessions),
       repair: running
         ? running.openRepair && { reason: running.openRepair.reason, missing: [] }
@@ -384,6 +387,7 @@ export class MergeQueueStore extends Store<{
         ...(review.holds.length
           ? { heldSessionIds: review.holds.map(({ sessionId }) => sessionId) }
           : null),
+        ...(review.joined.length ? { joinedSessionIds: review.joined } : null),
         ...(moved ? { target: moved.target } : null),
       });
       if (result.outcome === "target-moved") {
