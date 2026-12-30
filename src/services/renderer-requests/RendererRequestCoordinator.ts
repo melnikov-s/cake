@@ -39,6 +39,7 @@ import { ClientEvents } from "../clients/ClientEvents";
 import { DesktopChatStorage } from "../storage/DesktopChatStorage";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 import { type RenderedWidgetCaptureResult } from "../widgets/RenderedWidgetCapture";
+import { WidgetViewToolResult, type WidgetViewToolCall } from "../../contracts/widgets/widget-view";
 import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget-contract";
 import { coordinatorError, RendererRequestCoordinatorError } from "./RendererRequestError";
 import {
@@ -60,6 +61,9 @@ interface RendererUiRequest {
 }
 
 type UiResponse = (typeof cakeRpcPayloadSchemas)["respond-ui"]["Type"];
+
+/** A view answers from its live state. Longer work belongs in the backend logic. */
+const viewToolTimeoutMs = 20_000;
 
 export interface RendererRequestCoordinatorService {
   /** Current presentation binding only; never creates or acquires a session. */
@@ -84,6 +88,16 @@ export interface RendererRequestCoordinatorService {
     connectionId: number,
     callId: string,
     result: SettingsHelperCallResult,
+  ) => Effect.Effect<void, RendererRequestCoordinatorError>;
+  /** Runs one tool of an open widget view in the window that shows it, of any kind. */
+  readonly requestViewTool: (
+    connectionId: number,
+    call: Omit<WidgetViewToolCall, "callId">,
+  ) => Effect.Effect<WidgetViewToolResult, RendererRequestCoordinatorError>;
+  readonly respondViewTool: (
+    connectionId: number,
+    callId: string,
+    result: WidgetViewToolResult,
   ) => Effect.Effect<void, RendererRequestCoordinatorError>;
   readonly requestWindowStateFlush: (
     connectionId: number,
@@ -855,6 +869,45 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       if (request) yield* complete(callId, { ...result });
     });
 
+    const requestViewTool = Effect.fn("RendererRequestCoordinator.requestViewTool")(function* (
+      connectionId: number,
+      call: Omit<WidgetViewToolCall, "callId">,
+    ) {
+      const callId = crypto.randomUUID();
+      const completion = yield* Deferred.make<JsonValue | undefined>();
+      const entry: PendingRequest = { _tag: "ViewTool", connectionId, completion };
+      requests.add(callId, entry);
+      yield* publishProjectEvent(connectionId, {
+        type: "widget-view-tool-requested",
+        callId,
+        ...call,
+      }).pipe(Effect.tapError(() => Effect.sync(() => requests.discard(callId))));
+      const result = yield* awaitPending(callId, entry, undefined, viewToolTimeoutMs);
+      if (result === undefined)
+        return yield* coordinatorError(
+          "requestViewTool",
+          `The view did not answer ${call.name} within ${viewToolTimeoutMs / 1_000} seconds. It may still run it.`,
+        );
+      return yield* Schema.decodeUnknownEffect(WidgetViewToolResult)(result).pipe(
+        Effect.mapError((cause) => coordinatorError("requestViewTool", cause.message)),
+      );
+    });
+
+    const respondViewTool = Effect.fn("RendererRequestCoordinator.respondViewTool")(function* (
+      connectionId: number,
+      callId: string,
+      result: WidgetViewToolResult,
+    ) {
+      const request = yield* Effect.try({
+        try: () => validateResponse("respondViewTool", callId, "ViewTool", connectionId),
+        catch: (cause) =>
+          cause instanceof RendererRequestCoordinatorError
+            ? cause
+            : coordinatorError("respondViewTool", String(cause)),
+      });
+      if (request) yield* complete(callId, { ...result });
+    });
+
     const requestProjectControl = Effect.fn("RendererRequestCoordinator.requestProjectControl")(
       function* (
         sessionId: string,
@@ -1246,6 +1299,8 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       respondWindowControl,
       requestSettingsHelperCall,
       respondSettingsHelperCall,
+      requestViewTool,
+      respondViewTool,
       recordSender,
       requestProjectControl,
       requestCakeChatControl,

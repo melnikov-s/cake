@@ -29,6 +29,22 @@ export const widgetSdkBridge = `
     try { await actionHandlers.get(id)?.(); }
     catch (error) { send("view-action-failed", { id, error: String(error?.message ?? error).slice(0, 500) }); }
   };
+  let toolHandlers = new Map();
+  const setTools = async (tools) => {
+    const previous = toolHandlers;
+    const next = new Map(tools.map((tool) => [tool.name, tool.handler]));
+    toolHandlers = next;
+    try { await requestCall("view-tools", { tools: tools.map(({ handler, ...tool }) => tool) }); }
+    catch (error) { if (toolHandlers === next) toolHandlers = previous; throw error; }
+  };
+  const runTool = async ({ id, name, input }) => {
+    try {
+      const handler = toolHandlers.get(name);
+      if (!handler) throw new Error("This view no longer offers " + name + ".");
+      const value = await handler(input);
+      send("view-tool-result", { id, ok: true, result: value === undefined ? null : JSON.parse(JSON.stringify(value)) });
+    } catch (error) { send("view-tool-result", { id, ok: false, error: String(error?.message ?? error).slice(0, 2000) }); }
+  };
   const dictationListeners = new Set();
   let dictationSnapshot = Object.freeze({ phase: "idle", elapsedMs: 0, words: [], untimed: "", text: "", error: null, unavailable: null });
   // The frame and Cake have different time origins. The fastest message shows the difference best.
@@ -39,6 +55,7 @@ export const widgetSdkBridge = `
     const message = event.data;
     if (event.source !== parent || message?.source !== "cake-artifact-host" || message.token !== token) return;
     if (message.type === "view-action") void runAction(message.value.id);
+    if (message.type === "view-tool-call") void runTool(message.value);
     if (message.type !== "dictation-state") return;
     const { now, running, ...state } = message.value;
     clockOffset = Math.min(clockOffset, performance.now() - now);
@@ -47,10 +64,10 @@ export const widgetSdkBridge = `
     dictationSnapshot = Object.freeze({ ...dictationSnapshot, ...state });
     for (const listener of dictationListeners) listener();
   });
-  let viewSnapshot = Object.freeze({ surface: null, chat: null });
+  let viewSnapshot = Object.freeze({ id: null, surface: null, chat: null });
   let viewJson = JSON.stringify(viewSnapshot);
   const currentView = () => {
-    const next = { surface: contextSnapshot?.surface ?? null, chat: contextSnapshot?.chat ?? null };
+    const next = { id: contextSnapshot?.openView ?? null, surface: contextSnapshot?.surface ?? null, chat: contextSnapshot?.chat ?? null };
     const json = JSON.stringify(next);
     if (json !== viewJson) { viewJson = json; viewSnapshot = Object.freeze(next); }
     return viewSnapshot;
@@ -87,6 +104,7 @@ export const widgetSdkBridge = `
         contextListeners.add(receive);
         return () => contextListeners.delete(receive);
       },
+      setTools,
     }),
     actions: Object.freeze({ set: setActions }),
     dictation: Object.freeze({
@@ -125,6 +143,7 @@ export const widgetSdkHooks = [
   "export function useView() { return useSyncExternalStore(bridge.subscribeContext, bridge.getView, bridge.getView); }",
   "const rethrow = (error) => queueMicrotask(() => { throw error; });",
   "export function useActions(actions) { const latest = useRef(actions); latest.current = actions; const key = JSON.stringify(actions); useEffect(() => { globalThis.cake.actions.set(latest.current.map((action) => ({ ...action, onSelect: () => latest.current.find((item) => item.id === action.id)?.onSelect?.() }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.actions.set([]).catch(() => {}); }, []); }",
+  "export function useViewTools(tools) { const latest = useRef(tools); latest.current = tools; const key = JSON.stringify(tools); useEffect(() => { globalThis.cake.view.setTools(latest.current.map((tool) => ({ ...tool, handler: (input) => latest.current.find((item) => item.name === tool.name)?.handler(input) }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.view.setTools([]).catch(() => {}); }, []); }",
   "export function useDictation() { const { getSnapshot, subscribe, ...controls } = globalThis.cake.dictation; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls }; }",
   "function useSubscription(subscribe, listener, dependencies) { const latest = useRef(listener); latest.current = listener; useEffect(() => { let disposed = false; let stop; subscribe((value) => { if (!disposed) latest.current(value); }).then((unsubscribe) => { if (disposed) unsubscribe(); else stop = unsubscribe; }).catch((error) => { if (!disposed) queueMicrotask(() => { throw error; }); }); return () => { disposed = true; stop?.(); }; }, dependencies); }",
   "export function useCakeEvent(topic, filter, listener) { const key = JSON.stringify(filter); useSubscription((receive) => filter === null ? Promise.resolve(() => {}) : globalThis.cake.events.subscribe(topic, filter, receive), listener, [topic, key]); }",

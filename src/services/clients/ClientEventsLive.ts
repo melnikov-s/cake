@@ -133,6 +133,7 @@ export const ClientEventsLive = Layer.effect(
           "artifact-updated",
           "artifact-catalog-invalidated",
           "message-board-invalidated",
+          "widget-view-tool-requested",
           "ui-request",
           "ui-request-settled",
         ),

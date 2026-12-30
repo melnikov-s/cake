@@ -1,19 +1,16 @@
-import Ajv, { type ValidateFunction } from "ajv";
 import { Effect, Exit, Layer, Option, Schema, Scope, ScopedCache, Semaphore, Stream } from "effect";
 import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import {
   ArtifactRuntimeError,
   type ArtifactRuntimeTarget,
 } from "../../contracts/artifacts/artifact-runtime";
-import {
-  ArtifactRuntimeDescriptor,
-  type ArtifactRuntimeTool,
-} from "../../contracts/artifacts/artifact-runtime-descriptor";
+import { ArtifactRuntimeDescriptor } from "../../contracts/artifacts/artifact-runtime-descriptor";
 import { ArtifactStorage } from "../storage/ArtifactStorage";
 import { ClientEvents } from "../clients/ClientEvents";
 import { makeArtifactRuntimeWorker } from "../pi/live/ArtifactRuntimeWorker";
 import { ArtifactRuntime, type ArtifactRuntimeHost } from "./ArtifactRuntime";
 import { rejectArtifactRuntimeReentry } from "./ArtifactRuntimeExecution";
+import { compileArtifactTools, validateArtifactToolValue } from "./artifact-tool-schemas";
 import { WidgetRunGate } from "./WidgetRunGate";
 
 const failure = (operation: string, cause: unknown) =>
@@ -21,42 +18,19 @@ const failure = (operation: string, cause: unknown) =>
     operation,
     message: cause instanceof Error ? cause.message : String(cause),
   });
-interface CompiledTool {
-  readonly definition: ArtifactRuntimeTool;
-  readonly input: ValidateFunction;
-  readonly output: ValidateFunction;
-}
 const compile = Effect.fn("ArtifactRuntime.compile")(function* (
   descriptor: ArtifactRuntimeDescriptor,
 ) {
   const decoded = yield* Schema.decodeUnknownEffect(ArtifactRuntimeDescriptor)(descriptor).pipe(
     Effect.mapError((cause) => failure("definitions", cause)),
   );
-  return yield* Effect.try({
-    try: () => {
-      const ajv = new Ajv({ strict: false, allErrors: true, validateSchema: true });
-      return decoded.tools.map((definition): CompiledTool => ({
-        definition,
-        input: ajv.compile(definition.inputSchema),
-        output: ajv.compile(definition.outputSchema),
-      }));
-    },
-    catch: (cause) => failure("definitions", cause),
-  });
+  return yield* compileArtifactTools(decoded.tools);
 });
 const notAttached = (target: ArtifactRuntimeTarget) =>
   failure(
     "attachment",
     `Widget ${target.lineageId} revision ${target.revision} is not attached, so its backend logic does not run. Attach the widget (widgets.attach) to run its current revision.`,
   );
-const validate = Effect.fn("ArtifactRuntime.validate")(function* (
-  schema: ValidateFunction,
-  value: Schema.Json,
-  operation: string,
-) {
-  if (!schema(value)) return yield* failure(operation, new Ajv().errorsText(schema.errors));
-});
-
 /**
  * Backend-scoped resources, lazily keyed by artifact identity. Each artifact serializes calls,
  * lifecycle events and revision replacement. A running call finishes on its resolved revision;
@@ -332,7 +306,7 @@ export const ArtifactRuntimeLive = Layer.effect(
           const tools = yield* compile(input.target.runtime);
           const tool = tools.find((entry) => entry.definition.name === input.name);
           if (!tool) return yield* failure("call", `Unknown artifact tool: ${input.name}`);
-          yield* validate(tool.input, input.input, "input");
+          yield* validateArtifactToolValue(tool.input, input.input, "input");
           const current = yield* controller.ensure(
             input.target,
             input.callingSessionId,
@@ -349,7 +323,7 @@ export const ArtifactRuntimeLive = Layer.effect(
               ? null
               : { windowConnectionId: input.windowConnectionId }),
           });
-          yield* validate(tool.output, result, "output");
+          yield* validateArtifactToolValue(tool.output, result, "output");
           return result;
         }).pipe(controller.run, Effect.ensuring(invalidateExecution(input.target.lineageId)));
       }),

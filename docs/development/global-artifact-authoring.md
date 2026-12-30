@@ -16,9 +16,11 @@ There is no install flow, capability grant, permission screen or hosting Pi sess
   "this" means or treat the calling agent's session as the user's selection.
 - `artifacts.inspect({lineageId})`: metadata, runtime state and schedule receipts.
 - `artifacts.tools({lineageId})`: semantic names, descriptions and JSON input/output
-  schemas, without starting code.
-- `artifacts.call({lineageId,name,input})`: validated tool invocation, including
-  while the view is closed. The result is validated against the declared schema.
+  schemas, without starting code. `views` lists the open views that offer tools of
+  their own.
+- `artifacts.call({lineageId,name,input,view?})`: validated tool invocation, including
+  while the view is closed. The result is validated against the declared schema. `view`
+  calls a tool of [one open view](../agent/widget-sdk.md#tools-of-an-open-view).
 
 These are Cake subcommands, not new normal Pi tools. Both ordinary Project
 Sessions and permanent Project/global Cake Chat expose discovery and invocation.

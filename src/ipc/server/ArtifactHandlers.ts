@@ -10,6 +10,7 @@ import * as artifactWorkflows from "../../domain/artifacts/artifactWorkflows";
 
 import * as messageBoards from "../../domain/artifacts/messageBoards";
 import { ClientEvents } from "../../services/clients/ClientEvents";
+import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ArtifactRpc } from "../protocol/ArtifactRpc";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 
@@ -90,6 +91,13 @@ export const artifactHandlers = ArtifactRpc.of({
       Effect.flatMap(RendererConnection, ({ connectionId }) =>
         globalArtifacts.reportViewing(connectionId, report),
       ),
+    ),
+  "artifacts.respondViewTool": ({ callId, result }) =>
+    runtimeError(
+      Effect.gen(function* () {
+        const { connectionId } = yield* RendererConnection;
+        yield* (yield* RendererRequestCoordinator).respondViewTool(connectionId, callId, result);
+      }),
     ),
   "artifacts.stateRead": ({ attachmentId, ...request }) =>
     attachmentId === undefined

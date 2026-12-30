@@ -905,6 +905,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.artifacts.reportViewing(input),
           options,
         ),
+      respondViewTool: (input, options) =>
+        execute(
+          "artifacts.respondViewTool",
+          (client) => client.artifacts.respondViewTool(input),
+          options,
+        ),
       stateRead: (input, options) =>
         execute("artifacts.stateRead", (client) => client.artifacts.stateRead(input), options),
       stateReplace: (input, options) =>

@@ -1,9 +1,13 @@
-import { child, computed, createStore, Store } from "r-state-tree";
-import type {
-  WidgetAction,
-  WidgetChatMessage,
-  WidgetSurface,
+import { child, computed, createStore, observable, Store } from "r-state-tree";
+import {
+  decodeWidgetViewToolValue,
+  widgetViewInputError,
+  type WidgetAction,
+  type WidgetChatMessage,
+  type WidgetSurface,
+  type WidgetViewToolResult,
 } from "../../contracts/widgets/widget-view";
+import type { ArtifactRuntimeTool } from "../../contracts/artifacts/artifact-runtime-descriptor";
 import type { WidgetItemOrigin } from "../../contracts/widgets/widget-composer-item";
 import type { ArtifactNavigationContext } from "../../contracts/artifacts/artifact-navigation-context";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
@@ -33,13 +37,18 @@ const needsClick =
 const sendNeedsClick =
   "A widget can send only after the user clicks one of its buttons in Cake's toolbar, one message for each click.";
 
-/** The buttons, the recording and the messages of one shown widget. */
+const callEnded = "The view closed or reloaded before the tool answered. It may still have run.";
+
+/** The buttons, tools, recording and messages of one shown widget. */
 export class WidgetViewStore extends Store<{
   id: string;
   source: WidgetViewSource;
   views: WidgetViewsStore;
 }> {
+  /** Names this view for agents, in every window. */
+  readonly viewId = crypto.randomUUID();
   actions: readonly WidgetAction[] = [];
+  tools: readonly ArtifactRuntimeTool[] = [];
   /** False while the toolbar with Cake's Stop button is scrolled away or in a hidden tab. */
   toolbarVisible = true;
   /** One recording from start to cancel. */
@@ -47,6 +56,7 @@ export class WidgetViewStore extends Store<{
   private recordingChat?: string;
   private clickedAt = Number.NEGATIVE_INFINITY;
   private maySendUntil = Number.NEGATIVE_INFINITY;
+  private readonly calls = observable(new Map<string, (result: WidgetViewToolResult) => void>());
   private post?: (type: string, value: JsonValue) => void;
 
   constructor(props: WidgetViewStore["props"]) {
@@ -102,6 +112,8 @@ export class WidgetViewStore extends Store<{
   }
   documentGone() {
     this.actions = [];
+    this.tools = [];
+    this.endCalls();
     this.clickedAt = Number.NEGATIVE_INFINITY;
     this.maySendUntil = Number.NEGATIVE_INFINITY;
     if (this.recording?.active)
@@ -137,6 +149,48 @@ export class WidgetViewStore extends Store<{
     const recent = performance.now() - this.clickedAt < CLICK_LASTS_MS;
     this.clickedAt = Number.NEGATIVE_INFINITY;
     return recent;
+  }
+
+  setTools(tools: readonly ArtifactRuntimeTool[]) {
+    this.tools = tools;
+  }
+  callTool(callId: string, name: string, input: JsonValue) {
+    const { post } = this;
+    if (!post || !this.tools.some((tool) => tool.name === name))
+      return Promise.resolve<WidgetViewToolResult>({
+        ok: false,
+        error: `This view no longer offers ${name}.`,
+      });
+    return new Promise<WidgetViewToolResult>((resolve) => {
+      this.calls.set(callId, resolve);
+      // The view can end before its frame disconnects.
+      this.signal.addEventListener("abort", () => resolve({ ok: false, error: callEnded }), {
+        once: true,
+      });
+      post("view-tool-call", { id: callId, name, input });
+    });
+  }
+  toolAnswered(
+    answer: { id: string; ok: true; result?: unknown } | { id: string; ok: false; error: string },
+  ) {
+    const settle = this.calls.get(answer.id);
+    if (!settle) return;
+    this.calls.delete(answer.id);
+    if (!answer.ok) {
+      settle({ ok: false, error: answer.error.slice(0, 2_000) || "The tool gave no reason." });
+      return;
+    }
+    const decoded = decodeWidgetViewToolValue(answer.result);
+    settle(
+      decoded._tag === "Success"
+        ? { ok: true, value: decoded.success }
+        : { ok: false, error: widgetViewInputError("result of the tool", decoded.failure) },
+    );
+  }
+  private endCalls() {
+    const waiting = [...this.calls.values()];
+    this.calls.clear();
+    for (const settle of waiting) settle({ ok: false, error: callEnded });
   }
 
   @computed private get speech() {

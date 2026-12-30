@@ -17,6 +17,10 @@ export const observeArtifactEvents = (runtime: Runtime, root: RootStore) =>
           root.artifactMenuStore.detailStore.receiveExecutionChange(event.lineageId);
           return;
         }
+        if (event.type === "widget-view-tool-requested") {
+          void root.widgetViewsStore.callTool(event);
+          return;
+        }
         if (event.type === "message-board-invalidated") {
           root.artifactLibraryStore.receiveBoardChange(event.lineageId);
           root.artifactMenuStore.receiveBoardChange(event.lineageId);

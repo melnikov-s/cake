@@ -9,7 +9,14 @@ import type {
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import assetBase from "@cake/assets/@excalidraw/excalidraw/dist/prod/";
-import { useActions, useArtifact, useCake, useDictation, useView } from "@cake/artifact-sdk";
+import {
+  useActions,
+  useArtifact,
+  useCake,
+  useDictation,
+  useView,
+  useViewTools,
+} from "@cake/artifact-sdk";
 
 declare global {
   interface Window {
@@ -739,6 +746,122 @@ export function describeMarks(
 }
 export type MarkData = ReturnType<typeof describeMarks>[number];
 
+type ReadOptions = { numbers?: readonly number[]; strokes?: boolean; shapes?: boolean };
+
+/** What an agent reads: the facts of a message, and on request the lines and the shapes themselves. */
+export function readMarks<Element extends DrawnShape>(
+  marks: readonly Mark[],
+  elements: readonly Element[],
+  words: readonly Word[],
+  { numbers, strokes, shapes }: ReadOptions = {},
+) {
+  const chosen = marks.filter(({ number }) => !numbers || numbers.includes(number));
+  const facts = describeMarks(chosen, elements, words);
+  const named = new Set(
+    facts.flatMap((fact) => [...fact.shapes, ...fact.nearby]).map(({ id }) => id),
+  );
+  return {
+    marks: facts.map((fact, index) => ({
+      ...fact,
+      ...(strokes && {
+        strokes: chosen[index]!.strokes.map(({ start, end, points }) => ({
+          startMs: Math.round(start),
+          endMs: Math.round(end),
+          points: points.map(({ x, y }) => [round(x), round(y)]),
+        })),
+      }),
+    })),
+    ...(shapes && {
+      elements: elements.filter(
+        ({ id, containerId, isDeleted }) =>
+          !isDeleted && (named.has(id) || (containerId && named.has(containerId))),
+      ),
+    }),
+  };
+}
+
+/** The marks of a message, as they were when it was sent. */
+type SentMarks = {
+  message: string;
+  marks: readonly Mark[];
+  elements: readonly ExcalidrawElement[];
+  words: readonly Word[];
+};
+const keptMessages = 10;
+
+const box = {
+  x: { type: "number" },
+  y: { type: "number" },
+  width: { type: "number" },
+  height: { type: "number" },
+};
+const shapeList = {
+  type: "array",
+  items: {
+    type: "object",
+    required: ["id", "type", ...Object.keys(box)],
+    properties: {
+      id: { type: "string" },
+      type: { type: "string" },
+      text: { type: "string" },
+      ...box,
+    },
+  },
+};
+const readMarksTool = {
+  name: "marks.read",
+  description:
+    "Reads the temporary Talk & Draw marks as data, in scene coordinates: position and size, the shapes that each mark encloses, crosses or touches (shapes), those only close to it (nearby), and the words spoken during it. Without `message` it reads the marks on the drawing now; with it, those of a message from this view, as they were when it was sent. `strokes` adds the points of each line, `shapes` the full Excalidraw elements. Marks are never part of the saved drawing.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      message: { type: "string", description: "The message ID that a Talk & Draw message names." },
+      numbers: { type: "array", items: { type: "integer" }, description: "Only these marks." },
+      strokes: { type: "boolean" },
+      shapes: { type: "boolean" },
+    },
+  },
+  outputSchema: {
+    type: "object",
+    required: ["message", "messages", "marks"],
+    properties: {
+      message: { type: ["string", "null"] },
+      messages: {
+        type: "array",
+        items: { type: "string" },
+        description: "Messages of this view whose marks can still be read, oldest first.",
+      },
+      marks: {
+        type: "array",
+        items: {
+          type: "object",
+          required: [
+            "number",
+            ...Object.keys(box),
+            "startMs",
+            "endMs",
+            "shapes",
+            "nearby",
+            "words",
+          ],
+          properties: {
+            number: { type: "integer" },
+            ...box,
+            startMs: { type: "number" },
+            endMs: { type: "number" },
+            shapes: shapeList,
+            nearby: shapeList,
+            words: { type: "string" },
+            strokes: { type: "array" },
+          },
+        },
+      },
+      elements: { type: "array", items: { type: "object" } },
+    },
+  },
+};
+
 /** The same facts in the message, so that it stays clear after the marks are gone. */
 export function markLine({ number, x, y, width, height, shapes, nearby, words }: MarkData) {
   const name = ({ id, type, text }: MarkData["shapes"][number]) => {
@@ -1122,7 +1245,7 @@ function TalkAndDraw({
   library: ExcalidrawLibrary;
 }) {
   const cake = useCake();
-  const { surface, chat } = useView();
+  const { id: view, surface, chat } = useView();
   const dictation = useDictation();
   const { phase } = dictation;
   // Cake keeps the recording until it is sent or discarded, so it says whether marks are possible.
@@ -1153,6 +1276,7 @@ function TalkAndDraw({
   /** The chat that the user started for, and the message that a retry must repeat. */
   const session = useRef<{ chat: string; title: string } | null>(null);
   const message = useRef({ id: "", content: "" });
+  const sentMarks = useRef<readonly SentMarks[]>([]);
   const marks = useMemo(() => groupMarks(layer.strokes), [layer.strokes]);
 
   useEffect(() => {
@@ -1177,8 +1301,9 @@ function TalkAndDraw({
       const narration = narrate(words, untimed, sent);
       if (!narration) throw new Error("Nothing was said or marked yet.");
       const pictures = await closeUps(sent, api, library);
-      const facts = describeMarks(sent, api.getSceneElements(), words);
-      const text = [
+      const elements = api.getSceneElements();
+      const facts = describeMarks(sent, elements, words);
+      const body = [
         narration,
         facts.length > 0 && "\nMarks, in scene coordinates:",
         ...facts.map(markLine),
@@ -1189,11 +1314,20 @@ function TalkAndDraw({
         .filter(Boolean)
         .join("\n");
       // The same message keeps its ID, so a retry can't deliver it twice.
-      const content = JSON.stringify([text, layer.strokes]);
+      const content = JSON.stringify([body, layer.strokes]);
       if (message.current.content !== content)
         message.current = { id: `talk-${Date.now()}-${Math.random()}`, content };
+      const { id } = message.current;
+      const text = facts.length
+        ? `${body}\nWhile this view stays open, artifacts.call with view "${view}", name "marks.read" and input {"message":"${id}","strokes":true,"shapes":true} reads the lines and shapes as data.`
+        : body;
+      // Kept before the answer arrives: a message whose answer got lost was delivered all the same.
+      sentMarks.current = [
+        ...sentMarks.current.filter((kept) => kept.message !== id),
+        { message: id, marks: sent, elements: toJson(elements), words },
+      ].slice(-keptMessages);
       const images = pictures.map(({ file }) => file);
-      await cake.chat.send({ id: message.current.id, text, images });
+      await cake.chat.send({ id, text, images });
       layer.clear();
       await dictation.cancel();
     } catch (error) {
@@ -1204,6 +1338,27 @@ function TalkAndDraw({
       setSending(false);
     }
   };
+
+  useViewTools([
+    {
+      ...readMarksTool,
+      handler: ({ message: asked, ...options }: ReadOptions & { message?: string }) => {
+        const kept = sentMarks.current.find((candidate) => candidate.message === asked);
+        if (asked && !kept)
+          throw new Error(`This view has no marks of ${asked}. The message itself describes them.`);
+        const { marks, elements, words } = kept ?? {
+          marks: groupMarks(layer.strokes),
+          elements: api.getSceneElements(),
+          words: cake.dictation.getSnapshot().words,
+        };
+        return {
+          message: kept?.message ?? null,
+          messages: sentMarks.current.map((candidate) => candidate.message),
+          ...readMarks<ExcalidrawElement>(marks, elements, words, options),
+        };
+      },
+    },
+  ]);
 
   const wrongChat =
     session.current && chat?.sessionId !== session.current.chat

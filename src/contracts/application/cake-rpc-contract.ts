@@ -6,6 +6,7 @@ import { ProjectIconArtwork } from "../projects/project-icon-generation";
 import { CakeModelChoice } from "../model-presets/cake-model-selection";
 import { EditorDiffSelection } from "../editor/editor-selection";
 import { SettingsHelperCall } from "./settings-helper";
+import { WidgetViewToolCall } from "../widgets/widget-view";
 import { WindowControlRequest } from "./window-control";
 import { Schema } from "effect";
 import { CakeMenuDestination } from "../desktop/cake-menu";
@@ -271,6 +272,9 @@ const cakeEventSchemas = {
     askId: bounded(1, 64),
     call: SettingsHelperCall,
   }),
+  "widget-view-tool-requested": WidgetViewToolCall.pipe(
+    Schema.fieldsAssign({ type: Schema.Literal("widget-view-tool-requested") }),
+  ),
   "project-session-control-requested": ProjectSessionControlRequest.pipe(
     Schema.fieldsAssign({ type: Schema.Literal("project-session-control-requested") }),
   ),
@@ -423,6 +427,7 @@ export const artifactEventSchema = Schema.Union([
   cakeEventSchemas["artifact-execution-invalidated"],
   cakeEventSchemas["renderer-events-ready"],
   cakeEventSchemas["message-board-invalidated"],
+  cakeEventSchemas["widget-view-tool-requested"],
   cakeEventSchemas["artifact-updated"],
   cakeEventSchemas["artifact-catalog-invalidated"],
   cakeEventSchemas["ui-request"],
@@ -462,6 +467,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["embedded-editor-navigation-reveal"],
   cakeEventSchemas["window-control-requested"],
   cakeEventSchemas["settings-helper-call-requested"],
+  cakeEventSchemas["widget-view-tool-requested"],
   cakeEventSchemas["window-state-flush-requested"],
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],

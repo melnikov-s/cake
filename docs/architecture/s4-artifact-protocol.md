@@ -147,7 +147,8 @@ source and semantic tool descriptions/input/output JSON Schemas. Agents discover
 `artifacts.tools` and invoke `artifacts.call`; tools are not dynamically added to
 Pi's toolbelt. Arguments and results are validated. UI `useArtifact().callTool`
 and HTML `cakeArtifact.callTool` invoke the same backend handlers. Documents and
-images have no executable runtime.
+images have no executable runtime. An open view can offer tools of its own through the
+same two commands; see [Tools of a view](#tools-of-a-view).
 
 The independent backend runtime uses a long-lived QuickJS worker, not a hidden
 browser or a Pi session. Factory closure state survives view disposal. Runtime
@@ -390,6 +391,23 @@ the Excalidraw skill's template.
 - **Messages to a chat.** `chat.send` uses `sessionChats.prompt` with the view's own chat, never a chat that the widget
   names. The client ID is a hash of artifact, chat and the widget's message ID, so the backend drops a repeated one. Image
   types come from the content.
+
+### Tools of a view
+
+A view registers tools with `view-tools`. `WidgetViewStore` keeps their definitions, and the handlers stay in the frame.
+[The SDK](../agent/widget-sdk.md#tools-of-an-open-view) describes the rules for authors and callers.
+
+- **Registry.** The window sends its views with tools in `artifacts.reportViewing`, next to what it shows. `ArtifactViews`
+  holds the last report of each connected window, so a closed window's views are gone. `artifacts.tools` reads it.
+- **Routing.** `globalArtifacts.ts` decides for `artifacts.call`: the chosen view, else the runtime tool of that name, else
+  the only view that offers it. Runtime reentry is refused as for every other call. The widget UI's own `callTool` and
+  schedules reach the runtime only.
+- **Call.** The backend validates the input, sends `widget-view-tool-requested` to the view's window on the artifact
+  channel, and waits up to 20 seconds for `artifacts.respondViewTool`. Only that window can answer. The window posts
+  `view-tool-call` into the frame and bounds the answer. The backend then validates it against the output schema.
+- **End of a view.** Closing or reloading the document, or losing the window, ends its calls with an error that says that
+  the tool may have run.
+- **Authority.** A call never passes `press`, so it authorizes neither the microphone nor a message.
 
 `artifacts.capture({ reference, viewport? })` renders a widget's latest revision with its current saved state in the
 hidden capture window and returns the picture. It stores nothing and changes no state. It has no backend tools,

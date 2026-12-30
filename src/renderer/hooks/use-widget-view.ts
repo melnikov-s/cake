@@ -3,6 +3,7 @@ import { useLayoutEffect, type RefObject } from "react";
 import {
   decodeWidgetActions,
   decodeWidgetChatMessage,
+  decodeWidgetViewTools,
   WidgetViewMessage,
   widgetViewInputError,
 } from "../../contracts/widgets/widget-view";
@@ -11,7 +12,7 @@ import type { WidgetViewStore } from "../stores/WidgetViewStore";
 
 const decodeMessage = Schema.decodeUnknownOption(WidgetViewMessage);
 
-/** Connects one widget frame's buttons, dictation and messages to its view. */
+/** Connects one widget frame's buttons, tools, dictation and messages to its view. */
 export function useWidgetView(
   frame: RefObject<HTMLIFrameElement | null>,
   token: string | undefined,
@@ -59,6 +60,19 @@ export function useWidgetView(
           });
           return;
         }
+        case "view-tools": {
+          const { id, tools } = message.value;
+          const decoded = decodeWidgetViewTools(tools);
+          void answer(id, () => {
+            if (decoded._tag === "Failure")
+              throw new Error(widgetViewInputError("tools", decoded.failure));
+            view.setTools(decoded.success);
+          });
+          return;
+        }
+        case "view-tool-result":
+          view.toolAnswered(message.value);
+          return;
         case "view-dictation": {
           const { id, action } = message.value;
           void answer(id, () => view.control(action));

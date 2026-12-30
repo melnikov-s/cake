@@ -63,6 +63,12 @@ interface Module {
   markLine(mark: MarkData): string;
   markRegions(marks: readonly Mark[]): { rect: Box; marks: Mark[]; scale: number }[];
   markedShapes(mark: Mark, shapes: readonly Shape[]): { picked: Shape[]; nearby: Shape[] };
+  readMarks(
+    marks: readonly Mark[],
+    elements: readonly Shape[],
+    words: readonly Word[],
+    options?: { numbers?: number[]; strokes?: boolean; shapes?: boolean },
+  ): { marks: MarkData[]; elements?: Shape[] };
   narrate(words: readonly Word[], untimed: string, marks: readonly Mark[]): string;
 }
 
@@ -277,6 +283,36 @@ function layer(view = { x: 0, y: 0, zoom: 1 }) {
   };
   return { marks, drag, view: () => view };
 }
+
+it("gives the lines and the shapes of chosen marks as data when asked", () => {
+  const marks = template.groupMarks(
+    strokes([loop(50, 50, 70), 0, 200], [line([800.04, 0], [900, 0]), 1_500, 1_600]),
+  );
+  const label = shape("label", "text", 30, 40, 40, 20, { text: "Start", containerId: "green" });
+  const elements = [green, label, blue, shape("far", "rectangle", 3_000, 0, 10)];
+  const facts = template.readMarks(marks, elements, said("this one", 0));
+  expect(facts).toEqual({ marks: template.describeMarks(marks, elements, said("this one", 0)) });
+
+  const second = template.readMarks(marks, elements, [], { numbers: [2], strokes: true });
+  expect(second.marks).toMatchObject([
+    {
+      number: 2,
+      strokes: [
+        {
+          startMs: 1_500,
+          endMs: 1_600,
+          points: [
+            [800, 0],
+            [900, 0],
+          ],
+        },
+      ],
+    },
+  ]);
+  const first = template.readMarks(marks, elements, [], { numbers: [1], shapes: true });
+  expect(first.marks[0]).not.toHaveProperty("strokes");
+  expect(first.elements).toEqual([green, label, blue]);
+});
 
 it("keeps marks in the scene while it scrolls and zooms, and undoes each step", () => {
   const { marks, drag, view } = layer({ x: 100, y: 0, zoom: 2 });

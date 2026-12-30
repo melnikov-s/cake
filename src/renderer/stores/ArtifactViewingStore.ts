@@ -1,13 +1,17 @@
 import { Store, observable, untracked } from "r-state-tree";
 import type {
   ArtifactViewReference,
+  ArtifactViewTools,
   ArtifactViewingReport,
 } from "../../contracts/artifacts/artifact-viewing";
 import { ClientContext } from "./context/ClientContext";
 import { ArtifactNavigationContext } from "./context/ArtifactNavigationContext";
 
 /** Disposable window projection. RPC connection identity, not a generated window ID, owns it. */
-export class ArtifactViewingStore extends Store {
+export class ArtifactViewingStore extends Store<{
+  /** The open widget views that offer tools to agents. */
+  views(): readonly ArtifactViewTools[];
+}> {
   private readonly surfaces = observable<{ id: string; entry: ArtifactViewReference }[]>([]);
   private activeId: string | undefined;
   private reporting = false;
@@ -74,6 +78,12 @@ export class ArtifactViewingStore extends Store {
       shown.find((surface) => surface.id === this.activeId) ??
       shown.findLast((surface) => surface.entry.surface !== "inline");
     const navigation = ArtifactNavigationContext.consume(this)?.() ?? null;
-    return active ? { navigation, visible, active: { ...active.entry } } : { navigation, visible };
+    const views = this.props.views();
+    return {
+      navigation,
+      visible,
+      ...(active && { active: { ...active.entry } }),
+      ...(views.length > 0 && { views }),
+    };
   }
 }

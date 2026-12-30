@@ -15,6 +15,7 @@ import {
   Schema,
   Stream,
 } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import * as interviews from "../../../../src/domain/interviews/interviews";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
@@ -220,6 +221,40 @@ describe("RendererRequestCoordinator", () => {
         ok: false,
         command: "settings.speech.update",
         error: "The Cake Chat request was cancelled.",
+      });
+    }),
+  );
+
+  it.effect("waits for a widget view's tool only while its window is open, and not for long", () =>
+    Effect.gen(function* () {
+      const { coordinator, events } = yield* makeFixture;
+      const call = { view: "a-view", name: "minutes.read", input: { from: 3 } };
+      const answered = yield* coordinator.requestViewTool(11, call).pipe(Effect.forkChild);
+      const request = yield* Queue.take(events);
+      if (request.type !== "widget-view-tool-requested") return yield* Effect.die(request.type);
+      expect(request).toMatchObject(call);
+      const wrongWindow = yield* coordinator
+        .respondViewTool(22, request.callId, { ok: true, value: "forged" })
+        .pipe(Effect.flip);
+      expect(wrongWindow.message).toContain("wrong renderer connection");
+      yield* coordinator.respondViewTool(11, request.callId, { ok: true, value: "minutes" });
+      expect(yield* Fiber.join(answered)).toEqual({ ok: true, value: "minutes" });
+
+      const silent = yield* coordinator
+        .requestViewTool(11, call)
+        .pipe(Effect.flip, Effect.forkChild);
+      const late = yield* Queue.take(events);
+      yield* TestClock.adjust("20 seconds");
+      expect((yield* Fiber.join(silent)).message).toContain("within 20 seconds. It may still run");
+      if (late.type !== "widget-view-tool-requested") return yield* Effect.die(late.type);
+      yield* coordinator.respondViewTool(11, late.callId, { ok: true, value: "too late" });
+
+      const closing = yield* coordinator.requestViewTool(11, call).pipe(Effect.forkChild);
+      yield* Queue.take(events);
+      yield* coordinator.releaseConnection(11);
+      expect(yield* Fiber.join(closing)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("It may still have run"),
       });
     }),
   );

@@ -1,6 +1,15 @@
 import { child, createStore, observable, Store } from "r-state-tree";
+import { decodeArtifactRevisionNumber } from "../../contracts/artifacts/artifact-lineage";
 import type { WidgetItemOrigin } from "../../contracts/widgets/widget-composer-item";
-import type { WidgetChatMessage } from "../../contracts/widgets/widget-view";
+import type {
+  WidgetChatMessage,
+  WidgetViewToolCall,
+  WidgetViewToolResult,
+} from "../../contracts/widgets/widget-view";
+import {
+  MAX_ARTIFACT_VIEWS_WITH_TOOLS,
+  type ArtifactViewTools,
+} from "../../contracts/artifacts/artifact-viewing";
 import type { Client } from "../client/Client";
 import { readWidgetImages } from "../lib/widget-images";
 import { speechUnavailable } from "./CaptureRecordingStore";
@@ -28,7 +37,7 @@ const messageKey = (origin: WidgetItemOrigin, chat: WidgetViewChat, id: string) 
 
 /** Every widget that this window shows. They share one microphone and one way into a chat. */
 export class WidgetViewsStore extends Store<{
-  client: Pick<Client, "sessionChats" | "outbox">;
+  client: Pick<Client, "sessionChats" | "outbox" | "artifacts">;
   dictation(): DictationStore;
   /** Ends dictation and voice mode in this window. */
   silence(): Promise<void>;
@@ -114,6 +123,32 @@ export class WidgetViewsStore extends Store<{
         }),
       });
     });
+  }
+
+  /** What agents can call in this window. */
+  get withTools(): ArtifactViewTools[] {
+    return this.open
+      .filter(({ tools }) => tools.length > 0)
+      .slice(0, MAX_ARTIFACT_VIEWS_WITH_TOOLS)
+      .map(({ viewId, tools, source: { origin, surface, chat } }) => ({
+        view: viewId,
+        lineageId: origin.lineageId,
+        revision: decodeArtifactRevisionNumber(origin.revision),
+        surface,
+        sessionId: chat?.sessionId ?? null,
+        tools,
+      }));
+  }
+  /** A call of an agent. It is not a click, so the tool can neither record nor send. */
+  async callTool({ callId, view: viewId, name, input }: WidgetViewToolCall) {
+    const view = this.open.find((candidate) => candidate.viewId === viewId);
+    const result: WidgetViewToolResult = view
+      ? await view.callTool(callId, name, input)
+      : { ok: false, error: `View ${viewId} is closed.` };
+    await this.props.client.artifacts
+      .respondViewTool({ callId, result }, { signal: this.signal })
+      // A call that was cancelled or timed out has nobody left who waits for the result.
+      .catch(() => undefined);
   }
 
   /** Only one thing in Cake listens at a time. Other windows notice the claim by themselves. */

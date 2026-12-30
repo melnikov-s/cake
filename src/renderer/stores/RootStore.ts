@@ -517,7 +517,7 @@ export class RootStore extends Store<{
 
   @child
   get artifactViewingStore(): ArtifactViewingStore {
-    return createStore(ArtifactViewingStore);
+    return createStore(ArtifactViewingStore, { views: () => this.widgetViewsStore.withTools });
   }
 
   @child

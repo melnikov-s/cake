@@ -1,7 +1,15 @@
 import { Schema } from "effect";
+import { ArtifactRuntimeTool } from "../artifacts/artifact-runtime-descriptor";
 
 /** Where Cake shows a widget. */
-export type WidgetSurface = "chat" | "artifacts" | "widgets" | "fullscreen" | "window";
+export const WidgetSurface = Schema.Literals([
+  "chat",
+  "artifacts",
+  "widgets",
+  "fullscreen",
+  "window",
+]);
+export type WidgetSurface = typeof WidgetSurface.Type;
 
 /** Cake's own controls (Stop, Fullscreen, own window, close) use glyphs that are not listed here. */
 export const widgetActionIcons = [
@@ -31,6 +39,9 @@ export type WidgetActionIcon = (typeof widgetActionIcons)[number];
 
 const MAX_ACTIONS = 12;
 const MAX_CHAT_IMAGES = 20;
+const MAX_TOOLS = 32;
+const MAX_TOOLS_JSON = 65_536;
+const MAX_TOOL_RESULT_JSON = 1_000_000;
 
 const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
 /** One visible line. Invisible and direction-changing characters could disguise a label. */
@@ -78,6 +89,44 @@ const WidgetChatMessage = Schema.Struct({
 export interface WidgetChatMessage extends Schema.Schema.Type<typeof WidgetChatMessage> {}
 export const decodeWidgetChatMessage = Schema.decodeUnknownResult(WidgetChatMessage);
 
+/** Tools that run in the open view, described like the tools of a widget's backend. */
+export const WidgetViewTools = Schema.Array(ArtifactRuntimeTool).check(
+  Schema.isMaxLength(MAX_TOOLS),
+  Schema.makeFilter(
+    (tools) =>
+      new Set(tools.map(({ name }) => name)).size === tools.length || "tool names must be unique",
+  ),
+  Schema.makeFilter(
+    (tools) =>
+      JSON.stringify(tools).length <= MAX_TOOLS_JSON ||
+      `the tools take more than ${MAX_TOOLS_JSON} characters of JSON`,
+  ),
+);
+export const decodeWidgetViewTools = Schema.decodeUnknownResult(WidgetViewTools);
+
+/** A call from the backend to one open view. */
+export const WidgetViewToolCall = Schema.Struct({
+  callId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  view: Schema.String,
+  name: Schema.String,
+  input: Schema.Json,
+});
+export interface WidgetViewToolCall extends Schema.Schema.Type<typeof WidgetViewToolCall> {}
+
+const WidgetViewToolValue = Schema.Json.check(
+  Schema.makeFilter(
+    (value) =>
+      JSON.stringify(value).length <= MAX_TOOL_RESULT_JSON ||
+      `more than ${MAX_TOOL_RESULT_JSON} characters of JSON`,
+  ),
+);
+export const decodeWidgetViewToolValue = Schema.decodeUnknownResult(WidgetViewToolValue);
+export const WidgetViewToolResult = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), value: Schema.Json }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+]);
+export type WidgetViewToolResult = typeof WidgetViewToolResult.Type;
+
 export const widgetViewInputError = (subject: string, error: Schema.SchemaError) =>
   `Invalid ${subject}: ${error.message.replace(/\s*\n\s*/g, " ").slice(0, 500)}`;
 
@@ -108,6 +157,19 @@ export const WidgetViewMessage = Schema.Union([
     ...envelope,
     type: Schema.Literal("view-send"),
     value: Schema.Struct({ id: requestId, message: Schema.Unknown }),
+  }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-tools"),
+    value: Schema.Struct({ id: requestId, tools: Schema.Unknown }),
+  }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-tool-result"),
+    value: Schema.Union([
+      Schema.Struct({ id: requestId, ok: Schema.Literal(true), result: Schema.Unknown }),
+      Schema.Struct({ id: requestId, ok: Schema.Literal(false), error: Schema.String }),
+    ]),
   }),
 ]);
 export type WidgetViewMessage = Schema.Schema.Type<typeof WidgetViewMessage>;

@@ -12,13 +12,18 @@ import {
   ArtifactScheduleConfigureInput,
   ArtifactScheduleIdentity,
 } from "./artifact-schedules";
-import { ArtifactViewing } from "./artifact-viewing";
+import { ArtifactOpenView, ArtifactViewing } from "./artifact-viewing";
 
 export const ArtifactIdentityInput = Schema.Struct({ lineageId: ArtifactLineageId });
 export const ArtifactToolCallInput = Schema.Struct({
   ...ArtifactIdentityInput.fields,
   name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   input: Schema.Json,
+});
+/** `view` chooses one open view of `artifacts.tools`. Only its own tools are meant then. */
+export const ArtifactCallInput = Schema.Struct({
+  ...ArtifactToolCallInput.fields,
+  view: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
 });
 export const ArtifactCommandDiscoveryInput = Schema.Struct({
   command: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
@@ -47,6 +52,7 @@ const ArtifactToolListOutput = Schema.Struct({
   ...ArtifactIdentityInput.fields,
   revision: ArtifactRevisionNumber,
   tools: Schema.Array(ArtifactRuntimeTool),
+  views: Schema.Array(ArtifactOpenView),
 });
 export const ArtifactExecutionStatus = Schema.Struct({
   ...ArtifactRuntimeStatus.fields,
@@ -106,14 +112,14 @@ export const globalArtifactOperationContracts = [
   },
   {
     command: "artifacts.tools",
-    summary: "Discover semantic tools/schemas",
+    summary: "Discover semantic tools/schemas of the backend logic and of the open views",
     inputSchema: ArtifactIdentityInput,
     outputSchema: ArtifactToolListOutput,
   },
   {
     command: "artifacts.call",
-    summary: "Call semantic tool",
-    inputSchema: ArtifactToolCallInput,
+    summary: "Call semantic tool; `view` chooses an open view",
+    inputSchema: ArtifactCallInput,
     outputSchema: Schema.Json,
   },
   {

@@ -1,4 +1,4 @@
-/** Minutes of a meeting: speech, time stamps and a photo, and nothing that is drawn. */
+/** Minutes of a meeting: speech, time stamps, a photo and a tool, and nothing that is drawn. */
 export const minutesWidget = `
 <ol id="lines"></ol><p id="shown"></p>
 <script>(() => {
@@ -32,5 +32,13 @@ export const minutesWidget = `
   };
   dictation.subscribe(show);
   cake.view.subscribeCurrent((next) => { view = next; show(); });
-  globalThis.widget = { dictation, chat, actions, opened };
+  // What an agent can ask this view for. The marks are saved nowhere.
+  cake.view.setTools([{
+    name: "minutes.read",
+    description: "Reads the minutes that are being taken, with the marked moments.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { from: { type: "number" } } },
+    outputSchema: { type: "object", required: ["text", "marks"], properties: { text: { type: "string" }, marks: { type: "array", items: { type: "number" } } } },
+    handler: ({ from = 0 }) => ({ text: dictation.getSnapshot().text, marks: marks.filter((at) => at >= from).map(Math.round) }),
+  }]);
+  globalThis.widget = { dictation, chat, actions, opened, setTools: cake.view.setTools };
 })()</script>`;

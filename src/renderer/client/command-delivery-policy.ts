@@ -53,6 +53,7 @@ const deliveries = {
   "artifacts.referenceMetadata": "read",
   "artifacts.reportViewing": "routine",
   "artifacts.respond-ui": "action",
+  "artifacts.respondViewTool": "routine",
   "artifacts.restore": "action",
   "artifacts.runtimePause": "action",
   "artifacts.runtimeRestart": "action",

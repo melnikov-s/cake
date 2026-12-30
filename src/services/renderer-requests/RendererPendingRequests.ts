@@ -18,6 +18,12 @@ export type PendingRequest =
       readonly completion: Deferred.Deferred<JsonValue | undefined>;
     }
   | {
+      readonly _tag: "ViewTool";
+      readonly sessionId?: never;
+      readonly connectionId: number;
+      readonly completion: Deferred.Deferred<JsonValue | undefined>;
+    }
+  | {
       readonly _tag: "SettingsHelper";
       readonly sessionId?: never;
       readonly connectionId: number;
@@ -81,6 +87,11 @@ const cancellationValue = (pending: PendingRequest, stopped: boolean): JsonValue
     return {
       handled: true,
       result: { ok: false, error: "The window control request was cancelled." },
+    };
+  if (pending._tag === "ViewTool")
+    return {
+      ok: false,
+      error: "The window with this view closed before the tool answered. It may still have run.",
     };
   if (pending._tag === "SettingsHelper") return { ok: false, text: "Settings was closed." };
   if (pending._tag === "WindowStateFlush")

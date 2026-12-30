@@ -232,8 +232,17 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
   const { app, page, requests } = cake;
   const captures = join(repositoryRoot, ".visual-captures");
   await mkdir(captures, { recursive: true });
-  const picture = (shown: Page, name: string) =>
-    shown.screenshot({ path: join(captures, `widget-toolbar-${name}.png`) });
+  const picture = async (shown: Page, name: string) => {
+    await shown.evaluate(() =>
+      Promise.allSettled(
+        document
+          .getAnimations()
+          .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
+          .map((animation) => animation.finished),
+      ),
+    );
+    await shown.screenshot({ path: join(captures, `widget-toolbar-${name}.png`) });
+  };
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 900);
   });
@@ -241,7 +250,6 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
   const composer = page.getByRole("combobox", { name: /^Message/ }).first();
   await expect(page.getByRole("button", { name: "Copy minutes" }).first()).toBeVisible();
   await composer.fill("Keep my unsent draft");
-  await picture(page, "chat");
 
   await openArtifactLink(app, "minutes");
   const panel = page.getByRole("complementary", { name: "Minutes", exact: true });
@@ -348,4 +356,13 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
   await own.getByRole("menuitem", { name: "Send minutes" }).click();
   await expect.poll(() => requests.length).toBe(2);
   await expect(composer).toHaveText("Keep my unsent draft");
+
+  // Last, because the transcript follows no new message while it is scrolled up.
+  await page
+    .locator(".transcript")
+    .first()
+    .getByRole("button", { name: "Copy minutes" })
+    .first()
+    .scrollIntoViewIfNeeded();
+  await picture(page, "chat");
 });

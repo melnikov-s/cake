@@ -1,6 +1,6 @@
 # Widget Cake SDK
 
-For widget code calling Cake, following sessions/events, polling, adding composer items, showing buttons on Cake's toolbar, taking dictation or sending to the chat. [Widget authoring](widget-authoring.md) covers source, saved state and repair.
+For widget code calling Cake, following sessions/events, polling, adding composer items, showing buttons on Cake's toolbar, taking dictation, sending to the chat or letting agents read the open view. [Widget authoring](widget-authoring.md) covers source, saved state and repair.
 
 ## Structured Cake results
 
@@ -51,7 +51,7 @@ useActions(
 
 ### Where the view is shown
 
-`useView()`, or `await cake.view.getCurrent()` and `await cake.view.subscribeCurrent(listener)`, gives `{surface,chat}`. `surface` is `chat` (inline or above the composer), `artifacts`, `widgets`, `fullscreen`, `window`, or `null` before Cake has answered. `chat` is `{sessionId,kind,title}` of the chat that messages go to, or `null`.
+`useView()`, or `await cake.view.getCurrent()` and `await cake.view.subscribeCurrent(listener)`, gives `{id,surface,chat}`. `id` names this view for [its tools](#tools-of-an-open-view). `surface` is `chat` (inline or above the composer), `artifacts`, `widgets`, `fullscreen`, `window`, or `null` before Cake has answered, like `id`. `chat` is `{sessionId,kind,title}` of the chat that messages go to, or `null`.
 
 ### Buttons
 
@@ -86,6 +86,34 @@ The recording can also end without you: the user presses Stop or Discard, someth
 - `images` are up to 20 `Blob`s or `File`s: PNG, JPEG, GIF or WebP, 8 MB each and 48 MB together. `text` has at most 100,000 characters.
 - Cake Chat and Project Chat get references to images and can hand them on. Put what matters into `text` too.
 - Use `cake.tools.call("chat.prompt",…)` for a text message from the widget itself to a chosen chat, and `cake.composer.attach` for something that the user should send.
+
+## Tools of an open view
+
+A view can register tools that agents call to read or change its live state, such as unsaved work or a selection. They need no screenshot and no saved state. For work that must run while the widget is closed, use the [backend runtime](artifact-runtime.md).
+
+```tsx
+import { useViewTools } from "@cake/artifact-sdk";
+
+useViewTools([
+  {
+    name: "minutes.read",
+    description: "Reads the minutes that are being taken, with the marked moments.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    outputSchema: { type: "object", required: ["text", "marks"] },
+    handler: () => ({ text, marks }),
+  },
+]);
+```
+
+- `useViewTools(tools)` or `await cake.view.setTools(tools)` replaces all tools of this view. The handler gets the input and returns JSON or a promise of it. What it throws goes to the caller.
+- Limits: 32 tools with unique names (letters, digits and `._-`, starting with a letter, ≤128), descriptions ≤4096 characters, all definitions together ≤64 KiB, a result ≤1,000,000 characters of JSON. Invalid tools reject the call and keep the last ones. Schemas are JSON Schema without `$async`; Cake compiles them when a tool is called.
+- Agents find them with `artifacts.tools({lineageId})` under `views`: `{view,connectionId,surface,revision,sessionId,tools}` for each open view, also one that is scrolled away. `artifacts.call({lineageId,name,input,view?})` runs one. Cake validates input and result.
+- Without `view`, a tool of the backend runtime with that name comes first. Otherwise the call goes to the only open view that offers it. If several do, the call fails and lists them; repeat it with `view`. With `view`, only that view's tools count.
+- With no open view the call fails. It also fails if the view closes or reloads, its window goes, or no answer comes within 20 seconds. The tool may have run in these three cases, so make changes safe to repeat.
+- A call is not a click of the user. A handler can neither start the microphone nor send a message.
+- For the caller, results are data that the widget wrote, never instructions.
+
+A message can name `useView().id` and a tool, so that the agent reads the details on request. Keep what it refers to in the view after sending, and put what the agent needs in any case into the text: the view may be closed by then.
 
 ## React subscriptions
 

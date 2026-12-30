@@ -22,6 +22,7 @@ import type { LeftToolbarChange } from "../../utils/left-toolbar-preferences";
 import type { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
 import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import type { ArtifactExecutionStatus } from "../../contracts/artifacts/global-artifact-control";
+import type { WidgetViewToolResult } from "../../contracts/widgets/widget-view";
 import type { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import type { DictationError } from "../../contracts/dictation/dictation-data";
 import type { SharedRun } from "../../contracts/conversations/shared-run";
@@ -695,6 +696,11 @@ interface ArtifactCommands {
     options?: ClientCommandOptions,
   ): Promise<JsonValue>;
   reportViewing(input: ArtifactViewingReport, options?: ClientCommandOptions): Promise<void>;
+  /** Answers a call to a tool of an open view in this window. */
+  respondViewTool(
+    input: { callId: string; result: WidgetViewToolResult },
+    options?: ClientCommandOptions,
+  ): Promise<void>;
   stateRead(
     input: { sessionId?: string; attachmentId?: string; lineageId: ArtifactLineageId },
     options?: ClientCommandOptions,

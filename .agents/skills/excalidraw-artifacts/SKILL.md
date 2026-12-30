@@ -429,6 +429,7 @@ Marks, in scene coordinates:
 [1] on client (rectangle “Client”) · near api (rectangle “API”) · at x 25, y 85, 190 × 110 · while saying “Move this”
 [2] on nothing · near api (rectangle “API”) · at x 420, y 260, 30 × 30 · while saying “over here”
 marks-1-2.png shows [1] [2]
+While this view stays open, artifacts.call with view "…", name "marks.read" and input {"message":"talk-…","strokes":true,"shapes":true} reads the lines and shapes as data.
 ```
 
 - `[1]` stands where the user began the mark while speaking. The numbers belong to this
@@ -439,6 +440,17 @@ marks-1-2.png shows [1] [2]
 - Open the picture when the shape of the mark matters, such as an arrow, a cross or a
   handwritten word.
 - Read live state before editing: the drawing may have changed since.
+
+`marks.read` is a tool of the open drawing. Call it when the line in the message is not
+enough, for example to see where an arrow begins and ends:
+
+- With `message` it returns the marks as they were when that message was sent. Without it,
+  the marks that are on the drawing now, while the user still talks.
+- `numbers` picks marks. `strokes` adds the points of every line in scene coordinates.
+  `shapes` adds the full elements of the shapes that the marks are on or near.
+- `messages` in the result lists what can still be read: the last 10 messages of this view.
+  They are gone when the view closes or reloads. The message itself then has the facts.
+- `artifacts.tools` lists the open views of a drawing. If several are open, pass `view`.
 
 ## Installation and renderer changes (not ordinary creation)
 
@@ -457,7 +469,7 @@ widgets retain their published browser output until an explicit source revision;
 do not replace their source or drawing state without authorization.
 
 Talk & Draw is code of this template too. It uses the widget SDK's toolbar actions,
-dictation and chat messages; Cake has no code for drawings. Keep these properties: marks
+dictation, chat messages and view tools; Cake has no code for drawings. Keep these properties: marks
 stay in scene coordinates, a pen stroke survives an interruption, and a failed send keeps
 marks and words for a retry with the same message ID.
 

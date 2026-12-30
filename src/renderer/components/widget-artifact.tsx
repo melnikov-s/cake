@@ -135,6 +135,7 @@ const WidgetFrame = observer(function WidgetFrame({
   const state = inlineWidgets?.state(id);
   const liveState = inlineWidgets?.artifactStates[id];
   const navigation = inlineWidgets?.navigationContext;
+  const openView = view?.viewId ?? null;
   const surface = view?.source.surface ?? null;
   const chat = view?.source.chat ?? null;
   const postContext = useCallback(() => {
@@ -148,13 +149,14 @@ const WidgetFrame = observer(function WidgetFrame({
           ...navigation,
           session: viewSession === undefined ? (navigation?.session ?? null) : viewSession,
           viewId: id,
+          openView,
           surface,
           chat: chat && { ...chat },
         },
       },
       "*",
     );
-  }, [id, navigation, state?.compiled, viewSession, surface, chat]);
+  }, [id, navigation, state?.compiled, viewSession, openView, surface, chat]);
   const iframe = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
   const [readyToken, setReadyToken] = useState<string>();

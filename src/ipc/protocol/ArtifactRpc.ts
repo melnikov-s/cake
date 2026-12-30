@@ -24,6 +24,7 @@ import {
   ArtifactSetGlobalInput,
   ArtifactExecutionStatus,
 } from "../../contracts/artifacts/global-artifact-control";
+import { WidgetViewToolResult } from "../../contracts/widgets/widget-view";
 import { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import { ArtifactLineageSummary } from "../../contracts/artifacts/artifact-lineage";
 import {
@@ -158,6 +159,11 @@ export const ArtifactRpc = RpcGroup.make(
   }),
   Rpc.make("artifacts.reportViewing", {
     payload: ArtifactViewingReport,
+    success: Schema.Void,
+    error: ArtifactRuntimeError,
+  }),
+  Rpc.make("artifacts.respondViewTool", {
+    payload: { callId: Schema.String, result: WidgetViewToolResult },
     success: Schema.Void,
     error: ArtifactRuntimeError,
   }),

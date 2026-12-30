@@ -13,7 +13,8 @@ import {
   ArtifactRuntimePublishInput,
   ArtifactIdentityInput,
   ArtifactSetGlobalInput,
-  ArtifactToolCallInput,
+  ArtifactCallInput,
+  type ArtifactToolCallInput,
   handlesGlobalArtifactCommand,
 } from "../../contracts/artifacts/global-artifact-control";
 import {
@@ -30,6 +31,7 @@ import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { toJsonValue } from "../../utils/to-json-value";
+import { callViewTool, findViewTool } from "./artifactViewTools";
 import * as workflows from "./artifactWorkflows";
 import * as schedules from "../automations/artifactSchedules";
 export { handlesGlobalArtifactCommand } from "../../contracts/artifacts/global-artifact-control";
@@ -92,6 +94,27 @@ export const callTool = Effect.fn("GlobalArtifacts.callTool")(function* (
     input: input.input,
     ...(callingSessionId === undefined ? null : { callingSessionId }),
     ...(windowConnectionId === undefined ? null : { windowConnectionId }),
+  });
+});
+
+/**
+ * `artifacts.call`: a tool of the backend logic or of an open view. The backend logic comes first,
+ * because it answers the same whether a view is open or not. `view` always means that view.
+ */
+const callArtifact = Effect.fn("GlobalArtifacts.callArtifact")(function* (
+  { view: chosen, ...call }: typeof ArtifactCallInput.Type,
+  callingSessionId?: string,
+  windowConnectionId?: number,
+) {
+  yield* rejectArtifactRuntimeReentry(call.lineageId, "call");
+  const target = yield* resolveRuntimeTarget(call.lineageId);
+  if (chosen === undefined && target?.runtime.tools.some(({ name }) => name === call.name))
+    return yield* callTool(call, callingSessionId, windowConnectionId);
+  const view = yield* findViewTool(call.lineageId, call.name, chosen);
+  if (view) return yield* callViewTool(view, call.name, call.input);
+  return yield* new ArtifactRuntimeError({
+    operation: "resolve",
+    message: `Neither the backend logic nor an open view of ${call.lineageId} has a tool ${call.name}. A view's tools exist only while it is open; artifacts.tools lists what can be called now.`,
   });
 });
 
@@ -318,8 +341,8 @@ export const invokeGlobalArtifactCommand = Effect.fn("GlobalArtifacts.invoke")(f
   }
   if (command === "artifacts.call")
     return toJsonValue(
-      yield* callTool(
-        yield* Schema.decodeUnknownEffect(ArtifactToolCallInput)(input),
+      yield* callArtifact(
+        yield* Schema.decodeUnknownEffect(ArtifactCallInput)(input),
         callingSessionId,
         windowConnectionId,
       ),
@@ -362,6 +385,7 @@ export const invokeGlobalArtifactCommand = Effect.fn("GlobalArtifacts.invoke")(f
       lineageId,
       revision: revision.metadata.revision,
       tools: target ? yield* (yield* ArtifactRuntime).listTools(target) : [],
+      views: yield* (yield* ArtifactViews).withTools(lineageId),
     });
   }
   if (command === "artifacts.inspect")

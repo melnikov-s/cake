@@ -1358,7 +1358,12 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     );
     expect(new Set(received.map(({ type }) => type))).toEqual(new Set(["pen"]));
     expect(received.map(({ pressure }) => pressure)).toEqual(pressures);
-    await expect.poll(async () => (await strokes()).length).toBe(1);
+    // The editor saves a stroke in steps.
+    await expect(async () => {
+      const [saved, ...others] = await strokes();
+      expect(others).toEqual([]);
+      expect(saved?.points).toEqual((await window.element(saved!.id))!.points);
+    }).toPass({ timeout: 10_000 });
     const [stroke] = await strokes();
     // The editor keeps the pen's pressure in the drawing, and the chat's copy has it.
     expect((stroke!.points as unknown[]).length).toBeGreaterThan(3);
@@ -1466,6 +1471,43 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
       }, shown.toString("base64"));
       expect(ink).toBeGreaterThan(1_000);
 
+      // An agent reads the unsaved marks of this view through the sandbox, without a picture.
+      type Marks = {
+        messages: string[];
+        marks: { number: number; shapes: { id: string }[]; strokes?: { points: unknown[] }[] }[];
+        elements?: { id: string }[];
+      };
+      // Through Cake's production route for commands, from another view.
+      const ask = <Result>(command: string, input: Record<string, unknown>) =>
+        chat.frame
+          .locator("body")
+          .evaluate(
+            (_body, request) =>
+              Reflect.get(globalThis, "cake").call(request.command, request.input) as Result,
+            { command, input },
+          );
+      const { views } = await ask<{ views: { view: string; surface: string }[] }>(
+        "artifacts.tools",
+        stateScope,
+      );
+      const { view } = views.find(({ surface }) => surface === "window")!;
+      const readMarks = (input: object, chosen?: string) =>
+        ask<Marks>("artifacts.call", {
+          ...stateScope,
+          name: "marks.read",
+          input,
+          ...(chosen && { view: chosen }),
+        });
+      const unsent = await readMarks({ strokes: true }, view);
+      expect(unsent.messages).toEqual([]);
+      expect(unsent.marks.map(({ shapes }) => shapes.map(({ id }) => id))).toEqual([
+        ["authority-box"],
+        [],
+      ]);
+      expect(unsent.marks.map(({ strokes: lines }) => lines!.length)).toEqual([1, 2]);
+      // The chat and the panel show this drawing too.
+      await expect(readMarks({})).rejects.toThrow("Repeat the call with `view`");
+
       // Scrolling and zooming while recording keep every mark on its part of the drawing.
       const unscrolled = await window.shows();
       await own.mouse.move(area.x + 600, area.y + 500);
@@ -1528,6 +1570,14 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
       expect(text).toContain("buttons");
       // Cake Chat gets references to pictures, and hands them on.
       expect(text.match(/<cake-task-input>.*?"name":"marks-\d\.png"/g)).toHaveLength(2);
+      // The marks are gone from the view, but not for the agent that got the message.
+      const [, sentView, sentInput] =
+        /with view "(.*?)", name "marks.read" and input (\{.*?\})/.exec(text)!;
+      expect(sentView).toBe(view);
+      const kept = await readMarks(JSON.parse(sentInput!) as object, sentView);
+      expect(kept.marks.map(({ strokes: lines }) => lines!.length)).toEqual([1, 2]);
+      expect(kept.elements!.map(({ id }) => id)).toContain("authority-box");
+      expect((await readMarks({}, view)).marks).toEqual([]);
       const crop = await window.frame.locator("body").evaluate(async () => {
         const [data] = Reflect.get(globalThis, "__pictures") as string[];
         const image = new Image();
