@@ -15,10 +15,25 @@ Filters can be combined: `since`, `until`, `kinds`, `trace`, `sessionId`, `opera
 
 | Kind        | What it is                                                                                            | Kept                                                          |
 | ----------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `log`       | Cake's log, with errors, crashes and failed requests from its windows and the browser version         | About 20 MB for the desktop app and the same for a server     |
+| `log`       | Cake's log, with errors, crashes and failed requests from its windows and the browser version         | Up to 8 MiB for each host, four UTC days with activity        |
 | `trace`     | The operations around a failure, a slow or stuck operation, or a crossed resource limit               | The newest 60                                                 |
 | `incident`  | Too much memory, CPU or disk writing, with its evidence                                               | The newest 20                                                 |
 | `operation` | What Cake did in the last five minutes, from memory. Only with `kinds: ["operation"]` or a `trace` ID | Until Cake quits; less than five minutes when it is very busy |
+
+## Follow a session through a restart
+
+```json
+{
+  "command": "diagnostics.search",
+  "input": { "sessionId": "10000000-0000-4000-8000-00000000000a", "since": "2d", "order": "oldest" }
+}
+```
+
+Start with the Cake session ID, not the provider's transcript name. Use `turnId` for one input and its readiness, `batchId` to follow the batch across sessions, or `pid` to isolate a process. These three filters select log lines. Bound the time too: the OS reuses PIDs. For an active session, add `kinds: ["operation"]` to find the annotated spans in memory.
+
+A stop of a turn, a request to stop a process, an observed exit, a closed runtime and a resolved session are different events. `stopRequest=cake` means Cake asked before it observed the exit. Even SIGKILL cannot tell who sent it or prove memory pressure. No exit entry means **unknown**. Check nearby resource incidents separately; recording can end before the process does.
+
+A merge decision records changes, not every pass. For example, `reason=minimum missingSessions=1` means the queue needs one more session; `timer` shows a UTC deadline, `waits-for-start` needs the user, and `session-busy` needs the session to go idle. A batch start is not proof of landing.
 
 ## Follow one action
 

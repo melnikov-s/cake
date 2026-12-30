@@ -284,25 +284,37 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     const document = yield* storage.state();
     const hold = landingHoldReason(document, request.sessionId);
     // The task's own settlement authorizes readiness; delivery to the requester is independent.
-    const reason =
+    const wait =
       request.state === "pending"
-        ? "Waiting for task completion"
+        ? ["task-completion", "Waiting for task completion"]
         : sessionPurpose(document, request.sessionId) !== "delegated"
-          ? "Manual landing only: User Sessions (My sessions) never auto-merge"
+          ? ["manual-only", "Manual landing only: User Sessions (My sessions) never auto-merge"]
           : !isDirectProjectChatDelegation(document, request, owningProjectChatSessionId)
-            ? "Manual landing only: not directly delegated by this project’s Project Chat"
+            ? [
+                "not-direct",
+                "Manual landing only: not directly delegated by this project’s Project Chat",
+              ]
             : !project?.enabled && !queued
-              ? "Auto-merge is off; ready for manual landing"
+              ? ["disabled", "Auto-merge is off; ready for manual landing"]
               : (yield* workIn(request.workspacePath)) !== undefined
-                ? waitingForIdle
+                ? ["session-busy", waitingForIdle]
                 : // The queue keeps held work in its place, as it does for its own holds.
                   !queued && hold !== undefined
-                  ? landingHeld(hold)
+                  ? ["landing-hold", landingHeld(hold)]
                   : request.needsQueueCheck && !queued && !direct
-                    ? "Nothing checked this work, and the project has no check command any more; fresh validated readiness required"
+                    ? [
+                        "check-required",
+                        "Nothing checked this work, and the project has no check command any more; fresh validated readiness required",
+                      ]
                     : undefined;
-    if (reason) {
-      yield* storage.updateAutoMerge(request.id, request.state, reason, undefined, request);
+    if (wait) {
+      const [reason, message] = wait;
+      if (yield* storage.updateAutoMerge(request.id, request.state, message, undefined, request))
+        yield* Effect.logInfo("Merge admission waiting", {
+          sessionId: request.sessionId,
+          turnId: request.id,
+          reason,
+        });
       continue;
     }
     // The queue takes work in without the switch, which says there only who starts its batches.

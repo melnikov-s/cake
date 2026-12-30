@@ -1,3 +1,4 @@
+import type { AgentProcess } from "../../../diagnostics/agent-process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -218,6 +219,7 @@ export class AntigravityCli {
     cwd: string,
     handlers: AcpClientHandlers = {},
     limitShell?: LimitShell,
+    observer?: AgentProcess,
   ): Promise<{
     readonly process: AcpProcess;
     readonly initialize: AcpInitializeResult;
@@ -226,7 +228,7 @@ export class AntigravityCli {
   }> {
     const found = await findAntigravity(this.env);
     const env = limitShell ? await limitedEnvironment(this.env, limitShell) : this.env;
-    const proc = new AcpProcess(found.path, ["acp"], { cwd, env }, handlers);
+    const proc = new AcpProcess(found.path, ["acp"], { cwd, env }, handlers, observer);
     const ready = async () => {
       const initialize = await proc.initialize();
       const handshakeVersion = initialize.agentInfo?.version;
@@ -427,6 +429,7 @@ export class AntigravityCli {
 
   /** Opens or resumes an ACP session for a live Cake conversation. */
   async openSession(params: {
+    readonly observer?: AgentProcess;
     readonly cwd: string;
     readonly resumeSessionId?: string;
     readonly mcpServers: readonly AcpMcpHttpServer[];
@@ -438,7 +441,7 @@ export class AntigravityCli {
       process: proc,
       initialize,
       version,
-    } = await this.connect(params.cwd, params.handlers, params.limitShell);
+    } = await this.connect(params.cwd, params.handlers, params.limitShell, params.observer);
     const meta = buildSessionMeta(
       initialize,
       params.instructions,

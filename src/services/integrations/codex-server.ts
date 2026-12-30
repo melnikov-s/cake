@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { Option, Schema } from "effect";
 import type { Json, Options } from "../../integration-sdk";
+import type { AgentProcess } from "../diagnostics/agent-process";
 import { trackHostedHelper } from "../diagnostics/native-helpers";
 /** A failure written for the user. It never repeats a raw RPC error,
  * which can name the account. */
@@ -105,7 +106,9 @@ export async function startCodex(
     cwd = env.HOME ?? homedir(),
     timeout = answerTimeout,
     session,
+    observer,
   }: {
+    observer?: AgentProcess;
     cwd?: string;
     timeout?: number;
     session?: Handlers;
@@ -121,6 +124,7 @@ export async function startCodex(
     detached: true,
     stdio: ["pipe", "pipe", "ignore"],
   });
+  observer?.observe(child);
   const tracked = trackHostedHelper(child, "Codex");
   const exited = new Promise((resolve) => child.once("close", resolve));
   const pending = new Map<number, Pending>();
@@ -129,9 +133,10 @@ export async function startCodex(
   const send = (message: Options) => {
     if (!closing) child.stdin.write(JSON.stringify(message) + "\n");
   };
-  const close = (reason?: Error) => {
+  const close = (reason?: Error, request: "abort" | "timeout" | "close" | "startup" = "close") => {
     if (closing) return closing;
     signal.removeEventListener("abort", abort);
+    observer?.stopping(request);
     tracked.stopping();
     closing = stop(child, exited, !reason);
     for (const p of pending.values()) p.reject(reason ?? new CodexUnavailable("Codex was closed."));
@@ -144,6 +149,9 @@ export async function startCodex(
       signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
         ? new CodexUnavailable("Codex took too long to answer.")
         : new CodexUnavailable("Codex was canceled."),
+      signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
+        ? "timeout"
+        : "abort",
     );
   signal.addEventListener("abort", abort, { once: true });
   child.once("error", () => void close(new CodexUnavailable("Codex couldn’t start.")));
@@ -193,7 +201,7 @@ export async function startCodex(
     const answer = Promise.withResolvers<Json>();
     pending.set(id, { ...answer, method });
     const timer = setTimeout(
-      () => void close(new CodexUnavailable("Codex took too long to answer.")),
+      () => void close(new CodexUnavailable("Codex took too long to answer."), "timeout"),
       limit,
     );
     try {
@@ -215,7 +223,7 @@ export async function startCodex(
     send({ method: "initialized" });
     return { request, userAgent, close };
   } catch (error) {
-    await close();
+    await close(undefined, "startup");
     throw error;
   }
 }

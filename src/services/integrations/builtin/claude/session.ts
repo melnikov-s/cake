@@ -1,3 +1,4 @@
+import { agentProcess, type AgentProcess } from "../../../diagnostics/agent-process";
 import { randomUUID } from "node:crypto";
 import type {
   AccountInfo,
@@ -152,6 +153,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 }
 
 interface Live {
+  readonly observer: AgentProcess;
   readonly query: Query;
   readonly inbox: Inbox;
   /** Every message it was given. It would drop another one with the same ID without a word. */
@@ -777,16 +779,23 @@ export class ClaudeSession implements IntegrationSession {
     const inbox = new Inbox();
     const options = await this.#options(instructions, transcript);
     const { limitShell } = this.#request;
-    const { query, report } = await this.#claude.start(inbox, options, {
-      ...sessionSettings(this.#request),
-      ...(limitShell
-        ? { env: { [shellVariable]: await limitShell(await claudeShell(this.#claude.env)) } }
-        : null),
-    });
+    const observer = agentProcess(this.#request);
+    const { query, report } = await this.#claude.start(
+      inbox,
+      options,
+      {
+        ...sessionSettings(this.#request),
+        ...(limitShell
+          ? { env: { [shellVariable]: await limitShell(await claudeShell(this.#claude.env)) } }
+          : null),
+      },
+      observer,
+    );
     if (!transcript) {
       try {
         await this.#claude.requireModel(this.#selection?.modelId, report);
       } catch (error) {
+        observer.stopping("startup");
         query.close();
         throw error;
       }
@@ -796,7 +805,7 @@ export class ClaudeSession implements IntegrationSession {
     }
     this.#checkAccount(report.account);
     this.#commands = slashCommands(report);
-    const live = { query, inbox, given: new Set<string>() };
+    const live = { query, inbox, observer, given: new Set<string>() };
     if (this.#closed) {
       this.#end(live);
       throw new Error("The session was closed");
@@ -827,6 +836,7 @@ export class ClaudeSession implements IntegrationSession {
         outcome: "failed",
         message: "Claude Code stopped unexpectedly",
       });
+    live.observer.stopping("close");
     live.inbox.end();
     live.query.close();
     this.#leaving = false;

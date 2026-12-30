@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Cause, Exit, Option, Predicate, Tracer, type Context, type Types } from "effect";
+import { Cause, Exit, Option, Predicate, Schema, Tracer, type Context, type Types } from "effect";
 import type {
   OperationOutcome,
   OwnTime,
@@ -8,7 +8,7 @@ import type {
   TraceOperation,
   TraceReason,
 } from "../../contracts/diagnostics/saved-trace";
-import { isSafeError, safeError, type SafeError } from "../../utils/safe-error";
+import { safeError, SafeError } from "../../utils/safe-error";
 import { OperationDurations } from "./operation-durations";
 import { isSafeField } from "./safe-fields";
 
@@ -16,6 +16,12 @@ import { isSafeField } from "./safe-fields";
 const MAX_RECENT = 16_384;
 const RECENT_MS = 5 * 60_000;
 const MAX_FIELDS = 12;
+// Charge retained data, not just slots. Allow for the record, array/set slot, IDs and
+// string headers; names and values are charged at two bytes per character. Not a JS heap limit.
+const RECORD_BYTES = 320;
+const MAX_RECORDING_BYTES = 5_632 * 1024;
+const MAX_RUNNING_BYTES = 512 * 1024;
+const MAX_NAME = 160;
 const MAX_OPEN_ENTRIES = 2_000;
 const MAX_SAVED_OPERATIONS = 120;
 const MAX_NEIGHBOURS = 12;
@@ -29,6 +35,7 @@ const STUCK_TIMES_SLOW = 3;
 /** Plain data, so that a kept record retains no fiber, result or error. */
 interface OperationRecord {
   readonly id: number;
+  bytes: number;
   readonly parent: number | undefined;
   readonly trace: string;
   readonly name: string;
@@ -141,7 +148,14 @@ class RecordedSpan implements Tracer.Span {
   attribute(key: string, value: unknown) {
     if (this.status._tag === "Ended" || !isSafeField(key, value)) return;
     const fields = (this.record.fields ??= {});
-    if (key in fields || Object.keys(fields).length < MAX_FIELDS) fields[key] = value;
+    if (!(key in fields) && Object.keys(fields).length >= MAX_FIELDS) return;
+    const old = fields[key];
+    fields[key] = value;
+    const size = (v: unknown) => (Predicate.isString(v) ? v.length * 2 : 0);
+    this.recorder.charge(
+      this.record,
+      (old === undefined ? 128 + key.length * 2 : 0) + size(value) - size(old),
+    );
   }
 
   event() {}
@@ -170,6 +184,49 @@ export class OperationRecorder {
   private readonly reported = new WeakSet<OperationRecord>();
   private readonly instance = randomBytes(12).toString("hex");
   private sequence = 0;
+  private oldest = 1;
+  private bytes = 0;
+  private runningBytes = 0;
+
+  get retainedBytes() {
+    return this.bytes + this.runningBytes;
+  }
+
+  charge(record: OperationRecord, amount: number) {
+    if (!record.bytes) return; // Already evicted. The Effect itself can still be running.
+    record.bytes += amount;
+    if (this.recent[record.id % MAX_RECENT] !== record) {
+      this.runningBytes += amount;
+      if (record.end !== undefined || this.runningBytes > MAX_RUNNING_BYTES) {
+        this.runningBytes -= record.bytes;
+        record.bytes = 0;
+        this.openEntries.delete(record);
+      }
+      return;
+    }
+    this.bytes += amount;
+    while (this.bytes > MAX_RECORDING_BYTES) {
+      const oldest = this.recent[this.oldest % MAX_RECENT];
+      this.oldest = (this.oldest + 1) >>> 0;
+      if (oldest?.bytes) this.evict(oldest);
+    }
+  }
+
+  private evict(record: OperationRecord) {
+    this.bytes -= record.bytes;
+    delete this.recent[record.id % MAX_RECENT];
+    // Keep stuck-entry detection working under load without unbounded overflow.
+    if (
+      record.end === undefined &&
+      this.openEntries.has(record) &&
+      this.runningBytes + record.bytes <= MAX_RUNNING_BYTES
+    ) {
+      this.runningBytes += record.bytes;
+      return;
+    }
+    record.bytes = 0;
+    this.openEntries.delete(record);
+  }
 
   constructor(options: RecorderOptions = {}) {
     this.isLong = options.isLong ?? (() => false);
@@ -183,7 +240,7 @@ export class OperationRecorder {
   }
 
   private start(options: SpanOptions): Tracer.Span {
-    const id = (this.sequence = (this.sequence + 1) % 0xffff_ffff);
+    const id = (this.sequence = (this.sequence + 1) >>> 0);
     const starter = Option.getOrUndefined(options.parent);
     const start = milliseconds(options.startTime);
     // A loop or a server keeps the span it was started in for as long as Cake runs.
@@ -192,14 +249,16 @@ export class OperationRecorder {
         ? undefined
         : starter;
     const inside = parent instanceof RecordedSpan ? parent : undefined;
+    const name = options.name.length <= MAX_NAME ? options.name : "Unnamed.operation";
     const record: OperationRecord = {
       id,
+      bytes: RECORD_BYTES + name.length * 2,
       parent: inside?.record.id,
       trace:
         parent && traceId.test(parent.traceId)
           ? parent.traceId
           : this.instance + id.toString(16).padStart(8, "0"),
-      name: options.name,
+      name,
       start,
       end: undefined,
       outcome: "running",
@@ -208,7 +267,14 @@ export class OperationRecorder {
       request: options.kind === "server",
       fields: undefined,
     };
+    const previous = this.recent[id % MAX_RECENT];
+    if (previous) {
+      this.oldest = (previous.id + 1) >>> 0;
+      this.evict(previous);
+    }
     this.recent[id % MAX_RECENT] = record;
+    this.bytes += record.bytes;
+    this.charge(record, 0);
     if (record.entry && this.openEntries.size < MAX_OPEN_ENTRIES) this.openEntries.add(record);
     return new RecordedSpan(options, record, this);
   }
@@ -222,6 +288,7 @@ export class OperationRecorder {
       let fault: Fault | undefined;
       if (failed) {
         record.error = failed.error;
+        if (record.error) this.charge(record, 256 + JSON.stringify(record.error).length * 2);
         fault =
           span.inner ??
           (failed.fault && failed.error ? { error: failed.error, origin: record } : undefined);
@@ -236,6 +303,7 @@ export class OperationRecorder {
         return;
       }
       record.entry = true;
+      if (this.recent[record.id % MAX_RECENT] !== record) this.charge(record, 0);
       this.openEntries.delete(record);
       if (fault) this.request({ reason: "failed", record, fault });
       if (record.outcome === "interrupted" || this.isLong(record.name)) return;
@@ -283,16 +351,15 @@ export class OperationRecorder {
     }
   }
 
-  /** Newest first, at most the last five minutes. Entry points that still run are always here. */
+  /** Newest first, at most the last five minutes. Running entries are age-exempt, not budget-exempt. */
   recentRecords(now: number): readonly OperationRecord[] {
     const since = now - RECENT_MS;
     const records = this.recent.filter(
       (record) => record && (record.end ?? Number.POSITIVE_INFINITY) >= since,
     );
-    const kept = new Set(records);
-    return [...records, ...[...this.openEntries].filter((record) => !kept.has(record))].sort(
-      (a, b) => b.start - a.start,
-    );
+    for (const record of this.openEntries)
+      if (this.recent[record.id % MAX_RECENT] !== record) records.push(record);
+    return records.sort((a, b) => b.start - a.start);
   }
 
   /** Records and times share Effect's clock, whose nanoseconds count from the Unix epoch. */
@@ -482,7 +549,10 @@ export function loggedFailure(
     if (value instanceof Error || (Predicate.isObject(value) && "_tag" in value))
       return safeError(value);
     // Pi's log lines hold `{ error: safeError(cause) }`, because a message can quote anything.
-    if (Predicate.hasProperty(value, "error") && isSafeError(value.error)) return value.error;
+    if (Predicate.hasProperty(value, "error") && Predicate.isObject(value.error)) {
+      const projected = Schema.decodeUnknownOption(SafeError)(value.error);
+      if (Option.isSome(projected)) return projected.value;
+    }
   }
   return undefined;
 }

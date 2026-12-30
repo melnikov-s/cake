@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { safeError } from "../../utils/safe-error";
 import {
   Cause,
   Clock,
@@ -67,6 +68,7 @@ import {
   type ManagerSelection,
   type MergeBatchState,
   type MergeNow,
+  type QueueDecision,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
 import {
   agentProblem,
@@ -191,6 +193,13 @@ type Standing =
   /** Keeps its place, and no batch takes it for now. */
   | {
       readonly status: "held";
+      readonly obstacle:
+        | "queue-hold"
+        | "landing-hold"
+        | "missing-check"
+        | "rebase"
+        | "other-merge"
+        | "session-busy";
       readonly reason: string;
       readonly onPurpose?: true;
       /** Unless somebody holds it on purpose. */
@@ -283,12 +292,18 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   if (hold && !overridden)
     return {
       status: "held",
+      obstacle: "queue-hold",
       reason: `Held in the merge queue${hold.reason ? `: ${hold.reason}` : ""}`,
       onPurpose: true,
     };
   const landingHold = landingHoldReason(document, request.sessionId);
   if (landingHold !== undefined && !overridden)
-    return { status: "held", reason: landingHeld(landingHold), onPurpose: true };
+    return {
+      status: "held",
+      obstacle: "landing-hold",
+      reason: landingHeld(landingHold),
+      onPurpose: true,
+    };
   const direct = yield* mergesPastQueue(request);
   const check = mergeCheckOf(project) ?? (forced && !direct ? noCheck : undefined);
   if (!check && !direct) {
@@ -296,6 +311,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
     return {
       status: "held",
       reason,
+      obstacle: "missing-check",
       problem: heldProblem(reason, {
         detail: "The queue merges only what passed a check, and this project has no check command.",
         fix: "Add a check command in Project settings.",
@@ -313,6 +329,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
     return {
       status: "held",
       reason,
+      obstacle: rebase ? "rebase" : "other-merge",
       problem: heldProblem(
         reason,
         rebase
@@ -334,6 +351,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
     return {
       status: "held",
       reason,
+      obstacle: "session-busy",
       problem: heldProblem(reason, {
         detail: "The session of this finished work is running again.",
         fix: "It has to finish first.",
@@ -504,7 +522,7 @@ export const cameBackUnchanged = Effect.fn("MergeQueue.cameBackUnchanged")(funct
  * who decided this may send the same commit back again.
  */
 export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
-  { request, record, projectPath }: Pick<Member, "request" | "record" | "projectPath">,
+  { request, record }: Pick<Member, "request" | "record" | "projectPath">,
   problem: string,
   evidence: string,
   cause: Omit<MergeReturn, "at">,
@@ -533,7 +551,8 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
   yield* Effect.logInfo("Merge queue returned a session", {
     sessionId: request.sessionId,
     commit: request.commit,
-    problem,
+    turnId: request.id,
+    source: cause.by,
   });
   const repair = Effect.gen(function* () {
     yield* agent.promptAndWait({
@@ -575,8 +594,8 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
     ),
     Effect.tapCause((cause) =>
       Effect.logError("Returning work from the merge queue failed", {
-        projectPath,
-        cause: Cause.pretty(cause),
+        sessionId: request.sessionId,
+        error: safeError(Cause.squash(cause)),
       }),
     ),
   );
@@ -666,13 +685,13 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
         reportedAt: DateTime.formatIso(yield* DateTime.now),
       },
     );
-    yield* Effect.logInfo("Merge queue stopped", {
-      projectPath: stop.projectPath,
-      noticeId: id,
-      problem: stop.problem.summary,
-      target: stop.target,
-      sessionIds: stop.requests.map((request) => request.sessionId),
-    });
+    for (const request of stop.requests)
+      yield* Effect.logInfo("Merge queue stopped", {
+        sessionId: request.sessionId,
+        turnId: request.id,
+        source: stop.restart,
+        needsUser: !!stop.problem.needsUser,
+      });
   }
 });
 
@@ -778,6 +797,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   /** The last failure that the current agent got. */
   let handedOver: FailedChecks | undefined;
   let hasMerged = false;
+  let lastPublication: string | undefined;
   const agent = yield* makeBatchAgent(key, batchId);
   const mergeNow = batchOf(key).pipe(Effect.map((batch) => batch?.running?.mergeNow));
   const repairerOf = () =>
@@ -1524,13 +1544,21 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           }),
         },
       );
-      yield* Effect.logInfo("Merge queue publication", {
-        repository,
-        from: target.commit,
-        commit,
-        sessionIds: line.map(({ member }) => member.request.sessionId),
-        ...published,
-      });
+      const reason = published.outcome === "blocked" ? published.obstacle : published.outcome;
+      const publication = `${commit}:${reason}`;
+      if (publication !== lastPublication) {
+        lastPublication = publication;
+        for (const {
+          member: { request },
+        } of line)
+          yield* Effect.logInfo("Merge queue publication", {
+            sessionId: request.sessionId,
+            turnId: request.id,
+            batchId,
+            commit,
+            reason,
+          });
+      }
       if (published.outcome === "blocked") {
         // Beside another batch it would wait unseen.
         if (key !== repository)
@@ -1542,7 +1570,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             target: target.commit,
           };
         yield* running("merging", {
-          ...Struct.omit(published, ["outcome"]),
+          ...Struct.omit(published, ["outcome", "obstacle"]),
           merged: yield* history.mergedIn(batchId),
           resumes: true,
         });
@@ -1678,7 +1706,7 @@ const closeMerged = Effect.fn("MergeQueue.closeMerged")(function* (
           ? Effect.failCause(cause)
           : Effect.logError("Merged session was not closed", {
               sessionId: request.sessionId,
-              cause: Cause.pretty(cause),
+              error: safeError(Cause.squash(cause)),
             }),
       ),
     );
@@ -1709,8 +1737,7 @@ const recoverLeftovers = Effect.fn("MergeQueue.recoverLeftovers")(function* (rep
       )).mergeBatches?.get(repository)?.unfinished?.problem.detail;
       if (known === problem.detail) return;
       yield* Effect.logWarning("Merge queue recovery failed", {
-        repository,
-        detail: problem.detail,
+        error: safeError(recovered.failure),
       });
       const projectPaths = yield* projectPathsOf(members);
       return yield* updateBatch(repository, (state) => ({
@@ -1948,11 +1975,13 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
       ...(mergeNow ? { mergeNow } : null),
     },
   }));
-  yield* Effect.logInfo("Merge queue batch started", {
-    repository,
-    starter: starter.by === "manager" ? starter.managerSessionId : starter.by,
-    sessionIds: members.map((member) => member.request.sessionId),
-  });
+  for (const { request } of members)
+    yield* Effect.logInfo("Merge queue batch started", {
+      sessionId: request.sessionId,
+      turnId: request.id,
+      batchId,
+      source: starter.by,
+    });
   yield* finishBatch(repository, saved, starter, key, carried);
 });
 
@@ -1986,11 +2015,7 @@ const resumeBatch = Effect.fn("MergeQueue.resumeBatch")(function* (
       ...(stoppedBy ? { stoppedBy } : null),
     },
   }));
-  yield* Effect.logInfo("Merge queue batch resumed", {
-    repository,
-    batchId,
-    checks: checks.map(({ commit, process: { pid, logPath } }) => ({ commit, pid, logPath })),
-  });
+  yield* Effect.logInfo("Merge queue batch resumed", { batchId, checks: checks.length });
   const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
   const record = batches.find((batch) => batch.id === batchId);
   if (!stoppedBy && record && agentsOf(record).length) {
@@ -2042,7 +2067,10 @@ const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
-        : Effect.logError("Merge queue batch failed", Cause.pretty(cause)).pipe(
+        : Effect.logError("Merge queue batch failed", {
+            batchId,
+            error: safeError(Cause.squash(cause)),
+          }).pipe(
             Effect.as({
               problem: unexpectedProblem(messageOf(Cause.squash(cause))),
             }),
@@ -2221,6 +2249,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     : undefined;
   const time = yield* Clock.currentTimeMillis;
   const queues: MergeQueue[] = [];
+  const decisions: QueueDecision[] = [];
   const stops: Stop[] = [];
   const stoppedWork = new Map<string, string>();
   const waitsForUser = new Map<string, "waits-for-start" | "stopped">();
@@ -2240,6 +2269,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     const waiting: Member[] = [];
     let held: MergeQueueProblem | undefined;
     const shown: AutoMergeRequest[] = [];
+    const standings = new Map<AutoMergeRequest, Standing>();
     /** Work that nobody holds, with what else keeps it from merging. */
     const wanted: Array<{ readonly request: AutoMergeRequest; readonly standing: Standing }> = [];
     for (const request of queued) {
@@ -2255,6 +2285,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       }
       if (standing.status === "direct" && (yield* leaveToMerge(repository, request))) continue;
       shown.push(request);
+      standings.set(request, standing);
       if (standing.status !== "held" || !standing.onPurpose) wanted.push({ request, standing });
       if (standing.status === "held") {
         if (!standing.onPurpose) held ??= standing.problem;
@@ -2335,8 +2366,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           work.pipe(
             Effect.tapCause((cause) =>
               Effect.logError("Merge queue worker failed", {
-                repository,
-                cause: Cause.pretty(cause),
+                error: safeError(Cause.squash(cause)),
               }),
             ),
           ),
@@ -2468,6 +2498,44 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       active && ((activity !== "merging" && activity !== "combining") || shown.some(isInBatch))
         ? batch?.running
         : undefined;
+    for (const [request, standing] of standings) {
+      const { sessionId, id: turnId } = request;
+      const manager = managers.find((item) => item.projectPath === request.projectPath);
+      const inBatch = isInBatch(request);
+      const reason = unfinished
+        ? "unfinished-merge"
+        : standing.status === "held"
+          ? standing.obstacle
+          : inBatch
+            ? running?.blocked
+              ? "batch-blocked"
+              : "in-batch"
+            : chosen.has(operationIdOf(request))
+              ? "chosen"
+              : (waitsForUser.get(sessionId) ??
+                (manager?.problem
+                  ? "manager-unavailable"
+                  : stoppedWork.has(sessionId)
+                    ? "stopped"
+                    : manager
+                      ? "manager"
+                      : active
+                        ? "earlier-batch"
+                        : working
+                          ? "starting"
+                          : next.missingSessions
+                            ? "minimum"
+                            : startsAt !== undefined
+                              ? "timer"
+                              : "waiting"));
+      decisions.push({
+        sessionId,
+        turnId,
+        reason,
+        ...(inBatch && running ? { batchId: running.batchId, phase: running.activity } : null),
+        ...(reason === "timer" || reason === "minimum" ? next : null),
+      });
+    }
     queues.push({
       projectPaths: [
         ...new Set([
@@ -2507,6 +2575,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       ...(running?.mergeNow ? { mergingNow: true as const } : null),
     });
   }
+  yield* coordinator.recordQueue(decisions);
   const mergeQueueWork = yield* inspectWork();
   yield* reportStops(stops);
   yield* SubscriptionRef.updateSome(coordinator.state, (state) =>

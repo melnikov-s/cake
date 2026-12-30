@@ -130,6 +130,72 @@ it.effect("omits oversized records instead of exceeding the file limit", () =>
   }).pipe(Effect.provide(platform)),
 );
 
+it.effect(
+  "no idle file; collapse noisy dictation and retries without losing a distinct failure",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const file = (yield* Path.Path).join(directory, "desktop.log");
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* fs.exists(file)).toBe(false);
+        for (let index = 0; index < 100; index++) {
+          yield* Effect.logInfo("Dictation step", {
+            attempt: index.toString(16).padStart(8, "0"),
+            step: "listening",
+            elapsedMs: index,
+          });
+          yield* Effect.logInfo("Dictation step", { step: "focus-ignored", field: "PRIVATE" });
+          yield* Effect.logWarning("Dictation step", {
+            step: "failed",
+            stage: "startup",
+            code: "engine",
+            elapsedMs: index,
+          });
+        }
+        yield* Effect.logWarning("Dictation step", {
+          step: "failed",
+          stage: "capture",
+          code: "audio-backlog",
+        });
+      }).pipe(Effect.provide(makeBackendLoggingLive(directory, "desktop")));
+      const lines = yield* fs.readFileString(file);
+      expect(lines.trim().split("\n")).toHaveLength(3);
+      expect(lines).not.toMatch(/focus-ignored|PRIVATE/);
+      expect(lines).toContain("audio-backlog");
+      expect(Buffer.byteLength(lines)).toBeLessThan(1024);
+    }).pipe(Effect.provide(platform)),
+);
+
+it.effect("charges the byte quota across restarts and reserves space for lifecycle evidence", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const file = (yield* Path.Path).join(directory, "desktop.log");
+    const logging = () => makeBackendLoggingLive(directory, "desktop", { dailyBytes: 2048 });
+    const flood = (important: boolean) =>
+      Effect.forEach(
+        Array.from({ length: 40 }, (_, i) => i),
+        (i) => (important ? Effect.logWarning(`Fault ${i}`) : Effect.logInfo(`Routine ${i}`)),
+      );
+    yield* flood(false).pipe(Effect.provide(logging()));
+    expect(Number((yield* fs.stat(file)).size)).toBeLessThanOrEqual(1536);
+    yield* Effect.logInfo("Agent process exited", {
+      sessionId: "abc",
+      pid: 31,
+      signal: "SIGTERM",
+      stopRequest: "unknown",
+    }).pipe(Effect.provide(logging()));
+    for (let i = 0; i < 3; i++) yield* flood(true).pipe(Effect.provide(logging()));
+    const text = yield* fs.readFileString(file);
+    expect(text).toContain("Agent process exited");
+    expect(Buffer.byteLength(text)).toBeGreaterThan(1800);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
+    expect(yield* fs.readDirectory(directory)).toEqual(["desktop.log"]);
+  }).pipe(Effect.provide(platform)),
+);
+
 it.effect("unavailable log directories do not prevent the backend from running", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

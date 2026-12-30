@@ -4,8 +4,11 @@ import {
   type ResourceIncidentSummary as Summary,
 } from "../../contracts/application/resource-use";
 import { atomicWriteFile } from "../storage/internal/atomicFile";
+import { diskDay } from "./log-budget";
 
 const MAX_INCIDENTS = 20;
+const MAX_BYTES = 1024 * 1024;
+const DAILY_BYTES = 2 * MAX_BYTES;
 /** Far above what the bounded evidence needs; a record can never grow past it. */
 const MAX_EVIDENCE_CHARACTERS = 48_000;
 
@@ -20,7 +23,12 @@ export const ResourceIncident = Schema.Struct({
 export interface ResourceIncident extends Schema.Schema.Type<typeof ResourceIncident> {}
 
 const Saved = Schema.fromJsonString(
-  Schema.Struct({ version: Schema.Literal(1), incidents: Schema.Array(ResourceIncident) }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    incidents: Schema.Array(ResourceIncident),
+    day: Schema.optionalKey(Schema.Int),
+    written: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{7}$/))),
+  }),
 );
 
 /** Drops the largest kinds of evidence rather than the record. */
@@ -52,9 +60,13 @@ export const makeResourceIncidentsLive = (stateDirectory: string) =>
       const path = yield* Path.Path;
       const lock = yield* Semaphore.make(1);
       const file = path.join(stateDirectory, "resource-incidents.json");
+      let day = diskDay();
+      let written = 0;
       let incidents: readonly ResourceIncident[] = yield* Effect.gen(function* () {
         if (!(yield* fs.exists(file))) return [];
-        return (yield* Schema.decodeUnknownEffect(Saved)(yield* fs.readFileString(file))).incidents;
+        const saved = yield* Schema.decodeUnknownEffect(Saved)(yield* fs.readFileString(file));
+        if (saved.day === day) written = Number(saved.written ?? 0);
+        return saved.incidents;
       }).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Resource incidents are unreadable; starting a new list", cause).pipe(
@@ -76,13 +88,24 @@ export const makeResourceIncidentsLive = (stateDirectory: string) =>
                 { ...incident, evidence: bounded(incident.evidence) },
                 ...incidents,
               ].slice(0, MAX_INCIDENTS);
-              yield* atomicWriteFile(
-                fs,
-                path,
-                file,
-                `${JSON.stringify({ version: 1, incidents }, null, 1)}\n`,
-                (_, cause) => cause,
-              ).pipe(
+              if (day !== diskDay()) {
+                day = diskDay();
+                written = 0;
+              }
+              // Fixed width: the counter includes the cost of persisting itself.
+              const encode = () =>
+                JSON.stringify({
+                  version: 1,
+                  day,
+                  written: String(written).padStart(7, "0"),
+                  incidents,
+                }) + "\n";
+              while (incidents.length && Buffer.byteLength(encode()) > MAX_BYTES)
+                incidents = incidents.slice(0, -1);
+              const size = Buffer.byteLength(encode());
+              if (!incidents.length || written + size > DAILY_BYTES) return;
+              written += size;
+              yield* atomicWriteFile(fs, path, file, encode(), (_, cause) => cause).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Could not save the resource incident", cause),
                 ),

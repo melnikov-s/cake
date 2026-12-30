@@ -19,7 +19,9 @@ const errorFields = {
   /** The step Cake's own error names. */
   operation: Schema.optionalKey(identifier(80)),
   /** One of the fixed texts below, never the message itself. */
-  hint: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(60))),
+  hint: Schema.optionalKey(
+    Schema.String.check(Schema.makeFilter((text) => hints.some(([, hint]) => hint === text))),
+  ),
   at: Schema.optionalKey(Schema.Array(CodeLocation).check(Schema.isMaxLength(8))),
 };
 
@@ -28,7 +30,6 @@ export const SafeError = Schema.Struct({
   cause: Schema.optionalKey(Schema.Struct(errorFields)),
 });
 export interface SafeError extends Schema.Schema.Type<typeof SafeError> {}
-export const isSafeError = Schema.is(SafeError);
 
 const MAX_LOCATIONS = 6;
 const isIdentifier = (value: unknown, maximum = 80): value is string =>

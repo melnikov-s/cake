@@ -151,6 +151,12 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
       yield* (yield* ApplicationState).todoLifecycle
         .transition(projectSessionLocations.archive(sessionId, location, peers))
         .pipe(asError(operation));
+      for (const id of resolvedSessionIds)
+        yield* Effect.logInfo("Session resolved", {
+          sessionId: id,
+          parentSessionId: sessionId,
+          operation,
+        });
       yield* recordActivity({
         kind: "resolution",
         title:
@@ -210,6 +216,7 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
     yield* publishCatalogChange(sessionId, restored, false).pipe(asError(operation));
   }
   if (namespace === "resolved") {
+    yield* Effect.logInfo("Session restored", { sessionId, operation });
     yield* recordLifecycle(location.projectPath, sessionId, false).pipe(asError(operation));
     yield* completeLinkedForProject(location.projectPath).pipe(asError(operation));
   }
@@ -289,6 +296,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   const storage = yield* SessionFamilyStorage;
   const archive = yield* SessionArchiveStorage;
   const sessions = yield* CakeSessionRuntimes;
+  yield* Effect.annotateCurrentSpan({ sessionId: target.sessionId, operation });
   const family = yield* storage.familyForMember(target.sessionId).pipe(asError(operation));
   if (family && (standaloneOnly || target.sessionId !== family.parentSessionId)) {
     const message = standaloneOnly
@@ -623,6 +631,7 @@ export const deleteResolved = Effect.fn("ProjectSessions.deleteResolved")(functi
   if (!entry) return yield* error(operation, "Only resolved project sessions can be deleted");
   yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
   yield* archive.deleteResolvedProject(sessionId).pipe(asError(operation));
+  yield* Effect.logInfo("Session deleted", { sessionId });
   const garbageCollector = yield* ArtifactGarbageCollector;
   yield* Effect.gen(function* () {
     yield* subagentLifetime.deleteOwned(sessionId).pipe(asError(operation));

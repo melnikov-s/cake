@@ -14,7 +14,10 @@ import { ClientReports } from "../../../../src/services/diagnostics/ClientReport
 import { makeDiagnosticsLive } from "../../../../src/services/diagnostics/DiagnosticsLive";
 import { isLongOperation } from "../../../../src/services/diagnostics/long-operations";
 import { OperationTraces } from "../../../../src/services/diagnostics/OperationTraces";
-import { ResourceIncidents } from "../../../../src/services/diagnostics/ResourceIncidents";
+import {
+  makeResourceIncidentsLive,
+  ResourceIncidents,
+} from "../../../../src/services/diagnostics/ResourceIncidents";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const START = Date.parse("2026-12-26T10:00:00Z");
@@ -163,7 +166,7 @@ it.effect("never writes or shows what attributes, errors and log data say", () =
       expect(written).toContain('"attempts":3');
       expect(written).not.toMatch(/SECRET|someone|words|x\.test/);
 
-      // Cake's log keeps what its callers give it. The command does not pass it on.
+      // Even the raw operational file now withholds unknown payloads.
       yield* Effect.logWarning("Could not send", { prompt: SECRET, note: "SECRET", tries: 2 });
       yield* Effect.logWarning(new Error(SECRET));
       yield* settle;
@@ -176,11 +179,53 @@ it.effect("never writes or shows what attributes, errors and log data say", () =
         const shown = JSON.stringify(yield* searchDiagnostics({ id }));
         expect(shown).not.toMatch(/SECRET|someone|words|x\.test/);
       }
+      expect(yield* everythingWritten(directory)).not.toMatch(/SECRET|someone|words|x\.test/);
       expect(yield* searchDiagnostics({ id: entries[1]!.id })).toMatchObject({
         fields: { tries: 2 },
-        notes: [expect.stringContaining("2 values of this line are only in")],
+        notes: ["In desktop.log."],
       });
     }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("reads a session's queue timeline by turn and batch after restart", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    const session = { sessionId: "work", turnId: "turn-1" };
+    const batch = { ...session, batchId: "batch-1" };
+    yield* Effect.gen(function* () {
+      yield* Effect.logInfo("Merge queue decision", {
+        ...session,
+        reason: "minimum",
+        missingSessions: 1,
+      });
+      yield* Effect.logInfo("Merge queue decision", {
+        ...session,
+        reason: "timer",
+        startsAt: START + 60_000,
+      });
+      yield* Effect.logInfo("Merge queue batch started", { ...batch, source: "timer" });
+      yield* Effect.logInfo("Merge queue publication", {
+        ...batch,
+        reason: "landed",
+        commandLine: SECRET,
+      });
+    }).pipe(Effect.provide(cake(directory)));
+    const timeline = (filter: DiagnosticsSearchInput) =>
+      page({ ...filter, order: "oldest" }).pipe(
+        Effect.map(({ entries }) => entries.map((item) => item.summary)),
+        Effect.provide(cake(directory)),
+      );
+    const lines = yield* timeline({ sessionId: "work" });
+    expect(lines).toEqual([
+      "info: Merge queue decision turnId=turn-1 reason=minimum missingSessions=1",
+      "info: Merge queue decision turnId=turn-1 reason=timer startsAt=2026-12-26T10:01:00.000Z",
+      "info: Merge queue batch started turnId=turn-1 batchId=batch-1 source=timer",
+      "info: Merge queue publication turnId=turn-1 batchId=batch-1 reason=landed",
+    ]);
+    expect(yield* timeline({ turnId: "turn-1" })).toEqual(lines);
+    expect(yield* timeline({ batchId: "batch-1" })).toEqual(lines.slice(2));
+    expect(yield* everythingWritten(directory)).not.toContain("SECRET");
   }).pipe(Effect.provide(platform)),
 );
 
@@ -289,11 +334,49 @@ it.effect("adds what Cake was busy with to a resource incident", () =>
       yield* Effect.void.pipe(Effect.withSpan("Worker.pass"), Effect.repeat({ times: 299 }));
       const snapshot = yield* (yield* OperationTraces).saveForResource("cpu");
       expect(snapshot.busiest[0]).toMatchObject({ name: "Worker.pass", count: 300 });
+      const traces = yield* OperationTraces;
+      const repeated = yield* Effect.all(
+        [traces.saveForResource("cpu"), traces.saveForResource("cpu")],
+        { concurrency: "unbounded" },
+      );
+      expect(repeated.map((item) => item.savedTrace)).toEqual([undefined, undefined]);
+      expect(yield* savedFiles(directory)).toHaveLength(1);
       expect(yield* (yield* OperationTraces).read(snapshot.savedTrace!)).toMatchObject({
         reason: "resource",
         operation: "cpu",
       });
     }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("counts rewritten incident bytes across restarts, not just the last file", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    const fs = yield* FileSystem.FileSystem;
+    const file = (yield* Path.Path).join(directory, "resource-incidents.json");
+    let written = 0;
+    let previous = "";
+    for (let n = 0; n < 20; n++) {
+      yield* Effect.gen(function* () {
+        const incidents = yield* ResourceIncidents;
+        yield* incidents.add({
+          id: String(n),
+          at: new Date(START).toISOString(),
+          resource: "cpu",
+          title: "CPU",
+          message: "Busy",
+          evidence: { points: "a".repeat(46000) },
+        });
+        expect((yield* incidents.list())[0]?.id).toBe(String(n));
+      }).pipe(Effect.provide(makeResourceIncidentsLive(directory)));
+      const content = yield* fs.readFileString(file);
+      if (previous !== content) written += Buffer.byteLength(content);
+      previous = content;
+      expect(Buffer.byteLength(content)).toBeLessThanOrEqual(1024 * 1024);
+    }
+    expect(written).toBeGreaterThan(1024 * 1024);
+    expect(written).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(Number(JSON.parse(previous).written)).toBe(written);
   }).pipe(Effect.provide(platform)),
 );
 
@@ -338,6 +421,7 @@ it("accepts only fixed forms from a browser", () => {
     { error: { type: "Error", at: ["https://x.test/a.js?token=1:1:1"] } },
     { error: { type: "Error", at: Array.from({ length: 9 }, () => "out/a.js:1:1") } },
     { error: { type: "Error", hint: "x".repeat(61) } },
+    { error: { type: "Error", hint: "private words" } },
     { request: "a sentence" },
     { action: "click Buy milk" },
     { sessionId: "a sentence" },

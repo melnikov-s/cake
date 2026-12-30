@@ -9,6 +9,7 @@ import {
   Queue,
   Schedule,
   Schema,
+  Semaphore,
   Tracer,
 } from "effect";
 import { SavedTrace, type OwnTime } from "../../contracts/diagnostics/saved-trace";
@@ -120,11 +121,18 @@ export const makeOperationTracesLive = (directory: string, recorder: OperationRe
         );
       };
 
+      const lock = yield* Semaphore.make(1);
       const write = Effect.fn("OperationTraces.write")(function* (
-        trace: Omit<SavedTrace, "id" | "at" | "version" | "repeats">,
+        assemble: (now: number) => Omit<SavedTrace, "id" | "at" | "version" | "repeats">,
         problem: string,
       ) {
         const now = yield* Clock.currentTimeMillis;
+        if (!allowed(problem, now)) {
+          if (repeats.has(problem) || repeats.size < MAX_REPEAT_COUNTS)
+            repeats.set(problem, (repeats.get(problem) ?? 0) + 1);
+          return undefined;
+        }
+        const trace = assemble(now);
         const id = `${compactTime(now)}-${problem}-${randomBytes(2).toString("hex")}`;
         const repeated = repeats.get(problem);
         let saved: SavedTrace = {
@@ -144,6 +152,7 @@ export const makeOperationTracesLive = (directory: string, recorder: OperationRe
           };
           content = JSON.stringify(saved);
         }
+        if (Buffer.byteLength(content) > MAX_FILE_BYTES) return undefined;
         // Counted before writing: a full disk must not lead to one attempt per failure.
         files = [{ id, at: now, problem }, ...files];
         repeats.delete(problem);
@@ -161,18 +170,12 @@ export const makeOperationTracesLive = (directory: string, recorder: OperationRe
           durationMs: saved.ms,
         });
         return id;
-      });
+      }, lock.withPermit);
 
       const save = Effect.fn("OperationTraces.save")(
         function* (request: TraceRequest) {
           const problem = problemOf(request);
-          const now = yield* Clock.currentTimeMillis;
-          if (!allowed(problem, now)) {
-            if (repeats.has(problem) || repeats.size < MAX_REPEAT_COUNTS)
-              repeats.set(problem, (repeats.get(problem) ?? 0) + 1);
-            return;
-          }
-          yield* write(recorder.assemble(request, now), problem);
+          yield* write((now) => recorder.assemble(request, now), problem);
         },
         Effect.catchCause((cause) => Effect.logWarning("Could not save an operation trace", cause)),
       );
@@ -229,7 +232,7 @@ export const makeOperationTracesLive = (directory: string, recorder: OperationRe
           const now = yield* Clock.currentTimeMillis;
           const { trace, running, busiest } = recorder.snapshot(resource, now);
           const problem = createHash("sha256").update(resource).digest("hex").slice(0, 8);
-          const savedTrace = yield* write(trace, problem).pipe(
+          const savedTrace = yield* write(() => trace, problem).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not save an operation trace", cause).pipe(
                 Effect.as(undefined),

@@ -1,3 +1,4 @@
+import { agentProcess } from "../../../diagnostics/agent-process";
 import { randomUUID } from "node:crypto";
 import { Option, Schema } from "effect";
 import type {
@@ -170,6 +171,7 @@ export class CodexSession implements IntegrationSession {
   async #connect() {
     const server = await startCodex(this.#env, this.#lifetime.signal, {
       cwd: this.#request.workingDirectory,
+      observer: agentProcess(this.#request),
       session: {
         notice: (method, params) => this.#notice(method, params),
         call: (method, params) => this.#call(method, params),

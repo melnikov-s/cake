@@ -12,6 +12,7 @@ import * as agentArtifactAccess from "../domain/artifacts/agentArtifactAccess";
 import * as messageBoards from "../domain/artifacts/messageBoards";
 import type { MessageBoardStorage } from "../services/storage/MessageBoardStorage";
 import { ClientEvents } from "../services/clients/ClientEvents";
+import { runInOperationWith } from "../utils/promise-operation";
 import { ArtifactStorage } from "../services/storage/ArtifactStorage";
 import { ArtifactRuntime } from "../services/artifact-runtime/ArtifactRuntime";
 import { ReviewStorage } from "../services/storage/ReviewStorage";
@@ -92,7 +93,7 @@ export const makeProjectSessionRuntimeHostLive = (
         | SessionArchiveStorage
         | SessionFamilyStorage
       >();
-      const runAdapter = Effect.runPromiseWith(adapterContext);
+      const runAdapter = runInOperationWith(adapterContext);
       const provideArtifactServices = <A, E>(
         effect: Effect.Effect<A, E, ArtifactStorage | SessionFamilyStorage>,
       ): Effect.Effect<A, E> => {

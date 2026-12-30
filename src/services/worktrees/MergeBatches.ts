@@ -659,6 +659,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           if (head !== target.branch)
             return {
               outcome: "blocked",
+              obstacle: "target-branch",
               summary: `Waiting for ${target.branch}`,
               detail: `${wanted}, but Cake cannot merge it into ${target.branch}, because ${target.path} is on ${head}.`,
               fix: `Switch ${target.path} back to ${target.branch}.`,
@@ -675,6 +676,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           if (files.length)
             return {
               outcome: "blocked",
+              obstacle: "local-changes",
               summary: `Waiting for ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`,
               detail: `${wanted}, but it changes files that are not committed in ${target.path}: ${named(files)}. Merging would write over them.`,
               fix: `Commit ${files.length > 1 ? "these files" : "this file"} or move ${files.length > 1 ? "them" : "it"} away.`,
@@ -704,6 +706,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           yield* setPublishing(batchPath, undefined);
           return {
             outcome: "blocked",
+            obstacle: "git-refused",
             summary: "Waiting for the main checkout",
             detail: `${wanted}, but Git could not merge it into ${target.path}: ${refused?.trim() ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
           };

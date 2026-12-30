@@ -1,5 +1,6 @@
 import type { Clock } from "effect";
 import {
+  Cause,
   Deferred,
   Effect,
   Equal,
@@ -14,6 +15,7 @@ import {
   Scope,
   Stream,
 } from "effect";
+import { safeError } from "../../utils/safe-error";
 import { runInOperationWith } from "../../utils/promise-operation";
 import { makeChangeSignal } from "../change-feeds/ChangeSignal";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
@@ -211,6 +213,8 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
     const runtimes = yield* RcMap.make({
       lookup: Effect.fn("CakeSessionRuntimes.createShared")(function* (key: RuntimeKey) {
         key.started = true;
+        const identity = { sessionId: key.options.runtime.sessionId, integration: "pi" };
+        yield* Effect.annotateCurrentSpan(identity);
         let revision = catalogRevision;
         const shared = yield* Effect.acquireRelease(
           Effect.gen(function* () {
@@ -297,6 +301,11 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                 ),
               );
             currentRuntime = runtime;
+            yield* Effect.annotateCurrentSpan({ sessionId: runtime.sessionId });
+            yield* Effect.logInfo("Session runtime opened", {
+              sessionId: runtime.sessionId,
+              integration: "pi",
+            });
             if (key.options.runtime.newSession && key.options.profile._tag !== "DiscussionSession")
               yield* Deferred.await(initialTranscriptPersisted).pipe(
                 Effect.andThen(
@@ -337,6 +346,14 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
             };
             return shared;
           }).pipe(
+            Effect.tapCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("Session open failed", {
+                    ...identity,
+                    error: safeError(Cause.squash(cause)),
+                  }),
+            ),
             Effect.onExit((exit) =>
               Exit.isFailure(exit)
                 ? shutdownDiagnostics.effect(
@@ -354,6 +371,20 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               workChanged();
               await shared.runtime.dispose();
             }).pipe(
+              Effect.tap(() =>
+                Effect.logInfo("Session runtime closed", {
+                  sessionId: shared.runtime.sessionId,
+                  integration: "pi",
+                  pending: shared.runs.size,
+                }),
+              ),
+              Effect.tapCause((cause) =>
+                Effect.logError("Session close failed", {
+                  sessionId: shared.runtime.sessionId,
+                  integration: "pi",
+                  error: safeError(Cause.squash(cause)),
+                }),
+              ),
               Effect.ensuring(
                 shutdownDiagnostics.effect(
                   "runtime.onRelease",

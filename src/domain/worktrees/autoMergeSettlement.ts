@@ -98,6 +98,12 @@ export const finish = Effect.fn("AutoMerge.finish")(function* (
     retire ? false : undefined,
   );
   if (applied) {
+    yield* Effect.logInfo("Merge request finished", {
+      sessionId: request.sessionId,
+      turnId: request.id,
+      outcome: state,
+      merged: outcome?.merged,
+    });
     const entry = {
       id: `auto-merge:${operationIdOf(request)}:${state}`,
       kind: "automation" as const,

@@ -142,6 +142,10 @@ export const makeDictationLive = (
           totalBytes: 0,
         });
       });
+      const reportLoadFailure = (stage: "vocabulary" | "refresh") => (error: DictationError) =>
+        Effect.logWarning("Dictation initialization failed", { stage, code: error.code }).pipe(
+          Effect.andThen(patch({ status: "error", message: error.message })),
+        );
       yield* native(() => loadVocabulary(root)).pipe(
         Effect.flatMap((loaded) => {
           vocabulary = loaded;
@@ -150,11 +154,9 @@ export const makeDictationLive = (
             vocabularyCount: loaded.entries.length,
           });
         }),
-        Effect.catch((error) => patch({ status: "error", message: error.message })),
+        Effect.catch(reportLoadFailure("vocabulary")),
       );
-      yield* refresh().pipe(
-        Effect.catch((error) => patch({ status: "error", message: error.message })),
-      );
+      yield* refresh().pipe(Effect.catch(reportLoadFailure("refresh")));
       const requireSupported = Effect.fn("Dictation.requireSupported")(function* () {
         if (!supported)
           return yield* new DictationError({
@@ -172,9 +174,7 @@ export const makeDictationLive = (
       ) {
         stop();
         if (refreshState) {
-          yield* refresh().pipe(
-            Effect.catch((error) => patch({ status: "error", message: error.message })),
-          );
+          yield* refresh().pipe(Effect.catch(reportLoadFailure("refresh")));
           return;
         }
         // Preparation changes no model files. Release its lock without more filesystem I/O.

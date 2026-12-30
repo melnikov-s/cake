@@ -1,3 +1,4 @@
+import { observeSdkSpawn, type AgentProcess } from "../../../diagnostics/agent-process";
 import { access } from "node:fs/promises";
 import type {
   Options as ClaudeOptions,
@@ -199,21 +200,24 @@ export class ClaudeCode {
     prompt: AsyncIterable<SDKUserMessage>,
     options: Omit<ClaudeOptions, "settings" | "settingsDelivery">,
     settings?: Settings,
+    observer?: AgentProcess,
   ) {
     const path = await findClaude(this.env);
     const { query } = await this.sdk();
     let errors = "";
-    const running = query({
-      prompt,
-      options: {
-        ...options,
-        pathToClaudeCodeExecutable: path,
-        env: { ...claudeEnvironment(this.env), ...options.env },
-        stderr: (text) => {
-          errors = `${errors}${text}`.slice(-2_000);
+    const running = observeSdkSpawn(observer, path, () =>
+      query({
+        prompt,
+        options: {
+          ...options,
+          pathToClaudeCodeExecutable: path,
+          env: { ...claudeEnvironment(this.env), ...options.env },
+          stderr: (text) => {
+            errors = `${errors}${text}`.slice(-2_000);
+          },
         },
-      },
-    });
+      }),
+    );
     const ready = async () => {
       const report = await running.initializationResult();
       if (isSignedOut(report.account)) throw signedOut(this.env);
@@ -228,6 +232,7 @@ export class ClaudeCode {
       this.#latest = report;
       return { query: running, report };
     } catch (error) {
+      observer?.stopping("startup");
       running.close();
       if (error instanceof ClaudeUnavailable) throw error;
       const reason = errors.trim().split("\n").at(-1) || (error instanceof Error && error.message);

@@ -6,13 +6,13 @@ it works and what to keep in mind when changing Cake.
 
 ## What is recorded
 
-| Source              | Where                                         | Code                                                        |
-| ------------------- | --------------------------------------------- | ----------------------------------------------------------- |
-| Recent operations   | Memory: the last 16,384, at most five minutes | `operation-recorder.ts`                                     |
-| Saved traces        | `logs/traces/*.json`                          | `OperationTraces.ts`                                        |
-| Log                 | `logs/desktop.log`, `logs/server.log`         | `BackendLoggingLive.ts`, read by `OperationalLogs.ts`       |
-| Windows and browser | The log                                       | `src/renderer/diagnostics/`, received by `ClientReports.ts` |
-| Resource incidents  | `state/resource-incidents.json`               | [Resource use](resource-use.md)                             |
+| Source              | Where                                                                | Code                                                        |
+| ------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Recent operations   | Memory: up to 16,384, up to five minutes (+ bounded running entries) | `operation-recorder.ts`                                     |
+| Saved traces        | `logs/traces/*.json`                                                 | `OperationTraces.ts`                                        |
+| Log                 | `logs/desktop.log`, `logs/server.log`                                | `BackendLoggingLive.ts`, read by `OperationalLogs.ts`       |
+| Windows and browser | The log                                                              | `src/renderer/diagnostics/`, received by `ClientReports.ts` |
+| Resource incidents  | `state/resource-incidents.json`                                      | [Resource use](resource-use.md)                             |
 
 `makeDiagnosticsLive` puts these together for the desktop app and the standalone server.
 `searchDiagnostics` in `src/domain/diagnostics/` reads all of them.
@@ -48,9 +48,7 @@ only known-safe values are taken:
   that match the pattern of that key. Add a key only for Cake's own IDs and fixed names.
 - **Errors** (`safe-error.ts`): type, code, operation, a few fixed hints and locations in Cake's own
   files. Never the message.
-- **Log lines** keep what their callers give them, as before. The command shows only the parts above, and
-  the first argument when it is a text. Log a fixed text first and put the data in an object after it.
-  An error of an agent or a provider can quote a prompt or a key: log `{ error: safeError(cause) }`.
+- **Log lines**: use a fixed title, then one object with approved scalar fields. The file logger projects that object, not arbitrary arguments, Effect annotations or formatted causes. The resource-use warning keeps the monitors’ own nested metadata, including redacted file labels. Never interpolate values into titles or span names: these are trusted code, not a redaction boundary. The console is separate. Log `{ sessionId, error: safeError(cause) }`, not a provider message, command, hold text or output.
 
 A browser is remote and untrusted. Its reports have a strict schema with fixed shapes, 20 a minute and
 200 an hour are written for all browsers together, and trace IDs in any other format are dropped.
@@ -65,7 +63,28 @@ A browser is remote and untrusted. Its reports have a strict schema with fixed s
   message. Give the risky step a name of its own, as `atomicWriteFile` does.
 - **Annotate** the ID that explains an operation, such as `sessionId`, on the entry operation.
 
-## Cost
+- **Agent processes**: only the child of a built-in session, never an account probe or an agent's tools. Bind the per-open emitter to Cake's logger and capture the operation at launch. Codex and Antigravity own their children. For Claude, observe Node's child creation channel during synchronous SDK query construction and match the executable without copying any arguments. Deferred launches or a different SDK launcher may be invisible. Pi runs in-process. Never synthesize an exit from a close, a disconnect, restart or missing event.
+- **Merge queue**: compare consecutive complete passes in the coordinator. Record fixed reasons, membership, deadlines and phases, never polling ticks or free-form problems. Preserve a separate publication result. Use the same session and turn IDs as admission.
+- **Dictation**: keep startup and failure metadata. Drop routine focus and voice-decision chatter from the file, sample repeated info by step and reason every five minutes, and distinguish failure stage/code. Most other repeated titles and stable fields get one line per minute (256 keys per runtime); lifecycle transitions and independently limited client reports are not collapsed.
+
+## Limits
+
+The ring charges 320 bytes per record plus name, field and error costs. It evicts at **5.5 MiB of charges**, plus at most 512 KiB of charges for still-running entries that fell out. Counts and charges are enforced, not a V8 heap or RSS ceiling. Duration histograms (1,000 names), trace requests (16), live Effect spans, temporary search/snapshot allocations and logger buffers are separate. Before batching, cap pending UTF-8 lines at 256 KiB plus one in-flight batch. Flush in one append when possible. No idle log or quota writes. Abrupt termination can lose the last 250 ms or an in-flight write.
+
+| Producer                            | Rolling file content | Write budget                                                                              |
+| ----------------------------------- | -------------------- | ----------------------------------------------------------------------------------------- |
+| Operational log                     | 4 × 2 MiB per host   | 2 MiB per host per UTC day; reserve the final quarter for transitions and warnings/errors |
+| Shutdown receipts                   | 4 × 256 KiB per host | 256 KiB per host per UTC day                                                              |
+| Traces including resource snapshots | 60 × 64 KiB          | 48 × 64 KiB per rolling 24 h                                                              |
+| Resource incidents                  | 20, 1 MiB together   | 2 MiB per UTC day including rewrites; further reports remain in memory                    |
+
+With both host log sets and one profile's traces/incidents that is **22.75 MiB retained**, and 4.5 MiB/day of logs plus 3 MiB/24 h of traces and 2 MiB/day of incident writes. Limits are on logical payloads, not SSD traffic. The active log's mtime and size recover its daily allowance; rotate on the next day's first write. Incident counters live in the same atomic replacement. No counter sidecar. Single writer per file set assumed: overlapping hosts sharing state, clock changes, lost writes, manual log removal, oversized legacy files until rotation, failed pruning and temporary files can affect the totals. These are not limits on the whole profile: separate resource monitor histories, application state, transcripts, worktree check output, crash reports, console redirection and filesystem overhead aren't included.
+
+## Recorder measurement
+
+In a Node 24.9.0 process after warmup and explicit GC, 30,001 sequential `Busy.session` spans left 16,384 plain records (5,636,096 charged bytes, 9,607,560 bytes of heap growth). With distinct 160- and 700-character fields and a counter per span, 2,312 remained (5,766,128 charged bytes, 9,061,984 bytes of heap growth). These are two observations of `heapUsed` deltas, including Effect and VM overhead, not upper bounds. The idle-backend test checks writes separately; the logger test sends 301 dictation events and keeps three lines under 1 KiB.
+
+## Historical measurements
 
 Measured on December 26, 2026, on an Apple silicon Mac:
 
@@ -78,8 +97,7 @@ Measured on December 26, 2026, on an Apple silicon Mac:
 | The same, counted disk writes in 65 seconds  | 0 bytes           | 0 bytes        |
 | The same, all disk writes in 65 seconds      | 16 KB             | 16 KB          |
 
-The app was measured twice each way; the differences are noise. A full record takes about 3.7 MB. Traces can
-write at most 3 MB a day. An idle Cake runs about 36 operations a second.
+The app was measured twice each way; the differences are noise. That earlier recorder measured about 3.7 MB full; this is not a measurement of today's heap. An idle Cake runs about 36 operations a second.
 
 `tests/app/backend/disk-write-budget.test.ts` runs with recording on. `tests/electron/diagnostics-search.smoke.spec.ts`
 plants a backend failure, a slow operation, a window error and a failing browser request, and explains each

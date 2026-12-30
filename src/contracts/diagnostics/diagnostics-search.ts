@@ -28,6 +28,10 @@ export const DiagnosticsSearchInput = Schema.Struct({
   ),
   trace: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
   sessionId: Schema.optionalKey(text(256)),
+  order: Schema.optionalKey(Schema.Literals(["oldest", "newest"])),
+  pid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  batchId: Schema.optionalKey(text(160)),
+  turnId: Schema.optionalKey(text(160)),
   operation: Schema.optionalKey(
     text(120).annotate({ description: "Part of an operation, request or log title" }),
   ),
@@ -89,7 +93,8 @@ export const diagnosticsSearchDefinition = {
     "Covers Cake, not the user's code or an agent's commands. Read-only. Start without filters, or with since around the time in question, then pass one entry's id for full detail.",
     "log: Cake's log. trace: operations saved because one failed unexpectedly, was unusually slow or got stuck. incident: too much memory, CPU or disk writing. operation: the last five minutes from memory, only when asked for with kinds or trace. Without a filter, successful ones under 1 ms are left out.",
     "A trace ID joins a click or key press in a window, the requests it started, the operations and log lines behind them, and errors in that window.",
-    "Log entries below Warning are left out unless level, trace, sessionId or operation is given.",
+    "For a session timeline use sessionId and order: oldest. pid, turnId and batchId select log lines only. A missing exit has unknown cause; stopRequest=cake records intent, not proof of cause.",
+    "Log entries below Warning are left out unless level, trace, sessionId, operation or a log identifier is given.",
     "Error messages, chat text, paths and URLs are never recorded in traces and never shown here. Errors have a type, code and code locations in Cake's built files. A detail says which log file holds the rest.",
   ],
   examples: [
@@ -99,5 +104,5 @@ export const diagnosticsSearchDefinition = {
     { input: { kinds: ["operation"], operation: "projectSessions.start" } },
   ],
   result:
-    "Rows of time, kind, summary, session, trace and id, newest first; next=N continues with offset. With id: the operations as a timeline, own time by operation, what ran alongside, and the log lines of the same trace.",
+    "Rows of time, kind, summary, session, trace and id, newest first by default; next=N continues with offset. With id: the operations as a timeline, own time by operation, what ran alongside, and the log lines of the same trace.",
 } as const;

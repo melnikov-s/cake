@@ -20,6 +20,7 @@ import {
   Effect,
   Fiber,
   Layer,
+  Logger,
   Schedule,
   Schema,
   Stream,
@@ -1232,6 +1233,13 @@ it("gives back the later of two branches that conflict only together", async () 
 
 it("takes in finished work while batches wait for the user, and merges only what the user starts", async () => {
   const project = setup();
+  const decisions: unknown[] = [];
+  const capture = Logger.layer([
+    Logger.make(({ message }) => {
+      if (Array.isArray(message) && message[0] === "Merge queue decision")
+        decisions.push(message[1]);
+    }),
+  ]);
   await project.start((cake) =>
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
@@ -1257,6 +1265,10 @@ it("takes in finished work while batches wait for the user, and merges only what
         ],
       });
       expect(project.checks()).toEqual([]);
+      expect(decisions).toEqual([
+        expect.objectContaining({ sessionId: "alpha", reason: "waits-for-start" }),
+        expect.objectContaining({ sessionId: "beta", reason: "waits-for-start" }),
+      ]);
 
       yield* cake.user.start(yield* cake.reviewed("beta"));
       yield* cake.until((queue) => queue?.sessions.length === 1 && queue.activity === undefined);
@@ -1266,7 +1278,7 @@ it("takes in finished work while batches wait for the user, and merges only what
       yield* cake.startNow;
       yield* cake.until(settled);
       expect((yield* cake.batches).map(({ startedBy }) => startedBy)).toEqual(["user", "user"]);
-    }),
+    }).pipe(Effect.provide(capture)),
   );
   expect(project.checks()).toHaveLength(2);
   expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);

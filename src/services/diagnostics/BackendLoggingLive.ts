@@ -4,30 +4,22 @@ import {
   Context,
   Effect,
   FileSystem,
-  Formatter,
   Logger,
   Path,
   Predicate,
-  Semaphore,
   Tracer,
 } from "effect";
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { countDiskWrite } from "./disk-write-ledger";
+import { diskDay, logAdmission, logLimits } from "./log-budget";
 import { loggedFailure, type OperationRecorder } from "./operation-recorder";
+import { safeFields } from "./safe-fields";
 import type { ShutdownRecord } from "./shutdown-diagnostics";
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_RECORD_BYTES = 64 * 1024;
-const BACKUPS = 3;
 const sdkTimingWarnings = new Set<unknown>(["Slow Cake operation", "Slow Cake tool execution"]);
 
-/**
- * Shutdown-only companion to the batched operational logger. Synchronous append
- * completes before entering each wait, even when the runtime logger is closing.
- * Separate files avoid racing the asynchronous logger's writes/rotation.
- * This survives process kill, not an OS crash or power loss (no fsync guarantee).
- */
+/** Separate synchronous receipts survive a process kill during shutdown, not power loss. */
 export const makeShutdownLogWriter = (
   directory: string,
   host: "desktop" | "server",
@@ -35,8 +27,10 @@ export const makeShutdownLogWriter = (
 ): ((record: ShutdownRecord) => void) => {
   const target = options?.console ?? console;
   const file = join(directory, `${host}-shutdown.log`);
-  const maxBytes = options?.maxFileBytes ?? MAX_FILE_BYTES;
+  const maxBytes = options?.maxFileBytes ?? logLimits.shutdown;
   let warned = false;
+  let day: number | undefined;
+  let spent = 0;
   return (record) => {
     const line = `${JSON.stringify(record)}\n`;
     try {
@@ -45,11 +39,21 @@ export const makeShutdownLogWriter = (
       // A closed terminal must not prevent disk diagnostics.
     }
     try {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      if (Buffer.byteLength(line) > Math.min(MAX_RECORD_BYTES, maxBytes))
+      const size = Buffer.byteLength(line);
+      if (size > Math.min(logLimits.record, maxBytes))
         throw new Error("Shutdown diagnostic record exceeds size limit");
-      if (existsSync(file) && statSync(file).size + Buffer.byteLength(line) > maxBytes) {
-        for (let index = BACKUPS; index >= 1; index--) {
+      const today = diskDay();
+      if (day === today && spent + size > logLimits.shutdown) return;
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const current = existsSync(file) ? statSync(file) : undefined;
+      const yesterday = current && diskDay(current.mtimeMs) !== today;
+      if (day !== today) {
+        day = today;
+        spent = yesterday ? 0 : (current?.size ?? 0);
+      }
+      if (spent + size > logLimits.shutdown) return;
+      if (current && (yesterday || current.size + size > maxBytes)) {
+        for (let index = logLimits.backups; index >= 1; index--) {
           const source = index === 1 ? file : `${file}.${index - 1}`;
           const destination = `${file}.${index}`;
           if (!existsSync(source)) continue;
@@ -57,6 +61,7 @@ export const makeShutdownLogWriter = (
           renameSync(source, destination);
         }
       }
+      spent += size;
       appendFileSync(file, line, { mode: 0o600 });
       countDiskWrite(file, line);
     } catch {
@@ -68,29 +73,6 @@ export const makeShutdownLogWriter = (
   };
 };
 
-/**
- * Adds what can be searched and shown without quoting anything: Cake's own fixed text, the
- * operation and trace it was logged in, and the error without its message.
- */
-const makeRecordLogger = (recorder: OperationRecorder | undefined) =>
-  Logger.make<unknown, string>((event) => {
-    const span = Context.getOrUndefined(event.fiber.context, Tracer.ParentSpan);
-    const first = Arr.ensure(event.message)[0];
-    const error = loggedFailure(event.cause, event.message);
-    if (
-      (event.logLevel === "Error" || event.logLevel === "Fatal") &&
-      !Cause.hasInterruptsOnly(event.cause)
-    )
-      recorder?.loggedError(span, error);
-    return Formatter.formatJson({
-      ...Logger.formatStructured.log(event),
-      ...(Predicate.isString(first) ? { event: first } : null),
-      ...(span ? { trace: span.traceId } : null),
-      ...(span?._tag === "Span" ? { operation: span.name } : null),
-      ...(error ? { error } : null),
-    });
-  });
-
 /** Host-owned operational logs, separate from Pi's transcript authority. */
 export const makeBackendLoggingLive = (
   directory: string,
@@ -98,6 +80,7 @@ export const makeBackendLoggingLive = (
   options?: {
     readonly console?: Pick<Console, "warn">;
     readonly maxFileBytes?: number;
+    readonly dailyBytes?: number;
     readonly recorder?: OperationRecorder;
   },
 ) => {
@@ -108,14 +91,19 @@ export const makeBackendLoggingLive = (
     const path = yield* Path.Path;
     const fiber = yield* Effect.fiber;
     const file = path.join(directory, `${host}.log`);
-    const maxBytes = options?.maxFileBytes ?? MAX_FILE_BYTES;
-    const lock = yield* Semaphore.make(1);
+    const maxBytes = options?.maxFileBytes ?? logLimits.operational;
+    const dailyBytes = options?.dailyBytes ?? logLimits.operational;
     const warn = target.warn.bind(target);
     yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
-    let bytes = (yield* fs.exists(file)) ? Number((yield* fs.stat(file)).size) : 0;
+    const current = (yield* fs.exists(file)) ? yield* fs.stat(file) : undefined;
+    let bytes = Number(current?.size ?? 0);
+    let day = current?.mtime._tag === "Some" ? diskDay(current.mtime.value.getTime()) : diskDay();
+    let spent = bytes;
+    let pending = 0;
+    const admit = logAdmission();
 
     const rotate = Effect.fn("BackendLogging.rotate")(function* () {
-      for (let index = BACKUPS; index >= 1; index--) {
+      for (let index = logLimits.backups; index >= 1; index--) {
         const source = index === 1 ? file : `${file}.${index - 1}`;
         const destination = `${file}.${index}`;
         if (!(yield* fs.exists(source))) continue;
@@ -126,40 +114,114 @@ export const makeBackendLoggingLive = (
     });
     const write = Effect.fn("BackendLogging.write")(
       function* (records: string[]) {
-        for (const record of records) {
-          let line = `${record}\n`;
-          let size = Buffer.byteLength(line);
-          if (size > Math.min(MAX_RECORD_BYTES, maxBytes)) {
-            line = `${JSON.stringify({ timestamp: new Date().toISOString(), level: "Warn", message: "Diagnostic record omitted: size limit exceeded", byteLength: size })}\n`;
-            size = Buffer.byteLength(line);
-          }
-          if (bytes + size > maxBytes) yield* rotate();
-          yield* fs.writeFileString(file, line, { flag: "a", mode: 0o600 });
-          countDiskWrite(file, line);
-          bytes += size;
+        pending = 0;
+        const today = diskDay();
+        if (day !== today) {
+          if (bytes) yield* rotate();
+          day = today;
+          spent = 0;
         }
+        let chunk = "";
+        const append = Effect.fnUntraced(function* () {
+          if (!chunk) return;
+          yield* fs.writeFileString(file, chunk, { flag: "a", mode: 0o600 });
+          countDiskWrite(file, chunk);
+          chunk = "";
+        });
+        for (const line of records) {
+          const size = Buffer.byteLength(line);
+          if (size + spent > dailyBytes) continue;
+          if (bytes + size > maxBytes) {
+            yield* append();
+            yield* rotate();
+          }
+          chunk += line;
+          bytes += size;
+          spent += size;
+        }
+        yield* append();
       },
-      lock.withPermit,
       Effect.uninterruptible,
       Effect.catch((error) => Effect.sync(() => warn("Cake diagnostic log write failed", error))),
     );
-    // Disk I/O is asynchronous and batched, not part of the caller's hot path.
-    // Logger.batched flushes pending records when its owning runtime closes.
-    const batched = yield* Logger.batched(makeRecordLogger(options?.recorder), {
-      window: "250 millis",
-      flush: write,
+    // Logger.batched serializes flushes and drains on scope close. Bound its input, not
+    // just its output. A slow disk can hold one more in-flight chunk of the same size.
+    const batched = yield* Logger.batched(
+      Logger.make<string, string>(({ message }) => message),
+      {
+        window: "250 millis",
+        flush: write,
+      },
+    );
+    const record = Logger.make<unknown, void>((event) => {
+      try {
+        const span = Context.getOrUndefined(event.fiber.context, Tracer.ParentSpan);
+        const [first, data] = Arr.ensure(event.message);
+        const error = loggedFailure(event.cause, event.message);
+        if (
+          (event.logLevel === "Error" || event.logLevel === "Fatal") &&
+          !Cause.hasInterruptsOnly(event.cause)
+        )
+          options?.recorder?.loggedError(span, error);
+        const level = event.logLevel.toUpperCase();
+        const title =
+          Predicate.isString(first) && first.length <= 200 && !/[\n\r/\\]/.test(first)
+            ? first
+            : undefined;
+        const fields = Predicate.isObject(data) ? (safeFields(data) ?? {}) : {};
+        if (!admit(title, fields, level, event.date.getTime())) return;
+        const metadata =
+          // Resource monitors already build their own nested metadata (including
+          // counts per redacted file label). Do not flatten it into chat-facing fields.
+          title === "Excessive resource use"
+            ? data
+            : sdkTimingWarnings.has(title) &&
+                Predicate.hasProperty(data, "call") &&
+                Predicate.isString(data.call) &&
+                /^[\w-]{1,64}$/.test(data.call)
+              ? { ...fields, call: data.call }
+              : fields;
+        const timestamp = event.date.toISOString();
+        let line =
+          JSON.stringify({
+            timestamp,
+            level,
+            message: [title, metadata],
+            event: title,
+            trace: span?.traceId,
+            operation: span?._tag === "Span" ? span.name : undefined,
+            error,
+          }) + "\n";
+        const limit = Math.min(logLimits.record, maxBytes);
+        if (Buffer.byteLength(line) > limit || (Predicate.isString(first) && first.length > 200))
+          line =
+            JSON.stringify({
+              timestamp,
+              level: "WARN",
+              message: "Diagnostic record omitted: size limit exceeded",
+            }) + "\n";
+        const size = Buffer.byteLength(line);
+        // Leave room for exits, state transitions and failures after routine traffic.
+        const important = level !== "INFO" || /^(Agent process |Session |Merge )/.test(title ?? "");
+        if (
+          size > limit ||
+          pending + size > logLimits.pending ||
+          (day === diskDay() && pending + spent + size > dailyBytes * (important ? 1 : 0.75))
+        )
+          return;
+        pending += size;
+        batched.log({ ...event, message: line });
+      } catch {
+        // Bad getters and cyclic data must not turn logging into a backend failure.
+      }
     });
-
-    // These two SDK callback boundaries are not Effect fibers. Preserve their
-    // existing console output and retain just the known metadata-only diagnostics;
-    // do not indiscriminately capture console output from tools or extensions.
     const previousWarn = target.warn;
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         target.warn = (...args: unknown[]) => {
           warn(...args);
           if (sdkTimingWarnings.has(args[0]))
-            batched.log({
+            record.log({
               message: args,
               logLevel: "Warn",
               cause: Cause.empty,
@@ -175,7 +237,7 @@ export const makeBackendLoggingLive = (
     );
     return Logger.make((event) => {
       consoleLogger.log(event);
-      batched.log(event);
+      record.log(event);
     });
   }).pipe(
     Effect.catch((error) =>

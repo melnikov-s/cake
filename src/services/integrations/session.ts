@@ -4,6 +4,9 @@ import {
   interruptIntegrationCalls,
   refreshIntegrationHost,
 } from "../agent/runtime/agent-resources";
+import { bindProcessLog } from "../diagnostics/agent-process";
+import { carryOperation, contextOfCall, runInOperationWith } from "../../utils/promise-operation";
+import { safeError } from "../../utils/safe-error";
 import { subagentCompletionInput } from "../../contracts/subagents/subagent-report";
 import {
   Cause,
@@ -218,6 +221,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
 }: OpenContext) {
   const { integrationId } = binding;
   let sessionId = binding.sessionId;
+  yield* Effect.annotateCurrentSpan({ sessionId, integration: integrationId });
+  const identity = () => ({ sessionId, integration: integrationId });
+  const openContext = yield* Effect.context<never>();
+  const callback = runInOperationWith(openContext);
   const { runtime } = options;
   let capabilities = integration.capabilities;
   const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
@@ -631,11 +638,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const activity = options.onTurnActivityChanged ?? Effect.void;
   let { nativeRef } = binding;
   const replaceNativeRef = async (next: string) => {
-    await Effect.runPromise(storage.replaceNativeRef(sessionId, { from: nativeRef, to: next }));
+    await callback(storage.replaceNativeRef(sessionId, { from: nativeRef, to: next }));
     nativeRef = next;
   };
   let dispatch: (event: IntegrationObservation) => void = receive;
   const rawEmit = (event: IntegrationEvent) => dispatch(event);
+  yield* bindProcessLog(rawEmit);
   const session = yield* Effect.acquireRelease(
     run("open", async () => {
       if (runtime.privateTools && !integration.capabilities?.onlyHostTools)
@@ -679,7 +687,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         return hosted.session;
       }
       return opened;
-    }),
+    }).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Session open failed", { ...identity(), error: safeError(error) }),
+      ),
+    ),
     (value) =>
       Effect.gen(function* () {
         closed = true;
@@ -687,7 +699,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         yield* PubSub.shutdown(updates);
         yield* PubSub.shutdown(lifecycle);
         yield* run("close", () => value.close()).pipe(
-          Effect.catch((error) => Effect.logError(error)),
+          Effect.tap(() =>
+            retain
+              ? Effect.logInfo("Session runtime closed", { ...identity(), pending: turns.size })
+              : Effect.void,
+          ),
+          Effect.catch((error) =>
+            Effect.logError("Session close failed", { ...identity(), error: safeError(error) }),
+          ),
         );
         for (const { lease } of turns.values()) if (lease) yield* Scope.close(lease, Exit.void);
         turns.clear();
@@ -695,6 +714,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       }),
   );
   if (!runtime.sessionId && session.nativeRef && !retain) sessionId = session.nativeRef;
+  if (retain)
+    yield* Effect.logInfo("Session runtime opened", { ...identity(), pending: turns.size });
   const queue = retain && capabilities?.queue ? session.queue : undefined;
   if (queue)
     capabilities = {
@@ -715,7 +736,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   /** Cake ended while something ran in the background, and no turn goes on that could tell. */
   let endedWithCake = () => false;
   if (journalStore) {
-    const saved = yield* journalStore.get(sessionId).pipe(Effect.orElseSucceed(() => undefined));
+    const saved = yield* journalStore.get(sessionId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Session recovery journal unavailable", {
+          ...identity(),
+          error: safeError(error),
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
     lost = saved?.background === "lost";
     marked = retain !== undefined && saved?.background === "running";
     endedWithCake = () =>
@@ -836,7 +864,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       previous?.inputs.length ? withState(previous, paused ? "stopped" : "active") : undefined,
     );
   const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
-    effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
+    effect.pipe(
+      Effect.catch((error) => Effect.logError(message, { ...identity(), error: safeError(error) })),
+    );
   /** New texts that the queue has taken, by message, until the journal holds them too. */
   const unsavedEdits = new Map<string, string>();
   /**
@@ -1098,6 +1128,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         return;
       }
       case "background-lost": {
+        yield* Effect.logWarning("Session background work lost", identity());
         if (!answering()) yield* settleHeld();
         // A message that still goes out wakes the agent, and its turn has an outcome of its own.
         if (!turns.size || (yield* run("queue", readPause)).holds) yield* loseBackground();
@@ -1114,6 +1145,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         return;
       }
       case "disconnected": {
+        yield* Effect.annotateCurrentSpan(identity());
+        yield* Effect.logWarning("Session disconnected", { ...identity(), pending: turns.size });
         status = { ...status, recoveryIssue: event.message };
         closed = true;
         if (disconnect) yield* disconnect.pipe(Effect.forkIn(cleanupScope));
@@ -1124,6 +1157,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       case "turn-settled":
       case "settled": {
         const { turnId, outcome, message } = event;
+        yield* Effect.annotateCurrentSpan({ ...identity(), turnId, outcome });
         const result =
           event.type === "settled" && event.result !== undefined
             ? withoutVoiceMarkers(event.result)
@@ -1158,6 +1192,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (outcome === "aborted" && stopping)
           yield* Effect.promise(() => stopping).pipe(Effect.timeoutOption(stopAnswerTimeout));
         const stop = outcome === "aborted" ? turn.stop : undefined;
+        yield* Effect.logInfo("Session turn settled", {
+          ...identity(),
+          turnId,
+          outcome,
+          source: stop?.by,
+        });
         // It went on without another message, for example when a paused queue was resumed.
         if (outcome !== "aborted") lost = false;
         executingIds = executingIds.filter((id) => id !== turnId);
@@ -1291,8 +1331,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           (c) => Effect.sync(() => c.abort()),
         );
         if (!observe) return Stream.empty;
-        return Stream.fromAsyncIterable(observe(channel, controller.signal), (error) =>
-          runtimeError(channel, error),
+        const carry = yield* carryOperation;
+        return Stream.fromAsyncIterable(
+          carry(() => observe(channel, controller.signal)),
+          (error) => runtimeError(channel, error),
         );
       }),
     );
@@ -1329,7 +1371,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               ? Effect.void
               : Effect.andThen(outsideTurns.update(), leftCommand.update()),
           ),
-          Effect.catch((error) => Effect.logError("Integration event failed", error)),
+          Effect.catch((error) =>
+            Effect.logError("Integration event failed", { ...identity(), error: safeError(error) }),
+          ),
         ),
       ),
       Effect.forkScoped,
@@ -1413,9 +1457,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     acceptsImages: acceptsImages(),
     runningTurns: runningTurns.current,
   });
-  const submit = Effect.fn("Integrations.submit")(function* (submitted: Admission) {
+  const submitInput = Effect.fn("Integrations.submit")(function* (submitted: Admission) {
     let input = submitted;
     const { delivery, turnId, text, internal } = input;
+    yield* Effect.annotateCurrentSpan({ ...identity(), turnId, delivery });
+    const carry = yield* carryOperation;
     if (closed) return yield* unsupported("sending to a closed session");
     if (delivery === "steer" && !capabilities?.steer) return yield* unsupported("steer");
     if (delivery === "follow-up" && !capabilities?.queue) return yield* unsupported("queue");
@@ -1433,7 +1479,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     const accept = (restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) =>
       Effect.suspend(() => {
         const cancel = new AbortController();
-        const sent = (async () => session.submit(sdkInput(input), cancel.signal))();
+        // The call itself starts the agent. Wrapping only the already-started promise
+        // loses the submit span for every tool callback.
+        const sent = carry(async () => session.submit(sdkInput(input), cancel.signal));
         const answer = run("submit", () => sent);
         return restore(answer).pipe(
           Effect.catchCauseIf(Cause.hasInterrupts, (cause) => {
@@ -1533,6 +1581,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (response && response !== turnId)
           return yield* runtimeError("submit", "Wrong turn ID returned by integration");
         accepted = true;
+        yield* Effect.logInfo("Session turn accepted", { ...identity(), turnId, delivery });
         // Pi returns before this retained-integration path and labels at message consumption.
         // Use the request before voice/artifact guidance, never an internal delivery or a replay.
         const userText = !internal
@@ -1605,6 +1654,17 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     );
     return turnId;
   });
+  const submit = (input: Admission) =>
+    submitInput(input).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Session submission failed", {
+          ...identity(),
+          turnId: input.turnId,
+          acceptanceUnknown: error.acceptanceUnknown === true,
+          error: safeError(error),
+        }),
+      ),
+    );
   const send = (
     delivery: Admission["delivery"],
     text: string,
@@ -1633,6 +1693,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     inputs: ReadonlyArray<RuntimeRecoveryInput>,
     paused: boolean,
   ) {
+    yield* Effect.annotateCurrentSpan(identity());
     if (!recover || !retain) return yield* unsupported("recovery");
     yield* (options.checkExecution ?? Effect.void).pipe(
       Effect.mapError((cause) => runtimeError("recover", cause)),
@@ -1928,6 +1989,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           for (const turn of asked) turn.stopping = Promise.all([turn.stopping, answered.promise]);
           try {
             const reason = stop ? object(stop) : undefined;
+            Effect.runSyncWith(contextOfCall(openContext))(
+              Effect.logInfo("Session stop requested", {
+                ...identity(),
+                source: stop?.by ?? "unknown",
+              }),
+            );
             const stopping = target ? session.stop(reason, target) : session.stop(reason);
             // An open question must close even if the integration never aborts its tool call.
             interruptIntegrationCalls(host);
@@ -1945,6 +2012,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           }
         }),
       ).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Session stop failed", { ...identity(), error: safeError(error) }),
+        ),
         // Like Pi, an explicit stop keeps the remaining journaled inputs paused on restart.
         Effect.tap(() =>
           journalSafely(journalState("stopped"), "Could not persist the stop for restart"),

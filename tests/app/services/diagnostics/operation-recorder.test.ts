@@ -43,6 +43,23 @@ it.effect("keeps a fixed number of operations, however many run", () =>
   }),
 );
 
+it.effect("evicts metadata-heavy records by charge before the count limit", () =>
+  Effect.gen(function* () {
+    const { recorder, run } = recording();
+    const step = Effect.annotateCurrentSpan({
+      sessionId: "a".repeat(160),
+      started: "b".repeat(700),
+      attempt: 1,
+    }).pipe(Effect.withSpan("Busy.session"));
+    yield* run(step.pipe(Effect.repeat({ times: 20_000 })));
+    const recent = recorder.recentRecords(0);
+    expect(recent.length).toBeLessThan(4000);
+    expect(recent[0]?.fields?.sessionId).toBe("a".repeat(160));
+    expect(recorder.retainedBytes).toBeLessThanOrEqual(5_632 * 1024);
+    expect(recent.reduce((size, record) => size + record.bytes, 0)).toBe(recorder.retainedBytes);
+  }),
+);
+
 it.effect("forgets operations after five minutes, but not one that still runs", () =>
   Effect.gen(function* () {
     const { recorder, run } = recording();

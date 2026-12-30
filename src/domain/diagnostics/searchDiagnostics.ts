@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema } from "effect";
+import { Clock, Effect, Predicate, Schema } from "effect";
 import { agentListPage } from "../../contracts/agent/agent-list-data";
 import type {
   DiagnosticDetail,
@@ -67,7 +67,11 @@ const errorParts = (error: SafeError | undefined): readonly (string | undefined)
 const fieldsText = (fields: SafeFields | undefined, without: readonly string[] = []) =>
   Object.entries(fields ?? {})
     .filter(([key]) => !without.includes(key))
-    .map(([key, value]) => `${key}=${value}`)
+    .map(([key, value]) =>
+      key === "startsAt" && Predicate.isNumber(value) && Math.abs(value) <= 8.64e15
+        ? `startsAt=${new Date(value).toISOString()}`
+        : `${key}=${value}`,
+    )
     .join(" ");
 
 const words = (...parts: readonly (string | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -145,7 +149,9 @@ const recentOperations = Effect.fn("Diagnostics.recentOperations")(function* (
   return (
     recorder
       .recentRecords(now)
-      .filter(({ entry, trace }) => entry || input.operation || trace === input.trace)
+      .filter(
+        ({ entry, trace }) => entry || input.sessionId || input.operation || trace === input.trace,
+      )
       // Every second Cake's own passes find nothing to do. They must not bury the rest.
       .filter(
         (record) =>
@@ -193,18 +199,30 @@ const search = Effect.fn("Diagnostics.search")(function* (input: DiagnosticsSear
   const since = moment(input.since ?? "1h", now);
   const until = input.until === undefined ? now : moment(input.until, now);
   const { trace, sessionId, operation } = input;
-  const kinds: readonly DiagnosticKind[] =
-    input.kinds ?? (trace ? ["log", "trace", "operation"] : ["log", "trace", "incident"]);
-  const level = input.level ?? (trace || sessionId || operation ? "info" : "warning");
+  const { pid, turnId, batchId } = input;
+  const logOnly = pid !== undefined || turnId !== undefined || batchId !== undefined;
+  const kinds: readonly DiagnosticKind[] = logOnly
+    ? input.kinds && !input.kinds.includes("log")
+      ? []
+      : ["log"]
+    : (input.kinds ?? (trace ? ["log", "trace", "operation"] : ["log", "trace", "incident"]));
+  const level = input.level ?? (trace || sessionId || operation || logOnly ? "info" : "warning");
+  const containing = trace ?? sessionId ?? turnId ?? batchId ?? pid?.toString();
   const found: Found[] = [];
   if (kinds.includes("log"))
     found.push(
       ...(yield* (yield* OperationalLogs).read({
         since,
         until,
-        ...(trace || sessionId ? { containing: trace ?? sessionId } : null),
+        ...(containing ? { containing } : null),
       }))
-        .filter((line) => ranks[line.level] >= ranks[level])
+        .filter(
+          (line) =>
+            ranks[line.level] >= ranks[level] &&
+            (pid === undefined || line.fields?.pid === pid) &&
+            (turnId === undefined || line.fields?.turnId === turnId) &&
+            (batchId === undefined || line.fields?.batchId === batchId),
+        )
         .map(fromLog),
     );
   if (kinds.includes("trace"))
@@ -231,6 +249,8 @@ const search = Effect.fn("Diagnostics.search")(function* (input: DiagnosticsSear
         (!input.error || includes(errorParts(item.error), input.error)),
     )
     .sort((a, b) => b.at - a.at);
+  // Reverse equal timestamps too: log files are read from the end.
+  if (input.order === "oldest") matching.reverse();
   const { items, total, nextOffset } = agentListPage(matching, input);
   const page: DiagnosticsPage = {
     since: new Date(since).toISOString(),

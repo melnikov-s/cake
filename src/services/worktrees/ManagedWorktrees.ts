@@ -134,6 +134,7 @@ export type PublishResult =
   | { readonly outcome: "unconfirmed" }
   | {
       readonly outcome: "blocked";
+      readonly obstacle: "target-branch" | "local-changes" | "git-refused";
       readonly summary: string;
       readonly detail: string;
       /** What the user can do about it, if Cake knows. */

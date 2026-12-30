@@ -1,3 +1,4 @@
+import { agentProcess } from "../../../diagnostics/agent-process";
 import { randomUUID } from "node:crypto";
 import type {
   InputReceipt,
@@ -696,6 +697,7 @@ export class AntigravitySession implements IntegrationSession {
     let opened: Awaited<ReturnType<AntigravityCli["openSession"]>>;
     try {
       opened = await this.#cli.openSession({
+        observer: agentProcess(this.#request),
         cwd: workingDirectory,
         ...(existingOnDisk ? { resumeSessionId: this.#nativeRef } : null),
         mcpServers: mcp ? [mcp.server] : [],

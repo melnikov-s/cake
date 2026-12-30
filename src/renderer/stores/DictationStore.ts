@@ -560,6 +560,7 @@ export class DictationStore extends Store<{
       await this.loadModel();
       this.trace("model-load-finished", {
         attempt,
+        reason,
         elapsedMs: Math.round(performance.now() - loading),
       });
     } catch (error) {

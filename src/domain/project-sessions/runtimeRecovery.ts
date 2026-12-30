@@ -57,6 +57,12 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     // Without durable evidence, a previously rejected admission needs a user
     // decision. Only fresh active intents can recover before the first write.
     if (record.state === "blocked" && !record.transcriptPersisted) continue;
+    const identity = { sessionId: record.sessionId, integration: record.integration ?? "pi" };
+    yield* Effect.logInfo("Session recovery started", {
+      ...identity,
+      status: record.state,
+      pending: record.inputs.length,
+    });
     const recovered = yield* Effect.result(
       Effect.scoped(
         Effect.gen(function* () {
@@ -64,7 +70,7 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
           if (record.profile === "CakeChatSession") {
             const handle = yield* cakeChatTargets.acquireAvailable(record.sessionId);
             yield* handle.recover(record.inputs, record.state === "stopped");
-            return;
+            return yield* Effect.logInfo("Session recovery finished", identity);
           }
           // A resolved session is over. An older Cake kept its open inputs; withdraw them, as
           // Resolve does now, so that a restored session does not replay them either.
@@ -75,15 +81,26 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
               inputs: [],
               withdrawnInputs: [...(record.withdrawnInputs ?? []), ...record.inputs],
             });
-            return;
+            return yield* Effect.logInfo("Session recovery skipped", {
+              ...identity,
+              reason: "resolved",
+            });
           }
           const binding = Option.isSome(bindings)
             ? yield* bindings.value.get(record.sessionId)
             : undefined;
-          if (binding?.deleted) return;
+          if (binding?.deleted)
+            return yield* Effect.logInfo("Session recovery skipped", {
+              ...identity,
+              reason: "deleted",
+            });
           // Never submit a historical intent to another queue owner.
           const owner = binding?.integration ?? "pi";
-          if ((record.integration ?? "pi") !== owner) return;
+          if ((record.integration ?? "pi") !== owner)
+            return yield* Effect.logWarning("Session recovery skipped", {
+              sessionId: record.sessionId,
+              reason: "owner-changed",
+            });
           const location = yield* findLocation(record);
           if (!location)
             return yield* new RecoveryBlocked({
@@ -103,7 +120,7 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
               "runtime-recovery-replay",
               handle.recover(record.inputs, record.state === "stopped"),
             );
-            return;
+            return yield* Effect.logInfo("Session recovery finished", identity);
           }
           const sessions = yield* CakeSessionRuntimes;
           const persisted = yield* startupDiagnostics.measure(
@@ -128,6 +145,7 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
             "runtime-recovery-replay",
             handle.recover(record.inputs, record.state === "stopped"),
           );
+          yield* Effect.logInfo("Session recovery finished", identity);
         }),
       ),
     );
@@ -146,7 +164,11 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
       });
       yield* Effect.logWarning(
         "Session restart recovery needs attention",
-        record.sessionId,
+        {
+          sessionId: record.sessionId,
+          reason:
+            recovered.failure._tag === "RecoveryBlocked" ? recovered.failure.missing : "failed",
+        },
         recovered.failure,
       );
     }
@@ -174,7 +196,7 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     if (reopened._tag === "Failure")
       yield* Effect.logWarning(
         "Integration session reconnect needs attention",
-        sessionId,
+        { sessionId },
         reopened.failure,
       );
   }

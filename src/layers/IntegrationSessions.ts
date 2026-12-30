@@ -220,7 +220,18 @@ export const IntegrationSessionsLive = Layer.effect(
       lookup: Effect.fn("Integrations.retain")(function* (key: SessionKey) {
         const previous = closing.get(key.sessionId);
         // An integration that never finishes closing must not block its session for good.
-        if (previous) yield* Deferred.await(previous).pipe(Effect.timeoutOption("10 seconds"));
+        yield* Effect.annotateCurrentSpan({
+          sessionId: key.sessionId,
+          integration: key.integration,
+        });
+        if (
+          previous &&
+          Option.isNone(yield* Deferred.await(previous).pipe(Effect.timeoutOption("10 seconds")))
+        )
+          yield* Effect.logWarning("Session previous close timed out", {
+            sessionId: key.sessionId,
+            integration: key.integration,
+          });
         const generation = retired.get(key.integration) ?? 0;
         const scope = yield* Scope.fork(yield* Scope.Scope);
         const closed = yield* Deferred.make<void>();
@@ -271,6 +282,7 @@ export const IntegrationSessionsLive = Layer.effect(
       function* (options: CakeSessionRuntimeAcquireOptions) {
         const { runtime } = options;
         const sessionId = runtime.sessionId ?? crypto.randomUUID();
+        yield* Effect.annotateCurrentSpan({ sessionId });
         const explicit = runtime.initialConfiguration?.integration;
         const permanent = isCakeChatSessionId(sessionId);
         if (

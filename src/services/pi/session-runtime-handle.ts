@@ -326,6 +326,8 @@ export function createSessionRuntimeHandle(input: {
     const coordination = parseCrossSessionMessage(text);
     const turnId =
       recovered?.turnId ?? admissionId ?? coordination?.metadata.messageId ?? crypto.randomUUID();
+    const identity = { sessionId: shared.runtime.sessionId, integration: "pi", turnId };
+    yield* Effect.annotateCurrentSpan({ ...identity, delivery });
     if (shared.profile === "ChatSourceSession") {
       // A stop makes a permanent chat take unread steering back. It gives the same message again
       // when its turn comes.
@@ -408,6 +410,8 @@ export function createSessionRuntimeHandle(input: {
       const settledMessage =
         message ?? (outcome === "complete" && unfinished ? result.errorMessage : undefined);
       if (active) {
+        yield* Effect.annotateCurrentSpan({ ...identity, outcome: settledOutcome });
+        yield* Effect.logInfo("Session turn settled", { ...identity, outcome: settledOutcome });
         const event: SessionRuntimeLifecycleEvent = {
           type: "turn-settled",
           sessionId: retained.runtime.sessionId,
@@ -464,7 +468,7 @@ export function createSessionRuntimeHandle(input: {
     // The runtime closed under durable input that has no outcome yet. Settling it
     // here would report a failure while another engine or restart recovery still
     // finishes it, so only this runtime's claim ends; the recovery input remains.
-    const detach = Effect.fn("CakeSessionRuntimes.detachTurn")(function* (message: string) {
+    const detach = Effect.fn("CakeSessionRuntimes.detachTurn")(function* () {
       yield* Ref.update(retained.activeTurns, (turns) => {
         const next = new Map(turns);
         next.delete(turnId);
@@ -475,7 +479,6 @@ export function createSessionRuntimeHandle(input: {
       yield* Effect.logWarning("Runtime closed before its accepted input settled", {
         sessionId: retained.runtime.sessionId,
         turnId,
-        message,
       });
       yield* options.onTurnActivityChanged ?? Effect.void;
     });
@@ -523,7 +526,7 @@ export function createSessionRuntimeHandle(input: {
         onSuccess: () => settle("complete"),
         onFailure: (cause) =>
           cause instanceof TurnDetachedError
-            ? detach(cause.message)
+            ? detach()
             : (cause instanceof TurnCanceledError
                 ? settle("aborted")
                 : settle("failed", cause.message)
@@ -592,6 +595,7 @@ export function createSessionRuntimeHandle(input: {
           turnId,
           delivery,
         });
+        yield* Effect.logInfo("Session turn accepted", { ...identity, delivery });
         retained.runs.set(turnId, finished);
         retained.startingInputs.add(turnId);
         yield* run.pipe(
@@ -684,6 +688,13 @@ export function createSessionRuntimeHandle(input: {
           yield* removeRecoveryInput(shared.runtime.sessionId, turnId, "aborted").pipe(
             sessionError("abort"),
           );
+          yield* Effect.logInfo("Session turn settled", {
+            sessionId: shared.runtime.sessionId,
+            integration: "pi",
+            turnId,
+            outcome: "aborted",
+            source: stop?.by,
+          });
           yield* publishTurnEvent(shared, {
             type: "turn-settled",
             sessionId: shared.runtime.sessionId,
@@ -1176,6 +1187,11 @@ export function createSessionRuntimeHandle(input: {
         runtime.setUserMessageMarkdown(entryId, renderAsMarkdown),
       ),
     abort: Effect.fn("CakeSessionRuntimes.abort")(function* (stop?: TurnStop) {
+      yield* Effect.logInfo("Session stop requested", {
+        sessionId: shared.runtime.sessionId,
+        integration: "pi",
+        source: stop?.by ?? "unknown",
+      });
       const claimed = yield* claimAbortedTurns(shared.runtime.executingTurnIds?.() ?? []);
       // Cancellation must not queue behind recovery-file writes or turn admission.
       yield* call("abort", (runtime) => runtime.abort(stop));

@@ -164,7 +164,21 @@ export interface WorktreeLandingCoordinatorState {
   readonly autoMergeRepairProgress?: ReadonlyMap<string, string>;
 }
 
+/** Compare only successive complete passes. The coordinator owns this history, not
+ * the persisted queue, and no clock tick or free-form hold text is part of the key. */
+export interface QueueDecision {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly reason: string;
+  readonly batchId?: string;
+  readonly phase?: string;
+  readonly startsAt?: number;
+  readonly missingSessions?: number;
+  readonly triggerSessions?: number;
+}
+
 export interface WorktreeLandingCoordinatorService {
+  readonly recordQueue: (decisions: readonly QueueDecision[]) => Effect.Effect<void>;
   readonly state: SubscriptionRef.SubscriptionRef<WorktreeLandingCoordinatorState>;
   readonly fibers: FiberMap.FiberMap<string>;
 }
@@ -196,6 +210,16 @@ export const WorktreeLandingCoordinatorLive = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     );
     const fibers = yield* FiberMap.make<string>();
-    return WorktreeLandingCoordinator.of({ state, fibers });
+    let previous = new Map<string, QueueDecision>();
+    const recordQueue = Effect.fnUntraced(function* (decisions: readonly QueueDecision[]) {
+      if (!decisions.length && !previous.size) return;
+      const next = new Map(decisions.map((item) => [item.turnId, item]));
+      for (const item of decisions) {
+        if (JSON.stringify(previous.get(item.turnId)) !== JSON.stringify(item))
+          yield* Effect.logInfo("Merge queue decision", item);
+      }
+      previous = next;
+    });
+    return WorktreeLandingCoordinator.of({ state, fibers, recordQueue });
   }),
 );

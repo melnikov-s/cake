@@ -395,6 +395,13 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
         };
       // The worker separately enforces toggle/epoch authorization, settlement and Git safety.
       const landingHold = landingHoldReason(document, target.sessionId);
+      yield* Effect.logInfo("Merge readiness recorded", {
+        sessionId: target.sessionId,
+        turnId: id,
+        commit: head,
+        held: landingHold !== undefined,
+        needsQueueCheck: !!stored.needsQueueCheck,
+      });
       return {
         eligible: true as const,
         ...(landingHold === undefined ? null : { landingHold }),

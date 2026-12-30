@@ -1,3 +1,4 @@
+import type { AgentProcess } from "../../../diagnostics/agent-process";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Option, Schema } from "effect";
 import { trackHostedHelper } from "../../../diagnostics/native-helpers";
@@ -389,6 +390,7 @@ export class AcpProcess {
     args: readonly string[],
     options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
     handlers: AcpClientHandlers = {},
+    private readonly observer?: AgentProcess,
   ) {
     this.#handlers = handlers;
     this.#exitPromise = new Promise<void>((resolve) => {
@@ -399,6 +401,7 @@ export class AcpProcess {
       env: antigravityEnvironment(options.env),
       stdio: ["pipe", "pipe", "pipe"],
     });
+    observer?.observe(this.#child);
     this.#tracked = trackHostedHelper(this.#child, "Antigravity");
     this.#child.stdin.on("error", () => undefined);
     this.#child.stdout.setEncoding("utf8");
@@ -650,6 +653,7 @@ export class AcpProcess {
   async close() {
     if (this.#closed) return this.#exitPromise;
     this.#closed = true;
+    this.observer?.stopping("close");
     this.#tracked.stopping();
     for (const [id, pending] of this.#pending) {
       this.#pending.delete(id);

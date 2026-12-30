@@ -15,6 +15,7 @@ import { inspectMainProcess } from "../../services/diagnostics/main-process-evid
 import { NetworkUse } from "../../services/diagnostics/NetworkUse";
 import { OperationTraces } from "../../services/diagnostics/OperationTraces";
 import { ProcessUse } from "../../services/diagnostics/ProcessUse";
+import { safeError } from "../../utils/safe-error";
 import { recentLogEvents } from "../../services/diagnostics/recent-log-events";
 import {
   ResourceIncidents,
@@ -202,7 +203,7 @@ const recordIncident = Effect.fn("ResourceUse.recordIncident")(function* (
   const at = new Date();
   const inspect = <Evidence>(run: (signal: AbortSignal) => Promise<Evidence>) =>
     Effect.tryPromise(run).pipe(
-      Effect.catch((error) => Effect.succeed({ unavailable: String(error.cause) })),
+      Effect.catch((error) => Effect.succeed({ unavailable: safeError(error.cause) })),
     );
   const collected = yield* Effect.all(
     {
