@@ -68,14 +68,15 @@ useActions(
 
 `useDictation()` returns the snapshot and the controls. In HTML use `cake.dictation.getSnapshot()`, `subscribe(listener)` (returns its unsubscribe function synchronously) and the controls on `cake.dictation`.
 
-- Snapshot: `phase` (`idle`, `starting`, `recording`, `paused`, `finishing`, `stopped`), `words` as `{text,startMs,endMs}`, `untimed` (text without word times), `text`, `elapsedMs`, `error`, and `unavailable` (why this Cake can't record). Words appear and change while the user speaks.
-- `start()` and `resume()` work once, within 3 seconds after the user clicks one of this view's buttons on Cake's toolbar. The click counts only for the document and the chat in which it was made. Nothing inside the frame can start the microphone, so call them directly from `onSelect`.
-- `pause()` and `stop()` always work. `stop()` resolves with `{words,untimed,text,elapsedMs}` when the last words are written down. After that `resume()` continues the same recording.
+- Snapshot: `phase` (`idle`, `starting`, `recording`, `paused`, `finishing`, `stopped`), `words` as `{text,startMs,endMs}`, `untimed` (text without word times), `text`, `elapsedMs`, `error`, and `unavailable` (why recording is impossible now). Words may appear and change while the user speaks, or arrive only when `stop()` resolves. Handle both: show words when there are some, and read them after `stop()`.
+- Dictation is the same wherever Cake runs. Cake chooses the microphone and how to transcribe, so never check for a device, browser or app.
+- `start()` and `resume()` reject with a readable reason, for example a refused microphone. Let `onSelect` pass it on, so that Cake shows it. They work once, within 3 seconds after the user clicks one of this view's buttons on Cake's toolbar. The click counts only for the document and the chat in which it was made. Nothing inside the frame can start the microphone, so call them directly from `onSelect`.
+- `pause()` and `stop()` always work. `stop()` resolves with `{words,untimed,text,elapsedMs}` when the last words are written down. It rejects with a readable reason if that failed; Cake keeps the sound, and `stop()` after the next click tries again. `resume()` continues a stopped recording.
 - `cancel()` drops the recording and returns to `idle`. Call it when its words are sent.
 - `timeAt(event.timeStamp)` is the recording time of something that happened in the frame, on the same clock as the words. Without an argument it is the time now. Pauses take no time.
 - Widgets get text and times, never sound.
 
-The recording can also end without you: the user presses Stop or Discard, something else in Cake starts to listen, the document reloads, or the view's chat changes. Follow `phase` instead of tracking your own state. After a reload the words are still in the snapshot. If the view closes, Cake offers the words to the user, or a retry if it could not write them down. While a recording exists, the view keeps its revision.
+The recording can also end without you: the user presses Stop or Discard, something else in Cake starts to listen, the document reloads, or the view's chat changes. If a call or another app takes the microphone, the recording pauses, Cake tells the user why, and `error` has the reason; keep a button with `resume` for that. Follow `phase` instead of tracking your own state. After a reload the words are still in the snapshot. If the view closes, Cake offers the words to the user, or a retry if it could not write them down. While a recording exists, the view keeps its revision.
 
 ### Messages
 

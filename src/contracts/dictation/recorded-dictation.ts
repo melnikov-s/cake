@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { DictationTrace } from "./dictation-data";
+import { DictationTrace, TimedTranscript } from "./dictation-data";
 
 /** Speech recorded in the browser app travels as Opus: 16 kHz mono in 20 ms packets. */
 export const RECORDED_SAMPLE_RATE = 16_000;
@@ -47,21 +47,35 @@ export interface AppendedRecording extends Schema.Schema.Type<typeof AppendedRec
  * Brings the end of the recording along, so one answer is enough on a slow connection. `total`
  * says how many packets the whole recording has.
  */
-export const FinishRecording = Schema.Struct({ ...Packets.fields, total: PacketCount });
+export const FinishRecording = Schema.Struct({
+  ...Packets.fields,
+  total: PacketCount,
+  /** Also say when each word was spoken, counted in the recorded sound. */
+  wordTimes: Schema.optionalKey(Schema.Boolean),
+});
 export interface FinishRecording extends Schema.Schema.Type<typeof FinishRecording> {}
 
 /** What the Mac still does when it has no text yet. The page asks again. */
 export const RecordingProgress = Schema.Literals(["model", "words"]);
 export type RecordingProgress = typeof RecordingProgress.Type;
 export const FinishedRecording = Schema.Union([
-  Schema.Struct({ text: Schema.String }),
+  TimedTranscript,
   Schema.Struct({ waitingFor: RecordingProgress }),
 ]);
 export type FinishedRecording = typeof FinishedRecording.Type;
 
 /** Metadata for the log. Never audio, text, a chat or an error message. */
 export const RecordingReport = Schema.Struct({
-  outcome: Schema.Literals(["inserted", "sent", "not-sent", "empty", "cancelled", "failed"]),
+  /** `transcribed`: a widget got the words. */
+  outcome: Schema.Literals([
+    "inserted",
+    "sent",
+    "not-sent",
+    "empty",
+    "cancelled",
+    "failed",
+    "transcribed",
+  ]),
   recordedMs: Milliseconds,
   sentBytes: Count,
   requests: Count,

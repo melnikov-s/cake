@@ -13,7 +13,10 @@ import {
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { browserSpeechCapture } from "../dictation/browser-speech-capture";
+import { desktopSpeechCapture } from "../dictation/desktop-speech-capture";
 import { opusRecorder, type OpusRecorder } from "../dictation/opus-recorder";
+import type { SpeechCaptureSource } from "../dictation/speech-capture-source";
 import { RecordedDictationStore } from "./RecordedDictationStore";
 import { DictationStore } from "./DictationStore";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
@@ -27,7 +30,7 @@ import { ConversationModeStore, ConversationModeContext } from "./ConversationMo
 import { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
 import { SpeechSettingsStore } from "./SpeechSettingsStore";
 import type { DesktopConnectionStore } from "./DesktopConnectionStore";
-import { Store, child, createStore, untracked } from "r-state-tree";
+import { Store, child, computed, createStore, untracked } from "r-state-tree";
 import { CakeChatOverlayStore } from "./CakeChatOverlayStore";
 import { createApplicationCommandRegistry } from "../commands/application-commands";
 import { NavigationStore } from "./NavigationStore";
@@ -579,14 +582,17 @@ export class RootStore extends Store<{
   get widgetViewsStore(): WidgetViewsStore {
     return createStore(WidgetViewsStore, {
       client: this.client,
-      dictation: () => this.dictationStore,
+      speech: () => this.speechCaptureSource,
       silence: () => this.conversationModeStore.exit("dictation-started"),
       chat: (sessionId) => this.widgetChat(sessionId),
       toasts: this.toastStore,
-      ...(this.props.browserHost && {
-        unavailable: "Recording in a widget needs the Cake desktop app.",
-      }),
     });
+  }
+  /** The browser app records for its Mac. A desktop window records on it. */
+  @computed private get speechCaptureSource(): SpeechCaptureSource {
+    return this.recordedDictationStore
+      ? browserSpeechCapture(this.recordedDictationStore, this.signal)
+      : desktopSpeechCapture(this.dictationStore.props, () => this.dictationStore);
   }
   /** Automation sessions take no messages. */
   private widgetChat(sessionId: string): WidgetViewChat | null {
@@ -1382,6 +1388,7 @@ export class RootStore extends Store<{
       connection: this.props.connection,
       recorder: this.props.opusRecorder ?? opusRecorder,
       toasts: this.toastStore,
+      beforeCapture: () => this.widgetViewsStore.stopRecordings("Dictation"),
     });
   }
 

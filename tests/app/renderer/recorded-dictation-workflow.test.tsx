@@ -107,7 +107,7 @@ function fakeRecorder() {
       act(async () => {
         const { events } = starts.at(-1)!;
         for (let index = 0; index < packets; index++)
-          events.packet(new Uint8Array([0x48, index % 256, 1]));
+          events.packet(new Uint8Array([0x48, index % 256, 1]), performance.now());
         events.level(0.6);
       }),
     interrupt: (message: string) => act(async () => starts.at(-1)!.events.interrupted(message)),

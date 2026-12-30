@@ -11,7 +11,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
-import type { DictationState } from "../../contracts/dictation/dictation-data";
+import type { DictationState, TimedTranscript } from "../../contracts/dictation/dictation-data";
 import { framePackets, unframePackets } from "../../contracts/dictation/opus-packets";
 import {
   MAX_APPENDED_PACKETS,
@@ -54,7 +54,7 @@ interface Recording {
   streamFailed: boolean;
   /** The model did not load while the person already waited for the text. */
   loadFailure?: RecordedDictationError;
-  result?: Deferred.Deferred<string, RecordedDictationError>;
+  result?: Deferred.Deferred<TimedTranscript, RecordedDictationError>;
 }
 
 /** The engine recognizes one recording at a time, in order. Another one starts over later. */
@@ -170,7 +170,7 @@ export const makeRecordedDictationLive = (
 
       /** Recognizes everything the recording holds, and closes the text if it is complete. */
       const recognize = Effect.fn("RecordedDictation.recognize")(
-        function* (recording: Recording, complete: boolean) {
+        function* (recording: Recording, complete: boolean, wordTimes = false) {
           if (!dictation)
             return yield* new RecordedDictationError({
               code: "unavailable",
@@ -183,7 +183,7 @@ export const makeRecordedDictationLive = (
             return yield* failure;
           }
           // While somebody talks, a second recording waits instead of making both start over.
-          if (!complete && progress && progress.recording !== recording) return "";
+          if (!complete && progress && progress.recording !== recording) return { text: "" };
           const engine = yield* dictation.engine().pipe(Effect.mapError(engineError));
           const process = yield* openEngine(engine);
           if (progress?.recording !== recording)
@@ -194,13 +194,13 @@ export const makeRecordedDictationLive = (
               fed: 0,
             };
           const current = progress;
-          let text = "";
+          let heard: TimedTranscript = { text: "" };
           let final = false;
           while (!final && recordings.get(recording.id) === recording) {
             const batch = recording.packets.slice(current.fed, current.fed + MAX_APPENDED_PACKETS);
             final = complete && current.fed + batch.length === recording.packets.length;
             if (!batch.length && !final) break;
-            text = yield* Effect.tryPromise({
+            heard = yield* Effect.tryPromise({
               try: () =>
                 process.transcribeOpus(
                   {
@@ -209,6 +209,8 @@ export const makeRecordedDictationLive = (
                     final,
                   },
                   current.vocabulary,
+                  // Every answer replaces the last one, so only the last one needs them.
+                  final && wordTimes,
                 ),
               catch: engineError,
             });
@@ -218,7 +220,7 @@ export const makeRecordedDictationLive = (
           usedAt = yield* Clock.currentTimeMillis;
           // Forgotten on the way: part of the text must not pass for all of it.
           if (complete && !final) return yield* incomplete();
-          return text;
+          return heard;
         },
         (effect) =>
           effect.pipe(
@@ -375,14 +377,14 @@ export const makeRecordedDictationLive = (
           yield* stream(recording);
           return { received: recording.packets.length };
         }),
-        finish: Effect.fn("RecordedDictation.finish")(function* ({ total, ...input }) {
+        finish: Effect.fn("RecordedDictation.finish")(function* ({ total, wordTimes, ...input }) {
           const recording = yield* receive(input);
           if (!recording || recording.packets.length !== total) return yield* incomplete();
           if (!recording.result) {
-            const result = yield* Deferred.make<string, RecordedDictationError>();
+            const result = yield* Deferred.make<TimedTranscript, RecordedDictationError>();
             recording.result = result;
             // A lost connection must not stop the work: the page asks again for the same text.
-            yield* recognize(recording, true).pipe(
+            yield* recognize(recording, true, wordTimes).pipe(
               // A crashed engine starts over once, with the audio kept here.
               Effect.retry({ times: 1, while: (error) => error.code === "engine" }),
               Effect.onExit((exit) => Deferred.done(result, exit)),
@@ -390,7 +392,7 @@ export const makeRecordedDictationLive = (
             );
           }
           const { result } = recording;
-          const text = yield* Deferred.await(result).pipe(
+          const heard = yield* Deferred.await(result).pipe(
             // A failure stays until a page learned about it. Asking after that tries again.
             Effect.tapError(() =>
               Effect.sync(() => {
@@ -399,7 +401,7 @@ export const makeRecordedDictationLive = (
             ),
             Effect.timeoutOption(FINISH_ANSWER_MS),
           );
-          if (Option.isSome(text)) return { text: text.value };
+          if (Option.isSome(heard)) return heard.value;
           return { waitingFor: engineReady ? "words" : "model" };
         }),
         close: Effect.fn("RecordedDictation.close")(function* ({ id, report }) {

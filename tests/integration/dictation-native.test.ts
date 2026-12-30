@@ -188,7 +188,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
           );
         for (let sent = 0; sent < packets.length; sent += 100)
           await send(packets.slice(sent, sent + 100), false);
-        return send([], true);
+        return (await send([], true)).text;
       };
       expect(await recognize("opus-first", first)).toMatch(/export button to the top of the page/i);
       const text = await recognize("opus-second", second);

@@ -3,10 +3,17 @@ import { vi } from "vitest";
 import type { SpokenWord } from "../../../../src/contracts/dictation/dictation-data";
 import type { CapturePoint } from "../../../../src/contracts/desktop/screen-capture-data";
 import type { ScreenCaptureOverlayStore } from "../../../../src/renderer/stores/ScreenCaptureOverlayStore";
+import { unframePackets } from "../../../../src/contracts/dictation/opus-packets";
+import type { Client } from "../../../../src/renderer/client/Client";
+import type {
+  OpusRecorder,
+  OpusRecorderEvents,
+} from "../../../../src/renderer/dictation/opus-recorder";
 import type { CaptureSpeechFixture } from "../screen-capture-workflow-fixture";
 
 const SAMPLES_PER_MS = 16;
 const PACKET_MS = 100;
+const OPUS_PACKET_MS = 20;
 
 /** Words spoken one after another, 400 ms each, from a moment of the recording. */
 export function spoken(text: string, from: number): SpokenWord[] {
@@ -25,7 +32,8 @@ function samplesOf(pcm: string) {
 /**
  * One clock for speech and pen. `takes` says what is spoken in each recording, in milliseconds
  * from its start. The audio carries the number of its take, so the fake engine recognizes exactly
- * the audio it was sent, also when it is sent again.
+ * the audio it was sent, also when it is sent again. The Mac app and the browser app each have
+ * their own microphone and transcriber here, and hear the same.
  */
 export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
   let now = 10_000;
@@ -75,23 +83,104 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
       devices: async () => [],
     },
   } satisfies CaptureSpeechFixture;
+  /** The microphone of the browser. Its compression delivers every block late, as the real one. */
+  let recording:
+    | { events: OpusRecorderEvents; block: { packets: Uint8Array[]; arrival: number } | undefined }
+    | undefined;
+  const deliver = (from: NonNullable<typeof recording>) => {
+    const { block } = from;
+    from.block = undefined;
+    for (const packet of block?.packets ?? []) from.events.packet(packet, block!.arrival);
+  };
+  const browser = {
+    /** What the browser answers instead of opening the microphone. */
+    refusal: undefined as Error | undefined,
+    /** Fails the next requests for the words. */
+    failures: [] as Error[],
+    reports: [] as Parameters<Client["recordedDictation"]["close"]>[0]["report"][],
+  };
+  const opusRecorder: OpusRecorder = {
+    problem: () => undefined,
+    async start(events, signal) {
+      if (browser.refusal) throw browser.refusal;
+      opened++;
+      const own = { events, block: undefined };
+      recording = own;
+      const stop = async () => {
+        if (recording === own) recording = undefined;
+        await Promise.resolve();
+        deliver(own);
+      };
+      signal.addEventListener("abort", () => void stop());
+      return { stop };
+    },
+  };
+  /** The Mac as the browser reaches it. */
+  const uploads = new Map<string, Uint8Array[]>();
+  const receive = ({ id, offset, packets }: { id: string; offset: number; packets: string }) => {
+    const kept = uploads.get(id) ?? [];
+    uploads.set(id, kept);
+    const incoming = unframePackets(Uint8Array.from(atob(packets), (c) => c.charCodeAt(0)))!;
+    kept.push(...incoming.slice(kept.length - offset));
+    return kept;
+  };
+  const recordedDictation = {
+    append: vi.fn<Client["recordedDictation"]["append"]>(async (part) => ({
+      received: receive(part).length,
+    })),
+    finish: vi.fn<Client["recordedDictation"]["finish"]>(async ({ wordTimes, ...part }) => {
+      const kept = receive(part);
+      const failure = browser.failures.shift();
+      if (failure) throw failure;
+      const words = (takes[kept[0]?.[1] ?? 0] ?? []).filter(
+        ({ endMs }) => endMs <= kept.length * OPUS_PACKET_MS,
+      );
+      return { text: words.map(({ text }) => text).join(" "), ...(wordTimes && { words }) };
+    }),
+    close: async ({ id, report }) => {
+      uploads.delete(id);
+      browser.reports.push(report);
+    },
+  } satisfies Partial<Client["recordedDictation"]>;
   /** Lets time pass. An open microphone hears it. */
   const wait = (milliseconds: number) =>
     act(async () => {
       for (let passed = 0; passed < milliseconds; passed += PACKET_MS) {
         now += PACKET_MS;
         onAudio?.(new Float32Array(PACKET_MS * SAMPLES_PER_MS).fill((opened - 1) / 100));
+        if (!recording) continue;
+        deliver(recording);
+        const packet = new Uint8Array([0x48, opened - 1]);
+        recording.block = {
+          packets: Array.from({ length: PACKET_MS / OPUS_PACKET_MS }, () => packet),
+          arrival: now,
+        };
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   return {
     speech,
+    opusRecorder,
+    recordedDictation,
+    browser,
     recognize,
     transcribeWords,
     wait,
     get listening() {
-      return onAudio !== undefined;
+      return onAudio !== undefined || recording !== undefined;
     },
+    /** The page did not run, for example behind another app. Nobody heard anything. */
+    sleep: (milliseconds: number) => {
+      now += milliseconds;
+    },
+    /** iOS takes the microphone of a page. */
+    interrupt: (message: string) =>
+      act(async () => {
+        const { events } = recording!;
+        deliver(recording!);
+        recording = undefined;
+        events.interrupted(message);
+      }),
     unplug: () => act(async () => ended?.()),
     /** Draws one stroke in 100 ms. */
     async stroke(store: ScreenCaptureOverlayStore, ...points: [CapturePoint, ...CapturePoint[]]) {

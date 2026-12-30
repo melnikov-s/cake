@@ -18,6 +18,7 @@ import {
 import { DictationStore } from "./DictationStore";
 import { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
 import { CaptureDestinationPickerStore } from "./CaptureDestinationPickerStore";
+import { desktopSpeechCapture } from "../dictation/desktop-speech-capture";
 import { CaptureRecordingStore } from "./CaptureRecordingStore";
 import { automaticCaptureBounds } from "../screen-capture/capture-bounds";
 import {
@@ -112,8 +113,7 @@ export class ScreenCaptureOverlayStore extends Store<{
   }
   @child get recording(): CaptureRecordingStore {
     return createStore(CaptureRecordingStore, {
-      speech: this.props.speech,
-      dictation: () => this.dictationStore,
+      source: desktopSpeechCapture(this.props.speech, () => this.dictationStore),
     });
   }
 

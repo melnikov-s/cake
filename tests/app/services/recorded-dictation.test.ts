@@ -54,7 +54,11 @@ function fakeEngine() {
           if (dead) throw new Error("The speech engine is gone");
         },
         prepareVocabulary: async () => {},
-        transcribeOpus: async (audio: { utteranceId: string; opus: string; final: boolean }) => {
+        transcribeOpus: async (
+          audio: { utteranceId: string; opus: string; final: boolean },
+          _vocabulary: unknown,
+          wordTimes?: boolean,
+        ) => {
           if (engine.failures > 0) {
             engine.failures -= 1;
             dead = true;
@@ -68,7 +72,12 @@ function fakeEngine() {
           for (const packet of unframePackets(Buffer.from(audio.opus, "base64"))!)
             utterance.heard.push(packet[0]!);
           utterance.final = audio.final;
-          return `heard ${utterance.heard.length}`;
+          return {
+            text: `heard ${utterance.heard.length}`,
+            ...(wordTimes && {
+              words: [{ text: "heard", startMs: 0, endMs: utterance.heard.length * 20 }],
+            }),
+          };
         },
         close: () => {
           engine.closed += 1;
@@ -136,6 +145,20 @@ it.effect("recognizes while the recording grows, so finishing only reads the res
       heard: Array.from({ length: 130 }, (_, index) => index),
     });
     expect(engine.started).toBe(1);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("times the words of a recording only when the page asks for it", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 100) });
+    const finish = service.finish({ ...whole(FIRST, 100), wordTimes: true });
+    const timed = { text: "heard 100", words: [{ text: "heard", startMs: 0, endMs: 2_000 }] };
+    expect(yield* finish).toEqual(timed);
+    expect(yield* finish).toEqual(timed);
+    yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 100) });
+    expect(yield* service.finish(whole(SECOND, 100))).toEqual({ text: "heard 100" });
   }).pipe(Effect.provide(layer(engine)));
 });
 

@@ -6,8 +6,8 @@ import {
 import workletUrl from "./pcm-worklet.js?url";
 
 export interface OpusRecorderEvents {
-  /** One compressed packet of 20 ms. */
-  packet(packet: Uint8Array): void;
+  /** One compressed packet of 20 ms. `arrival` is when its last sample reached the page. */
+  packet(packet: Uint8Array, arrival: number): void;
   /** Loudness of the last 100 ms, from 0 to 1. */
   level(level: number): void;
   /** The microphone stopped by itself. Everything it heard before has been delivered. */
@@ -24,6 +24,7 @@ export interface OpusRecorder {
   start(events: OpusRecorderEvents, signal: AbortSignal): Promise<ActiveOpusRecorder>;
 }
 
+const PACKET_SAMPLES = (RECORDED_SAMPLE_RATE / 1_000) * RECORDED_PACKET_MS;
 const LEVEL_SAMPLES = RECORDED_SAMPLE_RATE / 10;
 /** iOS mutes the microphone for a call or a locked screen. A shorter gap is not worth a stop. */
 const MUTED_MS = 1_000;
@@ -55,7 +56,7 @@ const interruption = {
 const startProblem = (error: unknown) => {
   const name = error instanceof DOMException ? error.name : undefined;
   if (name === "NotAllowedError" || name === "SecurityError")
-    return "Cake has no access to the microphone. Tap the microphone again and allow it, or allow it for this site in your browser's settings.";
+    return "Cake has no access to the microphone. Try again and allow it, or allow it for this site in your browser's settings.";
   if (name === "NotFoundError") return "No microphone was found.";
   return "The microphone didn't start. A call or another app may be using it.";
 };
@@ -136,13 +137,18 @@ export const opusRecorder: OpusRecorder = {
       let collected = 0;
       // Silence counts only once it started.
       let heardAt = Infinity;
+      /** Blocks on their way through the compression, which answers late and in its own steps. */
+      const blocks: { readonly end: number; readonly arrival: number }[] = [];
+      let packedSamples = 0;
       const firstSound = Promise.withResolvers<void>();
       const block = new Float32Array(LEVEL_SAMPLES);
       const encoder = new AudioEncoder({
         output: (chunk) => {
           const packet = new Uint8Array(chunk.byteLength);
           chunk.copyTo(packet);
-          events.packet(packet);
+          packedSamples += PACKET_SAMPLES;
+          while (blocks.length > 1 && blocks[0]!.end < packedSamples) blocks.shift();
+          events.packet(packet, blocks[0]!.arrival);
         },
         error: () => interrupt(interruption.encoder),
       });
@@ -160,6 +166,7 @@ export const opusRecorder: OpusRecorder = {
           data: samples,
         });
         encodedSamples += samples.length;
+        blocks.push({ end: encodedSamples, arrival: heardAt });
         encoder.encode(data);
         data.close();
       };

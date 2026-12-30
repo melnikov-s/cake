@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Stands in for the native speech helper, which needs its model. It speaks the same protocol and
-// answers with what it can prove without one: how many Opus packets of 20 ms mono it received.
+// answers with what it can prove without one: how many Opus packets of 20 ms mono it received, and
+// if it is asked for word times, one word for each whole second of them.
 import { createInterface } from "node:readline";
 
 const answer = (reply) => process.stdout.write(`${JSON.stringify(reply)}\n`);
@@ -8,7 +9,7 @@ let utterance;
 let packets = 0;
 setTimeout(() => answer({ ready: true }), Number(process.env.CAKE_TEST_MODEL_LOAD_MS ?? 0));
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { utteranceId, opus = "" } = JSON.parse(line);
+  const { utteranceId, opus = "", wordTimes } = JSON.parse(line);
   if (utteranceId !== utterance) {
     utterance = utteranceId;
     packets = 0;
@@ -23,5 +24,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return answer({ error: `Unexpected Opus packet ${toc}` });
     offset += 2 + size;
   }
-  answer({ text: `Question heard${packets}` });
+  const seconds = Array.from({ length: Math.floor(packets / 50) }, (_, second) => second);
+  answer({
+    text: `Question heard${packets}`,
+    ...(wordTimes && {
+      words: seconds.map((second) => ({
+        text: `s${second}`,
+        startMs: second * 1_000,
+        endMs: second * 1_000 + 900,
+      })),
+    }),
+  });
 });

@@ -218,9 +218,10 @@ or muted and changes neither. It needs the installed recognition model and follo
 voices, microphone and **Text processing** settings. Without a model it says so, and notes per
 mark work as before.
 
-Widgets record with the same store. See [views of widgets](../architecture/s4-artifact-protocol.md#buttons-dictation-and-messages-of-a-view).
+Widgets record with the same store, in the desktop app and in the web app. See
+[one interface for widgets](#one-interface-for-widgets) and [views of widgets](../architecture/s4-artifact-protocol.md#buttons-dictation-and-messages-of-a-view).
 
-- `CaptureRecordingStore` keeps the audio in memory until it is recognized, so the microphone never
+- `CaptureRecordingStore` keeps the sound in memory until it is recognized, so the microphone never
   waits for the engine. After an engine failure it reads the audio again once by itself, and then on
   **Try again**. A recording stops after 10 minutes, and **Record more** continues the same timeline.
 - `dictation.transcribeWords` returns each word with its start and end in the audio that was sent.
@@ -241,6 +242,41 @@ Widgets record with the same store. See [views of widgets](../architecture/s4-ar
 After **Stop** the user sees each mark in the words and can move or delete it. **Attach & next**
 during a recording attaches at once, and the next screenshot starts to record by itself. If
 recognition failed, it shows the problem first instead of attaching.
+
+## One interface for widgets
+
+A widget asks Cake for dictation and gets words with times. It cannot tell where it runs, and the
+[SDK](../agent/widget-sdk.md#dictation) offers nothing to tell it by. Do not add a device check to a
+widget, a template or the SDK. Cake decides in one place, `RootStore.speechCaptureSource`:
+
+| Window      | Source                                                                                | Words arrive                       |
+| ----------- | ------------------------------------------------------------------------------------- | ---------------------------------- |
+| Desktop app | [`desktop-speech-capture.ts`](../../src/renderer/dictation/desktop-speech-capture.ts) | While the user talks               |
+| Web app     | [`browser-speech-capture.ts`](../../src/renderer/dictation/browser-speech-capture.ts) | After Stop, or when a widget sends |
+
+`CaptureRecordingStore` owns everything that a widget can notice: phases, pause and resume, the
+clock, the limit of 10 minutes, errors and retry. A
+[`SpeechCaptureSource`](../../src/renderer/dictation/speech-capture-source.ts) only opens the
+microphone and turns sound into words.
+
+- The web app records with the same `opus-recorder.ts` and sends with the same
+  [`RecordingUpload`](../../src/renderer/dictation/recording-upload.ts) as the message box.
+  `recordedDictation.finish` returns word times when it is asked with `wordTimes`.
+- The recorder says when the sound of each packet reached the page, before compression delays it.
+  `AudioClock` uses that, so words and pointer events share one clock, also after a pause.
+- If a call or another app takes the microphone, the recording pauses and a notification says why.
+  Time in which the page was asleep is not recording time. The user continues with the widget's own
+  button.
+- `stop()` fails after 15 seconds without a connection. The sound stays, and the next click on the
+  widget's button tries again.
+- One thing on a page listens at a time. A widget pauses a recording of the message box. The message
+  box stops a recording of a widget, whose words still arrive.
+- The user starts a recording on Cake's toolbar, which belongs to Cake's own page, so the frame needs
+  no microphone permission. The click reaches the widget and comes back as messages. WebKit passes a
+  user's tap on [with a message](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/LocalDOMWindow.cpp)
+  and asks for one only [after a refusal](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp).
+- As in the message box, **Allowed voices** and **Text processing** do not apply in the web app, and a
+  reload of the page loses the recording.
 
 ## Text processing
 
@@ -277,8 +313,8 @@ see [conversation mode](conversation-mode.md#troubleshooting-and-diagnostics).
 The iOS keyboard covers half of the screen while it dictates. In the web app a person reads the
 chat while talking: the phone records without a keyboard, and the Mac transcribes.
 
-Only the microphone button in the chat composer starts a recording. Focusing the field never
-does. The button works as soon as the page shows it. The page may learn only later that the Mac
+The microphone button of a field starts a recording, and focusing the field never does. Widgets
+record [through their own interface](#one-interface-for-widgets). The button works as soon as the page shows it. The page may learn only later that the Mac
 can't transcribe, and then ends the recording. While it runs, a bar takes the place of the composer's controls: cancel, the level of the
 microphone, the recorded time, **Add text to message** and **Transcribe and send**. Nothing
 opens the keyboard except a tap on the text. There is no live transcript.
@@ -292,8 +328,10 @@ nothing is sent. If the chat is gone, the text appears in a notice with a Copy b
 1. [`opus-recorder.ts`](../../src/renderer/dictation/opus-recorder.ts) opens the microphone in the
    tap, reads 16 kHz mono through the dictation worklet and compresses it with WebCodecs
    `AudioEncoder` to Opus: 20 kbit/s in packets of 20 ms.
-2. [`RecordedDictationStore`](../../src/renderer/stores/RecordedDictationStore.ts) keeps every
-   packet in memory until the recording ends, and uploads about two seconds at a time with
+2. [`RecordedDictationStore`](../../src/renderer/stores/RecordedDictationStore.ts) owns the
+   recording of a field. Its
+   [`RecordingUpload`](../../src/renderer/dictation/recording-upload.ts) keeps every packet in
+   memory until the recording ends, and uploads about two seconds at a time with
    `recordedDictation.append`. Each part names its position, so repeating it is safe. The end
    travels with `recordedDictation.finish`, so a short recording needs only one answer.
 3. [`RecordedDictationLive`](../../src/services/dictation/RecordedDictationLive.ts) collects the
@@ -331,6 +369,7 @@ and a signal for when the field is gone. A field other than a chat supplies its 
 | The Mac does not answer although the connection works                                            | Says so after six seconds. After 45 it offers Try again           |
 | The connection is lost                                                                           | Recording goes on in memory and uploads afterwards                |
 | A call, a locked screen or another app takes the microphone                                      | Pauses, keeps the audio and offers Resume, Add and Send           |
+| A widget starts to record                                                                        | The same                                                          |
 | The engine fails                                                                                 | Starts over once from the audio on the Mac, then offers Try again |
 | The message cannot be sent                                                                       | The text stays in the message box                                 |
 | The page is reloaded or iOS removes it from memory                                               | The recording is lost. The chat says so afterwards.               |
@@ -362,11 +401,18 @@ reconnects, interruptions, failures, the time from the tap to the text and what 
 `tests/integration/phone-dictation.test.ts` drives the built web app (`pnpm build:browser`) at phone
 size with a sound file as the microphone, real compression and a lost connection. A scripted
 helper counts the packets. The same page also runs in Playwright's WebKit, if it is installed, with
-taps, a Mac that stops answering, a slow model and audio that never starts. With the two variables
+taps, a Mac that stops answering, a slow model and audio that never starts, and at iPad size with a
+widget that records, pauses and loses the microphone. With the two variables
 from [Opt-in native verification](#opt-in-native-verification) it also runs a short recording in
 WebKit and 30-second and 3-minute recordings through the real helper and model while desktop dictation transcribes, and prints the
 bytes per minute and the time from Send to the text. `pnpm visual:capture browser-phone-dictation`
 shows every state.
+
+With the same two variables and `CAKE_TEST_WIDGET_PACKAGES` (a directory with
+`@excalidraw/excalidraw@0.18.1` installed, such as `~/.cake/widget-packages`), it also draws and talks in
+the real Talk & Draw template in WebKit, and compares the time of each word with the moment its sound
+played. Playwright's WebKit cannot open a real microphone or be put in the background, so those need an
+iPad.
 
 ## Opt-in native verification
 

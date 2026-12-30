@@ -12,8 +12,7 @@ import {
 } from "../../contracts/artifacts/artifact-viewing";
 import type { Client } from "../client/Client";
 import { readWidgetImages } from "../lib/widget-images";
-import { speechUnavailable } from "./CaptureRecordingStore";
-import type { DictationStore } from "./DictationStore";
+import type { SpeechCaptureSource } from "../dictation/speech-capture-source";
 import type { ToastStore } from "./ToastStore";
 import { WidgetViewStore, type WidgetViewChat, type WidgetViewSource } from "./WidgetViewStore";
 
@@ -38,14 +37,13 @@ const messageKey = (origin: WidgetItemOrigin, chat: WidgetViewChat, id: string) 
 /** Every widget that this window shows. They share one microphone and one way into a chat. */
 export class WidgetViewsStore extends Store<{
   client: Pick<Client, "sessionChats" | "artifacts">;
-  dictation(): DictationStore;
+  /** How recordings in this window hear the user. */
+  speech(): SpeechCaptureSource;
   /** Ends dictation and voice mode in this window. */
   silence(): Promise<void>;
   /** What a chat is called. Null for one that takes no messages. */
   chat(sessionId: string): WidgetViewChat | null;
   toasts: Pick<ToastStore, "show">;
-  /** Why widgets can't record in this window. */
-  unavailable?: string;
 }> {
   private readonly sources = observable(new Map<string, WidgetViewSource>());
   private readonly closed = observable(new Set<string>());
@@ -84,7 +82,7 @@ export class WidgetViewsStore extends Store<{
   }
 
   get dictationUnavailable() {
-    return this.props.unavailable ?? speechUnavailable(this.props.dictation().state);
+    return this.props.speech().unavailable;
   }
 
   @child get views(): WidgetViewStore[] {

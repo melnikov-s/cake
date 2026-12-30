@@ -384,7 +384,8 @@ the Excalidraw skill's template.
   does neither. The click belongs to the document and the chat in which it was made, and ends with either. `stop()` starts
   the 60 seconds again only for an unused click, and only if it really waited for a recording to end.
 - **Recording.** Each recording is a `CaptureRecordingStore`, as for screenshots. The frame gets words, times and the
-  phase. `RootStore` stops widget recordings when dictation, voice mode or another window takes the microphone, and a
+  phase, and nothing about where Cake runs: `RootStore` chooses
+  [how this window hears the user](../development/dictation.md#one-interface-for-widgets). `RootStore` stops widget recordings when dictation, voice mode or another window takes the microphone, and a
   widget that starts ends those. Voice mode takes a moment to end: a start that waits for it is dropped if the document
   or chat changes, or if something else asks for the microphone later. Cake draws the status with Stop and Discard itself,
   and refuses buttons with those names. While the status is scrolled away, hidden or covered, `HiddenWidgetRecordings`

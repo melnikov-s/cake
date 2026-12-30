@@ -7,9 +7,14 @@ import { promisify } from "node:util";
 import { devices, expect as browserExpect, webkit, type Page } from "@playwright/test";
 import { Effect, Layer, Stream } from "effect";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { decodeArtifactLineageId } from "../../src/contracts/artifacts/artifact-lineage";
 import { Dictation } from "../../src/services/dictation/Dictation";
 import { makeDictationLive } from "../../src/services/dictation/DictationLive";
 import { ParakeetWorker } from "../../src/services/dictation/local-parakeet";
+import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
+import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
+import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
+import { minutesWidget } from "../fixtures/minutes-widget";
 import { installedDictationState } from "../helpers/dictation";
 import { phoneLayoutProblems } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
@@ -21,6 +26,9 @@ const helper = process.env.CAKE_DICTATION_TEST_HELPER;
 const run = promisify(execFile);
 // Only Chromium can play a file as the microphone.
 const { defaultBrowserType: _webkit, ...phone } = devices["iPhone 15"];
+const { defaultBrowserType: _safari, ...tablet } = devices["iPad Pro 11 landscape"];
+/** A directory with @excalidraw/excalidraw@0.18.1 installed, as Cake's widget-packages has it. */
+const widgetPackages = process.env.CAKE_TEST_WIDGET_PACKAGES;
 const shots = ".visual-captures/phone-dictation";
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -76,7 +84,13 @@ const playAsMicrophone = async (page: Page, path: string) => {
       });
       const output = context.createMediaStreamDestination();
       source.connect(output);
+      Object.assign(window, { testTrack: output.stream.getAudioTracks()[0] });
       source.start();
+      const starts = JSON.parse(document.documentElement.dataset.testSoundStarts ?? "[]");
+      document.documentElement.dataset.testSoundStarts = JSON.stringify([
+        ...starts,
+        performance.timeOrigin + performance.now(),
+      ]);
       return output.stream;
     };
   }, file);
@@ -89,6 +103,8 @@ const onPhone = (
     readonly dictation?: () => Layer.Layer<Dictation>;
     readonly engine?: "webkit";
     readonly prepare?: (page: Page) => Promise<void>;
+    readonly device?: typeof phone;
+    readonly earlierAnswer?: (turn: number) => string;
   },
   use: (
     context: Effect.Success<ReturnType<typeof remoteBrowser>> & {
@@ -105,9 +121,10 @@ const onPhone = (
         network,
         ...(setup.engine ? { engine: setup.engine } : { microphone: join(root, setup.microphone) }),
         ...(setup.dictation ? { dictation: setup.dictation() } : null),
+        ...(setup.earlierAnswer ? { earlierAnswer: setup.earlierAnswer } : null),
       });
       yield* Effect.promise(async () => {
-        const page = await cake.open(phone, async (opened) => {
+        const page = await cake.open(setup.device ?? phone, async (opened) => {
           if (setup.engine) await playAsMicrophone(opened, join(root, setup.microphone));
           await setup.prepare?.(opened);
           await opened.addInitScript(() => {
@@ -130,6 +147,65 @@ const onPhone = (
       });
     }).pipe(Effect.scoped),
   );
+
+type Cake = Parameters<Parameters<typeof onPhone>[1]>[0];
+const widgetId = "drawing";
+/** The last answer in the chat shows the widget. */
+const showsWidget = (turn: number) =>
+  turn === 299 ? `![Live](cake://artifact/${widgetId})` : `Earlier answer ${turn}`;
+/** Publishes a widget as an agent does, and opens it over the whole screen of the tablet. */
+async function openWidget(
+  { page, request, projectChatId, project }: Cake,
+  widget: { language: "html" | "react"; source: string; packageDirectory?: string },
+) {
+  const { language, source } = widget;
+  const compiled = await compileInlineWidget(language, source, "artifact", {
+    packageDirectory: widget.packageDirectory,
+  });
+  const lineageId = decodeArtifactLineageId(widgetId);
+  await request(
+    Effect.gen(function* () {
+      const browser = yield* Effect.flatMap(WidgetBrowserOutputs, (outputs) =>
+        outputs.retain(compiled),
+      );
+      yield* Effect.flatMap(ArtifactStorage, (storage) =>
+        storage.publishWithLink(
+          {
+            lineageId,
+            expectedLatestRevision: 0,
+            workingDirectory: project,
+            snapshot: {
+              protocol: "cake.artifact/v1",
+              id: widgetId,
+              sessionId: projectChatId,
+              revision: 1,
+              kind: "widget",
+              title: "Board",
+              payload: {
+                language,
+                source,
+                browser,
+                brief: "Fixture",
+                generationSessionId: "generated",
+              },
+              fallback: { markdown: "Board" },
+              interaction: { mode: "present" },
+            },
+          },
+          {
+            lineageId,
+            target: { type: "session", sessionId: projectChatId },
+            selection: { mode: "follow-latest" },
+            createdAt: new Date(0).toISOString(),
+          },
+        ),
+      );
+    }),
+  );
+  await page.goto(new URL(`/project-chat/${projectChatId.split(":")[1]}`, page.url()).href);
+  await button(page, "View Board fullscreen").last().tap();
+  return page.locator('iframe[title="Board"]').last().contentFrame();
+}
 
 const scriptedEngine = () =>
   Layer.mock(Dictation, {
@@ -328,6 +404,60 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
   }, 60_000);
 
   it(
+    "gives a widget on a tablet its words with times, across a pause and a lost microphone",
+    () =>
+      onPhone({ ...safari, device: tablet, earlierAnswer: showsWidget }, async (cake) => {
+        const { page, model: chat } = cake;
+        const frame = await openWidget(cake, { language: "html", source: minutesWidget });
+        const elapsed = async () =>
+          frame.locator("body").evaluate(() => Reflect.get(globalThis, "cake").dictation.timeAt());
+        const spoken = () =>
+          frame
+            .locator("body")
+            .evaluate(() => Reflect.get(globalThis, "cake").dictation.getSnapshot());
+        await expect(
+          frame.locator("body").evaluate(() => Reflect.get(globalThis, "cake").dictation.start()),
+        ).rejects.toThrow("only right after the user clicks");
+        await button(page, "Take minutes").tap();
+        await browserExpect(button(page, "Stop recording in Board")).toBeVisible();
+        await browserExpect.poll(elapsed).toBeGreaterThan(1_400);
+        await button(page, "Mark this moment").tap();
+        await page.screenshot({ path: `${shots}/webkit-tablet-widget.png` });
+        await button(page, "Pause").tap();
+        const pausedAt = await elapsed();
+        await pause(2_000);
+        expect(await elapsed()).toBe(pausedAt);
+        await button(page, "Resume").tap();
+        await browserExpect.poll(elapsed).toBeGreaterThan(3_400);
+
+        // iOS mutes the microphone of a page behind another app.
+        await page.evaluate(() => {
+          const { testTrack } = window as unknown as { testTrack: MediaStreamTrack };
+          testTrack.dispatchEvent(new Event("mute"));
+        });
+        await browserExpect(page.getByText("Recording in Board paused")).toBeVisible();
+        await page.screenshot({ path: `${shots}/webkit-tablet-widget-interrupted.png` });
+        expect(await spoken()).toMatchObject({
+          phase: "paused",
+          error: expect.stringContaining("took the microphone"),
+        });
+        await button(page, "Resume").tap();
+        const before = await elapsed();
+        await browserExpect.poll(elapsed).toBeGreaterThan(before + 1_400);
+        await button(page, "Mark this moment").tap();
+        // The scripted engine says a word only for a whole second.
+        await pause(1_200);
+        await button(page, "Send minutes").tap();
+        await browserExpect(page.getByText("Sent to “", { exact: false })).toBeVisible();
+        const sent = /s0 s1 [^|]*\| (\d+):(\w+), (\d+):(\w+)/.exec(chat.requests.at(-1)!)!;
+        // Each second of sound is a word, so a mark must be on the word of its own second.
+        for (const [time, word] of [sent.slice(1, 3), sent.slice(3, 5)])
+          expect(Math.abs(Number(time) / 1_000 - (Number(word!.slice(1)) + 0.5))).toBeLessThan(1.2);
+      }),
+    90_000,
+  );
+
+  it(
     "recovers when Safari never starts the audio or never finishes the compression",
     () =>
       onPhone(
@@ -506,6 +636,131 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
       );
     },
     420_000,
+  );
+
+  it.skipIf(!existsSync(webkit.executablePath()) || !widgetPackages)(
+    "matches words to strokes in Talk & Draw on a tablet, before and after a pause",
+    async () => {
+      const [aiff, spoken] = [join(root, "draw.aiff"), join(root, "draw-voice.wav")];
+      await run("/usr/bin/say", [
+        "-v",
+        "Samantha",
+        "-o",
+        aiff,
+        "Move this [[slnc 2500]] over here.",
+      ]);
+      await run("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, spoken]);
+      const file = await readFile(spoken);
+      const pcm = file.subarray(file.indexOf("data") + 8);
+      const samples = new Int16Array(
+        pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1)),
+      );
+      const lead = 1_500;
+      await writeFile(
+        join(root, "draw.wav"),
+        wav(
+          Int16Array.from(
+            { length: lead * 16 + samples.length + 16_000 },
+            (_, i) => samples[i - lead * 16] ?? 0,
+          ),
+        ),
+      );
+      /** When each half of the sentence becomes audible, from the start of the sound. */
+      const loud = Array.from(samples, (sample) => Math.abs(sample) > 600);
+      const first = loud.indexOf(true);
+      const quiet = loud.findIndex(
+        (_, i) => i > first && !loud.slice(i, i + 16_000).includes(true),
+      );
+      const second = loud.indexOf(true, quiet);
+      const onset = { move: lead + first / 16, over: lead + second / 16 };
+      await onPhone(
+        {
+          microphone: "draw.wav",
+          dictation: realEngine,
+          engine: "webkit",
+          device: tablet,
+          earlierAnswer: showsWidget,
+        },
+        async (cake) => {
+          const { page, model: chat } = cake;
+          const source = await readFile(
+            resolve(".agents/skills/excalidraw-artifacts/assets/editor.tsx"),
+            "utf8",
+          );
+          const frame = await openWidget(cake, {
+            language: "react",
+            source,
+            packageDirectory: widgetPackages!,
+          });
+          await browserExpect(frame.locator(".excalidraw canvas").first()).toBeVisible();
+          const body = frame.locator("body");
+          await body.evaluate(() => {
+            const { dictation } = Reflect.get(globalThis, "cake");
+            dictation.subscribe(() => {
+              const { words } = dictation.getSnapshot();
+              if (words.length) document.body.dataset.words = JSON.stringify(words);
+            });
+          });
+          const sounds = async (): Promise<number[]> =>
+            JSON.parse((await page.locator("html").getAttribute("data-test-sound-starts")) ?? "[]");
+          /** The recording's time at a moment of the page. */
+          const recordingTime = async (at: number) =>
+            body.evaluate((_, moment) => {
+              const { dictation } = Reflect.get(globalThis, "cake");
+              return dictation.timeAt(moment - performance.timeOrigin);
+            }, at);
+          const strokeAt = async (moment: number, y: number) => {
+            await pause(Math.max(0, moment - Date.now()));
+            const area = (await frame.getByLabel(/^Temporary marks/).boundingBox())!;
+            await page.mouse.move(area.x + 300, area.y + y);
+            await page.mouse.down();
+            for (let step = 1; step <= 8; step++)
+              await page.mouse.move(area.x + 300 + step * 12, area.y + y + (step % 2) * 12);
+            await page.mouse.up();
+          };
+          const expected: { word: RegExp; at: number }[] = [];
+          await button(page, "Talk & Draw").tap();
+          for (const [round, y] of [250, 450].entries()) {
+            if (round) await button(page, "Resume").tap();
+            await browserExpect.poll(async () => (await sounds()).length).toBe(round + 1);
+            const started = (await sounds())[round]!;
+            await strokeAt(started + onset.move + 500, y);
+            await strokeAt(started + onset.over + 500, y + 80);
+            expected.push(
+              { word: /^move/i, at: await recordingTime(started + onset.move) },
+              { word: /^over/i, at: await recordingTime(started + onset.over) },
+            );
+            await pause(1_200);
+            if (round === 0) {
+              await page.screenshot({ path: `${shots}/webkit-talk-and-draw.png` });
+              await button(page, "Pause").tap();
+              await pause(3_000);
+            }
+          }
+          await button(page, "Send").last().tap();
+          await browserExpect(page.getByText("Sent to “", { exact: false })).toBeVisible({
+            timeout: 30_000,
+          });
+          const words: { text: string; startMs: number }[] = JSON.parse(
+            (await body.getAttribute("data-words"))!,
+          );
+          const errors = expected.map(({ word, at }, index) => {
+            const found = words.filter(({ text }) => word.test(text))[Math.floor(index / 2)]!;
+            return Math.round(found.startMs - at);
+          });
+          const request = chat.requests.findLast((body) => body.includes("From the widget"))!;
+          const narration = request
+            .slice(request.lastIndexOf("From the widget"))
+            .split("Marks, in scene coordinates")[0]!;
+          console.log(JSON.stringify({ wordStartErrorsMs: errors, narration }));
+          for (const error of errors) expect(Math.abs(error)).toBeLessThan(500);
+          expect(narration).toMatch(
+            /Move \[1\] this\W+n?over \[2\] here\W+n?Move \[3\] this\W+n?over \[4\] here/i,
+          );
+        },
+      );
+    },
+    180_000,
   );
 
   it.skipIf(!existsSync(webkit.executablePath()))(

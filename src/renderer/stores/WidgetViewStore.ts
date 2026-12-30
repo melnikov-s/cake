@@ -95,12 +95,18 @@ export class WidgetViewStore extends Store<{
   }
 
   @child get recording(): CaptureRecordingStore | undefined {
-    const { dictation } = this.props.views.props;
+    const { speech, toasts } = this.props.views.props;
     return this.recordingId
       ? createStore(CaptureRecordingStore, {
           key: this.recordingId,
-          speech: dictation().props,
-          dictation,
+          source: speech(),
+          onInterrupted: (message) =>
+            toasts.show({
+              tone: "warning",
+              title: `Recording in ${this.title} paused`,
+              message,
+              coalesceKey: `widget-recording-interrupted:${this.props.id}`,
+            }),
         })
       : undefined;
   }

@@ -17,7 +17,9 @@ import {
   observeSurfaceEvents,
 } from "../../../src/renderer/observers/surface-events";
 import { observerClient, observerRuntime } from "./observers/observer-test-runtime";
-import type { Client } from "../../../src/renderer/client/Client";
+import { createStore, mount } from "r-state-tree";
+import { ClientError, type Client } from "../../../src/renderer/client/Client";
+import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { AppNotifications } from "../../../src/renderer/components/app-notifications";
 import { ArtifactHost } from "../../../src/renderer/components/artifact-host";
 import { minutesWidget as minutes } from "../../fixtures/minutes-widget";
@@ -32,7 +34,15 @@ vi.mock("esbuild", () => ({ build: vi.fn() }));
 /** What the widget offers to its own code. */
 interface WidgetApi {
   opened: string;
-  dictation: Record<"start" | "pause" | "resume" | "stop" | "cancel", () => Promise<unknown>>;
+  dictation: Record<"start" | "pause" | "resume" | "stop" | "cancel", () => Promise<unknown>> & {
+    getSnapshot(): {
+      phase: string;
+      text: string;
+      elapsedMs: number;
+      error: string | null;
+      unavailable: string | null;
+    };
+  };
   chat: { send(message: unknown): Promise<unknown> };
   actions: { set(actions: unknown): Promise<unknown> };
 }
@@ -69,6 +79,7 @@ afterEach(() => {
 function setup(
   options: {
     browserHost?: boolean;
+    connection?: ConnectionStore;
     prompt?: Client["sessionChats"]["prompt"];
     flushWindowState?: () => Promise<void>;
   } = {},
@@ -89,10 +100,16 @@ function setup(
       sessionSummary({ sessionId: "release", projectPath: "/project", title: "Release" }),
     ],
     browserHost: options.browserHost,
+    connection: options.connection,
     flushWindowState: options.flushWindowState,
-    microphone: audio.speech.microphone,
+    // Each app has only its own way to hear the user.
+    ...(options.browserHost
+      ? { opusRecorder: audio.opusRecorder }
+      : { microphone: audio.speech.microphone }),
     client: {
-      dictation: audio.speech.dictation,
+      ...(options.browserHost
+        ? { recordedDictation: audio.recordedDictation }
+        : { dictation: audio.speech.dictation }),
       inlineWidgets: { open: widgets.open },
       sessionChats: { prompt },
       windowState: { respondFlush },
@@ -213,85 +230,98 @@ it("offers the buttons of each view and state on Cake's toolbar", async () => {
   expect(chat.ui.getByRole("button", { name: "Copy minutes" })).toBeTruthy();
 });
 
-it("sends speech, times and a picture to the chat of the view, once, and leaves its draft alone", async () => {
-  using test = setup({
-    prompt: vi
-      .fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make(crypto.randomUUID()))
-      .mockRejectedValueOnce(new Error("Connection lost")),
-  });
-  const draft = test.root.sessionRegistry.load("planning", "/project").conversationSessionStore
-    .composerStore.draftStore;
-  draft.setText("Keep my unsent draft");
-  const view = await test.show();
-  test.notifications();
-  await test.press("Take minutes");
-  await test.audio.wait(800);
-  await test.press("Mark this moment");
-  await test.press("Pause");
-  expect(test.audio.listening).toBe(false);
-  // Time that passes in the break belongs to no word and no stamp.
-  await test.audio.wait(5_000);
-  await test.press("Mark this moment");
-  await test.press("Resume");
-  await test.audio.wait(1_000);
+/** The same widget, with nothing in it that knows where it runs. */
+const apps = [
+  ["Mac app", false],
+  ["browser app", true],
+] as const;
 
-  await test.press("Send minutes");
-  await screen.findByText(/did not work in Minutes/);
-  expect(screen.getByText("Connection lost")).toBeTruthy();
-  await test.press("Send minutes");
-  await screen.findByText("Sent to “Planning”");
-  expect(test.prompt).toHaveBeenCalledTimes(2);
-  const [first, second] = test.prompt.mock.calls.map(([message]) => message);
-  // The first one may have arrived although its answer did not. The backend knows it by its ID.
-  expect(second).toEqual(first);
-  expect(first).toMatchObject({
-    sessionId: "planning",
-    text: "From the widget “Minutes” (cake://artifact/minutes@r3):\n\nThe budget is approved | 800:is, 800:is",
-    attachments: [{ mimeType: "image/png" }],
-  });
-  expect(draft.text).toBe("Keep my unsent draft");
-  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+it.each(apps)(
+  "sends speech, times and a picture to the chat of the view, once, and leaves its draft alone (%s)",
+  async (_app, browserHost) => {
+    using test = setup({
+      browserHost,
+      prompt: vi
+        .fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make(crypto.randomUUID()))
+        .mockRejectedValueOnce(new Error("Connection lost")),
+    });
+    const draft = test.root.sessionRegistry.load("planning", "/project").conversationSessionStore
+      .composerStore.draftStore;
+    draft.setText("Keep my unsent draft");
+    const view = await test.show();
+    test.notifications();
+    await test.press("Take minutes");
+    await test.audio.wait(800);
+    await test.press("Mark this moment");
+    await test.press("Pause");
+    expect(test.audio.listening).toBe(false);
+    // Time that passes in the break belongs to no word and no stamp.
+    await test.audio.wait(5_000);
+    await test.press("Mark this moment");
+    await test.press("Resume");
+    await test.audio.wait(1_000);
 
-  await expect(view.api.chat.send({ id: "two", text: "Once" })).rejects.toThrow(
-    "only after the user clicks",
-  );
-  await test.press("Take minutes");
-  await act(async () => {
-    await view.api.chat.send({ id: `${view.api.opened}-0`, text: "again" });
-    await Promise.all([
-      view.api.chat.send({ id: "two", text: "Once" }),
-      view.api.chat.send({ id: "two", text: "Once" }),
-    ]);
-  });
-  expect(test.prompt).toHaveBeenCalledTimes(3);
-  // One click is one message.
-  await expect(view.api.chat.send({ id: "three", text: "More" })).rejects.toThrow(
-    "only after the user clicks",
-  );
-});
+    await test.press("Send minutes");
+    await screen.findByText(/did not work in Minutes/);
+    expect(screen.getByText("Connection lost")).toBeTruthy();
+    await test.press("Send minutes");
+    await screen.findByText("Sent to “Planning”");
+    expect(test.prompt).toHaveBeenCalledTimes(2);
+    const [first, second] = test.prompt.mock.calls.map(([message]) => message);
+    // The first one may have arrived although its answer did not. The backend knows it by its ID.
+    expect(second).toEqual(first);
+    expect(first).toMatchObject({
+      sessionId: "planning",
+      text: "From the widget “Minutes” (cake://artifact/minutes@r3):\n\nThe budget is approved | 800:is, 800:is",
+      attachments: [{ mimeType: "image/png" }],
+    });
+    expect(draft.text).toBe("Keep my unsent draft");
+    await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
 
-it("starts the microphone only after a real click on the toolbar of the same view", async () => {
-  using test = setup();
-  const view = await test.show();
-  const other = await test.show({ record: record("agenda") });
-  const button = await waitFor(() => view.ui.getByRole("button", { name: "Take minutes" }));
-  await expect(view.api.dictation.start()).rejects.toThrow("only right after the user clicks");
-  await userEvent.click(button);
-  await act(async () => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-  expect(test.audio.listening).toBe(false);
+    await expect(view.api.chat.send({ id: "two", text: "Once" })).rejects.toThrow(
+      "only after the user clicks",
+    );
+    await test.press("Take minutes");
+    await act(async () => {
+      await view.api.chat.send({ id: `${view.api.opened}-0`, text: "again" });
+      await Promise.all([
+        view.api.chat.send({ id: "two", text: "Once" }),
+        view.api.chat.send({ id: "two", text: "Once" }),
+      ]);
+    });
+    expect(test.prompt).toHaveBeenCalledTimes(3);
+    // One click is one message.
+    await expect(view.api.chat.send({ id: "three", text: "More" })).rejects.toThrow(
+      "only after the user clicks",
+    );
+  },
+);
 
-  await test.press("Take minutes");
-  await test.audio.wait(200);
-  expect(test.audio.listening).toBe(true);
-  // One click is one start, for one view.
-  await expect(other.api.dictation.start()).rejects.toThrow("only right after the user clicks");
-  await act(async () => view.api.dictation.pause());
-  await expect(view.api.dictation.resume()).rejects.toThrow("only right after the user clicks");
-  await test.press("Mark this moment");
-  await test.audio.wait(4_000);
-  await expect(view.api.dictation.resume()).rejects.toThrow("only right after the user clicks");
-  expect(test.audio.listening).toBe(false);
-});
+it.each(apps)(
+  "starts the microphone only after a real click on the toolbar of the same view (%s)",
+  async (_app, browserHost) => {
+    using test = setup({ browserHost });
+    const view = await test.show();
+    const other = await test.show({ record: record("agenda") });
+    const button = await waitFor(() => view.ui.getByRole("button", { name: "Take minutes" }));
+    await expect(view.api.dictation.start()).rejects.toThrow("only right after the user clicks");
+    await userEvent.click(button);
+    await act(async () => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(test.audio.listening).toBe(false);
+
+    await test.press("Take minutes");
+    await test.audio.wait(200);
+    expect(test.audio.listening).toBe(true);
+    // One click is one start, for one view.
+    await expect(other.api.dictation.start()).rejects.toThrow("only right after the user clicks");
+    await act(async () => view.api.dictation.pause());
+    await expect(view.api.dictation.resume()).rejects.toThrow("only right after the user clicks");
+    await test.press("Mark this moment");
+    await test.audio.wait(4_000);
+    await expect(view.api.dictation.resume()).rejects.toThrow("only right after the user clicks");
+    expect(test.audio.listening).toBe(false);
+  },
+);
 
 it("lets a click act only in the chat in which it was made", async () => {
   using test = setup();
@@ -387,14 +417,133 @@ it.each(["reload", "chat change", "another widget"] as const)(
   },
 );
 
-it("says why recording is impossible in the browser app", async () => {
+it("says why a widget in the browser app can't record", async () => {
   using test = setup({ browserHost: true });
   const view = await test.show();
   await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
   test.notifications();
+  const recorded = test.root.recordedDictationStore!;
+  act(() => recorded.applyAvailability({ problem: "Your Mac has no speech model yet." }));
+  expect(view.api.dictation.getSnapshot().unavailable).toBe("Your Mac has no speech model yet.");
   await test.press("Take minutes");
-  await screen.findByText("Recording in a widget needs the Cake desktop app.");
+  await screen.findByText("Your Mac has no speech model yet.");
+  act(() => recorded.applyAvailability({}));
+
+  test.audio.browser.refusal = new Error("Cake has no access to the microphone.");
+  await test.press("Take minutes");
+  await screen.findByText("Cake has no access to the microphone.");
   expect(test.audio.listening).toBe(false);
+  expect(view.api.dictation.getSnapshot().phase).toBe("idle");
+
+  test.audio.browser.refusal = undefined;
+  await test.press("Take minutes");
+  expect(test.audio.listening).toBe(true);
+});
+
+it("pauses when the browser loses the microphone, and keeps what was said and marked", async () => {
+  using test = setup({ browserHost: true });
+  const view = await test.show();
+  test.notifications();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.press("Take minutes");
+  await test.audio.wait(800);
+  await test.press("Mark this moment");
+  // Another app is in front for a minute.
+  test.audio.sleep(60_000);
+  await test.audio.interrupt("Another app took the microphone. Your recording is kept.");
+  await screen.findByText("Recording in Minutes paused");
+  expect(view.api.dictation.getSnapshot()).toMatchObject({
+    phase: "paused",
+    elapsedMs: 800,
+    error: "Another app took the microphone. Your recording is kept.",
+  });
+  await expect(view.api.dictation.resume()).rejects.toThrow("only right after the user clicks");
+
+  await test.press("Resume");
+  await test.audio.wait(400);
+  await test.press("Mark this moment");
+  await test.audio.wait(600);
+  await test.press("Send minutes");
+  await waitFor(() => expect(test.prompt).toHaveBeenCalledOnce());
+  expect(test.prompt.mock.calls[0]![0].text).toContain(
+    "The budget is approved | 800:is, 1200:approved",
+  );
+  expect(test.audio.browser.reports).toEqual([
+    expect.objectContaining({ outcome: "transcribed", recordedMs: 1_800, interruptions: 1 }),
+  ]);
+});
+
+it("keeps a recording that the Mac could not turn into words, and reads it on the next click", async () => {
+  using test = setup({ browserHost: true });
+  const view = await test.show();
+  test.notifications();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.press("Take minutes");
+  await test.audio.wait(1_800);
+  test.audio.browser.failures.push(new Error("Cake can't reach your Mac."));
+  await test.press("Send minutes");
+  await screen.findByText("Cake can't reach your Mac.");
+  expect(test.prompt).not.toHaveBeenCalled();
+  expect(view.api.dictation.getSnapshot()).toMatchObject({
+    phase: "stopped",
+    error: "Cake can't reach your Mac.",
+  });
+  await test.press("Send minutes");
+  await waitFor(() => expect(test.prompt).toHaveBeenCalledOnce());
+  expect(test.prompt.mock.calls[0]![0].text).toContain("The budget is approved");
+});
+
+it("tells a widget that the Mac is out of reach instead of waiting forever", async () => {
+  using connection = mount(createStore(ConnectionStore, {}));
+  connection.connectionChanged(true);
+  using test = setup({ browserHost: true, connection });
+  const view = await test.show();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.press("Take minutes");
+  await test.audio.wait(1_800);
+  act(() => connection.connectionChanged(false));
+  test.audio.browser.failures.push(new ClientError("transport", "test", "Lost", "test"));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    await test.click(view);
+    const stopped = expect(view.api.dictation.stop()).rejects.toThrow("Cake can't reach your Mac");
+    await test.audio.wait(100);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await stopped;
+  } finally {
+    vi.useRealTimers();
+  }
+  act(() => connection.connectionChanged(true));
+  await test.press("Send minutes");
+  await waitFor(() => expect(test.prompt).toHaveBeenCalledOnce());
+  expect(test.prompt.mock.calls[0]![0].text).toContain("The budget is approved");
+});
+
+it("shares the browser's microphone between a widget and the message box", async () => {
+  using test = setup({ browserHost: true });
+  const view = await test.show();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  const box = test.root.recordedDictationStore!;
+  const inserted: string[] = [];
+  const target = {
+    id: "box",
+    signal: new AbortController().signal,
+    insert: (text: string) => void inserted.push(text),
+  };
+  await act(async () => box.start(target));
+  await test.audio.wait(1_000);
+  await test.press("Take minutes");
+  expect(box.phase).toBe("paused");
+  expect(box.problem).toBe("A widget started listening. Your recording is kept.");
+  await test.audio.wait(1_000);
+  await act(async () => box.resume());
+  expect(test.root.widgetViewsStore.views[0]!.recording?.phase).toBe("stopped");
+  expect(box.phase).toBe("recording");
+  // The widget's words don't need the microphone, so they arrive all the same.
+  await waitFor(() => expect(view.api.dictation.getSnapshot().text).toBe("and the"));
+  await test.audio.wait(1_000);
+  await act(async () => box.done());
+  await waitFor(() => expect(inserted).toEqual(["The budget is approved"]));
 });
 
 it("lets only one thing record: another widget, dictation or voice mode takes over", async () => {
@@ -426,39 +575,42 @@ it("lets only one thing record: another widget, dictation or voice mode takes ov
   expect(two!.recording?.active).toBe(false);
 });
 
-it("stops with Cake's own button, with a reload and with the loss of its chat, and keeps the words", async () => {
-  using test = setup();
-  const view = await test.show();
-  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
-  await test.press("Take minutes");
-  await test.audio.wait(1_000);
-  await act(async () => view.api.actions.set([]));
-  await userEvent.click(view.ui.getByRole("button", { name: "Stop recording in Minutes" }));
-  expect(test.audio.listening).toBe(false);
-  await waitFor(() =>
-    expect(view.page.document.querySelector("#lines")!.textContent).toContain("The budget"),
-  );
+it.each(apps)(
+  "stops with Cake's own button, with a reload and with the loss of its chat, and keeps the words (%s)",
+  async (_app, browserHost) => {
+    using test = setup({ browserHost });
+    const view = await test.show();
+    await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+    await test.press("Take minutes");
+    await test.audio.wait(1_000);
+    await act(async () => view.api.actions.set([]));
+    await userEvent.click(view.ui.getByRole("button", { name: "Stop recording in Minutes" }));
+    expect(test.audio.listening).toBe(false);
+    await waitFor(() =>
+      expect(view.page.document.querySelector("#lines")!.textContent).toContain("The budget"),
+    );
 
-  await test.press("Resume");
-  await test.audio.wait(300);
-  const reloaded = await test.widgets.load(view.frame);
-  expect(test.audio.listening).toBe(false);
-  await waitFor(() =>
-    expect(reloaded.document.querySelector("#lines")!.textContent).toContain("The budget"),
-  );
+    await test.press("Resume");
+    await test.audio.wait(300);
+    const reloaded = await test.widgets.load(view.frame);
+    expect(test.audio.listening).toBe(false);
+    await waitFor(() =>
+      expect(reloaded.document.querySelector("#lines")!.textContent).toContain("The budget"),
+    );
 
-  await test.press("Resume");
-  await test.audio.wait(300);
-  expect(test.audio.listening).toBe(true);
-  view.update({ openedFrom: "release" });
-  await waitFor(() => expect(test.audio.listening).toBe(false));
-  expect(view.ui.getByRole("button", { name: "Discard the recording in Minutes" })).toBeTruthy();
-  // A document that Cake did not write says nothing about itself.
-  await test.press("Resume");
-  await test.audio.wait(300);
-  act(() => void view.frame.dispatchEvent(new Event("load")));
-  expect(test.audio.listening).toBe(false);
-});
+    await test.press("Resume");
+    await test.audio.wait(300);
+    expect(test.audio.listening).toBe(true);
+    view.update({ openedFrom: "release" });
+    await waitFor(() => expect(test.audio.listening).toBe(false));
+    expect(view.ui.getByRole("button", { name: "Discard the recording in Minutes" })).toBeTruthy();
+    // A document that Cake did not write says nothing about itself.
+    await test.press("Resume");
+    await test.audio.wait(300);
+    act(() => void view.frame.dispatchEvent(new Event("load")));
+    expect(test.audio.listening).toBe(false);
+  },
+);
 
 it("hands over the words of a view that closes, and holds the window while a recording is open", async () => {
   using test = setup();

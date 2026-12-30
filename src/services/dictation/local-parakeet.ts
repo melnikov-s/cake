@@ -389,15 +389,16 @@ export class ParakeetWorker {
   async transcribeOpus(
     audio: { readonly utteranceId: string; readonly opus: string; readonly final: boolean },
     vocabulary: readonly VocabularyEntry[],
-  ) {
+    wordTimes = false,
+  ): Promise<TimedTranscript> {
     if (this.failure) throw this.failure;
     const response = this.response(30_000);
     this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", pcm: "", ...audio, vocabulary })}\n`,
+      `${JSON.stringify({ operation: "transcribe", pcm: "", ...audio, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");
-    return reply.text;
+    return { text: reply.text, ...(reply.words && { words: reply.words }) };
   }
   async endRound(speakerRoundId: string) {
     if (this.failure) throw this.failure;

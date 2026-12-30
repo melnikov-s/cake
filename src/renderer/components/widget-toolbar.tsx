@@ -211,7 +211,12 @@ const RecordingStatus = observer(function RecordingStatus({ view }: { view: Widg
             <VoiceMeter level={recording.level} size="sm" />
           )
         ) : (
-          <span>{recording.paused ? "Paused" : "Recorded"}</span>
+          <>
+            {recording.recognizing && <LoadingSpinner />}
+            <span>
+              {recording.paused ? "Paused" : recording.recognizing ? "Transcribing" : "Recorded"}
+            </span>
+          </>
         )}
         {captureTime(recording.elapsedMs)}
       </span>
