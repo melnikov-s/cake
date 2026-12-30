@@ -187,6 +187,7 @@ const otherIds: Readonly<Record<string, string>> = {
   occurrenceId: "automation occurrence",
   optionId: "choice in a widget",
   partId: "queued message",
+  presetId: "model preset",
   reference: "attachment",
   replyToMessageId: "message between sessions",
   requestId: "retry key",

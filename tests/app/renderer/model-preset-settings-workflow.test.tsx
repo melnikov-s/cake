@@ -72,7 +72,7 @@ async function renderSettings(client: TestClientOverrides = {}, presets: ModelPr
   };
 }
 function row(name: string) {
-  const article = screen.getByText(name).closest("article");
+  const article = screen.getByText(name, { ignore: "option" }).closest("article");
   if (!article) throw new Error(`Missing preset row: ${name}`);
   return within(article);
 }
@@ -327,7 +327,7 @@ describe("Model preset settings workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: /GPT-5.6 Sol/ }));
     await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     await fixture.user.click(screen.getByRole("button", { name: "Save preset" }));
-    await screen.findByText("Focused review");
+    await screen.findByText("Focused review", { ignore: "option" });
     expect(
       row("Focused review").getByRole("button", { name: "Default", pressed: true }),
     ).toBeDefined();
@@ -342,7 +342,7 @@ describe("Model preset settings workflow", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     await rename(fixture.user, "Focused review", "Final review");
-    await screen.findByText("Final review");
+    await screen.findByText("Final review", { ignore: "option" });
     expect(update).toHaveBeenCalledWith(
       { ...created, name: "Final review" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -436,9 +436,9 @@ describe("Model preset settings workflow", () => {
     const remove = vi.fn<Client["modelPresets"]["remove"]>(async () => ({ presets: [preset] }));
     using fixture = await renderSettings({ modelPresets: { create, remove } });
     await fixture.user.click(row(preset.name).getByRole("button", { name: "Duplicate" }));
-    await screen.findByText(copy.name);
+    await screen.findByText(copy.name, { ignore: "option" });
     await fixture.user.click(row(copy.name).getByRole("button", { name: "Delete" }));
-    expect(screen.queryByText(copy.name)).toBeNull();
+    expect(screen.queryByText(copy.name, { ignore: "option" })).toBeNull();
     expect(remove).not.toHaveBeenCalled();
     await act(async () => complete({ presets: [preset, copy] }));
     await waitFor(() =>
@@ -447,8 +447,8 @@ describe("Model preset settings workflow", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
-    expect(screen.queryByText(copy.name)).toBeNull();
-    expect(screen.getByText(preset.name)).toBeDefined();
+    expect(screen.queryByText(copy.name, { ignore: "option" })).toBeNull();
+    expect(screen.getByText(preset.name, { ignore: "option" })).toBeDefined();
   });
 
   it("preserves another window's newer name and default when a pending save returns stale data", async () => {
@@ -461,7 +461,7 @@ describe("Model preset settings workflow", () => {
 
     await rename(fixture.user, preset.name, "Local edit");
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
-    expect(screen.getByText("Local edit")).toBeDefined();
+    expect(screen.getByText("Local edit", { ignore: "option" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Set default", pressed: false })).toBeDefined();
 
     await fixture.publishPresets({
@@ -469,11 +469,11 @@ describe("Model preset settings workflow", () => {
       defaultPresetId: preset.id,
     });
     // The in-flight local edit remains visible until its command settles.
-    expect(screen.getByText("Local edit")).toBeDefined();
+    expect(screen.getByText("Local edit", { ignore: "option" })).toBeDefined();
     await act(async () => complete({ presets: [{ ...preset, name: "Local edit" }] }));
 
-    await screen.findByText("Changed in another window");
-    expect(screen.queryByText("Local edit")).toBeNull();
+    await screen.findByText("Changed in another window", { ignore: "option" });
+    expect(screen.queryByText("Local edit", { ignore: "option" })).toBeNull();
     expect(
       row("Changed in another window").getByRole("button", { name: "Default", pressed: true }),
     ).toBeDefined();
@@ -504,13 +504,13 @@ describe("Model preset settings workflow", () => {
     expect(screen.getByText("Catalog offline", { exact: true })).toBeDefined();
     expect(row(preset.name).getByText("Model unavailable")).toBeDefined();
     await rename(fixture.user, preset.name, "Local edit");
-    expect(screen.getByText("Local edit")).toBeDefined();
+    expect(screen.getByText("Local edit", { ignore: "option" })).toBeDefined();
     await act(async () => fail(new Error("Save failed")));
     await screen.findByText(/Save failed/);
-    expect(screen.queryByText("Local edit")).toBeNull();
-    expect(screen.getByText(preset.name)).toBeDefined();
+    expect(screen.queryByText("Local edit", { ignore: "option" })).toBeNull();
+    expect(screen.getByText(preset.name, { ignore: "option" })).toBeDefined();
     await rename(fixture.user, preset.name, "Recovered review");
-    await screen.findByText("Recovered review");
+    await screen.findByText("Recovered review", { ignore: "option" });
     await waitFor(() => expect(screen.queryByText(/Save failed/)).toBeNull());
     expect(update).toHaveBeenLastCalledWith(
       { ...unavailable, name: "Recovered review" },
