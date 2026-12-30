@@ -197,6 +197,8 @@ const otherIds: Readonly<Record<string, string>> = {
   topicId: "memory topic",
   turnIds: "memory messages",
   voiceIds: "voices",
+  "diagnostics.search.batchId": "merge batch",
+  "diagnostics.search.turnId": "session turn",
   "worktrees.startMergeBatch.repair.target": "full Git commit ID",
   "worktrees.mergeNow.batchId": "merge batch",
   "worktrees.mergeNow.target": "full Git commit ID",
