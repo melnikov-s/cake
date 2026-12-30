@@ -4,43 +4,46 @@ Cake can speak on this Mac for [conversation mode](conversation-mode.md) and rea
 widgets. It needs Apple Silicon and macOS 14 or later. Installed users need no Python,
 Swift or Xcode.
 
-| Engine     | Needs    | Voice           | Model                                                        |
-| ---------- | -------- | --------------- | ------------------------------------------------------------ |
-| Phonon 31M | macOS 15 | Everly, English | [134 MB](../../src/services/speech/phonon-manifest.json)     |
-| Pocket TTS | macOS 14 | Alba, English   | [370 MB](../../src/services/speech/pocket-tts-manifest.json) |
+| Mac                | Engine     | Voices                        | Model                                                        |
+| ------------------ | ---------- | ----------------------------- | ------------------------------------------------------------ |
+| macOS 15 and later | Phonon 31M | 37 English, Everly by default | [134 MB](../../src/services/speech/phonon-manifest.json)     |
+| macOS 14           | Pocket TTS | Alba, English                 | [370 MB](../../src/services/speech/pocket-tts-manifest.json) |
 
-Phonon keeps its state in Core ML, which macOS 14 cannot do. `supportedLocalSpeech` lists the
-engines a Mac can run, best first. The first installed one is the default voice, and its downloads
-get the first one.
+Phonon keeps its state in Core ML, which macOS 14 cannot do. `supportedLocalSpeech` picks the one
+engine of a Mac, and no other engine speaks in its place: until the model is downloaded, Settings and
+voice mode say so and offer the download.
 
-## Other voices
+## Phonon's voices
 
-**Settings → Speech output → Voice** also offers voices from integrations. They use `IntegrationVoices`
+[`phonon-voices.json`](../../src/services/speech/phonon-voices.json) lists the voices, with a short
+description by Cake and a pinned checksum. Each is a 256 KB file. Cake downloads it when the user first
+listens to the voice or chooses it, and a voice chosen before the model comes with the model. The model's
+own manifest does not name them, because its hash marks an installation: a change there would make every
+user download 134 MB again.
+
+The helper takes the voice with each phrase, so a new choice speaks from the next phrase on, without a
+restart. It checks the file's checksum each time. A voice that has spoken keeps about 6.5 MB of memory until
+the helper stops.
+
+Gradium publishes [42 English voices](https://huggingface.co/gradium/phonon-voices). FluidInference has
+converted 37 of them: 12 American, 13 British and 12 characters. Sterling, Marlowe, Brooklyn, Reuben and
+Tilly are missing. The conversion of a voice is its `speaker_wavs`, transposed and multiplied with
+`speaker_proj_weight.bin`.
+
+The choice is in `speech-output/pocket-tts/settings.json`, beside the speed.
+
+## Voices from integrations
+
+The same picker offers voices from integrations. They use `IntegrationVoices`
 in [`integration-sdk.ts`](../../src/integration-sdk.ts); the
 [guide for authors](../../src/services/agent/skills/create-integration/voices.md) has an example.
 `SpeechVoicesLive` keeps the list, the choice and downloads. The choice is in
-`speech-output/voice.json`, which older versions of Cake ignore. A chosen voice that fails or is not
-installed says so, and the default voice never replaces it. Cake changes the speed of these voices
+`speech-output/voice.json`, and null there means one of Cake's own voices. A chosen voice that fails or
+is not installed says so, and no other voice replaces it. Cake changes the speed of these voices
 itself, in `speech-tempo.ts`. Speech runs on the desktop, so a desktop that is connected to a remote
-Cake offers only the voices that ship with Cake.
+Cake does not offer them.
 
-**ZONOS3-Mini** by Zyphra, with the Savannah voice, ships with Cake and uses the same interface
-(`src/services/speech/zonos3/`). Its model is a 1.1 GB download under
-`speech-output/cake.zonos3/model/`. It takes about 1.6 GB of memory, so the bundled server starts at
-the first phrase and stops after 5 minutes without one. The very first start on a Mac can take about
-20 seconds. The server's code and the voice are under the MIT license and the model is under Apache 2.0;
-the licenses are in `out/main/native/zonos3/licenses`.
-
-`pnpm build:zonos3 [directory]` builds the server from a pinned commit. It needs CMake and Rust, takes
-several minutes and is cached like the other helpers. A full build without these tools warns and leaves
-ZONOS3 out. Zyphra publishes no binaries. To download the model and save real speech to a file:
-
-```sh
-helper_dir="$(mktemp -d)"
-pnpm build:zonos3 "$helper_dir"
-CAKE_ZONOS3_TEST_SERVER="$helper_dir/zonos3" CAKE_ZONOS3_TEST_OUTPUT=/tmp/zonos3.wav \
-  pnpm test:integration tests/integration/zonos3-native.test.ts
-```
+Cake shipped a voice of ZONOS3-Mini for a short time. A saved choice of it means Cake's own voice.
 
 ## Installation and privacy
 
@@ -52,14 +55,13 @@ A download is staged and verified. Cake then starts the engine once on the model
 place, and only a model that starts counts as installed. Do not move a model after that start:
 macOS prepares Phonon for the Neural Engine again for a new path, which took about 4 seconds.
 
-On macOS 15 and later, an installed Pocket TTS speaks until Phonon has been downloaded and
-started, also during the download. After that Settings offers to remove the Pocket TTS model.
-Cake never removes a model by itself. If Phonon is removed first, Pocket TTS speaks again.
+Cake never removes a model by itself. While downloads of Pocket TTS (on macOS 15 and later) or
+ZONOS3 are left, Settings shows a button that deletes them.
 
 Managed models are under `<Electron userData>/speech-output/<engine>/model/`. The speed
-is in `speech-output/pocket-tts/settings.json`, where it was before Phonon, and applies to both
-engines. Older files also have `selected`, from when there was a cloud voice; Cake ignores it. `installation.sha256` is a hash of the manifest: any edit to
-`pocket-tts-manifest.json` makes existing installations count as missing.
+is in `speech-output/pocket-tts/settings.json`, where it was before Phonon, and applies to every
+voice. Older files also have `selected`, from when there was a cloud voice; Cake ignores it. `installation.sha256` is a hash of the manifest: any edit to
+a manifest makes existing installations count as missing.
 
 Synthesis is offline after installation. Chat and optional utility cleanup still
 follow their selected providers' network/billing policies. Faster speech can sound
@@ -67,7 +69,7 @@ less natural even when pitch is preserved; evaluate it by listening.
 
 Attribution ships in each model's `ATTRIBUTION.txt`:
 
-- Phonon 31M and the Everly voice by Gradium, Core ML conversion by FluidInference, under
+- Phonon 31M and its voices by Gradium, Core ML conversion by FluidInference, under
   Apache 2.0. The license comes with the model, and
   [the notice](../../native/speech/Phonon-NOTICE.txt) with the helper. FluidInference's
   repository as a whole is tagged CC BY 4.0, but the Phonon folder has its own license. Larger
@@ -104,15 +106,16 @@ CAKE_SPEECH_TEST_PHONON_MODEL=/path/to/phonon/model \
 ```
 
 Integration setup replaces `out/` with a slim build, so stage the helper outside `out/`.
-Native inference is opt-in with explicitly supplied pinned assets. These tests download
-nothing and use no microphone.
+Native inference is opt-in with explicitly supplied pinned assets. No test uses a microphone or plays
+sound. With `CAKE_SPEECH_TEST_OUTPUT` set to a directory, another test in that file downloads Phonon and
+three voices through Cake's own code and saves what each says.
 
 Two Electron tests use the same helper with muted output. `CAKE_TEST_POCKET_TTS_DIR` and
 `CAKE_TEST_PHONON_DIR` each name a directory that holds an installed `model`:
 
 ```sh
 CAKE_TEST_POCKET_TTS_DIR=/path/to/pocket-tts pnpm test:electron:run \
-  tests/electron/conversation-mode.smoke.spec.ts -g "moves from an installed Pocket TTS"
+  tests/electron/conversation-mode.smoke.spec.ts -g "ignores an installed Pocket TTS"
 CAKE_TEST_PHONON_DIR=/path/to/phonon pnpm test:electron:run \
   tests/electron/widget-speech.smoke.spec.ts
 ```

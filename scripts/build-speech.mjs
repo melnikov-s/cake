@@ -10,7 +10,7 @@ import { nativeBuildMode } from "./native-build-mode.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(process.argv[2] ?? join(root, "out", "main", "native"));
 const packagePath = join(root, "native", "speech");
-const manifests = ["phonon-manifest.json", "pocket-tts-manifest.json"];
+const manifests = ["phonon-manifest.json", "phonon-voices.json", "pocket-tts-manifest.json"];
 const manifestPath = (name) => join(root, "src", "services", "speech", name);
 const run = (command, args) =>
   new Promise((resolveRun, reject) => {

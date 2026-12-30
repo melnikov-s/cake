@@ -1,16 +1,15 @@
 import { observer } from "r-state-tree/react";
-import { localSpeechEngines } from "../../contracts/speech/local-speech-data";
 import { chosenVoiceProblem } from "../../contracts/speech/speech-output-data";
 import type { SpeechSettingsStore } from "../stores/SpeechSettingsStore";
 import { SettingsLocalSpeechSection } from "./settings-local-speech-section";
 import { SettingsRow } from "./settings/settings-row";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
-import { Select } from "./ui/select";
+import { VoicePicker } from "./voice-picker";
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000).toLocaleString()} MB`;
 
-/** The voice, and the download of the chosen one. */
+/** The voice, and the model that it needs. */
 export const SettingsVoiceChoiceSection = observer(function SettingsVoiceChoiceSection({
   speech,
 }: {
@@ -18,35 +17,10 @@ export const SettingsVoiceChoiceSection = observer(function SettingsVoiceChoiceS
 }) {
   const state = speech.voices;
   if (!state) return null;
-  const { selected, voices } = state;
-  const engine = speech.preferredModel?.engine;
+  const { selected } = state;
   const chosen = speech.chosenVoice;
   return (
     <>
-      {(voices.length > 0 || selected !== null) && (
-        <SettingsRow id="setting-speech-voice" controlId="speech-voice" label="Voice">
-          {(field) => (
-            <Select
-              {...field}
-              value={selected ?? ""}
-              disabled={speech.busy || speech.installing}
-              onChange={(event) => void speech.selectVoice(event.target.value || null)}
-            >
-              <option value="">
-                {engine
-                  ? `${localSpeechEngines[engine].name}, ${localSpeechEngines[engine].voice.name} (default)`
-                  : "Default"}
-              </option>
-              {voices.map(({ id, name, integration }) => (
-                <option key={id} value={id}>
-                  {integration}, {name}
-                </option>
-              ))}
-              {selected !== null && !chosen && <option value={selected}>Unavailable voice</option>}
-            </Select>
-          )}
-        </SettingsRow>
-      )}
       {selected === null ? (
         <SettingsLocalSpeechSection speech={speech} />
       ) : !chosen || chosen.unavailable ? (
@@ -91,6 +65,11 @@ export const SettingsVoiceChoiceSection = observer(function SettingsVoiceChoiceS
               Download {chosen.integration} ({megabytes(chosen.totalBytes)})
             </Button>
           )}
+        </SettingsRow>
+      )}
+      {speech.voiceGroups.flatMap((group) => group.voices).length > 1 && (
+        <SettingsRow id="setting-speech-voice" controlId="speech-voice" label="Voice">
+          {(field) => <VoicePicker speech={speech} field={field} />}
         </SettingsRow>
       )}
       {state.message && (

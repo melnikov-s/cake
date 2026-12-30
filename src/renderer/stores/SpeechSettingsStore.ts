@@ -1,14 +1,23 @@
 import { snapshot, Store } from "r-state-tree";
-import type { LocalSpeechEngine } from "../../contracts/speech/local-speech-data";
 import type { SpeechOutputSettings } from "../../contracts/speech/speech-output-data";
 import type { SpeechOutputCommands } from "../client/Client";
 import { voiceDiagnosticReport } from "../speech/diagnostics";
+import type { SpeechPlayback } from "../speech/playback";
+
+interface VoiceChoice {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  /** It can speak now. */
+  readonly ready: boolean;
+}
 
 /** Native main owns the voice models and speed. This window owns the projection,
  * transient interaction and snapshotted speech-control visibility preference (last local edit wins). */
 export class SpeechSettingsStore extends Store<{
   client: SpeechOutputCommands;
   copyText(text: string): Promise<void>;
+  createPlayback(): SpeechPlayback;
 }> {
   @snapshot enabled = true;
   settings: SpeechOutputSettings | undefined;
@@ -34,20 +43,34 @@ export class SpeechSettingsStore extends Store<{
   get localModel() {
     return this.settings?.localModel;
   }
-  /** The engine this Mac should speak with; downloads get it. */
-  get preferredModel() {
-    return this.localModel?.models[0];
-  }
-  /** Installed engines that the preferred one replaces, or stands in for until it is there. */
-  get olderModels() {
-    return this.localModel?.models.slice(1).filter((model) => model.installed) ?? [];
-  }
   get voices() {
     return this.settings?.voices;
   }
-  /** The chosen voice, unless it is Cake's default or no longer available. */
+  /** The chosen voice of an integration, unless it is no longer available. */
   get chosenVoice() {
     return this.voices?.voices.find(({ id }) => id === this.voices?.selected);
+  }
+  /** What the user chose: one of Cake's own voices or one of an integration. */
+  get voiceId() {
+    return this.voices?.selected ?? this.localModel?.voice;
+  }
+  /** Every voice to choose from, under the headings of the picker. */
+  get voiceGroups() {
+    const local = this.localModel;
+    const groups = new Map<string, VoiceChoice[]>();
+    const add = (group: string, voice: VoiceChoice) =>
+      groups.set(group, [...(groups.get(group) ?? []), voice]);
+    for (const { id, name, group, description } of local?.voices ?? [])
+      add(group, { id, name, description, ready: local?.model?.installed === true });
+    for (const { id, name, integration, language, installed, unavailable } of this.voices?.voices ??
+      [])
+      add(integration, {
+        id,
+        name,
+        ...(language && { description: language }),
+        ready: installed && !unavailable,
+      });
+    return [...groups].map(([name, voices]) => ({ name, voices }));
   }
   get installing(): boolean {
     return (
@@ -91,6 +114,39 @@ export class SpeechSettingsStore extends Store<{
       this.busy = false;
     }
   }
+  /** The voice that speaks its example, or is about to. */
+  previewing: string | undefined;
+  private preview: AbortController | undefined;
+  async previewVoice({ id, name }: { readonly id: string; readonly name: string }): Promise<void> {
+    this.stopPreview();
+    if (this.signal.aborted) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.signal, controller.signal]);
+    const playback = this.props.createPlayback();
+    this.preview = controller;
+    this.previewing = id;
+    this.error = undefined;
+    try {
+      await playback.start(signal);
+      await this.props.client.synthesize(
+        { text: `Hello, I'm ${name}, and this is how I read your replies.`, voice: id },
+        (audio) => playback.enqueue(audio, signal),
+        { signal },
+      );
+      await playback.drain(signal);
+    } catch (error) {
+      if (!signal.aborted)
+        this.error = error instanceof Error ? error.message : "The voice could not speak";
+    } finally {
+      playback.stop();
+      if (this.preview === controller) this.stopPreview();
+    }
+  }
+  stopPreview(): void {
+    this.preview?.abort();
+    this.preview = undefined;
+    this.previewing = undefined;
+  }
   async selectVoice(voice: string | null): Promise<void> {
     if (this.installing) return;
     await this.mutate(() => this.props.client.selectVoice(voice, { signal: this.signal }));
@@ -99,7 +155,7 @@ export class SpeechSettingsStore extends Store<{
     if (this.installing) return;
     await this.mutate(() => this.props.client.removeVoice(voice, { signal: this.signal }));
   }
-  /** Downloads the chosen voice, or this Mac's best model for Cake's default one. */
+  /** Downloads the chosen voice of an integration, or the model of Cake's own voices. */
   async downloadVoice(): Promise<void> {
     const voice = this.voices?.selected ?? null;
     if (this.installing || this.signal.aborted) return;
@@ -124,9 +180,13 @@ export class SpeechSettingsStore extends Store<{
   cancelDownload(): void {
     this.download?.abort();
   }
-  async removeLocalModel(engine: LocalSpeechEngine): Promise<void> {
+  async removeLocalModel(): Promise<void> {
     if (this.installing) return;
-    await this.mutate(() => this.props.client.removeLocal(engine, { signal: this.signal }));
+    await this.mutate(() => this.props.client.removeLocal({ signal: this.signal }));
+  }
+  async removeOldDownloads(): Promise<void> {
+    if (this.installing) return;
+    await this.mutate(() => this.props.client.removeOldDownloads({ signal: this.signal }));
   }
   async saveSpeed(): Promise<void> {
     if (this.speedDraft === undefined || this.busy) return;

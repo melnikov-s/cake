@@ -7,7 +7,6 @@ import { dirname, join } from "node:path";
 import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
 import { supportedLocalSpeech } from "../services/speech/local-speech-model";
 import { makeSpeechVoicesLive } from "../services/speech/SpeechVoicesLive";
-import { zonos3Voice } from "../services/speech/zonos3/zonos3-voice";
 import { DictationRpc } from "../ipc/protocol/DictationRpc";
 import { dictationHandlers } from "../ipc/server/DictationHandlers";
 import { makeDictationLive } from "../services/dictation/DictationLive";
@@ -83,11 +82,7 @@ export const makeRemoteMainLive = (
       join(dirname(options.dictationHelperPath), "cake-speech"),
     ),
     // Integrations run on the remote host, and speech on this desktop.
-    makeSpeechVoicesLive(
-      join(options.userData, "speech-output"),
-      [zonos3Voice(join(dirname(options.dictationHelperPath), "zonos3"))],
-      Stream.empty,
-    ),
+    makeSpeechVoicesLive(join(options.userData, "speech-output"), Stream.empty),
     makeDictationLive(
       join(options.userData, "dictation"),
       process.platform === "darwin" &&

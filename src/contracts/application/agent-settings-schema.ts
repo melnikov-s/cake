@@ -38,7 +38,6 @@ import { Passkeys } from "../desktop/passkeys";
 import { DesktopHostSelection } from "../desktop/desktop-host-data";
 import { NativeMcpConfigEdit } from "../pi/mcp-config-validation";
 import { TurnId } from "../conversations/conversation-data";
-import { LocalSpeechEngine } from "../speech/local-speech-data";
 import { SpeechOutputSettings } from "../speech/speech-output-data";
 import { SpeechOutputSpeed } from "../speech/speech-output-speed";
 import { AgentListInput } from "../agent/agent-list-data";
@@ -572,8 +571,8 @@ export const agentSettingsOperations = [
     {},
     speechView,
     [
-      "localModel.models lists the local engines this Mac can run, best first: phonon (macOS 15 or later), then pocket-tts. The first installed one is Cake's default voice. Without any, this computer has no default voice.",
-      "voices.voices lists the other voices: ZONOS3-Mini, which ships with Cake, and those of installed integrations. voices.selected is the user's choice, or null for the default voice. modelId and voice name what speaks now, or what to download. A chosen voice that is not installed or available does not speak, and no other voice replaces it.",
+      "localModel is Cake's own speech on this Mac: Phonon, or Pocket TTS on macOS 14. Until localModel.model.installed is true, it cannot speak. localModel.voices lists its voices with a description, and localModel.voice is the chosen one. localModel.oldDownloads are models that Cake no longer uses.",
+      "voices.voices lists the voices of installed integrations. voices.selected is the chosen one of these, or null while Cake's own voice is chosen. modelId and voice name what speaks now, or what to download. A chosen voice that is not installed or available does not speak, and no other voice replaces it.",
     ],
   ),
   setting(
@@ -581,8 +580,9 @@ export const agentSettingsOperations = [
     Schema.Union([
       Schema.Struct({ action: Schema.Literal("enable"), enabled: Schema.Boolean }),
       Schema.Struct({ action: Schema.Literal("speed"), speed: SpeechOutputSpeed }),
-      Schema.Struct({ action: Schema.Literals(["install", "cancel-install"]) }),
-      Schema.Struct({ action: Schema.Literal("remove"), engine: LocalSpeechEngine }),
+      Schema.Struct({
+        action: Schema.Literals(["install", "cancel-install", "remove", "remove-old-downloads"]),
+      }),
       Schema.Struct({ action: Schema.Literal("voice"), voice: Schema.NullOr(Schema.String) }),
       Schema.Struct({ action: Schema.Literal("remove-voice"), voice: Schema.String }),
     ]),
@@ -590,8 +590,8 @@ export const agentSettingsOperations = [
     { action: "speed", speed: 1.2 },
     speechView,
     [
-      "voice takes an id from voices.voices, or null for the default voice. remove-voice deletes that voice's download.",
-      "Speed is 1 to 2. install downloads the chosen voice (1.1 GB for ZONOS3-Mini). With the default voice it downloads the first engine in localModel.models (134 MB for phonon) and returns when it can speak; an older installed engine speaks until then. remove deletes one engine's model from this Mac: do it only when the user asks. Without another installed engine, Cake cannot speak until the next install.",
+      "voice takes an id from localModel.voices or voices.voices, or null for the default voice. The next reply uses it. One of Phonon's voices needs no install of its own: Cake downloads its 256 KB with this action, or with the model. remove-voice deletes the download of an integration's voice.",
+      "Speed is 1 to 2. install downloads the model of the chosen voice (134 MB for Phonon) and returns when it can speak. remove deletes Cake's own model from this Mac, and Cake cannot speak with it until the next install. remove-old-downloads deletes localModel.oldDownloads. Remove only when the user asks.",
     ],
   ),
   setting(

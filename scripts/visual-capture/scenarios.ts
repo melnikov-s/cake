@@ -1264,9 +1264,8 @@ const conversationCountdownScenario: VisualCaptureScenario = {
 
 const speechOutputSettingsScenario: VisualCaptureScenario = {
   name: "speech-output-settings",
-  description:
-    "Actual Speech output Settings before the voice download, at normal or full speed, or with ZONOS3 chosen",
-  states: ["default", "faster", "zonos3"],
+  description: "Actual Speech output Settings before the voice download, at normal or full speed",
+  states: ["default", "faster"],
   // Slim builds have no speech engine, and Settings offers the download only with one.
   environment: (paths) => ({
     CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "native", "cake-dictation"),
@@ -1278,9 +1277,6 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
       userData: paths.userData,
       installed: false,
     });
-    const zonos3 = join(paths.userData, "native", "zonos3");
-    await mkdir(zonos3, { recursive: true });
-    await writeFile(join(zonos3, "zonos3-server"), "", { mode: 0o755 });
   },
   async prepare(page, state, application) {
     await conversationEntryScenario.prepare(page, "default", application);
@@ -1294,17 +1290,12 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
       await page.waitForTimeout(500);
       await expect(page.locator("#speech-output-title")).toBeVisible({ timeout: 100 });
     }).toPass({ timeout: 20_000 });
-    await expect(page.getByText("Phonon, English, Everly voice")).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Download Phonon/ })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /^(Download|Remove) Phonon/ })).toBeEnabled();
     const slider = page.getByRole("slider", { name: "Speaking speed" });
     if (state === "faster") {
       await slider.focus();
       await slider.press("End");
       await expect(slider).toHaveValue("2");
-    }
-    if (state === "zonos3") {
-      await page.getByRole("combobox", { name: "Voice" }).selectOption("cake.zonos3/savannah");
-      await expect(page.getByRole("button", { name: /^Download ZONOS3-Mini/ })).toBeEnabled();
     }
     await slider.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -1312,6 +1303,26 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
   },
   region(page) {
     return page.locator("#settings-content-scroll");
+  },
+};
+
+const speechVoicePickerScenario: VisualCaptureScenario = {
+  ...speechOutputSettingsScenario,
+  name: "speech-voice-picker",
+  description: "The open voice picker in Speech output Settings, with Phonon installed",
+  states: ["default"],
+  async seed(paths, theme) {
+    await conversationEntryScenario.seed(paths, theme);
+    await seedLocalSpeech({
+      helperDirectory: join(paths.userData, "native"),
+      userData: paths.userData,
+    });
+  },
+  async prepare(page, state, application) {
+    await speechOutputSettingsScenario.prepare(page, state, application);
+    await page.getByRole("button", { name: "Voice", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Listen to Everly" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /^Azgorath/ })).toBeAttached();
   },
 };
 
@@ -11021,6 +11032,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createModelPickerSettingsScenario(modelPickerScenario),
   conversationCountdownScenario,
   speechOutputSettingsScenario,
+  speechVoicePickerScenario,
   speechCleanupSettingsScenario,
   speechInputSettingsScenario,
   modelSettingsScenario,

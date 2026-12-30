@@ -71,25 +71,26 @@ const install = (
 
 describe("local speech engines", () => {
   it.each([
-    { host: ["darwin", "arm64", "25.3.0"], engines: ["phonon", "pocket-tts"] },
-    { host: ["darwin", "arm64", "24.0.0"], engines: ["phonon", "pocket-tts"] },
-    { host: ["darwin", "arm64", "23.6.0"], engines: ["pocket-tts"] },
-    { host: ["darwin", "arm64", "22.6.0"], engines: [] },
-    { host: ["darwin", "x64", "25.3.0"], engines: [] },
-    { host: ["linux", "arm64", "25.3.0"], engines: [] },
-    { host: ["darwin", "arm64", "unknown"], engines: [] },
-  ] as const)("$host runs $engines, best first", ({ host: [platform, arch, release], engines }) => {
-    expect(supportedLocalSpeech(platform, arch, release)).toEqual(engines);
+    { host: ["darwin", "arm64", "25.3.0"], engine: "phonon" },
+    { host: ["darwin", "arm64", "24.0.0"], engine: "phonon" },
+    { host: ["darwin", "arm64", "23.6.0"], engine: "pocket-tts" },
+    { host: ["darwin", "arm64", "22.6.0"], engine: undefined },
+    { host: ["darwin", "x64", "25.3.0"], engine: undefined },
+    { host: ["linux", "arm64", "25.3.0"], engine: undefined },
+    { host: ["darwin", "arm64", "unknown"], engine: undefined },
+  ] as const)("$host speaks with $engine", ({ host: [platform, arch, release], engine }) => {
+    expect(supportedLocalSpeech(platform, arch, release)).toBe(engine);
   });
 
-  it("still recognizes Pocket TTS installations made before Phonon", async () => {
+  it.each([
+    ["pocket-tts", "1afaf7215be98813c88eb8d63436ad6c45c04d672569a7b07a368d87f6a915b7"],
+    ["phonon", "1c078d5a3676b4e25c9f3b0696a917eea0fc20b66e59bceb26c82d717dac167a"],
+  ])("still recognizes %s installations from earlier versions of Cake", async (engine, marker) => {
     // Existing models carry this marker. A manifest edit would make them all count as missing.
     const { default: manifest } = await vi.importActual<{ default: unknown }>(
-      "../../../src/services/speech/pocket-tts-manifest.json",
+      `../../../src/services/speech/${engine}-manifest.json`,
     );
-    expect(createHash("sha256").update(JSON.stringify(manifest)).digest("hex")).toBe(
-      "1afaf7215be98813c88eb8d63436ad6c45c04d672569a7b07a368d87f6a915b7",
-    );
+    expect(createHash("sha256").update(JSON.stringify(manifest)).digest("hex")).toBe(marker);
   });
 });
 

@@ -17,7 +17,6 @@ for (const file of [
   "out/browser/index.html",
   "out/main/native/cake-dictation",
   "out/main/native/cake-speech",
-  "out/main/native/zonos3/zonos3-server",
 ])
   await access(resolve(root, file));
 const result = spawnSync(

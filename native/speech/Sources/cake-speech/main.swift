@@ -26,6 +26,16 @@ private struct Manifest: Decodable {
     let files: [File]
 }
 
+/// Phonon's voices. Cake downloads one when it is first used, so they are not in the manifest.
+private struct VoiceList: Decodable {
+    struct Voice: Decodable {
+        let id: String
+        let bytes: Int
+        let sha256: String
+    }
+    let voices: [Voice]
+}
+
 private func failure(_ message: String) -> NSError {
     NSError(domain: "CakeSpeech", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
 }
@@ -36,18 +46,11 @@ private func emit(_ reply: Reply) throws {
     try FileHandle.standardOutput.write(contentsOf: data)
 }
 
-/// Cake's local voices. Each has its own pinned model and one voice.
-private enum Voice: String {
+/// Cake's local engines. Each has its own pinned model.
+private enum Engine: String {
     /// Needs macOS 15: the model keeps its state in Core ML (MLState).
     case phonon
     case pocketTts = "pocket-tts"
-
-    var id: String {
-        switch self {
-        case .phonon: "en_us_Everly"
-        case .pocketTts: "alba"
-        }
-    }
 
     /// Pocket TTS's path must match FluidAudio's cache layout: `Repo.pocketTts.folderName`
     /// strips "-coreml", and `.english2026Apr` reads `v2.1/english`. A mismatch passes the
@@ -67,10 +70,10 @@ private struct Speech {
 }
 
 /// Validate the complete pinned installation before FluidAudio opens it, so that neither
-/// engine can enter its downloader. No other voices and no cloning are exposed.
-private func validateInstallation(_ voice: Voice, _ directory: URL, manifestURL: URL) throws -> URL {
+/// engine can enter its downloader. No cloning is exposed.
+private func validateInstallation(_ engine: Engine, _ directory: URL, manifestURL: URL) throws -> URL {
     let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
-    guard manifest.modelDirectory == voice.modelDirectory, !manifest.files.isEmpty else {
+    guard manifest.modelDirectory == engine.modelDirectory, !manifest.files.isEmpty else {
         throw failure("Invalid local speech installation manifest.")
     }
     let modelRoot = directory.appendingPathComponent(manifest.modelDirectory)
@@ -80,27 +83,41 @@ private func validateInstallation(_ voice: Voice, _ directory: URL, manifestURL:
               file.bytes > 0 else {
             throw failure("Invalid local speech asset path.")
         }
-        let data = try Data(contentsOf: modelRoot.appendingPathComponent(file.path), options: .mappedIfSafe)
-        guard data.count == file.bytes,
-              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == file.sha256 else {
-            throw failure("Local speech model is incomplete or corrupt. Download it again in Settings.")
-        }
+        try verify(modelRoot.appendingPathComponent(file.path), bytes: file.bytes, sha256: file.sha256)
     }
     return modelRoot
 }
 
-private func loadVoice(_ voice: Voice, _ directory: URL, manifestURL: URL) async throws -> (String) async throws -> Speech {
-    let modelRoot = try validateInstallation(voice, directory, manifestURL: manifestURL)
-    switch voice {
+private func verify(_ file: URL, bytes: Int, sha256: String) throws {
+    let data = try Data(contentsOf: file, options: .mappedIfSafe)
+    guard data.count == bytes,
+          SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
+        throw failure("Local speech model is incomplete or corrupt. Download it again in Settings.")
+    }
+}
+
+private func load(_ engine: Engine, _ directory: URL, manifestURL: URL) async throws -> (_ text: String, _ voice: String) async throws -> Speech {
+    let modelRoot = try validateInstallation(engine, directory, manifestURL: manifestURL)
+    switch engine {
     case .phonon:
         guard #available(macOS 15.0, *) else { throw failure("Phonon needs macOS 15 or later.") }
-        let manager = PocketTtsSmallManager(model: .phonon31m, defaultVoice: voice.id)
+        let voices = try JSONDecoder().decode(
+            VoiceList.self,
+            from: Data(contentsOf: manifestURL.deletingLastPathComponent().appendingPathComponent("phonon-voices.json"))
+        ).voices
+        let manager = PocketTtsSmallManager(model: .phonon31m, defaultVoice: "en_us_Everly")
         try await manager.load(from: modelRoot)
         // The first session prepares the voice. Do it now: "ready" then means that this Mac
         // can run the model, and the first phrase does not wait for it.
         try await manager.makeSession().cancel()
-        return { text in
-            let session = try await manager.makeSession()
+        return { text, voice in
+            guard let pinned = voices.first(where: { $0.id == voice }) else {
+                throw failure("Unknown voice.")
+            }
+            try verify(
+                modelRoot.appendingPathComponent("voices/\(voice).safetensors"),
+                bytes: pinned.bytes, sha256: pinned.sha256)
+            let session = try await manager.makeSession(voice: voice)
             session.enqueue(text)
             session.finish()
             return Speech(frames: session.frames, cancel: { await session.cancel() })
@@ -112,8 +129,9 @@ private func loadVoice(_ voice: Voice, _ directory: URL, manifestURL: URL) async
             language: .english2026Apr, directory: directory, precision: .fp16,
             computeUnits: .avoidNeuralEngine)
         try await manager.initialize()
-        return { text in
-            let session = try await manager.makeSession(voice: voice.id)
+        return { text, voice in
+            guard voice == "alba" else { throw failure("Unknown voice.") }
+            let session = try await manager.makeSession(voice: voice)
             session.enqueue(text)
             session.finish()
             return Speech(frames: session.frames, cancel: { await session.cancel() })
@@ -142,23 +160,23 @@ private func run() async throws {
     // Upstream informational logs can contain source text. Never mirror or retain them.
     AppLogger.minimumLevel = .error
     AppLogger.mirrorsToConsole = false
-    guard CommandLine.arguments.count == 4, let voice = Voice(rawValue: CommandLine.arguments[1]) else {
-        throw failure("Expected a voice, its local model directory and its bundled manifest.")
+    guard CommandLine.arguments.count == 4, let engine = Engine(rawValue: CommandLine.arguments[1]) else {
+        throw failure("Expected an engine, its local model directory and its bundled manifest.")
     }
-    let speak = try await loadVoice(
-        voice, URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true),
+    let speak = try await load(
+        engine, URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true),
         manifestURL: URL(fileURLWithPath: CommandLine.arguments[3]))
     try emit(Reply(ready: true))
     while let line = readLine() {
         do {
             let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
             guard !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  request.text.utf16.count <= 2_000, request.voice == voice.id,
+                  request.text.utf16.count <= 2_000,
                   request.speed.isFinite, (1...2).contains(request.speed) else {
                 throw failure("Invalid speech request.")
             }
             let tempo = try SpeechTempo(speed: request.speed)
-            let speech = try await speak(request.text)
+            let speech = try await speak(request.text, request.voice)
             var audible = false
             do {
                 for try await frame in speech.frames {

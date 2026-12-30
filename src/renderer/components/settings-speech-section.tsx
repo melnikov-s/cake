@@ -2,6 +2,7 @@ import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { SpeechSettingsStore } from "../stores/SpeechSettingsStore";
+import { SettingsOldSpeechDownloads } from "./settings-local-speech-section";
 import { SettingsVoiceChoiceSection } from "./settings-voice-choice-section";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
@@ -46,6 +47,7 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
             </div>
           )}
         </SettingsRow>
+        <SettingsOldSpeechDownloads speech={speech} />
         <SettingsRow
           label="Voice diagnostics"
           description="Recent reply detection, speech timing and playback state, for a bug report."

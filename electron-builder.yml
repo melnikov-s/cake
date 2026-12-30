@@ -46,7 +46,7 @@ mac:
   # osx-sign otherwise tries to sign binary data (Core ML, compressed lexicons,
   # WASM and images). Only native executables/addons inside app need signing.
   signIgnore:
-    - /Resources/app/(?!.*(?:\.node$|/cake-dictation$|/cake-speech$|/zonos3-server$|/spawn-helper$|/esbuild$))
+    - /Resources/app/(?!.*(?:\.node$|/cake-dictation$|/cake-speech$|/spawn-helper$|/esbuild$))
   extendInfo:
     NSMicrophoneUsageDescription: Cake uses the microphone for voice conversations and dictation.
     NSCameraUsageDescription: Cake uses the camera only when you choose to share it.

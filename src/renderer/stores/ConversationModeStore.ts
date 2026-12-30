@@ -6,7 +6,7 @@ import {
   type SpeechOutputAudio,
   type SpeechOutputSettings,
 } from "../../contracts/speech/speech-output-data";
-import { localSpeechEngines, speakingEngine } from "../../contracts/speech/local-speech-data";
+import { localSpeechEngines } from "../../contracts/speech/local-speech-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
 import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
 import { openSpeechCapture } from "../dictation/speech-capture";
@@ -506,15 +506,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       const problem = chosenVoiceProblem(settings.voices);
       if (problem) throw new Error(problem);
       if (settings.voices.selected === null) {
-        const { models, engineAvailable } = settings.localModel;
-        const preferred = models[0];
-        if (!preferred)
-          throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
+        const { model, engineAvailable } = settings.localModel;
+        if (!model) throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
         if (!engineAvailable)
           throw new Error("Cake's bundled speech engine is missing. Reinstall or update Cake.");
-        if (!speakingEngine(settings.localModel))
+        if (!model.installed)
           throw new Error(
-            `Download ${localSpeechEngines[preferred.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
+            `Download ${localSpeechEngines[model.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
           );
       }
       await this.props.suspendDictation();

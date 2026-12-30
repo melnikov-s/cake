@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFile, chmod, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import phononManifest from "../../src/services/speech/phonon-manifest.json" with { type: "json" };
+import phononVoices from "../../src/services/speech/phonon-voices.json" with { type: "json" };
 import pocketManifest from "../../src/services/speech/pocket-tts-manifest.json" with { type: "json" };
 
 /** Replaces only the native speech engine and its model. Settings, installation checks, the helper
@@ -43,6 +44,7 @@ require('node:readline').createInterface({ input: process.stdin })
   );
   await chmod(helper, 0o755);
   await writeFile(join(helperDirectory, "phonon-manifest.json"), JSON.stringify(phononManifest));
+  await writeFile(join(helperDirectory, "phonon-voices.json"), JSON.stringify(phononVoices));
   await writeFile(
     join(helperDirectory, "pocket-tts-manifest.json"),
     JSON.stringify(pocketManifest),

@@ -37,7 +37,7 @@ export const networkBytes = ({ receivedBytes, sentBytes }: NetworkAmount) =>
 const GB = 1_000_000_000;
 
 /**
- * See docs/development/resource-use.md. All of Cake's speech models together are 2.2 GB, and an
+ * See docs/development/resource-use.md. All of Cake's speech models together are 1.1 GB, and an
  * agent sends its whole conversation with every request.
  */
 export const networkLimits = {

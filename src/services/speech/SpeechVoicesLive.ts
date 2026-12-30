@@ -7,7 +7,7 @@ import {
   type SpeechOutputAudio,
   type SpeechVoicesState,
 } from "../../contracts/speech/speech-output-data";
-import type { CakeVoiceIntegration, IntegrationSpeechAudio } from "../../integration-sdk";
+import type { IntegrationSpeechAudio } from "../../integration-sdk";
 import type { VoiceSource } from "../integrations/IntegrationRegistry";
 import { SpeechVoices } from "./SpeechVoices";
 import { makeSpeechTempo } from "./speech-tempo";
@@ -42,10 +42,12 @@ function encode(
   }
 }
 
-/** `bundled` ship with Cake. `installed` are the user's integrations, now and after each change. */
+/** Cake shipped ZONOS3 for a short time. Who chose it gets Cake's own voice. */
+const removedVoice = "cake.zonos3/";
+
+/** `installed` are the user's integrations, now and after each change. */
 export const makeSpeechVoicesLive = (
   root: string,
-  bundled: readonly CakeVoiceIntegration[],
   installed: Stream.Stream<readonly VoiceSource[]>,
 ) =>
   Layer.effect(
@@ -61,18 +63,7 @@ export const makeSpeechVoicesLive = (
           ...value,
           ...(message ? { message } : null),
         }));
-      const ready: VoiceSource[] = [];
-      for (const integration of bundled) {
-        const { id, name, voices } = integration;
-        yield* native(async () => integration.initialize?.({ dataDir: join(root, id) })).pipe(
-          Effect.andThen(Effect.sync(() => ready.push({ id, name, voices }))),
-          Effect.catch((error) => Effect.logError(`Voice ${id} could not start`, error)),
-        );
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => integration.dispose?.()).pipe(Effect.ignore),
-        );
-      }
-      let sources: readonly VoiceSource[] = ready;
+      let sources: readonly VoiceSource[] = [];
       const listing = yield* Semaphore.make(1);
       const changes = yield* Semaphore.make(1);
 
@@ -109,14 +100,15 @@ export const makeSpeechVoicesLive = (
 
       yield* native(() => readFile(file, "utf8")).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(choice)),
-        Effect.flatMap(({ voice }) => patch({ selected: voice })),
-        // No choice yet, or an unreadable one: Cake's default voice.
+        Effect.flatMap(({ voice }) =>
+          patch({ selected: voice?.startsWith(removedVoice) ? null : voice }),
+        ),
+        // No choice yet, or an unreadable one: Cake's own voice.
         Effect.ignore,
       );
-      yield* refresh();
       yield* installed.pipe(
         Stream.runForEach((next) => {
-          sources = [...ready, ...next];
+          sources = next;
           return refresh();
         }),
         Effect.forkScoped,

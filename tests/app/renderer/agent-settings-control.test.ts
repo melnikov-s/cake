@@ -1146,13 +1146,19 @@ describe("Agent Settings through the real application-control/Client/domain boun
 
   it("changes every speech output control through the originating desktop", async () => {
     const completed = async () => {};
-    let authority = speechOutputSettings(localSpeechState({ installed: ["pocket-tts"] }));
+    let authority = speechOutputSettings(localSpeechState());
     const select = (selected: string | null) => {
-      authority = { ...authority, voices: { selected, voices: [] } };
+      const own = authority.localModel.voices.find(({ id }) => id === selected);
+      authority = {
+        ...authority,
+        localModel: { ...authority.localModel, voice: own?.id ?? "en_us_Everly" },
+        voices: { selected: own ? null : selected, voices: [] },
+      };
     };
     const setSpeed = vi.fn<Client["speechOutput"]["setSpeed"]>(completed);
     const removeLocal = vi.fn<Client["speechOutput"]["removeLocal"]>(completed);
     const installLocal = vi.fn<Client["speechOutput"]["installLocal"]>(completed);
+    const removeOldDownloads = vi.fn<Client["speechOutput"]["removeOldDownloads"]>(completed);
     const selectVoice = vi.fn<Client["speechOutput"]["selectVoice"]>(async (voice) =>
       select(voice),
     );
@@ -1164,6 +1170,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
         getSettings: async () => authority,
         setSpeed,
         removeLocal,
+        removeOldDownloads,
         installLocal,
         selectVoice,
         downloadVoice,
@@ -1190,26 +1197,35 @@ describe("Agent Settings through the real application-control/Client/domain boun
     expect(await call({ action: "enable", enabled: false })).toMatchObject({
       value: {
         enabled: false,
-        localModel: { models: [{ engine: "phonon" }, { installed: true }] },
+        localModel: {
+          model: { engine: "phonon", installed: false },
+          voices: [{ id: "en_us_Everly" }, { id: "en_gb_Maeve", group: "British" }, {}],
+        },
       },
     });
     await call({ action: "speed", speed: 1.5 });
     expect(setSpeed).toHaveBeenCalledWith(1.5, expect.any(Object));
     await call({ action: "install" });
     expect(installLocal).toHaveBeenCalledTimes(1);
-    await call({ action: "remove", engine: "pocket-tts" });
-    expect(removeLocal).toHaveBeenCalledWith("pocket-tts", expect.any(Object));
-
-    const zonos = "cake.zonos3/savannah";
-    // The result shows the change, also before the window has observed it.
-    expect(await call({ action: "voice", voice: zonos })).toMatchObject({
-      value: { voices: { selected: zonos } },
+    await call({ action: "remove" });
+    expect(removeLocal).toHaveBeenCalledTimes(1);
+    await call({ action: "remove-old-downloads" });
+    expect(removeOldDownloads).toHaveBeenCalledTimes(1);
+    expect(await call({ action: "voice", voice: "en_gb_Maeve" })).toMatchObject({
+      value: { localModel: { voice: "en_gb_Maeve" }, voices: { selected: null } },
     });
-    expect(selectVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
+    expect(selectVoice).toHaveBeenCalledWith("en_gb_Maeve", expect.any(Object));
+
+    const integration = "example.voice/ada";
+    // The result shows the change, also before the window has observed it.
+    expect(await call({ action: "voice", voice: integration })).toMatchObject({
+      value: { voices: { selected: integration } },
+    });
+    expect(selectVoice).toHaveBeenCalledWith(integration, expect.any(Object));
     await call({ action: "install" });
-    expect(downloadVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
-    await call({ action: "remove-voice", voice: zonos });
-    expect(removeVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
+    expect(downloadVoice).toHaveBeenCalledWith(integration, expect.any(Object));
+    await call({ action: "remove-voice", voice: integration });
+    expect(removeVoice).toHaveBeenCalledWith(integration, expect.any(Object));
     expect(await call({ action: "voice", voice: null })).toMatchObject({
       value: { voices: { selected: null } },
     });
@@ -1225,7 +1241,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
     );
     const install = call({ action: "install" });
     await vi.waitFor(() => expect(store.installing).toBe(true));
-    await expect(call({ action: "remove", engine: "phonon" })).rejects.toThrow("busy");
+    await expect(call({ action: "remove" })).rejects.toThrow("busy");
     await call({ action: "cancel-install" });
     await install;
     expect(store.installing).toBe(false);

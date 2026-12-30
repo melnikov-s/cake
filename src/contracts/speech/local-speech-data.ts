@@ -1,48 +1,56 @@
 import { Schema } from "effect";
 import { SpeechOutputSpeed } from "./speech-output-speed";
 
-export const LocalSpeechEngine = Schema.Literals(["phonon", "pocket-tts"]);
-export type LocalSpeechEngine = typeof LocalSpeechEngine.Type;
+export type LocalSpeechEngine = "phonon" | "pocket-tts";
 
-/** Each engine ships with one voice. */
 export const localSpeechEngines = {
   phonon: {
     name: "Phonon",
     modelId: "phonon-31m-en",
-    voice: { id: "en_us_Everly", name: "Everly" },
+    defaultVoice: "en_us_Everly",
   },
   "pocket-tts": {
     name: "Pocket TTS",
     modelId: "pocket-tts-coreml",
-    voice: { id: "alba", name: "Alba" },
+    defaultVoice: "alba",
   },
 } as const satisfies Record<
   LocalSpeechEngine,
-  { name: string; modelId: string; voice: { id: string; name: string } }
+  { name: string; modelId: string; defaultVoice: string }
 >;
 
-/** Native desktop authority; model bytes and speaking speed live in desktop-private storage.
+const Bytes = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Native desktop authority; model bytes, voice and speaking speed live in desktop-private storage.
  * Download progress and availability are process-lifetime facts, not renderer preferences.
  */
 export const LocalSpeechState = Schema.Struct({
   engineAvailable: Schema.Boolean,
   speed: SpeechOutputSpeed,
-  /** The engines this Mac can run, best first. The first installed one speaks; downloads get the
-   * first. Empty where local speech is unsupported. */
-  models: Schema.Array(
+  /** The one engine that this Mac speaks with. Missing where local speech is unsupported. */
+  model: Schema.optionalKey(
     Schema.Struct({
-      engine: LocalSpeechEngine,
+      engine: Schema.Literals(["phonon", "pocket-tts"]),
       installed: Schema.Boolean,
-      totalBytes: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+      totalBytes: Bytes,
     }),
   ),
-  /** The first model is being downloaded or, with all bytes there, loaded for the first time. */
+  /** The chosen one of `voices`. */
+  voice: Schema.optionalKey(Schema.String),
+  /** The model's voices. Phonon has many: Cake downloads each small file when it is first used. */
+  voices: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      group: Schema.String,
+      description: Schema.String,
+    }),
+  ),
+  /** The model is being downloaded or, with all bytes there, loaded for the first time. */
   installing: Schema.Boolean,
-  downloadedBytes: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  downloadedBytes: Bytes,
+  /** Models of engines that Cake no longer speaks with on this Mac. */
+  oldDownloads: Schema.Array(Schema.Struct({ name: Schema.String, bytes: Bytes })),
   message: Schema.optionalKey(Schema.String),
 });
 export interface LocalSpeechState extends Schema.Schema.Type<typeof LocalSpeechState> {}
-
-/** The engine that speaks now, if one is installed. */
-export const speakingEngine = (state: LocalSpeechState): LocalSpeechEngine | undefined =>
-  state.models.find((model) => model.installed)?.engine;

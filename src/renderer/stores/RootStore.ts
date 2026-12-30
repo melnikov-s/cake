@@ -1260,6 +1260,7 @@ export class RootStore extends Store<{
     return createStore(SpeechSettingsStore, {
       client: this.client.speechOutput,
       copyText: (text) => navigator.clipboard.writeText(text),
+      createPlayback: () => this.props.speechPlayback ?? createSpeechPlayback(),
     });
   }
 
@@ -1278,7 +1279,8 @@ export class RootStore extends Store<{
       textProcessingMode: () => this.dictationStore.textProcessingMode,
       microphone: this.props.microphone ?? microphone,
       playback: this.props.speechPlayback ?? this.defaultSpeechPlayback,
-      otherPlayback: () => this.inlineWidgetStore.speechActive,
+      otherPlayback: () =>
+        this.inlineWidgetStore.speechActive || this.speechSettingsStore.previewing !== undefined,
       settings: () => this.speechSettingsStore.settings,
       enabled: () => this.speechSettingsStore.enabled,
       onError: (message, details) =>

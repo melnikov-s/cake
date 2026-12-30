@@ -17,6 +17,5 @@ export async function buildNativeAssets(output, runScript, environment = process
     );
     return;
   }
-  for (const script of ["build-dictation.mjs", "build-speech.mjs", "build-zonos3.mjs"])
-    await runScript(script, output);
+  for (const script of ["build-dictation.mjs", "build-speech.mjs"]) await runScript(script, output);
 }

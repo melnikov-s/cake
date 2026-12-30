@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { LocalSpeechEngine } from "../../contracts/speech/local-speech-data";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   SpeechOutputAudio,
@@ -24,7 +23,10 @@ export const SpeechOutputRpc = RpcGroup.make(
     error: SpeechOutputError,
   }),
   Rpc.make("speechOutput.removeLocal", {
-    payload: { engine: LocalSpeechEngine },
+    success: Schema.Void,
+    error: SpeechOutputError,
+  }),
+  Rpc.make("speechOutput.removeOldDownloads", {
     success: Schema.Void,
     error: SpeechOutputError,
   }),

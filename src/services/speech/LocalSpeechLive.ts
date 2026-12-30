@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import { Effect, Layer, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import {
   localSpeechEngines,
-  speakingEngine,
   type LocalSpeechEngine,
   type LocalSpeechState,
 } from "../../contracts/speech/local-speech-data";
@@ -15,19 +14,35 @@ import {
 import { SpeechOutputSpeed } from "../../contracts/speech/speech-output-speed";
 import { LocalSpeech } from "./LocalSpeech";
 import {
+  fetchPhononVoice,
+  findOldSpeechDownloads,
   installLocalSpeech,
   localSpeechBytes,
   localSpeechInstalled,
   localSpeechModelDirectory,
   removeLocalSpeech,
+  removeOldSpeechDownloads,
 } from "./local-speech-model";
+import phononVoices from "./phonon-voices.json";
 import { LocalSpeechWorker } from "./local-speech-worker";
 
 // Older files also hold `selected`: whether this voice or a cloud voice spoke. It is ignored now.
 // The oldest ones have no speed and load at 1×.
 const preferences = Schema.fromJsonString(
-  Schema.Struct({ speed: Schema.optionalKey(SpeechOutputSpeed) }),
+  Schema.Struct({
+    speed: Schema.optionalKey(SpeechOutputSpeed),
+    voice: Schema.optionalKey(Schema.String),
+  }),
 );
+const engineVoices = {
+  phonon: phononVoices.voices.map(({ id, name, group, description }) => ({
+    id,
+    name,
+    group,
+    description,
+  })),
+  "pocket-tts": [{ id: "alba", name: "Alba", group: "Pocket TTS", description: "Female, English" }],
+} satisfies Record<LocalSpeechEngine, LocalSpeechState["voices"]>;
 const failure = (error: unknown) =>
   new SpeechOutputError({
     kind: "provider",
@@ -36,31 +51,32 @@ const failure = (error: unknown) =>
   });
 
 /** Acquisition only inspects local data. No subprocess or download until an explicit operation.
- * Main owns warm inference for its Scope. `engines` are the ones this Mac can run, best first.
- * Changes to model files serialize, and so do inference and speed changes. A download therefore never
- * holds up the voice that is already installed.
+ * Main owns warm inference for its Scope. `engine` is the one this Mac speaks with.
+ * Changes to model files serialize, and so do inference and changes of voice and speed.
  */
 export const makeLocalSpeechLive = (
   root: string,
-  engines: readonly LocalSpeechEngine[],
+  engine: LocalSpeechEngine | undefined,
   helperPath: string,
 ) =>
   Layer.effect(
     LocalSpeech,
     Effect.gen(function* () {
-      const preferred = engines[0];
+      const voices = engine ? engineVoices[engine] : [];
+      const defaultVoice = engine && localSpeechEngines[engine].defaultVoice;
       // These preferences predate Phonon, so they stay beside the first engine's model.
       const settingsPath = join(root, "pocket-tts", "settings.json");
       const state = yield* SubscriptionRef.make<LocalSpeechState>({
         engineAvailable: false,
         speed: 1,
-        models: engines.map((engine) => ({
-          engine,
-          installed: false,
-          totalBytes: localSpeechBytes(engine),
-        })),
+        ...(engine && {
+          model: { engine, installed: false, totalBytes: localSpeechBytes(engine) },
+          voice: localSpeechEngines[engine].defaultVoice,
+        }),
+        voices,
         installing: false,
         downloadedBytes: 0,
+        oldDownloads: [],
       });
       const lock = yield* Semaphore.make(1);
       const modelLock = yield* Semaphore.make(1);
@@ -82,8 +98,9 @@ export const makeLocalSpeechLive = (
       const available = async () => {
         try {
           await access(helperPath, constants.X_OK);
-          for (const engine of engines)
-            await access(join(dirname(helperPath), `${engine}-manifest.json`), constants.R_OK);
+          await access(join(dirname(helperPath), `${engine}-manifest.json`), constants.R_OK);
+          if (engine === "phonon")
+            await access(join(dirname(helperPath), "phonon-voices.json"), constants.R_OK);
           return true;
         } catch (error) {
           if (
@@ -96,17 +113,20 @@ export const makeLocalSpeechLive = (
         }
       };
       const refresh = Effect.fn("LocalSpeech.refresh")(function* () {
-        const engineAvailable = preferred !== undefined && (yield* native(available));
-        const models = yield* native(() =>
-          Promise.all(
-            engines.map(async (engine) => ({
-              engine,
-              installed: await localSpeechInstalled(root, engine),
-              totalBytes: localSpeechBytes(engine),
-            })),
-          ),
-        );
-        yield* patch({ engineAvailable, models, installing: false, message: undefined });
+        const engineAvailable = engine !== undefined && (yield* native(available));
+        const model = engine && {
+          engine,
+          installed: yield* native(() => localSpeechInstalled(root, engine)),
+          totalBytes: localSpeechBytes(engine),
+        };
+        const oldDownloads = yield* native(() => findOldSpeechDownloads(root, engine));
+        yield* patch({
+          engineAvailable,
+          ...(model && { model }),
+          oldDownloads,
+          installing: false,
+          message: undefined,
+        });
       });
       const loadPreferences = Effect.fn("LocalSpeech.loadPreferences")(function* () {
         const raw = yield* native(async () => {
@@ -128,13 +148,14 @@ export const makeLocalSpeechLive = (
                 }),
             ),
           );
-          yield* patch({ speed: saved.speed ?? 1 });
+          const voice = voices.find(({ id }) => id === saved.voice)?.id ?? defaultVoice;
+          yield* patch({ speed: saved.speed ?? 1, ...(voice && { voice }) });
         }
       });
       yield* refresh().pipe(Effect.catch((error) => patch({ message: error.message })));
       yield* loadPreferences().pipe(Effect.catch((error) => patch({ message: error.message })));
       const requireEngine = Effect.fn("LocalSpeech.requireEngine")(function* () {
-        if (!preferred)
+        if (!engine)
           return yield* new SpeechOutputError({
             kind: "not-configured",
             message: "Local speech requires Apple Silicon and macOS 14 or later.",
@@ -145,7 +166,7 @@ export const makeLocalSpeechLive = (
             message:
               "Cake's bundled local speech engine is missing. Rebuild, update or reinstall Cake.",
           });
-        return preferred;
+        return engine;
       });
       const progress = yield* Queue.unbounded<number>();
       yield* Stream.fromQueue(progress).pipe(
@@ -166,6 +187,11 @@ export const makeLocalSpeechLive = (
           signal.removeEventListener("abort", cancel);
         }
       };
+      /** Pocket TTS has its one voice in the model. */
+      const fetchVoice = (voice: string) =>
+        engine === "phonon"
+          ? native((signal) => fetchPhononVoice(root, voice, signal))
+          : Effect.void;
       const install = Effect.fn("LocalSpeech.install")(function* () {
         const engine = yield* requireEngine();
         if (yield* native(() => localSpeechInstalled(root, engine))) return yield* refresh();
@@ -215,22 +241,39 @@ export const makeLocalSpeechLive = (
         );
         yield* refresh();
         yield* patch({ downloadedBytes: localSpeechBytes(engine) });
-        // The next phrase starts the new engine. Free the old one's memory after its last phrase.
-        yield* Effect.sync(() => {
-          if (worker?.engine !== engine) stop();
-        }).pipe(lock.withPermit);
+        const { voice } = yield* SubscriptionRef.get(state);
+        if (voice) yield* fetchVoice(voice);
       }, modelLock.withPermit);
-      const setSpeed = Effect.fn("LocalSpeech.setSpeed")(function* (speed: number) {
-        yield* Schema.decodeUnknownEffect(SpeechOutputSpeed)(speed).pipe(Effect.mapError(failure));
+      const save = Effect.fn("LocalSpeech.save")(function* (
+        change: Pick<Partial<LocalSpeechState>, "speed" | "voice">,
+      ) {
+        const { speed, voice } = { ...(yield* SubscriptionRef.get(state)), ...change };
         yield* native(async () => {
           await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
-          await writeFile(`${settingsPath}.tmp`, JSON.stringify({ speed }), { mode: 0o600 });
+          await writeFile(
+            `${settingsPath}.tmp`,
+            JSON.stringify({ speed, ...(voice !== defaultVoice && { voice }) }),
+            { mode: 0o600 },
+          );
           await rename(`${settingsPath}.tmp`, settingsPath);
-        }).pipe(Effect.andThen(patch({ speed })), Effect.uninterruptible);
+        }).pipe(Effect.andThen(patch(change)), Effect.uninterruptible);
+      });
+      const setSpeed = Effect.fn("LocalSpeech.setSpeed")(function* (speed: number) {
+        yield* Schema.decodeUnknownEffect(SpeechOutputSpeed)(speed).pipe(Effect.mapError(failure));
+        yield* save({ speed });
+      }, lock.withPermit);
+      const selectVoice = Effect.fn("LocalSpeech.selectVoice")(function* (id: string | null) {
+        const voice = id ?? defaultVoice;
+        if (!voice) return;
+        if (id !== null && !voices.some((candidate) => candidate.id === id))
+          return yield* failure(new Error(`There is no voice ${id}.`));
+        if ((yield* SubscriptionRef.get(state)).model?.installed) yield* fetchVoice(voice);
+        yield* save({ voice });
       }, lock.withPermit);
       const remove = Effect.fn("LocalSpeech.remove")(
-        function* (engine: LocalSpeechEngine) {
-          if (worker?.engine === engine) stop();
+        function* () {
+          if (!engine) return;
+          stop();
           yield* native(() => removeLocalSpeech(root, engine)).pipe(
             Effect.andThen(refresh()),
             Effect.uninterruptible,
@@ -239,24 +282,31 @@ export const makeLocalSpeechLive = (
         lock.withPermit,
         modelLock.withPermit,
       );
+      const removeOldDownloads = Effect.fn("LocalSpeech.removeOldDownloads")(function* () {
+        yield* native(() => removeOldSpeechDownloads(root, engine)).pipe(
+          Effect.andThen(refresh()),
+          Effect.uninterruptible,
+        );
+      }, modelLock.withPermit);
       const synthesize = (request: SpeechOutputRequest) =>
         Stream.callback<SpeechOutputAudio, SpeechOutputError>(
           Effect.fn("LocalSpeech.synthesize")(
             function* (queue) {
               yield* Effect.acquireRelease(lock.take(1), () => lock.release(1));
-              const best = yield* requireEngine();
+              const engine = yield* requireEngine();
               yield* Schema.decodeUnknownEffect(SpeechOutputRequest)(request).pipe(
                 Effect.mapError(failure),
               );
               const current = yield* SubscriptionRef.get(state);
-              const engine = speakingEngine(current);
-              if (!engine)
+              if (!current.model?.installed)
                 return yield* new SpeechOutputError({
                   kind: "not-configured",
-                  message: `Download ${localSpeechEngines[best].name} in Settings → Speech output first.`,
+                  message: `Download ${localSpeechEngines[engine].name} in Settings → Speech output first.`,
                 });
-              if (worker?.engine !== engine) {
-                stop();
+              const voice =
+                request.voice ?? current.voice ?? localSpeechEngines[engine].defaultVoice;
+              yield* fetchVoice(voice);
+              if (!worker) {
                 const next = new LocalSpeechWorker(
                   helperPath,
                   engine,
@@ -267,8 +317,10 @@ export const makeLocalSpeechLive = (
               }
               const active = worker;
               yield* native((signal) =>
-                active.synthesize(request.text, current.speed, signal, (audio) =>
-                  Queue.offerUnsafe(queue, audio),
+                active.synthesize(
+                  { text: request.text, voice, speed: current.speed },
+                  signal,
+                  (audio) => Queue.offerUnsafe(queue, audio),
                 ),
               );
               Queue.endUnsafe(queue);
@@ -289,8 +341,10 @@ export const makeLocalSpeechLive = (
         state: () => SubscriptionRef.get(state),
         observeState: () => SubscriptionRef.changes(state),
         setSpeed,
+        selectVoice,
         install,
         remove,
+        removeOldDownloads,
         synthesize,
       });
     }),

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Fiber, Stream } from "effect";
 import { expect } from "vitest";
-import type { CakeVoiceIntegration } from "../../../src/integration-sdk";
 import { makeIntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { loadIntegration } from "../../../src/services/integrations/plugins/loadIntegration";
 import { SpeechVoices } from "../../../src/services/speech/SpeechVoices";
@@ -61,18 +60,30 @@ it.live("speaks with the voice of an installed integration that has no agent", (
     expect((yield* registry.list()).map(({ id }) => id)).toEqual(["pi"]);
     expect((yield* Effect.flip(registry.get("tone"))).message).toContain("only offers voices");
 
-    const downloads: CakeVoiceIntegration = {
-      id: "bundled",
-      name: "Bundled",
+    // Another integration, whose voice needs a download first.
+    const model = { installed: false };
+    yield* registry.register({
+      id: "model",
+      name: "Model",
+      voicesOnly: true,
+      open: () => Promise.reject(new Error("unused")),
       voices: {
         list: async () => [
-          { id: "one", name: "One", download: { bytes: 5_000_000, installed: false } },
+          { id: "one", name: "One", download: { bytes: 5_000_000, installed: model.installed } },
         ],
-        speak: () => {
-          throw new Error("must not run");
+        async *speak() {
+          yield { samples: Int16Array.from({ length: 2400 }, () => 1000), sampleRate: 24_000 };
+        },
+        async download({ voice, progress }) {
+          expect(voice).toBe("one");
+          progress(5_000_000);
+          model.installed = true;
+        },
+        async remove() {
+          model.installed = false;
         },
       },
-    };
+    });
     yield* Effect.gen(function* () {
       const voices = yield* SpeechVoices;
       const ready = yield* voices.observeState().pipe(
@@ -83,8 +94,8 @@ it.live("speaks with the voice of an installed integration that has no agent", (
       expect(ready[0]).toMatchObject({
         selected: null,
         voices: [
-          { id: "bundled/one", installed: false, totalBytes: 5_000_000 },
           { id: "tone/low", integration: "Tone", installed: true },
+          { id: "model/one", installed: false, totalBytes: 5_000_000 },
         ],
       });
       yield* voices.select("tone/low");
@@ -101,9 +112,13 @@ it.live("speaks with the voice of an installed integration that has no agent", (
       expect((yield* Effect.flip(Stream.runDrain(say("fail")))).message).toBe(
         "Tone has no credit left.",
       );
-      expect((yield* Effect.flip(Stream.runDrain(say("hi", 1, "bundled/one")))).message).toContain(
-        "Download Bundled",
+      expect((yield* Effect.flip(Stream.runDrain(say("hi", 1, "model/one")))).message).toContain(
+        "Download Model",
       );
+      yield* voices.download("model/one");
+      expect(seconds(yield* Stream.runCollect(say("hi", 1, "model/one")))).toBeCloseTo(0.1, 5);
+      yield* voices.remove("model/one");
+      expect((yield* voices.state()).voices[1]).toMatchObject({ installed: false });
 
       // The first audio arrives while the rest is still being made, and an interruption stops it.
       const heard: number[] = [];
@@ -116,6 +131,6 @@ it.live("speaks with the voice of an installed integration that has no agent", (
       yield* Effect.promise(() =>
         expect.poll(() => Reflect.get(globalThis, "toneStopped")).toBe(true),
       );
-    }).pipe(Effect.provide(makeSpeechVoicesLive(root, [downloads], registry.voiceSources())));
+    }).pipe(Effect.provide(makeSpeechVoicesLive(root, registry.voiceSources())));
   }),
 );

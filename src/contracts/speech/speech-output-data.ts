@@ -4,10 +4,10 @@ import { SpeechOutputSpeed } from "./speech-output-speed";
 
 const Bytes = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
 
-/** Voices from integrations, and from ZONOS3, which ships with Cake and uses the same interface. */
+/** Voices from integrations. Cake's own are in `localModel`. */
 export const SpeechVoicesState = Schema.Struct({
-  /** The user's choice. Null is Cake's default, the first installed engine of `localModel`. A
-   * choice that is not in `voices` stays until the user changes it, and nothing speaks instead. */
+  /** The user's choice among `voices`. Null is Cake's own voice, `localModel.voice`. A choice
+   * that is not in `voices` stays until the user changes it, and nothing speaks instead. */
   selected: Schema.NullOr(Schema.String),
   voices: Schema.Array(
     Schema.Struct({
@@ -28,7 +28,7 @@ export const SpeechVoicesState = Schema.Struct({
 });
 export interface SpeechVoicesState extends Schema.Schema.Type<typeof SpeechVoicesState> {}
 
-/** Why the chosen voice can't speak now, or undefined if it can or is Cake's default. */
+/** Why the chosen voice can't speak now, or undefined if it can or is Cake's own. */
 export const chosenVoiceProblem = ({ selected, voices }: SpeechVoicesState) => {
   if (selected === null) return undefined;
   const voice = voices.find(({ id }) => id === selected);
@@ -42,7 +42,7 @@ export const chosenVoiceProblem = ({ selected, voices }: SpeechVoicesState) => {
 
 /** What speaks now, or will after a download. This computer has no voice without a `modelId`. */
 export const SpeechOutputSettings = Schema.Struct({
-  /** An engine's model, or the ID of a voice from `voices`. */
+  /** Cake's own model, or the ID of a voice from `voices`. */
   modelId: Schema.optionalKey(Schema.String),
   voice: Schema.optionalKey(Schema.Struct({ id: Schema.String, name: Schema.String })),
   speed: SpeechOutputSpeed,
@@ -51,9 +51,11 @@ export const SpeechOutputSettings = Schema.Struct({
 });
 export interface SpeechOutputSettings extends Schema.Schema.Type<typeof SpeechOutputSettings> {}
 
-/** One bounded plain-language phrase. No voice override or microphone audio. */
+/** One bounded plain-language phrase. No microphone audio. */
 export const SpeechOutputRequest = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000)),
+  /** Only to hear a voice before choosing it. */
+  voice: Schema.optionalKey(Schema.String),
 });
 export interface SpeechOutputRequest extends Schema.Schema.Type<typeof SpeechOutputRequest> {}
 

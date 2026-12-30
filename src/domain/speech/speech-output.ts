@@ -3,7 +3,6 @@ import { LocalSpeech } from "../../services/speech/LocalSpeech";
 import { SpeechVoices } from "../../services/speech/SpeechVoices";
 import {
   localSpeechEngines,
-  speakingEngine,
   type LocalSpeechState,
 } from "../../contracts/speech/local-speech-data";
 import type {
@@ -25,9 +24,10 @@ const settings = (
       ...(chosen && { voice: { id: chosen.id, name: chosen.name } }),
     };
   }
-  const engine = speakingEngine(localModel) ?? localModel.models[0]?.engine;
-  const voice = engine && localSpeechEngines[engine];
-  return { ...rest, ...(voice && { modelId: voice.modelId, voice: voice.voice }) };
+  if (!localModel.model) return rest;
+  const { modelId } = localSpeechEngines[localModel.model.engine];
+  const chosen = localModel.voices.find(({ id }) => id === localModel.voice);
+  return { ...rest, modelId, ...(chosen && { voice: { id: chosen.id, name: chosen.name } }) };
 };
 
 export const observeSettings = () =>
@@ -47,17 +47,28 @@ export const getSettings = Effect.fn("speechOutput.getSettings")(function* () {
 export const setSpeed = (speed: number) =>
   Effect.flatMap(LocalSpeech, (local) => local.setSpeed(speed));
 
-/** A chosen voice that fails says so. The default voice never speaks in its place. */
+/** One of Cake's own voices, one from an integration, or null for the default. */
+export const selectVoice = Effect.fn("speechOutput.selectVoice")(function* (voice: string | null) {
+  const voices = yield* SpeechVoices;
+  if (
+    voice !== null &&
+    !(yield* (yield* LocalSpeech).state()).voices.some(({ id }) => id === voice)
+  )
+    return yield* voices.select(voice);
+  yield* (yield* LocalSpeech).selectVoice(voice);
+  yield* voices.select(null);
+});
+
+/** A chosen voice that fails says so. No other voice ever speaks in its place. */
 export const synthesize = (request: SpeechOutputRequest) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const local = yield* LocalSpeech;
       const voices = yield* SpeechVoices;
-      const { selected } = yield* voices.state();
-      if (selected === null) return local.synthesize(request);
-      return local.observeState().pipe(
-        Stream.take(1),
-        Stream.flatMap(({ speed }) => voices.synthesize(selected, request, speed)),
-      );
+      const { speed, voices: own } = yield* local.state();
+      const voice = request.voice ?? (yield* voices.state()).selected;
+      return voice === null || own.some(({ id }) => id === voice)
+        ? local.synthesize(request)
+        : voices.synthesize(voice, request, speed);
     }),
   );

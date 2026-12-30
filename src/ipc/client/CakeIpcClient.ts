@@ -14,10 +14,6 @@ type Payload<Tag extends Rpcs["_tag"]> = Rpc.Payload<Extract<Rpcs, { readonly _t
 /** Only semantic payload adaptations live here. All other operations are generated. */
 export const cakeIpcAdapters = {
   speechOutput: {
-    removeLocal: (
-      rpc: Generated["speechOutput"],
-      engine: Payload<"speechOutput.removeLocal">["engine"],
-    ) => rpc.removeLocal({ engine }),
     selectVoice: (
       rpc: Generated["speechOutput"],
       voice: Payload<"speechOutput.selectVoice">["voice"],

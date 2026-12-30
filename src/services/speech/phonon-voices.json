@@ -1,0 +1,300 @@
+{
+  "voices": [
+    {
+      "id": "en_us_Everly",
+      "name": "Everly",
+      "group": "American",
+      "description": "Female, soft and relaxed",
+      "bytes": 256208,
+      "sha256": "64c37adead347b6b4c5acfc3e5883341bcdcd94538a146e521a1f9ec0fad1d6b"
+    },
+    {
+      "id": "en_us_Zoey",
+      "name": "Zoey",
+      "group": "American",
+      "description": "Female, playful and upbeat",
+      "bytes": 256208,
+      "sha256": "d867f9f751360f32540c0cfb32055f95b607e51f1b023b429edd739de2ad04ef"
+    },
+    {
+      "id": "en_us_Juniper",
+      "name": "Juniper",
+      "group": "American",
+      "description": "Female, cheerful and resonant",
+      "bytes": 256208,
+      "sha256": "c79e69a6f8228c6e31dd5ae9e573a79ab23abfc0d9140f62e57e123f10a41822"
+    },
+    {
+      "id": "en_us_Harper",
+      "name": "Harper",
+      "group": "American",
+      "description": "Female, modern and confident",
+      "bytes": 256208,
+      "sha256": "44bbecc069b7c1872ba548ceddde8064ff674feed9989313191449fce72d2a08"
+    },
+    {
+      "id": "en_us_Hadley",
+      "name": "Hadley",
+      "group": "American",
+      "description": "Female, even and kind",
+      "bytes": 256208,
+      "sha256": "4c5e11a691dfe73d6dc307cf83cfb00df8c866cbdbf4e128561adddfbdd0820d"
+    },
+    {
+      "id": "en_us_Delia",
+      "name": "Delia",
+      "group": "American",
+      "description": "Female, low and direct",
+      "bytes": 256208,
+      "sha256": "896122da57b3e7f83886f1c009b9b537cbf63c04e4cc592d72dd935622c3cb77"
+    },
+    {
+      "id": "en_us_Easton",
+      "name": "Easton",
+      "group": "American",
+      "description": "Male, punchy and crisp",
+      "bytes": 256208,
+      "sha256": "3fb875c9b120b314d7dac804812aeaf50f5d0c6e3a8be798951b792483078cd1"
+    },
+    {
+      "id": "en_us_Micah",
+      "name": "Micah",
+      "group": "American",
+      "description": "Male, energetic and playful",
+      "bytes": 256208,
+      "sha256": "b32ba16219f3908461dcdeddd2aa9bf4e85a46fa165065b30a6e022476231684"
+    },
+    {
+      "id": "en_us_Trevor",
+      "name": "Trevor",
+      "group": "American",
+      "description": "Male, lively and resonant",
+      "bytes": 256208,
+      "sha256": "831bd36e9bda1a0471cb02ae281aefdcec403ba5e5abf73f0c240304c2e7a722"
+    },
+    {
+      "id": "en_us_Russell",
+      "name": "Russell",
+      "group": "American",
+      "description": "Male, intense and encouraging",
+      "bytes": 256208,
+      "sha256": "4f87038dbd52f1304be60288769c422d4335b78f14af6342341a4824e4e06231"
+    },
+    {
+      "id": "en_us_Preston",
+      "name": "Preston",
+      "group": "American",
+      "description": "Male, focused and steady",
+      "bytes": 256208,
+      "sha256": "e3448287e6555990069383a6e0bc3f3a27baa6be69b30e28844d6d569f3239c4"
+    },
+    {
+      "id": "en_us_Miles",
+      "name": "Miles",
+      "group": "American",
+      "description": "Male, deep and decisive",
+      "bytes": 256208,
+      "sha256": "eb0e61e9354e1fa7c1647530ff0c5ce4ea6f96fa65729594e443765208fe761e"
+    },
+    {
+      "id": "en_gb_Maeve",
+      "name": "Maeve",
+      "group": "British",
+      "description": "Female, sparky and efficient",
+      "bytes": 256208,
+      "sha256": "be1231af76129234ff1aa8b7d03531e2c1410d6599eb085c0e9bc7335bd79eb4"
+    },
+    {
+      "id": "en_gb_Freya",
+      "name": "Freya",
+      "group": "British",
+      "description": "Female, young and bubbly",
+      "bytes": 256208,
+      "sha256": "09609a149e2e6331b6ddc75168441e9bea013ad277c17dc8d01806afe7526e03"
+    },
+    {
+      "id": "en_gb_Pippa",
+      "name": "Pippa",
+      "group": "British",
+      "description": "Female, confident and upbeat",
+      "bytes": 256208,
+      "sha256": "d9dc45f9ebb4b4f702244ff10910929b86d9304f5fb815572355ee815a8e6954"
+    },
+    {
+      "id": "en_gb_Elodie-Rose",
+      "name": "Elodie-Rose",
+      "group": "British",
+      "description": "Female, young and crisp",
+      "bytes": 256208,
+      "sha256": "b55f81a8f4bebba232e9c324126f87253789bbd12608970e0eb837c469e3940a"
+    },
+    {
+      "id": "en_gb_Imogen",
+      "name": "Imogen",
+      "group": "British",
+      "description": "Female, friendly and warm",
+      "bytes": 256208,
+      "sha256": "b464982a70d2991318db971173e2f5c3fffb7d2bd11730be256eb3b434d88e2c"
+    },
+    {
+      "id": "en_gb_Lottie",
+      "name": "Lottie",
+      "group": "British",
+      "description": "Female, quick and lively",
+      "bytes": 256208,
+      "sha256": "4f32bd8a11f8499c8abb333278c799a1c2370e1899c07a9caed07e33322d1233"
+    },
+    {
+      "id": "en_gb_Bryony",
+      "name": "Bryony",
+      "group": "British",
+      "description": "Female, rich and relaxed",
+      "bytes": 256208,
+      "sha256": "c629fa40c4f9e467769fe5762e4957d40e135b64026bd1df1e89bd9e55b951ff"
+    },
+    {
+      "id": "en_gb_Alfie",
+      "name": "Alfie",
+      "group": "British",
+      "description": "Male, punchy and forward",
+      "bytes": 256208,
+      "sha256": "928da5fe853e548488b72e4b021f00235612b5ca2b47facbf2bd0b489a2b955c"
+    },
+    {
+      "id": "en_gb_Hugh",
+      "name": "Hugh",
+      "group": "British",
+      "description": "Male, soft and airy",
+      "bytes": 256208,
+      "sha256": "7ce9388b0e5122009280be57d0ce0a46151e92e1a1ec927f88e386b9e6d402a0"
+    },
+    {
+      "id": "en_gb_Edwin",
+      "name": "Edwin",
+      "group": "British",
+      "description": "Male, firm and efficient",
+      "bytes": 256208,
+      "sha256": "46c12febb46f0d21db6ab48842a6bad20440c5670f4f914129c432edc0712bac"
+    },
+    {
+      "id": "en_gb_Spencer",
+      "name": "Spencer",
+      "group": "British",
+      "description": "Male, light and patient",
+      "bytes": 256208,
+      "sha256": "44814129100cc56a90ee76c220c2565e3f6ddece97689c7a8eee3692aaaed900"
+    },
+    {
+      "id": "en_gb_Toby",
+      "name": "Toby",
+      "group": "British",
+      "description": "Male, sparky and attentive",
+      "bytes": 256208,
+      "sha256": "ff348465a91e0e0895df388746463a195d1c7482b82f04b2451650bd54597ca7"
+    },
+    {
+      "id": "en_gb_Teddy",
+      "name": "Teddy",
+      "group": "British",
+      "description": "Male, quick and lively",
+      "bytes": 256208,
+      "sha256": "6cca4e57bb4ebf644be9293bcabacb6f170ac9a7f092ada6567c5931d31db841"
+    },
+    {
+      "id": "characters_Captain Silas Blackwater",
+      "name": "Captain Silas Blackwater",
+      "group": "Characters",
+      "description": "Old pirate captain, gravelly and booming",
+      "bytes": 256208,
+      "sha256": "5c9a87d75642352759664539bb39b69ba9662002fcb74e045c04727acb147117"
+    },
+    {
+      "id": "characters_Master Aldric",
+      "name": "Master Aldric",
+      "group": "Characters",
+      "description": "Old British wizard, rich and kindly",
+      "bytes": 256208,
+      "sha256": "1a7227551af7f1c240290068060bd60b340719127098282c957e0f03368ef58b"
+    },
+    {
+      "id": "characters_Sir Bramwell",
+      "name": "Sir Bramwell",
+      "group": "Characters",
+      "description": "Pompous English knight, loud and theatrical",
+      "bytes": 256208,
+      "sha256": "3f37d172cb0a669eeaca817754dba555fad8411bcefc5954511e671ffd8ae726"
+    },
+    {
+      "id": "characters_Fairy Godmother",
+      "name": "Fairy Godmother",
+      "group": "Characters",
+      "description": "Older woman, warm and soothing",
+      "bytes": 256208,
+      "sha256": "b9fa3bb3cdb7149b648d99731ea2ae3752fee3cb079462073037d83f9802ea51"
+    },
+    {
+      "id": "characters_The Snow Queen",
+      "name": "The Snow Queen",
+      "group": "Characters",
+      "description": "Queen of ice, cool and precise",
+      "bytes": 256208,
+      "sha256": "b0a0e9652970d460a98f593ce4fde45fb4db6fcc78a6641375d997be8e4a0ba6"
+    },
+    {
+      "id": "characters_Morwenna of the Deep",
+      "name": "Morwenna of the Deep",
+      "group": "Characters",
+      "description": "Sultry woman, husky and teasing",
+      "bytes": 256208,
+      "sha256": "86c8828ed77a4536eeaf8dafe7b020ae1d4964d10342852925a68b66f7b669a1"
+    },
+    {
+      "id": "characters_Fennick the Young Elf",
+      "name": "Fennick the Young Elf",
+      "group": "Characters",
+      "description": "Elf boy, earnest and excited",
+      "bytes": 256208,
+      "sha256": "fad7e162076cccdc961ad978405058cc124e56a31fd06d12d0e93a167c8e5f88"
+    },
+    {
+      "id": "characters_Grub the Ogre",
+      "name": "Grub the Ogre",
+      "group": "Characters",
+      "description": "Friendly ogre, gruff and slow",
+      "bytes": 256208,
+      "sha256": "65089697f37fdb1570d6bd7cf066841f513979be4cfd83462c1a7d75fb6006c8"
+    },
+    {
+      "id": "characters_Old Mortlake",
+      "name": "Old Mortlake",
+      "group": "Characters",
+      "description": "Elderly gravedigger, raspy and melancholic",
+      "bytes": 256208,
+      "sha256": "fa310610c7cc25c72ba50456661df7ffaddf5f4c4abe0f4be46fd868483f4e7a"
+    },
+    {
+      "id": "characters_The Thing Under the Stairs",
+      "name": "The Thing Under the Stairs",
+      "group": "Characters",
+      "description": "Monster, breathy and growling",
+      "bytes": 256208,
+      "sha256": "9e32873b7ca6cd3c6b4747eb89fdf59365ca83bf31634ff997b5cb0765bf7282"
+    },
+    {
+      "id": "characters_Vyrmathrax the Ancient",
+      "name": "Vyrmathrax the Ancient",
+      "group": "Characters",
+      "description": "Ancient dragon, very low and slow",
+      "bytes": 256208,
+      "sha256": "f7987b9d2de619401492f9e062e154f48ee847bc7b3b7d006500ad39909d3d5f"
+    },
+    {
+      "id": "characters_Azgorath",
+      "name": "Azgorath",
+      "group": "Characters",
+      "description": "Ancient demon, cavernous and calm",
+      "bytes": 256208,
+      "sha256": "36aa733ae6e8255ba507c6d2fefb7583fb80dbc262c50a08755fc78378b3c750"
+    }
+  ]
+}

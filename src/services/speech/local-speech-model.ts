@@ -1,11 +1,22 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   localSpeechEngines,
   type LocalSpeechEngine,
 } from "../../contracts/speech/local-speech-data";
 import phonon from "./phonon-manifest.json";
+import phononVoices from "./phonon-voices.json";
 import pocketTts from "./pocket-tts-manifest.json";
 
 /** Cake's managed directory for each engine, inside the desktop's private speech data. */
@@ -17,10 +28,11 @@ type Manifest = (typeof manifests)[LocalSpeechEngine];
 
 const attributions = {
   phonon:
-    "Phonon 31M by Gradium, with the Everly voice: https://huggingface.co/gradium/phonon-31m-en\n" +
+    "Phonon 31M by Gradium: https://huggingface.co/gradium/phonon-31m-en\n" +
+    "Voices by Gradium: https://huggingface.co/gradium/phonon-voices\n" +
     "Core ML conversion by FluidInference: https://huggingface.co/FluidInference/pocket-tts-coreml\n" +
     "Phonon builds on Pocket TTS and Mimi by Kyutai.\n" +
-    "Model, tokenizer and voice are under the Apache License 2.0. See LICENSE beside the model.\n" +
+    "Model, tokenizer and voices are under the Apache License 2.0. See LICENSE beside the model.\n" +
     "Cake does not modify the published model weights.\n",
   "pocket-tts":
     "Pocket TTS by Kyutai. Core ML conversion by FluidInference.\n" +
@@ -34,22 +46,22 @@ const attributions = {
 };
 
 /** Marks a complete installation. Changing a manifest makes every existing installation of that
- * engine count as missing. */
+ * engine count as missing, so Phonon's other voices are in `phonon-voices.json`. */
 const identity = (manifest: Manifest) =>
   createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
 
 export const localSpeechBytes = (engine: LocalSpeechEngine) =>
   manifests[engine].files.reduce((total, file) => total + file.bytes, 0);
 
-/** The engines a computer can run, best first. Phonon's Core ML model needs macOS 15 (Darwin 24). */
+/** The engine a computer speaks with. Phonon's Core ML model needs macOS 15 (Darwin 24). */
 export function supportedLocalSpeech(
   platform: string,
   arch: string,
   osRelease: string,
-): LocalSpeechEngine[] {
+): LocalSpeechEngine | undefined {
   const darwin = Number.parseInt(osRelease, 10);
-  if (platform !== "darwin" || arch !== "arm64" || !(darwin >= 23)) return [];
-  return darwin >= 24 ? ["phonon", "pocket-tts"] : ["pocket-tts"];
+  if (platform !== "darwin" || arch !== "arm64" || !(darwin >= 23)) return undefined;
+  return darwin >= 24 ? "phonon" : "pocket-tts";
 }
 
 /** Installation marker plus exact file sizes; the native engine validates model graphs on load.
@@ -76,7 +88,7 @@ export async function localSpeechInstalled(
 }
 
 /** Downloads one file of a pinned Hugging Face revision and checks its size and SHA-256. */
-export async function downloadPinnedFile(
+async function downloadPinnedFile(
   name: string,
   source: { readonly repository: string; readonly revision: string; readonly directory: string },
   file: Manifest["files"][number],
@@ -163,6 +175,71 @@ export async function installLocalSpeech(
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+
+/** Makes sure that an installed Phonon has this voice. The first use downloads its 256 KB. */
+export async function fetchPhononVoice(
+  root: string,
+  id: string,
+  signal: AbortSignal,
+  fetchFile: typeof fetch = fetch,
+): Promise<void> {
+  const voice = phononVoices.voices.find((candidate) => candidate.id === id);
+  if (!voice) throw new Error(`There is no voice ${id}.`);
+  const file = { path: `voices/${id}.safetensors`, bytes: voice.bytes, sha256: voice.sha256 };
+  const model = localSpeechModelDirectory(root, "phonon");
+  const destination = join(model, phonon.modelDirectory, file.path);
+  const existing = await stat(destination).catch(() => undefined);
+  if (existing?.size === file.bytes) return;
+  const staging = await mkdtemp(join(dirname(model), ".voice-"));
+  try {
+    const download = join(staging, "voice");
+    await downloadPinnedFile(
+      `Voice ${voice.name}`,
+      { ...phonon, directory: phonon.remoteDirectory },
+      file,
+      download,
+      signal,
+      () => {},
+      fetchFile,
+    );
+    await rename(download, destination);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+/** Left behind by a Cake that spoke with other engines. */
+const oldDownloads = (root: string, engine: LocalSpeechEngine | undefined) => [
+  ...(engine === "phonon"
+    ? [{ name: "Pocket TTS", directory: localSpeechModelDirectory(root, "pocket-tts") }]
+    : []),
+  { name: "ZONOS3", directory: join(root, "cake.zonos3") },
+];
+
+export async function findOldSpeechDownloads(root: string, engine: LocalSpeechEngine | undefined) {
+  const found = await Promise.all(
+    oldDownloads(root, engine).map(async ({ name, directory }) => {
+      const entries = await readdir(directory, { recursive: true, withFileTypes: true }).catch(
+        () => [],
+      );
+      const sizes = await Promise.all(
+        entries
+          .filter((entry) => entry.isFile())
+          .map(async (entry) => (await stat(join(entry.parentPath, entry.name))).size),
+      );
+      return { name, bytes: sizes.reduce((total, size) => total + size, 0) };
+    }),
+  );
+  return found.filter(({ bytes }) => bytes > 0);
+}
+
+export async function removeOldSpeechDownloads(
+  root: string,
+  engine: LocalSpeechEngine | undefined,
+) {
+  for (const { directory } of oldDownloads(root, engine))
+    await rm(directory, { recursive: true, force: true });
 }
 
 export async function removeLocalSpeech(root: string, engine: LocalSpeechEngine): Promise<void> {

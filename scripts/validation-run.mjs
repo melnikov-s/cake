@@ -29,7 +29,6 @@ export const validationCommands = {
     steps: [["node", "scripts/build-dictation.mjs"]],
   },
   "build:speech": { out: "writes", priority: 2, steps: [["node", "scripts/build-speech.mjs"]] },
-  "build:zonos3": { out: "writes", priority: 2, steps: [["node", "scripts/build-zonos3.mjs"]] },
   "build:server": {
     out: "writes",
     priority: 2,

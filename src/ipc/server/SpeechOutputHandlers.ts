@@ -8,10 +8,10 @@ export const speechOutputHandlers = SpeechOutputRpc.of({
   "speechOutput.observeSettings": () => speechOutput.observeSettings(),
   "speechOutput.getSettings": () => speechOutput.getSettings(),
   "speechOutput.installLocal": () => Effect.flatMap(LocalSpeech, (service) => service.install()),
-  "speechOutput.removeLocal": ({ engine }) =>
-    Effect.flatMap(LocalSpeech, (service) => service.remove(engine)),
-  "speechOutput.selectVoice": ({ voice }) =>
-    Effect.flatMap(SpeechVoices, (service) => service.select(voice)),
+  "speechOutput.removeLocal": () => Effect.flatMap(LocalSpeech, (service) => service.remove()),
+  "speechOutput.removeOldDownloads": () =>
+    Effect.flatMap(LocalSpeech, (service) => service.removeOldDownloads()),
+  "speechOutput.selectVoice": ({ voice }) => speechOutput.selectVoice(voice),
   "speechOutput.downloadVoice": ({ voice }) =>
     Effect.flatMap(SpeechVoices, (service) => service.download(voice)),
   "speechOutput.removeVoice": ({ voice }) =>

@@ -471,7 +471,7 @@ describe("Project Session conversation mode", () => {
       "false",
     );
     expect(screen.queryByRole("button", { name: "Enter conversation mode" })).toBeNull();
-    expect(screen.getByText("Phonon, English, Everly voice")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Voice" })).toBeDefined();
     await restored.user.click(screen.getByRole("switch", { name: "Enable speech" }));
     await restored.enter();
     expect(screen.getByRole("button", { name: "Mute input", pressed: true })).toBeDefined();
@@ -2199,29 +2199,18 @@ describe("Project Session conversation mode", () => {
     expect(f.synthesize.mock.calls[0]?.[0].text).toBe("Speaking locally.");
     expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
   });
-  it("keeps voice mode available with the installed voice while its replacement downloads", async () => {
-    using f = fixture();
-    act(() =>
-      f.root.speechSettingsStore.applySettings(
-        speechOutputSettings(localSpeechState({ installed: ["pocket-tts"], installing: true })),
-      ),
-    );
-    await f.enter();
-    f.publish([consumed(), assistant("Still speaking. ")]);
-    await waitFor(() => expect(f.synthesize).toHaveBeenCalledTimes(1));
-  });
   const download = "Download Phonon in Settings → Voice & Dictation before entering voice mode.";
   it.each([
     { name: "not downloaded", state: {}, message: download },
     { name: "first download", state: { installing: true }, message: download },
     {
       name: "engine missing",
-      state: { installed: ["phonon"], engineAvailable: false },
+      state: { installed: true, engineAvailable: false },
       message: "Cake's bundled speech engine is missing. Reinstall or update Cake.",
     },
     {
       name: "unsupported computer",
-      state: { engines: [] },
+      state: { engine: null },
       message: "Local speech requires Apple Silicon and macOS 14 or later.",
     },
   ] as const)("says why voice mode cannot speak ($name)", async ({ state, message }) => {

@@ -6,13 +6,13 @@ import type {
   SpeechVoicesState,
 } from "../../contracts/speech/speech-output-data";
 
-/** Voices from integrations and the user's choice between them and Cake's default voice. */
+/** Voices from integrations and the user's choice between them and Cake's own voice. */
 export class SpeechVoices extends Context.Service<
   SpeechVoices,
   {
     readonly state: () => Effect.Effect<SpeechVoicesState>;
     readonly observeState: () => Stream.Stream<SpeechVoicesState>;
-    /** Null returns to the default voice. */
+    /** Null returns to Cake's own voice. */
     readonly select: (voice: string | null) => Effect.Effect<void, SpeechOutputError>;
     readonly download: (voice: string) => Effect.Effect<void, SpeechOutputError>;
     readonly remove: (voice: string) => Effect.Effect<void, SpeechOutputError>;

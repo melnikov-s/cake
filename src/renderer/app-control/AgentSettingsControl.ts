@@ -221,7 +221,10 @@ async function executeAgentSettings(
           store.cancelDownload();
           return speechView();
         case "remove":
-          await store.removeLocalModel(input.engine);
+          await store.removeLocalModel();
+          break;
+        case "remove-old-downloads":
+          await store.removeOldDownloads();
           break;
         case "remove-voice":
           await store.removeVoice(input.voice);

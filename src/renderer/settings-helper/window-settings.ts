@@ -393,19 +393,24 @@ function speechSettings({ speech }: SettingsStore): WindowSetting[] {
       ...shared,
       key: "speech.voice",
       label: "Speaking voice",
-      about: "Who reads replies aloud. A voice that is not downloaded does not speak.",
+      about: "Who reads replies aloud. Nothing speaks before the voice model is downloaded.",
       type: "null for the default | voice id, see its choices",
       targetId: "setting-speech-voice",
       choices: () =>
-        (speech.voices?.voices ?? []).map(
-          ({ id, name, integration, installed }) =>
-            `${id} = ${name}, ${integration}${installed ? "" : ", not downloaded"}`,
+        speech.voiceGroups.flatMap((group) =>
+          group.voices.map(
+            ({ id, name, description, ready }) =>
+              `${id} = ${[name, group.name, description, !ready && "not downloaded"].filter(Boolean).join(", ")}`,
+          ),
         ),
-      read: () => speech.voices?.selected ?? null,
+      read: () => speech.voiceId ?? null,
       write: async (value) => {
         const voice = decode(Schema.NullOr(Schema.String), value);
         ready();
-        if (voice !== null && !speech.voices?.voices.some(({ id }) => id === voice))
+        if (
+          voice !== null &&
+          !speech.voiceGroups.some(({ voices }) => voices.some(({ id }) => id === voice))
+        )
           throw new Error("There is no such voice.");
         await speech.selectVoice(voice);
         failed();
@@ -413,7 +418,8 @@ function speechSettings({ speech }: SettingsStore): WindowSetting[] {
       describe: (value) =>
         value === null
           ? "Default"
-          : (speech.voices?.voices.find(({ id }) => id === value)?.name ?? "Unavailable voice"),
+          : (speech.voiceGroups.flatMap(({ voices }) => voices).find(({ id }) => id === value)
+              ?.name ?? "Unavailable voice"),
     },
   ];
 }

@@ -2,11 +2,11 @@ Phonon 31M text-to-speech model by Gradium
 https://huggingface.co/gradium/phonon-31m-en
 Core ML conversion by FluidInference
 https://huggingface.co/FluidInference/pocket-tts-coreml (phonon/phonon-31m-en)
-Everly voice from Gradium's Phonon voices
+Voices from Gradium's Phonon voices
 https://huggingface.co/gradium/phonon-voices
 Phonon builds on Pocket TTS and Mimi by Kyutai.
 
-The model, tokenizer and voice are licensed under the Apache License, Version
+The model, tokenizer and voices are licensed under the Apache License, Version
 2.0. Cake downloads them unmodified, with the license, when the user asks.
 
 The bundled speech helper contains FluidAudio's Swift port of the English text

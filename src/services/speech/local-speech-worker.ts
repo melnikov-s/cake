@@ -2,10 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { Schema } from "effect";
-import {
-  localSpeechEngines,
-  type LocalSpeechEngine,
-} from "../../contracts/speech/local-speech-data";
+import type { LocalSpeechEngine } from "../../contracts/speech/local-speech-data";
 import { SpeechOutputAudio } from "../../contracts/speech/speech-output-data";
 import { trackNativeHelper } from "../diagnostics/native-helpers";
 
@@ -33,11 +30,7 @@ export class LocalSpeechWorker {
   private readonly tracked: ReturnType<typeof trackNativeHelper>;
   readonly ready: Promise<void>;
 
-  constructor(
-    executable: string,
-    readonly engine: LocalSpeechEngine,
-    modelPath: string,
-  ) {
+  constructor(executable: string, engine: LocalSpeechEngine, modelPath: string) {
     this.process = spawn(
       executable,
       [engine, modelPath, join(dirname(executable), `${engine}-manifest.json`)],
@@ -111,8 +104,7 @@ export class LocalSpeechWorker {
   }
 
   async synthesize(
-    text: string,
-    speed: number,
+    request: { readonly text: string; readonly voice: string; readonly speed: number },
     signal: AbortSignal,
     audio: (audio: SpeechOutputAudio) => void,
   ): Promise<void> {
@@ -121,8 +113,7 @@ export class LocalSpeechWorker {
     signal.addEventListener("abort", cancel, { once: true });
     try {
       const done = this.response(audio);
-      const voice = localSpeechEngines[this.engine].voice.id;
-      this.process.stdin.write(`${JSON.stringify({ text, voice, speed })}\n`);
+      this.process.stdin.write(`${JSON.stringify(request)}\n`);
       await done;
     } finally {
       signal.removeEventListener("abort", cancel);

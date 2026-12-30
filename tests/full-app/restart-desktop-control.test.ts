@@ -26,16 +26,22 @@ it("lets a turn that goes on after a restart read and change the speech settings
     const result = turn.messages.findLast(({ role }) => role === "tool")?.content;
     return JSON.stringify(result).replaceAll('\\"', '"');
   };
-  const selected = (voice: string | null) =>
-    expect.stringContaining(`"selected":${JSON.stringify(voice)}`);
-  expect(await run("settings.speech.get", {})).toEqual(selected(null));
-  const zonos = "cake.zonos3/savannah";
-  for (const voice of [zonos, null]) {
+  const speaksWith = (voice: string) => expect.stringContaining(`"voice":{"id":"${voice}"`);
+  expect(await run("settings.speech.get", {})).toEqual(speaksWith("en_us_Everly"));
+  const speech = join(cake.folders.home, "..", "user-data", "speech-output");
+  const saved = join(speech, "pocket-tts", "settings.json");
+  for (const { voice, speaks, preferences } of [
+    {
+      voice: "en_gb_Maeve",
+      speaks: "en_gb_Maeve",
+      preferences: { speed: 1, voice: "en_gb_Maeve" },
+    },
+    { voice: null, speaks: "en_us_Everly", preferences: { speed: 1 } },
+  ]) {
     expect(await run("settings.speech.update", { action: "voice", voice })).toEqual(
-      selected(voice),
+      speaksWith(speaks),
     );
-    const saved = join(cake.folders.home, "..", "user-data", "speech-output", "voice.json");
-    expect(JSON.parse(await readFile(saved, "utf8"))).toEqual({ voice });
+    expect(JSON.parse(await readFile(saved, "utf8"))).toEqual(preferences);
   }
   turn.say("Done").end();
 });

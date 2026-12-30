@@ -1278,7 +1278,7 @@ test("the installed voice needs no setup and speaks at the saved speed", async (
 });
 
 /** Opt-in: real engines, a real 134 MB download and muted output. See local-speech-output.md. */
-test("moves from an installed Pocket TTS to Phonon and answers with it in voice mode", async ({}, testInfo) => {
+test("ignores an installed Pocket TTS, downloads Phonon and answers with a chosen voice", async ({}, testInfo) => {
   const helper = process.env.CAKE_SPEECH_TEST_HELPER;
   const pocketTts = process.env.CAKE_TEST_POCKET_TTS_DIR;
   test.skip(
@@ -1346,12 +1346,7 @@ test("moves from an installed Pocket TTS to Phonon and answers with it in voice 
     await download.click();
     await expect(f.page.getByText(/^Downloading Phonon…/)).toBeVisible();
     await screenshot("2-downloading");
-    await voiceMode();
-    await answer("during-download", "Pocket TTS is still speaking.");
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
-
-    await settings();
-    await expect(f.page.getByText("No longer used. Phonon speaks instead.")).toBeVisible({
+    await expect(f.page.getByText("Installed. Runs on this Mac.")).toBeVisible({
       timeout: 480_000,
     });
     await screenshot("3-phonon-installed");
@@ -1361,14 +1356,17 @@ test("moves from an installed Pocket TTS to Phonon and answers with it in voice 
     await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
 
     await settings();
-    await f.page.getByRole("button", { name: "Remove Pocket TTS (370 MB)" }).click();
+    await f.page.getByRole("button", { name: "Voice", exact: true }).click();
+    await f.page.getByRole("button", { name: /^Maeve/ }).click();
+    await expect(f.page.getByRole("button", { name: "Voice", exact: true })).toHaveText("Maeve");
+    await f.page.getByRole("button", { name: "Delete (370 MB)" }).click();
     await expect(f.page.getByText(/Pocket TTS/)).toHaveCount(0);
     await expect(
       readFile(join(f.userData, "speech-output", "pocket-tts", "model", "installation.sha256")),
     ).rejects.toMatchObject({ code: "ENOENT" });
     await screenshot("4-only-phonon");
     await voiceMode();
-    await answer("phonon-after-removal", "All set.");
+    await answer("maeve", "All set.");
   } finally {
     await f.close();
   }

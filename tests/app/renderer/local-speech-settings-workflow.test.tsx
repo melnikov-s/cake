@@ -1,30 +1,21 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LocalSpeechEngine } from "../../../src/contracts/speech/local-speech-data";
 import type { SpeechOutputSettings } from "../../../src/contracts/speech/speech-output-data";
+import type { Client } from "../../../src/renderer/client/Client";
 import { SettingsSpeechSection } from "../../../src/renderer/components/settings-speech-section";
 import { localSpeechState, speechOutputSettings } from "../../helpers/speech-output";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 afterEach(cleanup);
 
-const both = ["phonon", "pocket-tts"] as const;
-
-function fixture({
-  engines = both,
-  installed = [],
-}: { engines?: readonly LocalSpeechEngine[]; installed?: readonly LocalSpeechEngine[] } = {}) {
-  const withInstalled = (
-    settings: SpeechOutputSettings,
-    engine: LocalSpeechEngine,
-    value: boolean,
-  ) =>
-    settings.localModel.models.map((model) =>
-      model.engine === engine ? { ...model, installed: value } : model,
-    );
-  let authority = speechOutputSettings(localSpeechState({ engines, installed }));
+function fixture(state: Parameters<typeof localSpeechState>[0] = {}) {
+  let authority = speechOutputSettings(localSpeechState(state));
+  const publishLocal = (change: Partial<SpeechOutputSettings["localModel"]>) =>
+    publish({ ...authority, localModel: { ...authority.localModel, ...change } });
+  const model = (installed: boolean) =>
+    authority.localModel.model && { model: { ...authority.localModel.model, installed } };
   let download: { signal: AbortSignal; finish: () => void } | undefined;
   const cancelled = vi.fn();
   const publish = (next: SpeechOutputSettings) => {
@@ -54,25 +45,32 @@ function fixture({
         { once: true },
       );
     });
-    publish({
-      ...authority,
-      localModel: {
-        ...authority.localModel,
-        installing: false,
-        models: withInstalled(authority, engines[0] ?? "phonon", true),
-      },
-    });
+    publishLocal({ installing: false, ...model(true) });
   });
   const setSpeed = vi.fn(async (speed: number) =>
     publish({ ...authority, speed, localModel: { ...authority.localModel, speed } }),
   );
-  const removeLocal = vi.fn(async (engine: LocalSpeechEngine) =>
-    publish({
-      ...authority,
-      localModel: { ...authority.localModel, models: withInstalled(authority, engine, false) },
-    }),
+  const removeLocal = vi.fn(async () => publishLocal({ ...model(false) }));
+  const removeOldDownloads = vi.fn(async () => publishLocal({ oldDownloads: [] }));
+  const selectVoice = vi.fn(async (voice: string | null) => {
+    if (voice && authority.localModel.voices.some(({ id }) => id === voice))
+      publishLocal({ voice });
+  });
+  const synthesize = vi.fn<Client["speechOutput"]["synthesize"]>(async (_request, consume) =>
+    consume({ encoding: "pcm_s16le", sampleRate: 24_000, pcm: "AAAA" }),
   );
-  const selectVoice = vi.fn(async () => {});
+  const playback = {
+    start: vi.fn(async () => {}),
+    enqueue: vi.fn(async () => {}),
+    // Ends when it is stopped, as real playback of a longer example does.
+    drain: vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<void>((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(new Error("Stopped"))),
+        ),
+    ),
+    stop: vi.fn(),
+  };
   const downloadVoice = vi.fn(async () => {});
   const rootFixture = createRendererStoreFixture({
     client: {
@@ -81,10 +79,13 @@ function fixture({
         setSpeed,
         installLocal,
         removeLocal,
+        removeOldDownloads,
         selectVoice,
         downloadVoice,
+        synthesize,
       },
     },
+    speechPlayback: playback,
   });
   const { root } = rootFixture;
   root.speechSettingsStore.applySettings(authority);
@@ -96,8 +97,11 @@ function fixture({
     setSpeed,
     installLocal,
     removeLocal,
+    removeOldDownloads,
     selectVoice,
     downloadVoice,
+    synthesize,
+    playback,
     cancelled,
     publishVoices: (voices: SpeechOutputSettings["voices"]) => publish({ ...authority, voices }),
     finishDownload() {
@@ -116,7 +120,6 @@ describe("local speech settings", () => {
     using f = fixture();
     expect(f.installLocal).not.toHaveBeenCalled();
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByText("Phonon, English, Everly voice")).toBeDefined();
     await f.user.click(screen.getByRole("button", { name: "Download Phonon (134 MB)" }));
     await screen.findByText("Downloading Phonon… 50.0 / 134 MB");
     expect(f.installLocal).toHaveBeenCalledTimes(1);
@@ -127,32 +130,76 @@ describe("local speech settings", () => {
     expect(f.removeLocal).toHaveBeenCalledTimes(1);
   });
 
-  it("chooses another voice, downloads it and goes back to the default one", async () => {
-    using f = fixture({ installed: ["phonon"] });
-    const zonos = {
-      id: "cake.zonos3/savannah",
-      name: "Savannah",
-      integration: "ZONOS3-Mini",
+  it("plays a voice before the user chooses it, and chooses it with another click", async () => {
+    using f = fixture({ installed: true });
+    await f.user.click(screen.getByRole("button", { name: "Voice" }));
+    const picker = screen.getByRole("dialog", { name: "Voices" });
+    expect(
+      within(picker)
+        .getAllByRole("heading")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["American", "British", "Characters"]);
+    expect(within(picker).getByRole("button", { pressed: true }).textContent).toContain("Everly");
+    await f.user.click(within(picker).getByRole("button", { name: "Listen to Maeve" }));
+    await waitFor(() => expect(f.playback.drain).toHaveBeenCalledTimes(1));
+    expect(f.synthesize.mock.calls[0]?.[0]).toEqual({
+      text: "Hello, I'm Maeve, and this is how I read your replies.",
+      voice: "en_gb_Maeve",
+    });
+    expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
+    expect(f.selectVoice).not.toHaveBeenCalled();
+    // Another one stops it.
+    await f.user.click(within(picker).getByRole("button", { name: "Listen to Master Aldric" }));
+    expect(f.synthesize.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+    await f.user.click(within(picker).getByRole("button", { name: "Stop" }));
+    expect(f.synthesize.mock.calls[1]?.[2]?.signal?.aborted).toBe(true);
+    await f.user.click(within(picker).getByRole("button", { name: /^Maeve/ }));
+    expect(f.selectVoice).toHaveBeenCalledWith("en_gb_Maeve", expect.any(Object));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Voice" }).textContent).toBe("Maeve");
+  });
+
+  it("can choose a voice before Phonon is downloaded, but not listen to it", async () => {
+    using f = fixture();
+    await f.user.click(screen.getByRole("button", { name: "Voice" }));
+    const listen = screen.getByRole("button", {
+      name: "Download the voice model to listen to Maeve",
+    });
+    expect(listen).toHaveProperty("disabled", true);
+    await f.user.click(screen.getByRole("button", { name: /^Maeve/ }));
+    expect(f.selectVoice).toHaveBeenCalledWith("en_gb_Maeve", expect.any(Object));
+  });
+
+  it("chooses a voice of an integration, downloads it and goes back to one of Cake's", async () => {
+    using f = fixture({ installed: true });
+    const ada = {
+      id: "example.voice/ada",
+      name: "Ada",
+      integration: "Example",
       language: "English",
       installed: false,
       totalBytes: 1_115_817_280,
     };
     const publish = f.publishVoices;
-    act(() => publish({ selected: null, voices: [zonos] }));
-    const choice = screen.getByRole("combobox", { name: "Voice" });
-    await f.user.selectOptions(choice, "ZONOS3-Mini, Savannah");
-    expect(f.selectVoice).toHaveBeenCalledWith(zonos.id, expect.any(Object));
-    act(() => publish({ selected: zonos.id, voices: [zonos] }));
-    expect(screen.queryByText(/Phonon, English/)).toBeNull();
-    await f.user.click(screen.getByRole("button", { name: "Download ZONOS3-Mini (1,116 MB)" }));
-    expect(f.downloadVoice).toHaveBeenCalledWith(zonos.id, expect.any(Object));
-    act(() => publish({ selected: zonos.id, voices: [{ ...zonos, installed: true }] }));
-    expect(screen.getByRole("button", { name: "Remove ZONOS3-Mini" })).toBeDefined();
-    await f.user.selectOptions(choice, "Phonon, Everly (default)");
-    expect(f.selectVoice).toHaveBeenLastCalledWith(null, expect.any(Object));
+    act(() => publish({ selected: null, voices: [ada] }));
+    const choice = screen.getByRole("button", { name: "Voice" });
+    await f.user.click(choice);
+    await f.user.click(screen.getByRole("button", { name: /^Ada/ }));
+    expect(f.selectVoice).toHaveBeenCalledWith(ada.id, expect.any(Object));
+    act(() => publish({ selected: ada.id, voices: [ada] }));
+    expect(choice.textContent).toBe("Ada");
+    expect(screen.queryByText(/Phonon/)).toBeNull();
+    await f.user.click(screen.getByRole("button", { name: "Download Example (1,116 MB)" }));
+    expect(f.downloadVoice).toHaveBeenCalledWith(ada.id, expect.any(Object));
+    act(() => publish({ selected: ada.id, voices: [{ ...ada, installed: true }] }));
+    expect(screen.getByRole("button", { name: "Remove Example" })).toBeDefined();
+    await f.user.click(choice);
+    await f.user.click(screen.getByRole("button", { name: /^Everly/ }));
+    expect(f.selectVoice).toHaveBeenLastCalledWith("en_us_Everly", expect.any(Object));
     // Its integration is gone. The choice stays visible instead of another voice speaking.
-    act(() => publish({ selected: zonos.id, voices: [] }));
+    act(() => publish({ selected: ada.id, voices: [] }));
     expect(screen.getByText(/The chosen voice is not available/)).toBeDefined();
+    expect(choice.textContent).toBe("Unavailable voice");
   });
 
   it("saves the speed and keeps an uncommitted draft through download progress", async () => {
@@ -184,7 +231,7 @@ describe("local speech settings", () => {
   });
 
   it("says plainly when this computer cannot run the voices", () => {
-    using _ = fixture({ engines: [] });
+    using _ = fixture({ engine: null });
     expect(
       screen.getByText(
         "This computer cannot speak. Cake's voices need Apple Silicon and macOS 14 or later.",
@@ -200,27 +247,26 @@ describe("local speech settings", () => {
     await waitFor(() => expect(f.cancelled).toHaveBeenCalledTimes(1));
   });
 
-  it("moves from an installed Pocket TTS to Phonon and offers to remove the old model", async () => {
-    using f = fixture({ installed: ["pocket-tts"] });
-    await screen.findByText("Cake's new voice. Pocket TTS speaks until you download it.");
-    const old = { name: "Remove Pocket TTS (370 MB)" };
-    expect(screen.getByRole("button", old)).toHaveProperty("disabled", false);
-    await f.user.click(screen.getByRole("button", { name: "Download Phonon (134 MB)" }));
-    await screen.findByText("Downloading Phonon… 50.0 / 134 MB");
-    expect(screen.getByRole("button", old)).toHaveProperty("disabled", true);
-    await act(async () => f.finishDownload());
-    await screen.findByText("No longer used. Phonon speaks instead.");
-    expect(f.removeLocal).not.toHaveBeenCalled();
-    await f.user.click(screen.getByRole("button", old));
-    expect(f.removeLocal).toHaveBeenCalledExactlyOnceWith("pocket-tts", expect.any(Object));
-    await waitFor(() => expect(screen.queryByText(/Pocket TTS/)).toBeNull());
-    expect(screen.getByRole("button", { name: "Remove Phonon" })).toBeDefined();
+  it("says that Cake can't speak without Phonon, and deletes the downloads it no longer uses", async () => {
+    using f = fixture({
+      oldDownloads: [
+        { name: "Pocket TTS", bytes: 369_779_063 },
+        { name: "ZONOS3", bytes: 1_115_817_280 },
+      ],
+    });
+    screen.getByText("Not downloaded. Cake can't speak until you download Phonon.");
+    screen.getByRole("button", { name: "Download Phonon (134 MB)" });
+    screen.getByText("Pocket TTS and ZONOS3. Cake no longer uses them.");
+    await f.user.click(screen.getByRole("button", { name: "Delete (1,486 MB)" }));
+    await waitFor(() => expect(screen.queryByText("Old voice downloads")).toBeNull());
+    expect(f.removeOldDownloads).toHaveBeenCalledTimes(1);
   });
 
   it("offers only Pocket TTS on macOS 14", async () => {
-    using f = fixture({ engines: ["pocket-tts"] });
+    using f = fixture({ engine: "pocket-tts" });
     await screen.findByRole("button", { name: "Download Pocket TTS (370 MB)" });
     expect(screen.queryByText(/Phonon/)).toBeNull();
+    expect(screen.queryByText("Voice")).toBeNull();
   });
 
   it("says that a complete download is starting for the first time", async () => {
