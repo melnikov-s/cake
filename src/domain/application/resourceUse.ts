@@ -25,6 +25,7 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import { toJsonValue } from "../../utils/to-json-value";
+import { cakeSourceProject } from "../projects/cakeSourceProject";
 import { runningWork } from "../projects/projectActivity";
 
 const HOUR = 60 * 60_000;
@@ -55,7 +56,9 @@ export const readResourceUse = Effect.fn("ResourceUse.read")(function* () {
 
 const instructions = `Cake recorded this problem about itself. Commands, agents and browser pages it started are not part of its numbers.
 
-Find the cause in Cake's own source code. Start from the evidence below: it holds the numbers that crossed the limit and, where they are known, how use rose before that and which code was running or keeping memory. For a freeze, \`numbers.code\` is the code that blocked the thread, innermost first. Do not stop any process. Code locations refer to Cake's built files under \`out/\`. Say what the evidence proves and what is still a guess. Fix it if this project is Cake's source and the cause is clear; otherwise report what to look at next.`;
+Find the cause in Cake's own source code. Start from the evidence below: it holds the numbers that crossed the limit and, where they are known, how use rose before that and which code was running or keeping memory. For a freeze, \`numbers.code\` is the code that blocked the thread, innermost first. Do not stop any process. Code locations refer to Cake's built files under \`out/\`. Say what the evidence proves and what is still a guess.
+
+This chat only reads. If the cause is clear, delegate the fix to a Project Session in the project with Cake's source; it can read this evidence with \`settings.resources.incident\` and the incident ID. Otherwise report what to look at next. If no project has Cake's source, say so and report what the evidence shows.`;
 
 /** The recorded violation as a message for an agent. The user reads it and decides to send it. */
 export const readResourceIncident = Effect.fn("ResourceUse.readIncident")(function* (id: string) {
@@ -67,6 +70,7 @@ export const readResourceIncident = Effect.fn("ResourceUse.readIncident")(functi
   const { evidence, ...summary } = incident;
   const report: ResourceIncidentReport = {
     ...summary,
+    projectPath: yield* cakeSourceProject(),
     prompt: [
       `${summary.message}`,
       instructions,

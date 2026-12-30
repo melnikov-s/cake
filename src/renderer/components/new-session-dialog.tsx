@@ -16,11 +16,7 @@ export const NewSessionDialog = observer(function NewSessionDialog({
   return (
     <SearchableChoiceDialog
       title="New session"
-      description={
-        store.draft
-          ? "Choose the project with Cake’s source, or Cake Chat. You send the message yourself."
-          : "Choose Cake Chat or a project."
-      }
+      description="Choose Cake Chat or a project."
       searchLabel="Filter projects"
       initialActiveId={store.initialChoiceId}
       choices={(query) =>

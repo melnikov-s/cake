@@ -116,8 +116,11 @@ snapshots are never taken: they freeze Cake and contain chats. Sampling is five 
 times (allocations) sparser than V8's default, and runs once per problem. To add evidence, add one
 entry to `recordIncident`.
 
-**Investigate**, on the alert and in Settings, opens a new session with the record in its message
-field. The user picks the project and sends it.
+**Investigate**, on the alert and in Settings, opens the Project Chat of the registered project with
+Cake's source and adds the record to its message field, below what is already there. The user sends it.
+Without such a project it opens Cake Chat. `cakeSourceProject` finds the project by its `package.json`:
+the name `cake` and the export `./integration-sdk`. With several checkouts it takes the first one
+registered. A Project Chat only reads, so the message asks it to delegate a fix to a Project Session.
 
 What a profile cannot explain, and whether `operations` helps:
 
@@ -311,9 +314,16 @@ looks like Cake's.
 Chromium gives a window's stack only to a document that allows it. `allowWindowStacks` adds that permission
 to Cake's own windows, not to other files that open in the same session.
 
-A freeze counts, alerts and is recorded only if Cake caused it: code was found, or the process computed for
-at least half of the time. Otherwise it is listed as not counted and logged. An open menu, a system dialog
-and a computer without free processor time look like that.
+A freeze counts, alerts and is recorded only if Cake caused it: a place in Cake's files or packages was
+found, or the process computed for at least half of the time. Otherwise it is listed as not counted and
+logged. An open menu, a system dialog and a computer without free processor time look like that.
+
+Places in Node alone do not count, because Electron's native code calls Node too. In Electron's source,
+saving a file from the developer tools opens a dialog that blocks the main process. A freeze recorded while
+a trace was being saved, on December 30, 2026, held only `WebContents.emit node:events` and no processor
+time. That the dialog caused it is inferred from the times. When Cake itself waits in a Node function,
+such as `execFileSync` or `readFileSync`, Cake's place is further down the stack. `ownCode` keeps six
+places and always one of Cake's among them, if there is one.
 
 If the main process never recovers, the thread has already written `state/unfinished-freeze.json`. The next
 start turns it into a record and deletes it. A file with anything but such places is deleted unused.
@@ -333,11 +343,14 @@ The same code alerts again only after a week without it, and at most three freez
 - A freeze in the first 30 seconds, of a hidden or minimized window, of one with developer tools, of a
   widget, or of a phone or browser that is connected to Cake.
 - The code of a native call that returns straight to the event loop, for example one long SQLite query.
-  The process was busy, so it is recorded, with the operations of those minutes.
+  The process was busy, so it is recorded, with the operations of those minutes. If it only waited for
+  the disk, it is listed but not counted, also when only Node's own code was running.
+- Whose code ran after a system dialog closed. If a function of Cake is the first to run, the pause counts.
 - Pauses below the limit. Ten freezes of 4 seconds are not reported.
 - A breakpoint in the main process looks like a freeze.
 - A real menu, dialog and lid close were not tried: automated runs stay off the screen. Sleep was
-  simulated by stopping the process for 20 seconds, the others with a thread that has no stack and is idle.
+  simulated by stopping the process for 20 seconds, the others with a thread that is idle and has no stack
+  or only Node's.
 - Code in packages outside Cake's directory, as in a development checkout with a linked `node_modules`.
 
 ## Cost of these three

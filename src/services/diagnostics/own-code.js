@@ -33,6 +33,7 @@ function placeOf(source, roots) {
 /** @type {(stack: string, roots: readonly string[]) => string[]} */
 export function ownCode(stack, roots) {
   const places = [];
+  let onlyNode = true;
   for (const line of stack.split("\n")) {
     const [, text, row, column, bracket] =
       /^\s*at (?:async )?(.+):(\d{1,7}):(\d{1,7})(\)?)$/.exec(line) ?? [];
@@ -44,8 +45,15 @@ export function ownCode(stack, roots) {
       .slice(0, Math.max(0, open))
       .replace(/^new /, "")
       .replace(/ \[as .*$/, "");
+    const inNode = place.startsWith("node:");
+    // Whether Cake waits is told by its own place, however many Node functions are above it.
+    if (places.length === MAX_PLACES) {
+      if (inNode) continue;
+      places.pop();
+    }
+    onlyNode &&= inNode;
     places.push(`${/^[\w$.<>#]{1,80}$/.test(name) ? `${name} ` : ""}${place}:${row}:${column}`);
-    if (places.length === MAX_PLACES) break;
+    if (places.length === MAX_PLACES && !onlyNode) break;
   }
   return places;
 }

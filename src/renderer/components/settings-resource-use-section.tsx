@@ -96,7 +96,7 @@ function Incidents({ store }: { store: ResourceUseStore }) {
     <SettingsSection
       titleId="resource-incidents-title"
       title="Recorded problems"
-      help="Investigate opens a new session with the recorded evidence in its message field. Nothing is sent until you send it."
+      help="Investigate opens the Project Chat of the project with Cake’s source, or Cake Chat if you have no such project. The recorded evidence is added to its message field. Nothing is sent until you send it."
     >
       {incidents.length === 0 ? (
         store.reading && <p className="text-xs text-muted-foreground">None.</p>

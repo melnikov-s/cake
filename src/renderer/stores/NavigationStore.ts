@@ -766,6 +766,28 @@ export class NavigationStore extends Store<{
     }
   }
 
+  /** Adds text to the message field of a Project Chat, or of Cake Chat without a project, and opens
+   * that chat. The user sends it. */
+  async draftInChat(projectPath: string | null, text: string) {
+    const collection = this.props.cakeChat();
+    let sessionId: string = CAKE_CHAT_SESSION_ID;
+    if (projectPath !== null) {
+      const chat =
+        collection.projectChat(projectPath) ?? (await collection.loadedProjectChat(projectPath));
+      if (!chat) throw new Error("Cake could not find the Project Chat of this project.");
+      sessionId = chat.sessionId;
+    }
+    const home = collection.registry.load(sessionId);
+    // A message sent while a to-do is open belongs to that to-do.
+    home.todos.clearFocus();
+    // Before opening, so that the text is there even if the chat fails to open at first.
+    const { draftStore } = home.conversationSessionStore.composerStore;
+    if (!draftStore.text.includes(text)) draftStore.addText(text);
+    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+    if (projectPath === null) await this.openGlobalChat();
+    else await this.openProjectChat(projectPath);
+  }
+
   /** Shows a project's merge queue in place of its Project Chat. */
   async openMergeQueue(projectPath: string) {
     // A narrow window's list covers the main pane.

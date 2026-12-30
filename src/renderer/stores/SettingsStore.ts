@@ -54,8 +54,7 @@ export interface SettingsStoreProps {
   operations: SessionOperationCoordinatorStore;
   activeSession(): ProjectSessionStore | CakeChatSessionStore | undefined;
   mcpProjectSession(): ProjectSessionStore | undefined;
-  /** Lets the user choose where to start a session with this text in its composer. */
-  startSession(draft: string): void;
+  draftInChat(projectPath: string | null, text: string): Promise<void>;
 }
 
 /** Coordinates the focused workflows presented by the settings surface. */
@@ -136,7 +135,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   }
   @child get resourceUse(): ResourceUseStore {
     return createStore(ResourceUseStore, {
-      startSession: (draft) => this.props.startSession(draft),
+      draftInChat: (projectPath, text) => this.props.draftInChat(projectPath, text),
     });
   }
   @child get desktopSharing(): DesktopSharingSettingsStore {

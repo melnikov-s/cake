@@ -2,7 +2,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Effect, Fiber, Layer, ManagedRuntime, Schema, Stream } from "effect";
+import { Effect, Fiber, FileSystem, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ApplicationState as ApplicationStateSchema,
@@ -105,6 +105,7 @@ async function fixture() {
       Layer.mock(NetworkUse, {}),
       Layer.mock(ProcessUse, {}),
       Layer.mock(ResourceIncidents, {}),
+      FileSystem.layerNoop({}),
     ),
   );
   await runtime.runPromise(Effect.flatMap(ApplicationState, (owner) => owner.initialize()));

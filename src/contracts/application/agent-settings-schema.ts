@@ -328,7 +328,7 @@ export const agentSettingsOperations = [
     { id: "00000000-0000-4000-8000-000000000000" },
     ResourceIncidentReport,
     [
-      "id comes from incidents in settings.resources.get. prompt holds the evidence as JSON, the same text that Investigate puts into a new session. Cake keeps the 20 newest.",
+      "id comes from incidents in settings.resources.get. prompt holds the evidence as JSON, the same text that Investigate puts into the message field of a chat, where the user sends it. That chat is the Project Chat of projectPath, the registered project with Cake's source, or Cake Chat when projectPath is null. Cake keeps the 20 newest.",
     ],
   ),
   setting(

@@ -3,7 +3,7 @@ import type { AgentControlSource } from "../../../src/renderer/app-control/app-c
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelType, ModelTypeMap } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
+import { Effect, FileSystem, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { applySnapshot, toSnapshot, createStore, mount } from "r-state-tree";
 import { DesktopConnectionStore } from "../../../src/renderer/stores/DesktopConnectionStore";
@@ -337,6 +337,7 @@ async function fixture(
                 Layer.mock(NetworkUse, {}),
                 Layer.mock(ProcessUse, {}),
                 Layer.mock(ResourceIncidents, {}),
+                FileSystem.layerNoop({}),
               ),
             ),
             Effect.provideService(

@@ -269,12 +269,15 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
     this.appendAttachments(attachments);
   }
 
+  /** Below what the person already typed. */
+  addText(text: string) {
+    this.inputHistoryRevision += 1;
+    this.text = this.text.trim() ? `${this.text.trimEnd()}\n\n${text}` : text;
+  }
+
   restoreAfterFailure(text: string, attachments: readonly Attachment[]) {
     // Several messages can come back, also to a composer the person already types in.
-    if (text) {
-      this.inputHistoryRevision += 1;
-      this.text = this.text.trim() ? `${this.text.trimEnd()}\n\n${text}` : text;
-    }
+    if (text) this.addText(text);
     for (const attachment of attachments) {
       if (attachment.kind === "annotation") this.annotationDraft.append(attachment.annotations);
       else if (!sameSourceAttachment(attachment, this.editorContextAttachment))

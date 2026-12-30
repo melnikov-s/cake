@@ -4,12 +4,10 @@ import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 /** Owns the window's session destination picker. Only the last Project choice
  * is persisted; open/filter state is ephemeral. Creation remains with the existing workflows. */
 export class NewSessionStore extends Store<{
-  createCakeChat(draft?: string): void;
-  createProjectSession(path: string, draft?: string): void;
+  createCakeChat(): void;
+  createProjectSession(path: string): void;
 }> {
   open = false;
-  /** Text for the new conversation's composer. The user edits and sends it. */
-  draft: string | undefined;
   @snapshot lastProjectPath: string | undefined;
 
   private get projects() {
@@ -37,21 +35,18 @@ export class NewSessionStore extends Store<{
     ];
   }
 
-  show(draft?: string) {
-    this.draft = draft;
+  show() {
     this.open = true;
   }
 
   close() {
     this.open = false;
-    this.draft = undefined;
   }
 
   select(id: string) {
     if (!this.open || !this.choices.some((choice) => choice.id === id)) return;
-    const { draft } = this;
     this.close();
-    if (id === "cake-chat") this.props.createCakeChat(draft);
-    else this.props.createProjectSession(id, draft);
+    if (id === "cake-chat") this.props.createCakeChat();
+    else this.props.createProjectSession(id);
   }
 }

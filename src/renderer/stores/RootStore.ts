@@ -704,12 +704,8 @@ export class RootStore extends Store<{
   @child
   get newSessionStore(): NewSessionStore {
     return createStore(NewSessionStore, {
-      createCakeChat: (draft) => {
-        void this.navigationStore.openGlobalChat().then(() => this.addToDraft(draft));
-      },
-      createProjectSession: (path, draft) => {
-        void this.navigationStore.createSession(path).then(() => this.addToDraft(draft));
-      },
+      createCakeChat: () => void this.navigationStore.openGlobalChat(),
+      createProjectSession: (path) => void this.navigationStore.createSession(path),
     });
   }
 
@@ -950,15 +946,6 @@ export class RootStore extends Store<{
       modelPresets: () => this.settingsStore.modelPresets.presets,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),
     });
-  }
-
-  /** Text for the open conversation's composer, after anything the user already wrote there. */
-  private addToDraft(text: string | undefined) {
-    if (!text || this.signal.aborted) return;
-    const draft = this.workspaceSession?.conversationSessionStore.composerStore.draftStore;
-    if (!draft) return;
-    draft.setText(draft.text ? `${draft.text}\n\n${text}` : text);
-    draft.requestFocus();
   }
 
   get workspaceSession() {
@@ -1428,7 +1415,7 @@ export class RootStore extends Store<{
     return createStore(SettingsStore, {
       onSignedOut: () => this.props.browserHistory?.forget(),
       visible: () => this.appShellStore.applicationSurface === "settings",
-      startSession: (draft) => this.newSessionStore.show(draft),
+      draftInChat: (projectPath, text) => this.navigationStore.draftInChat(projectPath, text),
       browserHost: this.props.browserHost,
       dictation: this.dictationStore,
       speech: this.speechSettingsStore,

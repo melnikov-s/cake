@@ -29,6 +29,8 @@ export interface ResourceIncidentSummary extends Schema.Schema.Type<
 
 export const ResourceIncidentReport = Schema.Struct({
   ...ResourceIncidentSummary.fields,
+  /** The registered project with Cake's source. Its Project Chat is the place to investigate. */
+  projectPath: Schema.NullOr(Schema.String),
   /** What to ask an agent, with the recorded evidence. Never sent by Cake itself. */
   prompt: Schema.String,
 });

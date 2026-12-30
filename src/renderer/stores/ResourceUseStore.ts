@@ -6,7 +6,10 @@ import { ClientContext } from "./context/ClientContext";
 import { ToastContext } from "./context/ToastContext";
 
 /** The backend's latest measurements of its own resource use, and whether it alerts the user. */
-export class ResourceUseStore extends Store<{ startSession(draft: string): void }> {
+export class ResourceUseStore extends Store<{
+  /** Without a project, the chat is Cake Chat. */
+  draftInChat(projectPath: string | null, text: string): Promise<void>;
+}> {
   reading: ResourceUse | undefined;
   busy = false;
   error: string | undefined;
@@ -47,14 +50,16 @@ export class ResourceUseStore extends Store<{ startSession(draft: string): void 
     }
   }
 
-  /** Fills a new session's composer with the recorded evidence. The user sends it. */
+  /**
+   * Adds the recorded evidence to the message field of the chat that looks after Cake's source. The
+   * user sends it.
+   */
   async investigate(id: string) {
     try {
-      const { prompt } = await ClientContext.consume(this)!.application.readResourceIncident(
-        { id },
-        { signal: this.signal },
-      );
-      if (!this.signal.aborted) this.props.startSession(prompt);
+      const { projectPath, prompt } = await ClientContext.consume(
+        this,
+      )!.application.readResourceIncident({ id }, { signal: this.signal });
+      if (!this.signal.aborted) await this.props.draftInChat(projectPath, prompt);
     } catch (error) {
       this.report("Could not open the recorded problem", error);
     }

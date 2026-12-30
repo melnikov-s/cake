@@ -84,9 +84,7 @@ it("shows network amounts, leftover helpers and freezes, and never starts an inv
     .fn<Client["application"]["readResourceUse"]>()
     .mockResolvedValueOnce(troubled)
     .mockResolvedValueOnce({ ...quiet, helpers: null });
-  const readResourceIncident = vi
-    .fn<Client["application"]["readResourceIncident"]>()
-    .mockResolvedValueOnce({ ...troubled.incidents[0]!, prompt: "Find the cause." });
+  const readResourceIncident = vi.fn<Client["application"]["readResourceIncident"]>();
   using fixture = createRendererStoreFixture({
     client: { application: { readResourceUse, readResourceIncident } },
   });
@@ -119,10 +117,6 @@ it("shows network amounts, leftover helpers and freezes, and never starts an inv
   expect(freezes.getAllByText("1, longest 12 s")).toHaveLength(2);
 
   expect(readResourceIncident).not.toHaveBeenCalled();
-  expect(fixture.root.newSessionStore.open).toBe(false);
-  await userEvent.click(screen.getByRole("button", { name: "Investigate" }));
-  await vi.waitFor(() => expect(fixture.root.newSessionStore.draft).toBe("Find the cause."));
-  fixture.root.newSessionStore.close();
 
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await vi.waitFor(() =>

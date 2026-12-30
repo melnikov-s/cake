@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, get } from "node:http";
@@ -468,6 +468,15 @@ test("rebuilds places from checked parts and drops every other frame", () => {
       `private ${root}out/main/app.js:1:1`,
     ),
   ).toEqual([]);
+  // However deep Node goes, Cake's own place says whose wait it is.
+  const node = (count: number) =>
+    Array.from({ length: count }, (_, index) => `    at read (node:fs:${index + 1}:1)`);
+  const own = `    at load (${root}out/main/app.js:9:1)`;
+  expect(kept(...node(9), own, ...node(2))).toEqual([
+    ...[1, 2, 3, 4, 5].map((line) => `read node:fs:${line}:1`),
+    "load out/main/app.js:9:1",
+  ]);
+  expect(kept(...node(9))).toHaveLength(6);
   // The text of other errors is reduced without a root; a directory named `src` stays out of it.
   expect(
     codeLocations("    at run (file:///Users/me/src/private/out/renderer/assets/a.js:1:2)"),
@@ -556,6 +565,71 @@ it.live(
       );
     }).pipe(Effect.scoped, Effect.provide(files)),
   20_000,
+);
+
+/** Waits without using the processor, as a dialog of Electron or a slow disk does. */
+const waitIn = (filename: string) =>
+  runInThisContext("(function wait(sleep, ms) { sleep('sleep', [String(ms / 1000)]); })", {
+    filename,
+  }) as (sleep: typeof execFileSync, ms: number) => void;
+
+it.live(
+  "lists a wait in Node's code alone without an alert, and alerts when Cake's code waits",
+  () =>
+    Effect.gen(function* () {
+      const { stateDirectory, notices, provide } = yield* profile();
+      /** From a timer, because the test runner is a package in Cake's directory too. */
+      const block = (wait: ReturnType<typeof waitIn>) =>
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve) =>
+              setTimeout(() => {
+                wait(execFileSync, 4_500);
+                setTimeout(resolve, 2_500);
+              }, 1_500),
+            ),
+        );
+      yield* Effect.gen(function* () {
+        const freezes = yield* Freezes;
+        yield* block(waitIn("/elsewhere/native.js"));
+        yield* checkResourceUse(monitorOptions());
+        const outside = yield* freezes.read();
+        expect(outside.recent).toHaveLength(1);
+        expect(outside.recent[0]).toMatchObject({ busy: false, ended: true });
+        expect(outside.recent[0]!.code.join()).toContain("node:child_process");
+        expect(outside).toMatchObject({ warning: null, lastDay: { count: 0 } });
+        expect(notices).toEqual([]);
+        expect(yield* (yield* ResourceIncidents).list()).toEqual([]);
+
+        yield* block(waitIn(join(process.cwd(), "out/main/planted.js")));
+        yield* checkResourceUse(monitorOptions());
+        const own = yield* freezes.read();
+        expect(own.recent).toHaveLength(2);
+        expect(own.recent[0]).toMatchObject({ busy: false, ended: true });
+        expect(own.recent[0]!.code.join()).toMatch(/wait out\/main\/planted\.js/);
+        expect(own).toMatchObject({
+          warning: expect.stringContaining("did not respond"),
+          lastDay: { count: 1 },
+        });
+        expect(notices).toEqual([expect.objectContaining({ title: "Cake froze" })]);
+      }).pipe(
+        Effect.provide(
+          provide(
+            Layer.mergeAll(
+              quietNetworkLayer,
+              quietHelpersLayer,
+              makeFreezesLive({
+                stateDirectory,
+                host: noHostProcesses,
+                limits: { seconds: 3 },
+                startAfter: 0,
+              }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(files)),
+  30_000,
 );
 
 /** A window whose main thread answers only when the test says so. */
@@ -694,8 +768,9 @@ it.live("tells apart pauses that Cake did not cause, and limits how often it ale
           ),
         );
       });
+    yield* run(freeze(10, ["WebContents.emit node:events:489:44"], false));
     const menu = yield* run(freeze(9, [], false));
-    expect(menu.recent).toHaveLength(1);
+    expect(menu.recent).toHaveLength(2);
     expect(menu.lastDay.count).toBe(0);
     expect(menu.warning).toBeNull();
     expect(notices).toEqual([]);

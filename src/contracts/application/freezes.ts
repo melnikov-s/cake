@@ -35,11 +35,16 @@ export const FreezeReading = Schema.Struct({
 });
 export interface FreezeReading extends Schema.Schema.Type<typeof FreezeReading> {}
 
+const isNodePlace = (entry: string) => /(?:^| )node:/.test(entry);
+
 /**
  * An open menu, a system dialog and a computer without free processor time also keep a thread
- * from responding. Then none of Cake's code runs and the process computes nothing.
+ * from responding. Then none of Cake's code runs and the process computes nothing. Node's own code
+ * proves nothing: Electron's native code calls it too, for example after a dialog of the developer
+ * tools has closed. When Cake waits in a Node function, Cake's place is in the stack below it.
  */
-export const causedByCake = ({ code, busy }: Freeze) => code.length > 0 || busy;
+export const causedByCake = ({ code, busy }: Freeze) =>
+  busy || code.some((entry) => !isNodePlace(entry));
 
 /** The place in Cake's own code, rather than in the package or Node function that it called. */
 export const placeOf = ({ code }: Pick<Freeze, "code">) =>

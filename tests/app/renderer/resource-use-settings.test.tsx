@@ -138,20 +138,13 @@ it("shows Cake's memory and CPU by part, with widgets apart, and leaves out what
   expect(screen.getByRole("region", { name: "Disk writes" })).toBeDefined();
 });
 
-it("turns alerts off, and opens a draft from a recorded problem without sending it", async () => {
+it("keeps the switch usable when the alert setting cannot be saved", async () => {
   const setResourceAlerts = vi.fn<Client["workspaces"]["setResourceAlerts"]>(async () => {
     throw new Error("Disk is full");
   });
-  const readResourceIncident = vi
-    .fn<Client["application"]["readResourceIncident"]>()
-    .mockResolvedValueOnce({ ...incident, prompt: "Find the cause. Evidence: 42" })
-    .mockRejectedValueOnce(new Error("This problem is no longer recorded."));
   using fixture = createRendererStoreFixture({
     client: {
-      application: {
-        readResourceUse: async () => ({ ...use(null), ...processUse }),
-        readResourceIncident,
-      },
+      application: { readResourceUse: async () => use(null) },
       workspaces: { setResourceAlerts },
     },
   });
@@ -161,22 +154,10 @@ it("turns alerts off, and opens a draft from a recorded problem without sending 
       <SettingsPage settings={fixture.root.settingsStore} />
     </StoreProvider>,
   );
-  const user = userEvent.setup();
   await fixture.root.settingsStore.resourceUse.load();
-  await user.click(screen.getByRole("switch", { name: resourceAlertsText.label }));
+  const toggle = screen.getByRole("switch", { name: resourceAlertsText.label });
+  await userEvent.click(toggle);
   expect(setResourceAlerts).toHaveBeenCalledWith(false, expect.anything());
   expect(fixture.root.toastStore.toasts.at(-1)).toMatchObject({ message: "Disk is full" });
-
-  await user.click(await screen.findByRole("button", { name: "Investigate" }));
-  await vi.waitFor(() => expect(fixture.root.newSessionStore.open).toBe(true));
-  expect(readResourceIncident).toHaveBeenCalledWith({ id: incident.id }, expect.anything());
-  expect(fixture.root.newSessionStore.draft).toBe("Find the cause. Evidence: 42");
-  fixture.root.newSessionStore.close();
-  expect(fixture.root.newSessionStore.draft).toBeUndefined();
-
-  await user.click(screen.getByRole("button", { name: "Investigate" }));
-  await vi.waitFor(() =>
-    expect(fixture.root.toastStore.toasts.at(-1)?.message).toContain("no longer recorded"),
-  );
-  expect(fixture.root.newSessionStore.open).toBe(false);
+  await vi.waitFor(() => expect(toggle).toHaveProperty("disabled", false));
 });

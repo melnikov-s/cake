@@ -81,7 +81,7 @@ const profile = Effect.fnUntraced(function* (state: Partial<ApplicationStateValu
     then: () => Effect.Effect<
       A,
       unknown,
-      Effect.Services<ReturnType<typeof readResourceUse>>
+      Effect.Services<ReturnType<typeof readResourceUse | typeof readResourceIncident>>
     > = () => Effect.succeed(undefined as A),
   ) => {
     let current = use(0);
