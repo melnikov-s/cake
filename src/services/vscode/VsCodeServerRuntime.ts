@@ -249,6 +249,8 @@ export class VsCodeServerRuntime {
   private readonly bridgeToken = randomBytes(32).toString("hex");
   /** Per-workspace desktop theme; duplicate companion pushes are skipped. */
   private themes = new Map<string, EditorColorTheme>();
+  /** Themes that no companion took yet. A slow one gets its theme when it registers. */
+  private undeliveredThemes = new Map<string, EditorColorTheme>();
   private disposed = false;
 
   constructor(props: VsCodeServerRuntimeProps) {
@@ -409,6 +411,7 @@ export class VsCodeServerRuntime {
     // A retained process outlives its disconnected extension host. The next
     // viewer must register its own companion before accepting editor actions.
     this.companionPorts.delete(lease.workspacePath);
+    this.undeliveredThemes.delete(lease.workspacePath);
     this.releaseViewer(lease.workspacePath);
   }
 
@@ -549,13 +552,24 @@ export class VsCodeServerRuntime {
     // The workbench can render this change before the companion acknowledges it.
     // Compare subsequent updates with the requested theme, not the previous response.
     this.themes.set(lease.workspacePath, theme);
+    this.undeliveredThemes.delete(lease.workspacePath);
     try {
       const port = await this.waitForCompanionPort(lease.workspacePath, signal);
       await postJson(port, "/", { type: "set-theme", theme }, this.bridgeToken, signal);
     } catch (error) {
-      if (this.themes.get(lease.workspacePath) === theme) this.themes.delete(lease.workspacePath);
+      if (this.themes.get(lease.workspacePath) === theme) {
+        this.themes.delete(lease.workspacePath);
+        if (this.leases.get(connectionId) === lease)
+          this.undeliveredThemes.set(lease.workspacePath, theme);
+      }
       throw error;
     }
+  }
+
+  private deliverTheme(workspacePath: string) {
+    const theme = this.undeliveredThemes.get(workspacePath);
+    const lease = [...this.leases.values()].find((item) => item.workspacePath === workspacePath);
+    if (theme && lease) void this.setTheme(lease.connectionId, theme).catch(() => undefined);
   }
 
   private waitForCompanionPort(workspacePath: string, signal?: AbortSignal) {
@@ -584,6 +598,7 @@ export class VsCodeServerRuntime {
     this.companionPorts.clear();
     this.presentedWorkspacePaths.clear();
     this.themes.clear();
+    this.undeliveredThemes.clear();
     this.bridge?.close();
     this.bridge?.closeAllConnections();
     this.bridge = undefined;
@@ -801,6 +816,7 @@ export class VsCodeServerRuntime {
     this.companionPorts.delete(instance.workspacePath);
     this.presentedWorkspacePaths.delete(instance.workspacePath);
     this.themes.delete(instance.workspacePath);
+    this.undeliveredThemes.delete(instance.workspacePath);
     for (const [connectionId, lease] of this.leases) {
       if (lease.workspacePath === instance.workspacePath) {
         this.leases.delete(connectionId);
@@ -875,9 +891,10 @@ export class VsCodeServerRuntime {
     const message = Schema.decodeUnknownOption(bridgeMessageSchema)(payload);
     if (Option.isNone(message)) return;
     if (message.value.type === "hello" || message.value.type === "goodbye") {
-      if (message.value.type === "hello")
+      if (message.value.type === "hello") {
         this.companionPorts.set(message.value.workspace, message.value.port);
-      else if (this.companionPorts.get(message.value.workspace) === message.value.port)
+        this.deliverTheme(message.value.workspace);
+      } else if (this.companionPorts.get(message.value.workspace) === message.value.port)
         this.companionPorts.delete(message.value.workspace);
       return;
     }

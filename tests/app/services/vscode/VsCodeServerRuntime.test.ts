@@ -680,6 +680,48 @@ describe("VsCodeServerRuntime startup", () => {
     }
   });
 
+  it("gives a companion that starts late the newest theme chosen before it was ready", async () => {
+    root = await mkdtemp(join(tmpdir(), "cake-vscode-runtime-"));
+    let deliver!: (message: unknown) => void;
+    const delivered = new Promise<unknown>((resolve) => {
+      deliver = resolve;
+    });
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        response.writeHead(204).end();
+        deliver(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const activeRuntime = createRuntime({ root });
+      runtime = activeRuntime;
+      seedLease(activeRuntime, 17, "/project");
+      activeRuntime["servers"].set("/project", {
+        workspacePath: "/project",
+        child: { kill: () => undefined, removeAllListeners: () => undefined } as never,
+        port: 1,
+        token: "token",
+        flavor: "codeserver",
+        binary: "/fake/code-server",
+        lastUsedAt: 0,
+        viewers: 1,
+      });
+      activeRuntime["themes"].set("/project", "light");
+      await expect(activeRuntime.setTheme(17, "dark")).rejects.toThrow("did not finish starting");
+      const { port } = server.address() as AddressInfo;
+      activeRuntime["handleBridgeMessage"](
+        Buffer.from(JSON.stringify({ type: "hello", workspace: "/project", port })),
+      );
+      expect(await delivered).toEqual({ type: "set-theme", theme: "dark" });
+      expect(activeRuntime["themes"].get("/project")).toBe("dark");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("pushes the current theme to running companions and skips unchanged preferences", async () => {
     root = await mkdtemp(join(tmpdir(), "cake-vscode-runtime-"));
     const received: unknown[] = [];
