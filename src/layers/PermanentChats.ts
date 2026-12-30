@@ -257,7 +257,18 @@ export const PermanentChatsLive = Layer.effect(
       yield* imported(scope);
       const context = yield* Effect.context<never>();
       let running: Effect.Success<ReturnType<typeof permanentChat.open>> | undefined;
-      const { agentControl } = requested.runtime;
+      const { agentControl, projectTodos } = requested.runtime;
+      let openedTodoIds: readonly string[] = [];
+      const reportOpenedTodos = () => {
+        const now = running?.openedTodoIds() ?? [];
+        if (now.join() === openedTodoIds.join()) return;
+        openedTodoIds = now;
+        work.notify();
+      };
+      const onCreatingTodo = (id: string) => {
+        running?.onCreatingTodo(id);
+        reportOpenedTodos();
+      };
       const memoryOptions: Parameters<typeof makeChatMemoryControl>[0] = {
         scope,
         runAgent: temporaryAgents(models, requested.runtime, runInOperationWith(context)),
@@ -268,10 +279,19 @@ export const PermanentChatsLive = Layer.effect(
             }
           : null),
         executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
+        onCreatingTodo,
         run: (effect, { signal }) => runInOperationWith(context)(provided(effect), { signal }),
       };
       const runtime: CakeSessionRuntimeAcquireOptions["runtime"] = {
         ...requested.runtime,
+        ...(projectTodos
+          ? {
+              projectTodos: {
+                ...projectTodos,
+                create: (input, signal) => projectTodos.create(input, signal, onCreatingTodo),
+              },
+            }
+          : null),
         chatMemory: {
           voiceTurn: () => running?.voice() === true,
           ...makeChatMemoryControl(memoryOptions),
@@ -333,13 +353,9 @@ export const PermanentChatsLive = Layer.effect(
           name: "Permanent chat",
           capabilities,
           open: async ({ emit: report }) => {
-            let openedTodoIds: readonly string[] = [];
             const emit: typeof report = (event) => {
               report(event);
-              const now = running?.openedTodoIds() ?? [];
-              if (now.join() === openedTodoIds.join()) return;
-              openedTodoIds = now;
-              work.notify();
+              reportOpenedTodos();
             };
             running = await runInOperationWith(context)(
               permanentChat

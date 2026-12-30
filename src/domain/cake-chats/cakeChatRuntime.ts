@@ -969,10 +969,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             { signal },
           ),
         read: (ids, signal) => run(projectTodoAssociations.read(ids, listsOwningTodos), { signal }),
-        create: (input, signal) =>
+        create: (input, signal, onCreating) =>
           run(
             scopedTodoList(input.projectPath).pipe(
-              Effect.flatMap((scope) => projectTodoAssociations.create(scope, input)),
+              Effect.flatMap((scope) => projectTodoAssociations.create(scope, input, onCreating)),
             ),
             { signal },
           ),

@@ -1,7 +1,15 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import type { ProjectTodo } from "../../src/contracts/projects/project-todos";
-import { composer, openSession, saveOldSession, shows } from "./harness/memory";
+import {
+  composer,
+  launch,
+  openSession,
+  received,
+  run,
+  saveOldSession,
+  shows,
+} from "./harness/memory";
 import { openProjectChat, showTodos } from "./harness/navigation";
 import { type CakeData, type RunningCake, startCake } from "./harness/start-cake";
 
@@ -115,6 +123,110 @@ it("shows the user and the agent no recommendation while a to-do needs attention
   await press(cake, "Clear attention: Decide");
   await recommends("Icons");
   expect(await ask("And now")).toContain(`The composer recommends to-do ${shortId(11)}`);
+});
+
+it.each(["todos.promote-topic", "todos.create"])(
+  "lists work from %s immediately without suggesting it on the way to a session",
+  async (command) => {
+    const existing = command === "todos.promote-topic";
+    const cake = await startCake({
+      state: ({ projects }) => ({
+        projects: projects.map((project) => ({
+          ...project,
+          todos: {
+            sequence: 0,
+            selectedId: null,
+            deliveryToken: null,
+            pending: [],
+            items: existing ? [todo(11, "Icons")] : [],
+          },
+          // A new item would normally come before one already put off.
+          todoRecommendations: { ranked: [], later: existing ? [id(11)] : [], skips: {} },
+        })),
+      }),
+    });
+    await openProjectChat(cake);
+    if (existing) await recommends("Icons");
+    const list = await showTodos(cake);
+    const unchanged = () => {
+      if (!existing) expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull();
+      else {
+        expect(pill().getByRole("button", { name: "Suggested: Icons" })).toBeTruthy();
+        expect(pill().getByRole("button", { name: "Skip" }).title).toBe(
+          "There is no other to-do to suggest",
+        );
+      }
+    };
+    await cake.user.type(await composer("Message Project Chat"), "Fix the sync issue{Enter}");
+    const start = await cake.model.nextTurn();
+    // Check every render across the link and launch, not just the tool results.
+    const seen = new Set<string | null>();
+    const observer = new MutationObserver(() => {
+      seen.add(
+        document.querySelector('[aria-label^="Suggested: "]')?.getAttribute("aria-label") ?? null,
+      );
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["aria-label"],
+    });
+    onTestFinished(() => observer.disconnect());
+    const created = await run(cake, start, command, {
+      title: "Repair sync",
+      ...(existing ? {} : { description: "" }),
+    });
+    const todoId = /"(?:todoId|id)":"([0-9a-f]{8})"/.exec(received(created))?.[1];
+    expect(todoId, received(created)).toBeTruthy();
+    await list.findByRole("button", { name: "Repair sync" });
+    unchanged();
+    const order = await run(cake, created, "todos.recommend", {});
+    expect(JSON.parse(received(order))).toMatchObject({
+      shown: existing ? expect.stringMatching(new RegExp(`${shortId(11)}$`)) : null,
+    });
+    const prompt = "Check the sync path.";
+    const { parent, worker } = await launch(
+      cake,
+      order,
+      "sessions.create",
+      {
+        workspacePath: cake.folders.project(),
+        title: "Sync session",
+        prompt,
+        todoId,
+        resultDelivery: "ignore",
+      },
+      prompt,
+    );
+    unchanged();
+    parent.say("Investigation started.").end();
+    await shows("Investigation started.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+    unchanged();
+    observer.disconnect();
+    expect([...seen]).toEqual([existing ? "Suggested: Icons" : null]);
+    worker.say("Sync repaired.").end();
+    await recommends("Repair sync");
+  },
+);
+
+it("recommends standalone work as soon as the creating reply ends", async () => {
+  const cake = await startCake();
+  await openProjectChat(cake);
+  await cake.user.type(await composer("Message Project Chat"), "Track the release{Enter}");
+  const turn = await run(cake, await cake.model.nextTurn(), "todos.create", {
+    title: "Release notes",
+    description: "",
+    needsAttention: true,
+    attentionReason: "Confirm the release date",
+  });
+  // Attention still takes priority even within the creating turn.
+  await screen.findByRole("button", { name: "Open attention: Release notes" });
+  await press(cake, "Clear attention: Release notes");
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull());
+  turn.say("Added release notes.").end();
+  await recommends("Release notes");
 });
 
 it("passes over a to-do while its session is at work", async () => {

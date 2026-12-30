@@ -54,15 +54,15 @@ it.effect(
       yield* upsertProject(project, "Project");
       const [first, retry] = yield* Effect.all(
         [
-          todos.create(project, request, false, turnId),
-          todos.create(project, request, false, turnId),
+          todos.create(project, request, { topicTurnId: turnId }),
+          todos.create(project, request, { topicTurnId: turnId }),
         ],
         { concurrency: 2 },
       );
       expect(first).toEqual(retry);
       expect(first.id).toBe(turnId);
       const done = yield* todos.update(project, { id: turnId, expectedRevision: 0, state: "done" });
-      expect(yield* todos.create(project, request, false, turnId)).toEqual(done);
+      expect(yield* todos.create(project, request, { topicTurnId: turnId })).toEqual(done);
       const ordinary = yield* todos.create(project, request);
       expect(ordinary.id).not.toBe(turnId);
       expect((yield* todos.list(project)).items.map((item) => item.id)).toEqual([

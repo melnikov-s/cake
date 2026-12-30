@@ -617,10 +617,17 @@ export const read = Effect.fn("ProjectTodos.read")(function* (scope: string, id:
 export const create = Effect.fn("ProjectTodos.create")(function* (
   scope: string,
   request: ProjectTodoCreate,
-  resolved = false,
-  /** Only promotion passes a server-owned original human turn UUID. Ordinary
-   * creation (including Make to-do) always gets a fresh item identity. */
-  topicTurnId?: string,
+  {
+    resolved = false,
+    topicTurnId,
+    onCreating,
+  }: {
+    readonly resolved?: boolean;
+    /** Only a server-owned original human turn UUID may be reused. */
+    readonly topicTurnId?: string;
+    /** Let the chat claim the new ID before the list can publish it. */
+    readonly onCreating?: ((id: string) => void) | undefined;
+  } = {},
 ) {
   const input = yield* Schema.decodeUnknownEffect(ProjectTodoCreate)(request).pipe(mapError);
   const { remainingWork, ...content } = input;
@@ -638,6 +645,7 @@ export const create = Effect.fn("ProjectTodos.create")(function* (
   };
   if (input.needsAttention && !input.attentionReason)
     return yield* error("Needs attention requires an attention reason");
+  onCreating?.(item.id);
   const next = yield* change(scope, topicTurnId ? [topicTurnId] : [], (value) =>
     Effect.succeed(
       value.items.some((candidate) => candidate.id === item.id)

@@ -284,8 +284,8 @@ export interface RecommendedNext extends RecommendedTodo {
 
 /**
  * The one to-do to show above the message box. The user gets one path to take, so there is none
- * while a to-do needs attention. `opened` has those whose discussion waits in the chat's
- * queue or runs. They keep their place until it ran, so that removing it brings them back.
+ * while a to-do needs attention. `opened` has those whose discussion is queued or running
+ * and those a reply is creating. They keep their place, without changing the saved order.
  */
 export const recommendedNext = (
   items: readonly ProjectTodo[],

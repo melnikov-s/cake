@@ -15,7 +15,7 @@ const ProjectCatalogEvent = Schema.TaggedUnion({
     workingSessionIds: Schema.Array(Schema.String),
     /** Handles of the subagents at work. */
     workingSubagentIds: Schema.Array(Schema.String),
-    /** To-dos opened in a chat whose message waits in its queue or is being answered. */
+    /** To-dos whose discussion is queued or running, or that a running reply is creating. */
     openedTodoIds: Schema.Array(Schema.String),
   },
   /** Of the sessions that open to-dos link. */

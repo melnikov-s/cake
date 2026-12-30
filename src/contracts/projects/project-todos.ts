@@ -558,7 +558,11 @@ export interface ProjectTodoControl {
   select(input: ProjectTodoSelection, signal: AbortSignal): Promise<ProjectTodoSelection>;
   list(input: ProjectTodoListInput, signal: AbortSignal): Promise<ProjectTodoList>;
   read(ids: readonly string[], signal: AbortSignal): Promise<readonly ProjectTodoReadOutcome[]>;
-  create(input: ProjectTodoCreate, signal: AbortSignal): Promise<ProjectTodo>;
+  create(
+    input: ProjectTodoCreate,
+    signal: AbortSignal,
+    onCreating?: (id: string) => void,
+  ): Promise<ProjectTodo>;
   update(input: ProjectTodoUpdate, signal: AbortSignal): Promise<ProjectTodo>;
   updateMany(
     input: readonly ProjectTodoUpdate[],

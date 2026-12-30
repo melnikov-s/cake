@@ -1,5 +1,5 @@
 import * as sessionLandings from "../worktrees/sessionLandings";
-import { observeRunningWork } from "./projectActivity";
+import { runningWork, runningWorkChanges, sameRunningWork } from "./projectActivity";
 import { stat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -588,19 +588,31 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
       },
     ),
   );
-  const activity = (yield* observeRunningWork()).pipe(
-    Stream.map(
-      ({ projectPaths, sessionIds, subagentIds, openedTodoIds }): ProjectCatalogUpdate => ({
-        _tag: "Event",
-        revision: 0,
-        event: {
-          _tag: "ActivityChanged",
-          runningProjectPaths: projectPaths,
-          workingSessionIds: sessionIds,
-          workingSubagentIds: subagentIds,
-          openedTodoIds,
-        },
-      }),
+  // A to-do may already belong to a running reply when the list first publishes it.
+  // Sample work in stream order so that no window sees the new item before its exclusion,
+  // even when subscribing in the middle of a reply.
+  const catalog = registration.pipe(
+    Stream.merge(yield* runningWorkChanges()),
+    Stream.mapEffect((update) => Effect.map(runningWork(), (work) => ({ work, update }))),
+    Stream.mapAccum(
+      (): Effect.Success<ReturnType<typeof runningWork>> | undefined => undefined,
+      (previous, { work, update }) => {
+        const updates: ProjectCatalogUpdate[] = [];
+        if (!previous || !sameRunningWork(previous, work))
+          updates.push({
+            _tag: "Event",
+            revision: 0,
+            event: {
+              _tag: "ActivityChanged",
+              runningProjectPaths: work.projectPaths,
+              workingSessionIds: work.sessionIds,
+              workingSubagentIds: work.subagentIds,
+              openedTodoIds: work.openedTodoIds,
+            },
+          });
+        if (update) updates.push(update);
+        return [work, updates] as const;
+      },
     ),
   );
   const landings = (yield* sessionLandings.observe()).pipe(
@@ -610,7 +622,7 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
       event: { _tag: "LandingsChanged", landings },
     })),
   );
-  return registration.pipe(Stream.merge(activity), Stream.merge(landings));
+  return catalog.pipe(Stream.merge(landings));
 });
 
 const sameProjects = (left: ReadonlyArray<ProjectRecord>, right: ReadonlyArray<ProjectRecord>) =>

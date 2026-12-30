@@ -152,6 +152,8 @@ interface RunningTurn {
   readonly input: IntegrationInput;
   /** The to-do that the user opened instead of writing a message. */
   readonly opened?: OpenedTodo;
+  /** New work this reply may still delegate. */
+  readonly creating: string[];
   /** Joined a reply that was already running. */
   readonly steers: boolean;
   /** The user did not start the reply that it joined. */
@@ -393,13 +395,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       starting = { input, waited };
       return effect;
     }).pipe(Effect.ensuring(Effect.sync(() => (starting = undefined))));
-  /** To-dos that the user opened here and whose message waits or is being answered. */
+  /** To-dos opened here or still being arranged by the current reply. */
   const openedTodoIds = () => {
     const waiting = [...queue, ...(starting ? [starting.input] : [])].map(internalOf);
     const answering = [...running.values()].map(({ opened }) => opened);
     const ids = [...waiting, ...answering].flatMap((internal) =>
       isOpenedTodo(internal) ? [internal.todoId] : [],
     );
+    for (const turn of running.values()) ids.push(...turn.creating);
     return [...new Set(ids)].sort();
   };
   /** The reply that runs was started by a report, another agent or a schedule. */
@@ -1157,6 +1160,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (running.size === 0) lookups.startTurn();
     running.set(item.turnId, {
       input: item,
+      creating: [],
       steers,
       ...(steers && worksInBackground() ? { inBackground: true } : null),
       ...(isOpenedTodo(input.internal) ? { opened: input.internal } : null),
@@ -1889,6 +1893,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     sendStep: () => opening.current() ?? current?.handle.sendStep?.(),
     executing: (): readonly string[] => [...running.keys()],
     openedTodoIds,
+    onCreatingTodo: (id: string) => {
+      // A steer joins the reply and can settle before the reply itself.
+      const turn = [...running.values()].find(({ steers }) => !steers);
+      turn?.creating.push(id);
+    },
     /** The user spoke the message that is running. */
     voice: () =>
       [...running.values()].some(({ input }) => {

@@ -332,6 +332,7 @@ export const updateMany = Effect.fn("ProjectTodos.updateManyWithAssociations")(f
 export const create = Effect.fn("ProjectTodos.createWithAssociations")(function* (
   scope: string,
   request: ProjectTodoCreate,
+  onCreating?: (id: string) => void,
 ) {
   const input = yield* Schema.decodeUnknownEffect(ProjectTodoCreate)(request).pipe(asError);
   const associations = yield* validate(scope, input.associations ?? []);
@@ -351,9 +352,13 @@ export const create = Effect.fn("ProjectTodos.createWithAssociations")(function*
       todos.create(
         scope,
         { ...input, associations },
-        Boolean(
-          joined?.sessions.length && joined.sessions.every((session) => session.resolved === true),
-        ),
+        {
+          resolved: Boolean(
+            joined?.sessions.length &&
+            joined.sessions.every((session) => session.resolved === true),
+          ),
+          onCreating,
+        },
       ),
   );
   yield* completeLinked(scope, new Set([item.id]));

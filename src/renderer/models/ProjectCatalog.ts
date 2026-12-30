@@ -6,7 +6,7 @@ export class ProjectCatalog extends Model {
   @transient readonly runningProjectPaths: string[] = observable([]);
   @transient readonly workingSessionIds: string[] = observable([]);
   @transient readonly workingSubagentIds: string[] = observable([]);
-  /** To-dos opened in a chat whose message waits in its queue or is being answered. */
+  /** To-dos whose discussion is queued or running, or that a running reply is creating. */
   @transient readonly openedTodoIds: string[] = observable([]);
   @transient landings: readonly SessionLanding[] = [];
   @transient loaded = false;

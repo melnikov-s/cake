@@ -27,6 +27,7 @@ export interface FilingContext {
   /** Only ordinary sessions have a distinct scope for filing their own turns. */
   readonly sessionId?: string;
   readonly executingTurnIds: () => Effect.Effect<readonly string[], unknown>;
+  readonly onCreatingTodo?: (id: string) => void;
 }
 
 const decodeReport = Schema.decodeUnknownOption(Schema.Struct({ handleId: Schema.String }));
@@ -272,7 +273,7 @@ export const promoteTopic = Effect.fn("ChatMemory.promoteTopic")(function* (
   const list = yield* todoScopeOf(scope.chatId);
   if (list === undefined || !title) return yield* fail("This chat has no to-do list");
   const created = yield* projectTodos
-    .create(list, { title, description: "" })
+    .create(list, { title, description: "" }, { onCreating: context.onCreatingTodo })
     .pipe(Effect.mapError((error) => fail(error.message)));
   yield* move({ _tag: "Todo", id: created.id, chatId: scope.chatId }, created.id);
   return { todoId: created.id, messages: topic.messageCount };

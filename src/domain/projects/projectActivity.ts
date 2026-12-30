@@ -25,7 +25,7 @@ interface RunningWork {
   readonly sessionIds: ReadonlyArray<string>;
   /** Handles of the subagents that work. A to-do names these, not their sessions. */
   readonly subagentIds: ReadonlyArray<string>;
-  /** To-dos that the user opened in a chat, until their message is answered or removed. */
+  /** To-dos a chat is discussing or creating, until the reply ends or is removed. */
   readonly openedTodoIds: ReadonlyArray<string>;
   /**
    * The latest event of those sessions, and of sessions whose agent left a command running. A
@@ -163,17 +163,17 @@ export const runningWorkChanges = Effect.fn("Projects.runningWorkChanges")(funct
   ).pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }));
 });
 
+export const sameRunningWork = (left: RunningWork, right: RunningWork) =>
+  sameStrings(left.projectPaths, right.projectPaths) &&
+  sameStrings(left.sessionIds, right.sessionIds) &&
+  sameStrings(left.subagentIds, right.subagentIds) &&
+  sameStrings(left.openedTodoIds, right.openedTodoIds);
+
 /** Current first, then on every change. Reads only open sessions, never saved ones. */
 export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(function* () {
   return (yield* runningWorkChanges()).pipe(
     Stream.mapEffect(runningWork),
-    Stream.changesWith(
-      (left, right) =>
-        sameStrings(left.projectPaths, right.projectPaths) &&
-        sameStrings(left.sessionIds, right.sessionIds) &&
-        sameStrings(left.subagentIds, right.subagentIds) &&
-        sameStrings(left.openedTodoIds, right.openedTodoIds),
-    ),
+    Stream.changesWith(sameRunningWork),
   );
 });
 
