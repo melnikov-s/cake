@@ -6,7 +6,10 @@ import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { unframePackets } from "../../../src/contracts/dictation/opus-packets";
-import { RecordedDictationError } from "../../../src/contracts/dictation/recorded-dictation";
+import {
+  RecordedDictationError,
+  type RecordingProgress,
+} from "../../../src/contracts/dictation/recorded-dictation";
 import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ExtensionRequestDialog } from "../../../src/renderer/components/extension-request-dialog";
@@ -37,8 +40,8 @@ function fakeMac(connection: ConnectionStore) {
     text: "hello from the phone",
     /** Holds back the answers to uploads, as a slow connection does behind a long chat. */
     answering: undefined as Promise<void> | undefined,
-    /** What the Mac says instead of the text. */
-    waitingFor: undefined as "model" | "words" | undefined,
+    /** One reply per request before the final text. */
+    progress: [] as Promise<RecordingProgress>[],
     finishing: undefined as Promise<void> | undefined,
     failFinish: undefined as Error | undefined,
     reports: [] as Parameters<Client["recordedDictation"]["close"]>[0]["report"][],
@@ -62,10 +65,8 @@ function fakeMac(connection: ConnectionStore) {
     }),
     finish: vi.fn<Client["recordedDictation"]["finish"]>(async ({ total, ...part }, options) => {
       const kept = connection.connected ? receive(part) : undefined;
-      if (state.waitingFor) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return { waitingFor: state.waitingFor };
-      }
+      const progress = state.progress.shift();
+      if (progress) return { waitingFor: await progress };
       await Promise.race([
         state.finishing,
         new Promise((_, reject) =>
@@ -424,22 +425,24 @@ it("asks again when the connection is lost while the Mac transcribes", async () 
 
 it("says that the model loads only when the Mac says so, and delivers the text afterwards", async () => {
   using phone = openPhone();
-  phone.mac.waitingFor = "model";
+  const model = Promise.withResolvers<RecordingProgress>();
+  const words = Promise.withResolvers<RecordingProgress>();
+  const text = Promise.withResolvers<void>();
+  phone.mac.progress.push(model.promise, words.promise);
+  phone.mac.finishing = text.promise;
   await phone.tap("Dictate");
   await phone.recorder.speak(30);
   expect(screen.getByRole("group", { name: "Dictation" }).dataset.phase).toBe("recording");
   await phone.tap(DONE);
   // Nothing is known yet.
   expect(screen.getByText("Transcribing…")).toBeTruthy();
-  await settle(20);
+  await act(async () => model.resolve("model"));
   expect(screen.getByText("Loading the speech model…")).toBeTruthy();
   expect(screen.getByText(/can take a minute/)).toBeTruthy();
-  phone.mac.waitingFor = "words";
-  await settle(20);
+  await act(async () => words.resolve("words"));
   expect(screen.getByText("Transcribing…")).toBeTruthy();
   expect(screen.queryByText(/can take a minute/)).toBeNull();
-  phone.mac.waitingFor = undefined;
-  await settle(20);
+  await act(async () => text.resolve());
   expect(message().value).toBe("hello from the phone");
   // Asking again carries no audio a second time.
   expect(phone.mac.finish.mock.calls.slice(1).map(([input]) => input.packets)).toEqual(
@@ -500,11 +503,12 @@ it("says when the Mac does not answer, ends the wait and tries again with the sa
 
 it("reports what a cancelled wait was for", async () => {
   using phone = openPhone();
-  phone.mac.waitingFor = "model";
+  phone.mac.progress.push(Promise.resolve<RecordingProgress>("model"));
+  phone.mac.finishing = new Promise(() => {});
   await phone.tap("Dictate");
   await phone.recorder.speak(60);
   await phone.tap(SEND);
-  await settle(20);
+  await screen.findByText("Loading the speech model…");
   await phone.tap("Cancel dictation");
   await settle();
   expect(phone.mac.reports).toEqual([
