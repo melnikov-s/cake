@@ -143,6 +143,9 @@ export function browserMenus(
                 : []),
               { label: "Rename", action: "rename" },
               copyId,
+              ...(input.fastTrack === undefined
+                ? []
+                : [{ label: `Fast Track${input.fastTrack ? " ✓" : ""}`, action: "fast-track" }]),
               { label: "Resolve", action: "resolve" },
             ];
       if (!input.permanent)
@@ -162,7 +165,8 @@ export function browserMenus(
         action === "delete" ||
         action === "move-to-user" ||
         action === "move-to-delegated" ||
-        action === "review-branch"
+        action === "review-branch" ||
+        action === "fast-track"
         ? { action }
         : undefined;
     },

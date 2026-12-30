@@ -15,6 +15,8 @@ import { WorkbenchErrorNotice } from "./workbench-error-notice";
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import type { SessionFastTrack } from "../../../src/contracts/worktrees/fast-track";
+import { FastTrackDialog } from "../../../src/renderer/components/fast-track-dialog";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
@@ -123,6 +125,9 @@ async function renderManagement(
         }),
       );
     },
+    async publishFastTracks(...fastTracks: SessionFastTrack[]) {
+      await act(async () => applySnapshot(fixture.models.worktreeOperations, { fastTracks }));
+    },
     async publishWorkflow(next: ProjectWorkflow) {
       await act(async () =>
         applySnapshot(fixture.models.projects, {
@@ -180,6 +185,63 @@ describe("Session management workflow", () => {
       expect(fixture.root.appShellStore.activeConversation).toEqual(selection);
     },
   );
+
+  it("puts a session on the fast track from its menu, and asks before finished work merges", async () => {
+    const setFastTrack = vi.fn<Client["managedWorktrees"]["setFastTrack"]>(async (input) =>
+      input.enabled && !input.confirmed
+        ? { outcome: "confirm", inBatch: true }
+        : { outcome: "saved" },
+    );
+    const menu = vi.fn<Client["electron"]["showSessionContextMenu"]>(async () => ({
+      action: "fast-track",
+    }));
+    using fixture = await renderManagement({
+      client: { managedWorktrees: { setFastTrack }, electron: { showSessionContextMenu: menu } },
+      sessions: [{ ...projectSession("done", { title: "Fix the row" }), purpose: "delegated" }],
+    });
+    render(
+      <StoreProvider store={fixture.root}>
+        <FastTrackDialog />
+      </StoreProvider>,
+    );
+    const row = () => region().getByRole("button", { name: /^Fix the row/ });
+    const openMenu = () => fixture.user.pointer({ target: row(), keys: "[MouseRight]" });
+    const icon = () => region().queryByRole("img", { name: "Fast track: skips the merge queue" });
+    await fixture.publishFastTracks({ sessionId: "done", enabled: false });
+    expect(icon()).toBeNull();
+
+    await openMenu();
+    const ask = async () =>
+      within(await screen.findByRole("dialog", { name: "Merge “Fix the row” now?" }));
+    await fixture.user.click((await ask()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(setFastTrack.mock.calls.map(([input]) => input)).toEqual([
+      { sessionId: "done", enabled: true },
+    ]);
+    await openMenu();
+    expect((await ask()).getByText(/The running batch goes on without it/)).toBeTruthy();
+    await fixture.user.click((await ask()).getByRole("button", { name: "Merge on fast track" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(setFastTrack.mock.calls.at(-1)?.[0]).toEqual({
+      sessionId: "done",
+      enabled: true,
+      confirmed: true,
+    });
+
+    await fixture.publishFastTracks({ sessionId: "done", enabled: true });
+    expect(icon()).toBeTruthy();
+    await openMenu();
+    await waitFor(() =>
+      expect(setFastTrack.mock.calls.at(-1)?.[0]).toEqual({ sessionId: "done", enabled: false }),
+    );
+    expect(menu.mock.calls.map(([input]) => input.fastTrack)).toEqual([false, false, true]);
+
+    // While it merges there is nothing to choose any more.
+    await fixture.publishFastTracks({ sessionId: "done", enabled: true, landing: true });
+    await openMenu();
+    await waitFor(() => expect(menu).toHaveBeenCalledTimes(4));
+    expect(menu.mock.calls.at(-1)?.[0]).not.toHaveProperty("fastTrack");
+  });
 
   it("renames an unselected session through the sidebar without changing the focused conversation", async () => {
     const rename = vi.fn<Client["projectSessions"]["rename"]>(async () => undefined);

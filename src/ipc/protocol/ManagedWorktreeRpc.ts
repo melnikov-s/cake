@@ -14,6 +14,7 @@ import {
   WorktreePromptDecision,
   WorktreeLandingError,
 } from "../../contracts/worktrees/worktree-landing-data";
+import { FastTrackResult, SetFastTrackInput } from "../../contracts/worktrees/fast-track";
 import {
   AddToMergeBatchInput,
   AddToMergeBatchResult,
@@ -24,9 +25,9 @@ import {
   StartMergeBatchInput,
 } from "../../contracts/worktrees/merge-manager";
 import {
-  MergeBatchRecord,
   MergeCheckLogTarget,
   MergeCheckOutput,
+  MergeHistory,
 } from "../../contracts/worktrees/merge-queue-history";
 import { ManagedWorktreeCatalogUpdate } from "../../contracts/worktrees/managed-worktree-data";
 import { WorktreeOperationCatalogUpdate } from "../../contracts/worktrees/worktree-operation-data";
@@ -84,6 +85,12 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: Schema.Void,
     error: WorktreeLandingError,
   }),
+  /** Whether a session skips the merge queue. */
+  Rpc.make("managedWorktrees.setFastTrack", {
+    payload: SetFastTrackInput,
+    success: FastTrackResult,
+    error: WorktreeLandingError,
+  }),
   /** Without the complete check. */
   Rpc.make("managedWorktrees.mergeNow", {
     payload: { projectPath: Schema.NonEmptyString, ...MergeNowInput.fields },
@@ -100,10 +107,10 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: Schema.Void,
     error: WorktreeLandingError,
   }),
-  /** The batches of the project's repository, newest first. */
+  /** What the project's repository merged through its queue and past it, newest first. */
   Rpc.make("managedWorktrees.observeMergeBatches", {
     payload: { projectPath: Schema.NonEmptyString },
-    success: Schema.Array(MergeBatchRecord),
+    success: MergeHistory,
     stream: true,
   }),
   /** The end of a step's output, then what the step adds until it ends. */

@@ -7,6 +7,7 @@ import type {
   MergeQueue,
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
+import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
 import type { MergeQueueWork } from "../../contracts/worktrees/merge-queue-work";
 import type {
   MergeBatchResult,
@@ -14,6 +15,7 @@ import type {
   MergeRecheck,
   MergeRepair,
 } from "../../contracts/worktrees/merge-manager";
+import type { SessionFastTrack } from "../../contracts/worktrees/fast-track";
 import type { SessionLandingHold } from "../../contracts/worktrees/worktree-operation-data";
 import type {
   WorktreeLandingError,
@@ -85,7 +87,23 @@ export type BatchAgentDecision =
       readonly requestIds: ReadonlySet<string>;
       readonly command: string;
     }
-  | { readonly kind: "stop"; readonly reason: string };
+  | {
+      readonly kind: "stop";
+      readonly reason: string;
+      /** The target fails the same way alone, so the batch only pauses. */
+      readonly onTarget?: TargetFailure;
+    };
+/** What the target branch fails without the batch, at one commit. */
+export interface TargetFailure {
+  readonly branch: string;
+  readonly target: string;
+  readonly command: string;
+  /** Those that failed in the batch too. */
+  readonly failedTests?: FailedTests | undefined;
+  readonly error?: string | undefined;
+}
+/** What a run on the target alone says about the failure of the batch. */
+export type TargetRun = { readonly failure: TargetFailure } | { readonly refusal: string };
 /** The session that repairs a batch whose check failed. It decides about this batch only. */
 export interface BatchAgent {
   readonly sessionId: string;
@@ -136,6 +154,8 @@ export interface MergeBatchState {
     readonly notAdded?: ReadonlyMap<string, string>;
     /** Nothing of it is left to check or merge, so it takes nothing any more. */
     readonly ending?: true;
+    /** What its agent ran on the target alone since the last failure, by the ID of the run. */
+    readonly targetRuns?: ReadonlyMap<string, TargetRun>;
   };
   /** The last batch ended without a verdict on these. Their timer does not start another one. */
   readonly stopped?: {
@@ -151,6 +171,8 @@ export interface MergeBatchState {
   };
   /** Stopped work that Project Chat started again. The next batch does not wait for anything. */
   readonly restarted?: ReadonlySet<string>;
+  /** Since when the sessions that repair the target do nothing, by session and assignment. */
+  readonly idleRepairs?: ReadonlyMap<string, number>;
   /** An interrupted merge that Cake can neither finish nor undo. It tries again on every pass, and
    * nothing else merges before. */
   readonly unfinished?: {
@@ -165,6 +187,7 @@ export interface WorktreeLandingCoordinatorState {
   readonly autoMergeRunId?: string;
   readonly autoMergeRequests?: ReadonlyArray<AutoMergeRequest>;
   readonly landingHolds?: ReadonlyArray<SessionLandingHold>;
+  readonly fastTracks?: ReadonlyArray<SessionFastTrack>;
   /** By repository identity. */
   readonly mergeBatches?: ReadonlyMap<string, MergeBatchState>;
   readonly mergeQueues?: ReadonlyArray<MergeQueue>;

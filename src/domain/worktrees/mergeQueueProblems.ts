@@ -5,6 +5,7 @@ import {
   type MergeQueueProblem,
 } from "../../contracts/worktrees/merge-queue-history";
 import type { FailedMergeCheck as Failure } from "../../services/storage/MergeQueueStorage";
+import type { TargetFailure } from "../../services/worktrees/WorktreeLandingCoordinator";
 
 /**
  * Why the merge queue stopped, in words for somebody who does not open a log. The first paragraph
@@ -217,6 +218,29 @@ export function agentProblem(
         ? failures.map((failure) => besideText(failure, limits))
         : [`The last check gave no result. ${checkProblem(failures, limits).detail}`]),
     ),
+    ...evidenceOf(failures),
+  };
+}
+
+/** The target fails the same way without the batch. `reason` is what the agent of the batch found. */
+export function targetProblem(
+  { branch, failedTests, error, command }: TargetFailure,
+  reason: string,
+  failures: Failures,
+): MergeQueueProblem {
+  const failed = failedTests
+    ? failedTestText(failedTests, error)
+    : (error ?? `The command “${cut(command.replace(/\s+/g, " ").trim(), 80)}” fails there.`);
+  return {
+    summary: `Check fails on ${branch}`,
+    detail: paragraphs(
+      `The check fails on ${branch} too, without the work of this batch.`,
+      failed,
+      `The agent of the batch found:\n${reason}`,
+    ),
+    fix: `Project Chat is told about this and gets it repaired on ${branch}.`,
+    cause: "target",
+    resumes: true,
     ...evidenceOf(failures),
   };
 }

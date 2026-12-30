@@ -8,6 +8,7 @@ export const SessionManagementContext =
       SessionManagementStore,
       | "renameSession"
       | "setSessionPurpose"
+      | "setFastTrack"
       | "ensureSessionActive"
       | "resolveSession"
       | "deleteSession"

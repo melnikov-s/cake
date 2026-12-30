@@ -3,6 +3,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { cn } from "../../lib/utils";
 import { RootStore } from "../../stores/RootStore";
 import { SessionActivityIndicator, sessionActivityLabel } from "../session-activity-indicator";
+import { FastTrackIndicator } from "../ui/fast-track-indicator";
 import { MetaList } from "../ui/meta-list";
 import { NavItem } from "../ui/nav-item";
 
@@ -15,6 +16,7 @@ export const MergeQueueSession = observer(function MergeQueueSession({
   facts = [],
   note,
   live = false,
+  fastTrack = false,
   actions,
 }: {
   sessionId: string;
@@ -28,6 +30,8 @@ export const MergeQueueSession = observer(function MergeQueueSession({
   note?: ReactNode;
   /** Also what the session does now. */
   live?: boolean;
+  /** It merged on the fast track. Otherwise the session's present choice counts. */
+  fastTrack?: boolean;
   actions?: ReactNode;
 }) {
   const root = useStore(RootStore);
@@ -55,6 +59,9 @@ export const MergeQueueSession = observer(function MergeQueueSession({
           label={
             <span className="wrap-anywhere" title={name}>
               {label ?? name}
+              {(fastTrack || root.sessionMetadataStore.onFastTrack(sessionId)) && (
+                <FastTrackIndicator className="ml-1.5" />
+              )}
             </span>
           }
           description={

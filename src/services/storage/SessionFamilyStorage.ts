@@ -66,7 +66,7 @@ import {
   isOwedResult,
   isWithdrawableRequest,
   landingHoldReason,
-  mergesDirectly,
+  onFastTrack,
   DELETED_UNANSWERED,
   RESOLVED_UNANSWERED,
   STALL_PREFIX,
@@ -212,7 +212,7 @@ export class SessionFamilyStorage extends Context.Service<
       reason: string,
     ) => Effect.Effect<string | undefined, SessionFamilyStorageError>;
     /** Returns why it cannot be changed, or nothing once it is. */
-    readonly setMergeDirectly: (
+    readonly setFastTrack: (
       sessionId: string,
       projectChatId: string,
       enabled: boolean,
@@ -1094,12 +1094,12 @@ export const makeSessionFamilyStorageLive = (
             !current.readyToMerge ||
             current.attempt !== request.attempt ||
             current.queuedAt === undefined ||
-            !mergesDirectly(document, current.sessionId) ||
+            !onFastTrack(document, current.sessionId) ||
             landingHoldReason(document, current.sessionId) !== undefined
           )
             return document;
           applied = true;
-          const direct = {
+          const fastTracked = {
             // A repair of an earlier landing became ordinary work when it joined the queue.
             ...Struct.omit(current, [
               "queuedAt",
@@ -1109,12 +1109,12 @@ export const makeSessionFamilyStorageLive = (
             ]),
             runId,
             epoch,
-            message: "Merging directly",
+            message: "Merging on the fast track",
           };
           return {
             ...document,
             autoMergeRequests: document.autoMergeRequests?.map((item) =>
-              item === current ? direct : item,
+              item === current ? fastTracked : item,
             ),
           };
         });
@@ -1409,7 +1409,7 @@ export const makeSessionFamilyStorageLive = (
               spawnedSessions: document.spawnedSessions.map((spawn) =>
                 spawn.sessionId === input.sessionId
                   ? {
-                      ...Struct.omit(spawn, ["landingHold", "mergeDirectly"]),
+                      ...Struct.omit(spawn, ["landingHold", "fastTrack"]),
                       reportDelivered: true,
                       handoffSettled: true,
                     }
@@ -1522,7 +1522,7 @@ export const makeSessionFamilyStorageLive = (
                 )
               ? "Cake is already landing its work."
               : undefined;
-      const setMergeDirectly = Effect.fn("SessionFamilyStorage.setMergeDirectly")(function* (
+      const setFastTrack = Effect.fn("SessionFamilyStorage.setFastTrack")(function* (
         sessionId: string,
         projectChatId: string,
         enabled: boolean,
@@ -1531,15 +1531,15 @@ export const makeSessionFamilyStorageLive = (
         yield* update((document) => {
           const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
           problem = landingControlProblem(document, spawn, projectChatId);
-          if (problem !== undefined || (spawn?.mergeDirectly ?? false) === enabled) return document;
+          if (problem !== undefined || (spawn?.fastTrack ?? false) === enabled) return document;
           return {
             ...document,
             spawnedSessions: document.spawnedSessions.map((item) =>
               item !== spawn
                 ? item
                 : enabled
-                  ? { ...item, mergeDirectly: true as const }
-                  : Struct.omit(item, ["mergeDirectly"]),
+                  ? { ...item, fastTrack: true as const }
+                  : Struct.omit(item, ["fastTrack"]),
             ),
           };
         });
@@ -2742,7 +2742,7 @@ export const makeSessionFamilyStorageLive = (
         fenceResolution,
         registerSpawn,
         holdLanding,
-        setMergeDirectly,
+        setFastTrack,
         releaseLanding,
         handoffOwnership,
         registerPurpose,

@@ -20,6 +20,10 @@ const headlines: Record<string, string | RegExp> = {
   stopped: "Stopped",
   slept: "Stopped",
   empty: "Nothing is waiting",
+  paused: "Paused",
+  "fast-track-menu": "Waiting for 2 working sessions",
+  "fast-track-confirm": "Waiting for 2 working sessions",
+  "fast-track-history": "Nothing is waiting",
   settings: "Waiting for 2 working sessions",
   "landing-hold": "Waiting for 2 working sessions",
   "all-held": "3 sessions held",
@@ -85,6 +89,19 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
           .click();
         await shown(view.getByRole("dialog", { name: "Merge 2 sessions now" }));
       }
+      if (state === "fast-track-menu" || state === "fast-track-confirm") {
+        const id = state === "fast-track-menu" ? "retry" : "passkey";
+        await view
+          .locator(`.session-item[data-session-id="${id}"]`)
+          .first()
+          .click({ button: "right" });
+        const menu = view.getByRole("dialog", { name: "Session actions" });
+        await shown(menu);
+        if (state === "fast-track-confirm") {
+          await menu.getByRole("button", { name: "Fast Track", exact: true }).click();
+          await shown(view.getByRole("dialog", { name: "Merge “Sign in with a passkey” now?" }));
+        }
+      }
       if (state === "checking")
         await queue.getByRole("button", { name: /^pnpm test:unit Running/ }).click();
       if (state === "parallel")
@@ -101,7 +118,7 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
         await queue.getByRole("button", { name: "Settings", exact: true }).click();
         await expect(view.getByRole("dialog", { name: "Merge queue settings" })).toBeVisible();
       }
-      if (state === "repaired" || state === "history")
+      if (["repaired", "history", "fast-track-history"].includes(state))
         await queue.getByRole("button", { name: "History", exact: true }).click();
       if (state === "repaired")
         await queue

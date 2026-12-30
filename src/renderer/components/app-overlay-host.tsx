@@ -6,6 +6,7 @@ import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior
 import { AgentAvailabilityNotice } from "./agent-availability-notice";
 import { AppNotifications } from "./app-notifications";
 import { ExtensionRequestDialog } from "./extension-request-dialog";
+import { FastTrackDialog } from "./fast-track-dialog";
 import { FullscreenMessage } from "./fullscreen-message";
 import { MessageReferencePreview } from "./message-reference-preview";
 import { FileLocationPreview } from "./file-location-preview";
@@ -57,6 +58,7 @@ export const AppOverlayHost = observer(function AppOverlayHost({
         <AttachmentReferencePreview store={root.navigationStore.attachmentReferencePreview} />
         <SessionContinuationDialog store={workbench.sessionContinuationStore} />
         <TreeNavigationDialog store={workbench.commandPaneStore} />
+        <FastTrackDialog />
         <UiHintMode store={root.uiHintModeStore} />
         {reviewOverlay}
       </>
@@ -70,6 +72,7 @@ export const AppOverlayHost = observer(function AppOverlayHost({
       <AttachmentReferencePreview store={root.navigationStore.attachmentReferencePreview} />
       <SessionContinuationDialog store={workbench.sessionContinuationStore} />
       <TreeNavigationDialog store={workbench.commandPaneStore} />
+      <FastTrackDialog />
       <ExtensionRequestDialog />
       <AppNotifications />
       {floatingTerminal}

@@ -93,6 +93,7 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
       revealWhenSelected={management}
       onResolve={management ? row.onResolve : undefined}
       onSetLabels={management ? row.onSetLabels : undefined}
+      fastTrack={sessionMetadata?.onFastTrack(session.sessionId)}
       associated={store.isSessionAssociatedWithFocusedTodos(session.sessionId)}
       backgroundJobs={sessionMetadata?.backgroundJobs(session.sessionId)}
       activityTime={store.sessionActivityTime(session.modifiedAt)}

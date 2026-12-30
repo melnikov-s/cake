@@ -814,6 +814,17 @@ describe("ElectronLive client state", () => {
       action: "move-to-user",
       labels: ["Move to My sessions", "Rename", "Copy Session ID", "Resolve"],
     },
+    {
+      resolved: false,
+      familyChild: false,
+      permanent: false,
+      delegated: true,
+      unread: true,
+      fastTrack: true,
+      label: "Fast Track",
+      action: "fast-track",
+      labels: ["Move to My sessions", "Rename", "Copy Session ID", "Fast Track", "Resolve"],
+    },
   ])(
     "session menu $label preserves state-dependent actions and settles before popup dismissal",
     (choice) =>
@@ -841,7 +852,13 @@ describe("ElectronLive client state", () => {
           permanent: choice.permanent,
           delegated: choice.delegated,
           unread: choice.unread,
+          ...("fastTrack" in choice ? { fastTrack: choice.fastTrack } : null),
         });
+        if ("fastTrack" in choice)
+          expect(native.template.find((entry) => entry.label === "Fast Track")).toMatchObject({
+            type: "checkbox",
+            checked: choice.fastTrack,
+          });
         expect(result).toEqual({ action: choice.action });
         expect(
           yield* Schema.decodeUnknownEffect(cakeRpcSuccessSchemas["show-session-context-menu"])(

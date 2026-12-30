@@ -91,21 +91,37 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
   );
 });
 
-/** Finished batches of this repository, newest first. */
+/** Finished batches of this repository, and what merged beside them on the fast track. */
 export const MergeQueueHistory = observer(function MergeQueueHistory({
   projectPath,
 }: {
   projectPath: string;
 }) {
-  const batches = useStore(RootStore).mergeQueueStore.history(projectPath);
+  const merges = useStore(RootStore).mergeQueueStore.merges(projectPath);
   return (
     <section aria-label="History" className="grid min-w-0 gap-2">
-      <h1 className="font-display text-xl font-semibold tracking-tight">Past batches</h1>
-      {!batches.length && <p className="text-sm text-foreground/80">No finished batches yet.</p>}
+      <h1 className="font-display text-xl font-semibold tracking-tight">Merge history</h1>
+      {!merges.length && <p className="text-sm text-foreground/80">Nothing has merged yet.</p>}
       <ul>
-        {batches.map((batch) => (
-          <FinishedBatch key={batch.id} batch={batch} />
-        ))}
+        {merges.map((item) =>
+          item.kind === "batch" ? (
+            <FinishedBatch key={item.batch.id} batch={item.batch} />
+          ) : (
+            <MergeQueueSession
+              key={item.merge.operationId}
+              sessionId={item.merge.sessionId}
+              title={item.merge.title}
+              fastTrack
+              facts={[
+                "Merged on the fast track",
+                item.merge.commit && (
+                  <code className="font-mono">{item.merge.commit.slice(0, 9)}</code>
+                ),
+              ]}
+              actions={<ShortTime at={item.at} className="text-xs text-muted-foreground" />}
+            />
+          ),
+        )}
       </ul>
     </section>
   );

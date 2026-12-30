@@ -846,7 +846,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               ? [
                   "todos.recommend",
                   "sessions.set-landing-hold",
-                  "sessions.set-merge-directly",
+                  "sessions.set-fast-track",
                   "sessions.handoff",
                   ...MERGE_QUEUE_OPERATIONS,
                 ]
@@ -913,7 +913,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         merge: (reference, signal) => landWorktree(reference, signal, false),
         mergeAndResolve: (reference, signal) => landWorktree(reference, signal, true),
         restartMergeQueue:
-          owningProjectChat && Option.isSome(landingCoordinator)
+          owningProjectChat && Option.isSome(landingCoordinator) && Option.isSome(mergeQueueStorage)
             ? (signal) =>
                 run(
                   mergeQueue
@@ -921,6 +921,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                     .pipe(
                       Effect.map(toJsonValue),
                       Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
+                      Effect.provideService(MergeQueueStorage, mergeQueueStorage.value),
                     ),
                   { signal },
                 )
@@ -1210,7 +1211,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   "sessions.open",
                   "sessions.review",
                   "sessions.set-landing-hold",
-                  "sessions.set-merge-directly",
+                  "sessions.set-fast-track",
                   "sessions.abort",
                   "sessions.compact",
                   "sessions.compact-batch",
@@ -1290,7 +1291,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           "sessions.thread",
                           "sessions.close-thread",
                           "sessions.set-landing-hold",
-                          "sessions.set-merge-directly",
+                          "sessions.set-fast-track",
                           "sessions.set-model",
                           "sessions.abort",
                         ].includes(forwarded.name)

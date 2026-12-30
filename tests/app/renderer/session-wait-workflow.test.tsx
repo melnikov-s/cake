@@ -319,6 +319,8 @@ it("says that the merge queue stopped, and why", () => {
   expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
   view.showQueue({ ...blocked, problem });
   expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
+  view.showQueue({ sessions: waiting.sessions, paused: problem });
+  expectHalted("Queue paused", "Merge queue paused: The check fails on main alone.");
   view.showQueue({ ...waiting, managers });
   expectHalted("Queue stopped", "it was resolved");
   view.showQueue({ ...waiting, problem }, false);

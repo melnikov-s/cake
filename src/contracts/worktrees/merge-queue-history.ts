@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { UncheckedMerge } from "./fast-track";
 
 /** Batches that Cake remembers per repository. */
 export const MERGE_HISTORY_LIMIT = 50;
@@ -232,6 +233,12 @@ export const MergeBatchRecord = Schema.Struct({
   /** Why the whole batch ended without merging what was left of it. */
   problem: Schema.optionalKey(MergeQueueProblem),
 });
+/** What one repository merged through its queue, and past it. Each list is newest first. */
+export const MergeHistory = Schema.Struct({
+  batches: Schema.Array(MergeBatchRecord),
+  outside: Schema.Array(UncheckedMerge),
+});
+export interface MergeHistory extends Schema.Schema.Type<typeof MergeHistory> {}
 export interface MergeBatchRecord extends Schema.Schema.Type<typeof MergeBatchRecord> {}
 
 /** Every session that Cake gave this batch, oldest first. */

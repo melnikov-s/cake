@@ -969,24 +969,26 @@ the checkout stays. Explicit Discard does not save them.
 With a check command, `autoMerge.runPass` stamps a landable declaration with `queuedAt` instead of
 starting a landing. From then on [`mergeQueue`](../../src/domain/worktrees/mergeQueue.ts) owns it.
 The declaration is the only record of who waits, so every existing invalidation also takes a session
-out of the queue. Membership, unlike a direct landing, does not depend on the app run or the
+out of the queue. Membership, unlike an ordinary landing, does not depend on the app run or the
 authorization epoch; the current Auto-merge setting, delegation, policy, idleness and check command
 are read again at every step. A declaration without
-`validationPassed` carries `needsQueueCheck`, which keeps it from landing directly unless Project Chat
-chose that.
+`validationPassed` carries `needsQueueCheck`, which keeps it from landing without the queue unless
+the session is on the fast track.
 
-`mergeDirectly` of the launch in `SessionFamilyStorage` is that choice, and nothing else stores it.
-`mergesPastQueue` is the one rule for whether it applies now: no landing hold, no hold in the queue, and
-no `directMergeProblem` of the project, which covers a merge manager, manual batches and merging
+`fastTrack` of the launch in `SessionFamilyStorage` is that choice, and nothing else stores it.
+[`fastTrack.ts`](../../src/domain/worktrees/fastTrack.ts) changes it for the user and for Project Chat,
+under the lock of the Auto-merge switch, and publishes it to the windows.
+`takesFastTrack` is the one rule for whether it applies now: no landing hold, no hold in the queue, and
+no `fastTrackProblem` of the project, which covers a merge manager, manual batches and merging
 outside Cake. `autoMerge.runPass` asks it before it queues or lands a declaration, and again when the
-landing asks for authorization right before Git. For queued work `standingOf` answers `direct`, so no batch takes or keeps it. The
+landing asks for authorization right before Git. For queued work `standingOf` answers `fast-track`, so no batch takes or keeps it. The
 queue's pass then removes `queuedAt` under the lock of the Auto-merge switch and gives the declaration
 the current app run and epoch, because it may have waited since an earlier run. It stays while a batch
 publication names it, until that is settled. From there it is an ordinary landing. A running batch sees
 the moved target like after any other merge.
 
 `mergeQueue.runPass` counts live working sessions that could still join each automatic queue,
-excluding user-input waits, holds, direct merges and existing readiness. It uses the session's own
+excluding user-input waits, holds, the fast track and existing readiness. It uses the session's own
 activity, not research or side chats on its behalf. The one-second pass sees the last worker stop
 even with no new declaration. [`nextBatchStart`](../../src/domain/worktrees/mergeBatchTiming.ts)
 starts ready work immediately then, or at the first applicable trigger or deadline while workers
@@ -1049,6 +1051,17 @@ the queue's notice for their wake, so its next step is Needs attention. `reportS
 item per project and stop, which the ordinary update batch delivers. Its ID comes from the project,
 the problem and the target commit, and the declarations keep it as `stopNoticeId`, so the same stop
 wakes nobody twice, also after a restart. A pass takes back a notice whose stop ended before delivery.
+
+A batch whose failure the target has by itself is paused instead. Its agent names a run on the target
+alone, and [`mergeQueuePause`](../../src/domain/worktrees/mergeQueuePause.ts) has the one rule for
+whether that is the same failure (`compareWithTarget`). The pause is in `merge-queue.json`, one for a
+repository and branch, and not in the coordinator state, so it survives a restart. Every pass asks
+`reviewPauses` before it looks for work to start: it ends the pause and marks the work as `restarted`
+once the target has another commit, or takes a named session off that ended without a repair. That
+changes the ID of the notice, so Project Chat is told again. While a session is at it, the work is not
+in `stoppedWork`. [`mergesOutsideQueue`](../../src/domain/worktrees/mergesOutsideQueue.ts) records what
+reached a target branch without a full check, for the history, the agent and that notice.
+
 `mergeQueue.restart` forgets the stopped batch and its notice, and marks its work as `restarted`, so
 that the next pass starts it without waiting for workers or the deadline. It still starts as a timer's batch, so
 a merge manager, batches that only the user starts and every check still apply.

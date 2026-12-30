@@ -56,7 +56,7 @@ import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
 import type { MergeCheckLog } from "../models/MergeCheckLog";
 import { applyMergeCheckOutput, clearMergeCheckLog } from "../reducers/MergeCheckLogReducer";
 import type {
-  MergeBatchRecord,
+  MergeHistory,
   MergeCheckLogTarget,
   MergeCheckOutput,
 } from "../../contracts/worktrees/merge-queue-history";
@@ -508,10 +508,11 @@ export const createModelObserver = (
         `merge-batches:${projectPath}`,
         model,
         (client) => client.managedWorktrees.observeMergeBatches({ projectPath }),
-        (batches: readonly MergeBatchRecord[]) =>
+        ({ batches, outside }: MergeHistory) =>
           batch(() => {
             model.projectPath = projectPath;
             model.batches.splice(0, model.batches.length, ...batches);
+            model.outside.splice(0, model.outside.length, ...outside);
           }),
       );
     }

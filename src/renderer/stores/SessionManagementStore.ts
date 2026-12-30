@@ -25,6 +25,10 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
   /** Unread reminders this window's user set since visiting; finished-turn unread is the backend's. */
   private readonly userMarkedUnreadIds = observable(new Set<string>());
 
+  /** Finished work that the user is about to put on the fast track, which merges it at once. */
+  fastTracking: { readonly sessionId: string; readonly inBatch: boolean } | undefined;
+  savingFastTrack = false;
+
   get client() {
     return ClientContext.consume(this)!;
   }
@@ -58,6 +62,38 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     } catch (error) {
       if (!this.signal.aborted) this.props.reportError(error);
     }
+  }
+
+  /** Whether its finished work skips the merge queue. */
+  async setFastTrack(sessionId: string, enabled: boolean, confirmed = false) {
+    if (this.savingFastTrack) return;
+    this.savingFastTrack = true;
+    try {
+      const result = await this.client.managedWorktrees.setFastTrack(
+        { sessionId, enabled, ...(confirmed ? { confirmed } : null) },
+        { signal: this.signal },
+      );
+      if (this.signal.aborted) return;
+      this.fastTracking =
+        result.outcome === "confirm" ? { sessionId, inBatch: result.inBatch } : undefined;
+    } catch (error) {
+      if (this.signal.aborted) return;
+      ToastContext.consume(this)!.show({
+        tone: "error",
+        title: "Could not change the fast track",
+        message: describeError(error).message,
+      });
+    } finally {
+      this.savingFastTrack = false;
+    }
+  }
+
+  confirmFastTrack() {
+    return this.fastTracking && this.setFastTrack(this.fastTracking.sessionId, true, true);
+  }
+
+  dropFastTrack() {
+    if (!this.savingFastTrack) this.fastTracking = undefined;
   }
 
   async renameSession(sessionId: string, name: string) {

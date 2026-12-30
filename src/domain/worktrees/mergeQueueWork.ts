@@ -53,8 +53,10 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
       const spawn = document.spawnedSessions.find((item) => item.sessionId === repair.sessionId);
       const record = spawn && records.get(spawn.workingDirectory);
       // Its part is done once it finished work of its own or closed.
-      if (isDeclared(latest.get(repair.sessionId)) || (record && !isOpen(record.worktreePath)))
-        continue;
+      const request = latest.get(repair.sessionId);
+      // A repair on the fast track is not in the queue's list, and is not done before it merged.
+      const merging = repair.role === "repair-target" && request?.queuedAt === undefined;
+      if ((isDeclared(request) && !merging) || (record && !isOpen(record.worktreePath))) continue;
       workers.set(repair.sessionId, repair);
     }
     for (const { running } of mergeBatches?.values() ?? []) {

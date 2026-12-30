@@ -1,6 +1,8 @@
 import { computed, Store } from "r-state-tree";
 import type { BackgroundJob } from "../../contracts/conversations/background-work";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
+import type { MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
+import { sessionTitles } from "../../contracts/worktrees/merge-stop-text";
 import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
 import { mergeManagerProblem, mergeQueueProblem } from "../lib/merge-queue-status";
 import { isActiveSessionActivity } from "../lib/session-activity";
@@ -204,6 +206,9 @@ export class SessionMetadataStore extends Store<{
       const projectPath = this.projectPath(sessionId);
       const manager = queue.managers?.find((manager) => manager.projectPath === projectPath);
       // The first paragraph is the reason. The queue itself also shows the output after it.
+      const paused = member.inBatch || queue.problem ? undefined : queue.paused;
+      if (paused)
+        return { for: "merge-queue", paused: true, stopped: this.pauseReason(paused, projectPath) };
       const problem =
         mergeQueueProblem(queue)?.detail.split("\n\n", 1)[0] ??
         (manager?.problem && !member.inBatch ? mergeManagerProblem(manager.problem) : undefined);
@@ -234,6 +239,18 @@ export class SessionMetadataStore extends Store<{
     return undefined;
   }
 
+  private pauseReason({ detail }: MergeQueueProblem, projectPath: string | undefined) {
+    const repairing = (projectPath === undefined ? [] : this.mergeQueueWorkers(projectPath))
+      .filter(({ role }) => role === "repair-target")
+      .map(({ sessionId }) => this.sessionTitle(sessionId) ?? "Session");
+    return [
+      `Merge queue paused: ${detail.split("\n\n", 1)[0]}`,
+      ...(repairing.length
+        ? [`${sessionTitles(repairing)} ${repairing.length === 1 ? "is" : "are"} repairing it.`]
+        : []),
+    ].join(" ");
+  }
+
   /** The name of the session whose work it waits for, as that is called now, unless it is at work. */
   mergeWaitTitle(sessionId: string) {
     if (isActiveSessionActivity(this.sessionActivity(sessionId))) return undefined;
@@ -247,6 +264,16 @@ export class SessionMetadataStore extends Store<{
   landingHold(sessionId: string) {
     return this.props.worktreeOperations?.landingHolds.find((hold) => hold.sessionId === sessionId)
       ?.reason;
+  }
+
+  /** How the session's finished work merges. Undefined if there is no choice. */
+  fastTrack(sessionId: string) {
+    return this.props.worktreeOperations?.fastTracks.find((item) => item.sessionId === sessionId);
+  }
+
+  /** Whether its finished work skips the merge queue. */
+  onFastTrack(sessionId: string) {
+    return this.fastTrack(sessionId)?.enabled === true;
   }
 
   /** Latest structured declaration wins; reading a report never consumes readiness. */

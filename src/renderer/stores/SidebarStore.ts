@@ -10,12 +10,15 @@ import { SessionRegistryContext } from "./context/SessionRegistryContext";
 import { SidebarSessionListStore } from "./SidebarSessionListStore";
 import { SessionSearchStore } from "./SessionSearchStore";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
+import type { SessionFastTrack } from "../../contracts/worktrees/fast-track";
 
 export interface SidebarStoreProps {
   catalog: SessionCatalogStore;
   createAutomation?(projectPath: string): void;
   /** Resolves true when an installed custom integration can attach an existing session. */
   canAttachSession?(): Promise<boolean>;
+  /** How the finished work of a session merges, if there is a choice. */
+  fastTrack?(sessionId: string): SessionFastTrack | undefined;
   attachSession?(projectPath: string): void;
   openReview(sessionId: string): Promise<void>;
   cakeChat(): CakeChatCollectionStore;
@@ -127,6 +130,7 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     const session = this.props.catalog.find(sessionId);
     const historical = Boolean(this.props.catalog.handoffTarget(sessionId));
     const canReview = Boolean(!historical && session && !session.pending && !resolved);
+    const track = historical || resolved ? undefined : this.props.fastTrack?.(sessionId);
     const result = await this.electron.showSessionContextMenu({
       sessionId,
       x,
@@ -136,10 +140,16 @@ export class SidebarStore extends Store<SidebarStoreProps> {
       unread,
       familyChild,
       ...(canReview ? { canReview } : null),
+      ...(track && !track.landing ? { fastTrack: track.enabled } : null),
       ...(historical ? { historical } : null),
     });
     // A handoff can complete while the native menu is open.
     if (historical || this.props.catalog.handoffTarget(sessionId)) return;
+    if (result?.action === "fast-track") {
+      if (track)
+        await SessionManagementContext.consume(this)!.setFastTrack(sessionId, !track.enabled);
+      return;
+    }
     if (result?.action !== "review-branch") return result;
     if (canReview) await this.props.openReview(sessionId).catch(() => undefined);
   }

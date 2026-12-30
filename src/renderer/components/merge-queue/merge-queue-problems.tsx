@@ -18,9 +18,10 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
   const root = useStore(RootStore);
   const store = root.mergeQueueStore;
   const queue = store.queue(projectPath);
-  const { problem } = queue;
+  const problem = queue.problem ?? queue.paused;
+  const paused = problem !== undefined && problem === queue.paused;
   // A stop that somebody wanted is explained too, but it is no problem.
-  const wanted = problem !== undefined && mergeQueueProblem(queue) === undefined;
+  const wanted = !paused && problem !== undefined && mergeQueueProblem(queue) === undefined;
   const managers = queue.managers?.filter((manager) => manager.problem) ?? [];
   const abandoned = store.abandoned(projectPath);
   const { notMerged } = queue;
@@ -50,8 +51,14 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
       title={wanted && !managers.length && !abandoned.length ? "Why it stopped" : "Problems"}
     >
       {problem && (
-        <Callout variant={wanted ? "default" : "error"}>
-          {!wanted && <p className="font-medium">{problem.summary}</p>}
+        <Callout variant={wanted ? "default" : paused ? "warning" : "error"}>
+          {!wanted && (
+            <p className="font-medium">
+              {paused
+                ? `Paused: ${problem.summary[0]!.toLowerCase()}${problem.summary.slice(1)}`
+                : problem.summary}
+            </p>
+          )}
           {[...problem.detail.split("\n\n"), text?.work, text?.next].filter(Boolean).map((part) => (
             <p key={part} className="whitespace-pre-wrap wrap-anywhere">
               {part}

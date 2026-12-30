@@ -21,8 +21,8 @@ export const MergeReadinessResult = Schema.Union([
     eligible: Schema.Literal(true),
     /** Why Project Chat keeps it from landing for now. */
     landingHold: Schema.optionalKey(Schema.String),
-    /** It merges without the merge queue and its check. */
-    mergeDirectly: Schema.optionalKey(Schema.Literal(true)),
+    /** It merges without the merge queue and its full check. */
+    fastTrack: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({ eligible: Schema.Literal(false), reason: Schema.NonEmptyString }),
 ]);
@@ -85,8 +85,8 @@ export const AutoMergeRequest = Schema.Struct({
    * also across restarts, so new input takes it out like any other readiness. */
   queuedAt: Schema.optionalKey(Schema.Number),
   /** Declared without `validationPassed`, because the merge queue checks it. Nothing else may merge
-   * it, also when the project has no check command any more, unless Project Chat lets the session
-   * merge directly. */
+   * it, also when the project has no check command any more, unless the session is on the fast
+   * track. */
   needsQueueCheck: Schema.optionalKey(Schema.Literal(true)),
   /** The notice that told Project Chat why the merge queue stopped with this work in it. */
   stopNoticeId: Schema.optionalKey(Schema.String),
@@ -157,6 +157,8 @@ export const MergeQueue = Schema.Struct({
   notMerged: Schema.optionalKey(MergeQueueProblem),
   /** Why nothing merges right now. */
   problem: Schema.optionalKey(MergeQueueProblem),
+  /** The target branch fails the check without the batch, so the work waits for a repair there. */
+  paused: Schema.optionalKey(MergeQueueProblem),
   /** The last batch ended early, and the sessions of it start again only with a new one. */
   stopped: Schema.optionalKey(Schema.Literals(["problem", "user", "agent"])),
   /** Somebody stopped the running batch, and it is about to end. */

@@ -549,13 +549,20 @@ describe.each([
         const batchPath = yield* batch;
         const { path, commit } = yield* work("alpha", { "alpha.txt": "alpha\n" });
         const script = (command: string) => ({ script: command, timeoutSeconds: 20 });
-        expect(yield* worktrees.runInBatch(batchPath, commit, script(commands.readsAlpha))).toMatch(
-          /^Passed\.\n[^]*alpha\n/,
+        expect(yield* worktrees.runInBatch(batchPath, commit, script(commands.readsAlpha))).toEqual(
+          {
+            passed: true,
+            output: expect.stringMatching(/^Passed\.\n[^]*alpha\n/),
+          },
         );
         const main = repository.branchTip("main");
-        expect(yield* worktrees.runInBatch(batchPath, main, script(commands.readsAlpha))).toContain(
-          "failed with exit code 1",
-        );
+        expect(
+          yield* worktrees.runInBatch(batchPath, main, script(commands.readsAlpha)),
+        ).toMatchObject({
+          passed: false,
+          reason: "exit",
+          output: expect.stringContaining("failed with exit code 1"),
+        });
         for (const combined of [commit, commit, main])
           yield* worktrees.recordCombinedCommit(path, combined);
         expect((yield* recordOf(path))?.combinedCommits).toEqual([commit, main]);

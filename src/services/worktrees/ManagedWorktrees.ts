@@ -93,6 +93,15 @@ export type MergeCheckResult =
       readonly endedAt?: number | undefined;
     };
 
+/** What a command showed that counts for no batch. */
+export type CommandResult = { readonly output: string } & (
+  | { readonly passed: true }
+  | ({ readonly passed: false } & Pick<
+      Extract<MergeCheckResult, { passed: false }>,
+      "reason" | "failedTests" | "error"
+    >)
+);
+
 export interface MergeCheckCommand {
   /** The batch and the run in its history that the output belongs to. */
   readonly batchId: string;
@@ -217,12 +226,12 @@ interface MergeBatchesService {
   ) => Effect.Effect<void>;
   /** Deletes the logs of batches that the history does not have any more. */
   readonly keepCheckLogs: MergeCheckProcesses["Service"]["keepLogs"];
-  /** Runs a command that counts for no batch, and returns its output. It ends together with this. */
+  /** Runs a command that counts for no batch. It ends together with this. */
   readonly runInBatch: (
     batchPath: string,
     commit: string,
     command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
-  ) => Effect.Effect<string, ManagedWorktreeError>;
+  ) => Effect.Effect<CommandResult, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
    * A failure keeps the publication for `recoverBatch`. */
   readonly publishBatch: (

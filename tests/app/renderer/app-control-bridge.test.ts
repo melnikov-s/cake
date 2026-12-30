@@ -380,9 +380,9 @@ describe("Application controls over the real Root host", () => {
     expect(
       await fixture.invoke("sessions.create", { ...args, landingHold: "agent-review" }),
     ).toMatchObject({ ok: false });
-    expect(await fixture.invoke("sessions.create", { ...args, mergeDirectly: true })).toMatchObject(
-      { ok: false },
-    );
+    expect(await fixture.invoke("sessions.create", { ...args, fastTrack: true })).toMatchObject({
+      ok: false,
+    });
     expect(create).not.toHaveBeenCalled();
     const result = await fixture.invoke("sessions.create", args);
     expect(result).toMatchObject({

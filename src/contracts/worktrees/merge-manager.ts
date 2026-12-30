@@ -85,7 +85,13 @@ export const InspectMergeQueueInput = Schema.Struct({
 });
 export interface InspectMergeQueueInput extends Schema.Schema.Type<typeof InspectMergeQueueInput> {}
 
-export const StopMergeBatchInput = Schema.Struct({ reason: Schema.optionalKey(Reason) });
+export const StopMergeBatchInput = Schema.Struct({
+  reason: Schema.optionalKey(Reason),
+  /** Only for the agent of a batch: its run in which the target alone failed the same way. */
+  targetRun: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  ),
+});
 export interface StopMergeBatchInput extends Schema.Schema.Type<typeof StopMergeBatchInput> {}
 
 /** Exactly one of `batchId` and `sessions`. */
@@ -206,7 +212,7 @@ export const ManagedMergeQueue = Schema.Struct({
         "waiting",
         "held",
         "in-batch",
-        "merging-directly",
+        "merging-on-fast-track",
         "returned",
         "failed",
       ]),
@@ -217,8 +223,8 @@ export const ManagedMergeQueue = Schema.Struct({
       queuedAt: Schema.optionalKey(Schema.String),
       /** Whether the session claims that its own checks passed. */
       validationClaimed: Schema.Boolean,
-      /** Project Chat lets it merge without the queue. */
-      mergeDirectly: Schema.optionalKey(Schema.Literal(true)),
+      /** It skips the queue. */
+      fastTrack: Schema.optionalKey(Schema.Literal(true)),
       finding: Schema.optionalKey(MergeFinding),
     }),
   ),
@@ -227,6 +233,17 @@ export const ManagedMergeQueue = Schema.Struct({
   /** What the queue of this repository does now, also for other projects on it. */
   activity: MergeQueue.fields.activity,
   problem: MergeQueue.fields.problem,
+  paused: MergeQueue.fields.paused,
+  /** What merged on the fast track lately, newest first. */
+  fastTracked: Schema.Array(
+    Schema.Struct({
+      sessionId: Schema.String,
+      title: Schema.String,
+      targetBranch: Schema.String,
+      commit: Schema.optionalKey(Schema.String),
+      mergedAt: Schema.String,
+    }),
+  ),
   lastBatch: Schema.optionalKey(MergeBatchResult),
   /** Whether the calling session may decide, or why not. */
   decides: Schema.Boolean,

@@ -1272,6 +1272,7 @@ export class RootStore extends Store<{
       },
       createAutomation: (projectPath) =>
         this.navigationStore.createAutomation({ _tag: "Project", projectPath }),
+      fastTrack: (sessionId) => this.sessionMetadataStore.fastTrack(sessionId),
       canAttachSession: () => this.projectSessionAttachStore.available(),
       attachSession: (projectPath) => void this.projectSessionAttachStore.show(projectPath),
       cakeChat: () => this.cakeChatCollectionStore,

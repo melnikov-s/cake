@@ -15,6 +15,7 @@ import type {
   MergeCheckOutput,
   MergeCheckRun,
 } from "../../../src/contracts/worktrees/merge-queue-history";
+import type { SessionFastTrack, UncheckedMerge } from "../../../src/contracts/worktrees/fast-track";
 import type { MergeQueueWork } from "../../../src/contracts/worktrees/merge-queue-work";
 import type { Client } from "../../../src/renderer/client/Client";
 import { AppSurface } from "../../../src/renderer/components/app-surface";
@@ -46,6 +47,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
   let enabled = false;
   let latest: { queue?: MergeQueue; work?: MergeQueueWork } = {};
   let landingHolds: { sessionId: string; reason: string }[] = [];
+  let fastTracks: SessionFastTrack[] = [];
   const setAutoMerge = vi.fn<Commands["setAutoMerge"]>(async (_path, next) => {
     enabled = next;
     act(publish);
@@ -117,6 +119,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
         queuedAt: Date.parse(fixtureTimestamp),
       })),
       landingHolds,
+      fastTracks,
       mergeQueues: latest.queue ? [latest.queue] : [],
       mergeQueueWork: latest.work ? [latest.work] : [],
     });
@@ -181,6 +184,14 @@ function setup(settings: Partial<ProjectSettings> = {}) {
     },
     showBatches: (...batches: MergeBatchRecord[]) =>
       act(() => applySnapshot(fixture.models.mergeBatches, { projectPath: cake, batches })),
+    showHistory: (batches: MergeBatchRecord[], outside: UncheckedMerge[]) =>
+      act(() =>
+        applySnapshot(fixture.models.mergeBatches, { projectPath: cake, batches, outside }),
+      ),
+    fastTrack: (...sessionIds: string[]) => {
+      fastTracks = sessionIds.map((sessionId) => ({ sessionId, enabled: true }));
+      act(publish);
+    },
     /** What the backend sends for the open log. */
     print: (part: Partial<MergeCheckOutput> & { text: string }) => {
       const target = fixture.root.mergeQueueStore.openLog;
@@ -1005,6 +1016,94 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   expect(
     reason.getByText("Only you start batches in this project, so start the queue again."),
   ).toBeTruthy();
+});
+
+it("says that a batch is paused, why, and which session repairs the target", async () => {
+  using fixture = setup({ mergeBatchMinutes: 5 });
+  const paused = {
+    summary: "Check fails on main",
+    detail: "The check fails on main too, without the work of this batch.\n\nsidebar > counts rows",
+    fix: "Project Chat is told about this and gets it repaired on main.",
+    merged: [],
+    resumes: true as const,
+    cause: "target" as const,
+  };
+  fixture.show({ sessions: waiting("first"), paused });
+  await fixture.open();
+  expect(headline()).toBe("Paused");
+  expect(rowText()).toBe("Merge queuePausedCheck fails on main");
+  const problems = part("Problems");
+  expect(problems.getByText("Paused: check fails on main")).toBeTruthy();
+  expect(problems.getByText("sidebar > counts rows")).toBeTruthy();
+  expect(
+    problems.getByText(
+      "Project Chat is told about this and gets it repaired on main. Then the queue goes on by itself.",
+    ),
+  ).toBeTruthy();
+  const work = {
+    workers: [
+      {
+        sessionId: "fixer",
+        projectPath: cake,
+        role: "repair-target" as const,
+        task: "Repairing main: 1 failing test",
+        since: 1,
+      },
+    ],
+  };
+  fixture.fastTrack("fixer");
+  fixture.show({ sessions: waiting("first"), paused }, work);
+  expect(
+    problems.getByText("“fixer” is repairing this. Then the queue goes on by itself."),
+  ).toBeTruthy();
+  const repairing = part("Working for the queue");
+  expect(repairing.getByText("Repairing main: 1 failing test")).toBeTruthy();
+  expect(repairing.getByRole("img", { name: "Fast track: skips the merge queue" })).toBeTruthy();
+  // The user can still try again without waiting.
+  await fixture.user.click(problems.getByRole("button", { name: "Start again" }));
+  expect(fixture.startMergeBatch.mock.calls).toEqual([[cake, undefined]]);
+
+  // Work that merges now runs beside the pause, which stays explained.
+  fixture.show({
+    sessions: [...batch("second"), ...waiting("first")],
+    activity: "merging",
+    paused,
+  });
+  expect(headline()).toBe("Merging 1 session");
+  expect(part("Problems").getByText("Paused: check fails on main")).toBeTruthy();
+});
+
+it("marks in the history what merged on the fast track, between the batches", async () => {
+  using fixture = setup();
+  const now = Date.now();
+  const outside = (sessionId: string, how: UncheckedMerge["how"], mergedAt: number) => ({
+    operationId: sessionId,
+    sessionId,
+    title: `${sessionId} work`,
+    repository: "/cake/.git",
+    projectPath: cake,
+    targetBranch: "main",
+    commit: "abcdef0123456789",
+    mergedAt,
+    how,
+  });
+  fixture.show({ sessions: [] });
+  fixture.showHistory(
+    [
+      record({ id: "newest", endedAt: now }),
+      record({ id: "oldest", startedAt: now - 9_000_000, endedAt: now - 8_000_000 }),
+    ],
+    [outside("urgent", "fast-track", now - 60_000), outside("byhand", "manual", now - 90_000)],
+  );
+  await fixture.open();
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
+  const items = part("History").getAllByRole("listitem");
+  expect(items).toHaveLength(3);
+  const fast = within(items[1]!);
+  expect(fast.getByRole("button", { name: "urgent work" })).toBeTruthy();
+  expect(fast.getByRole("img", { name: "Fast track: skips the merge queue" })).toBeTruthy();
+  expect(items[1]!.textContent).toContain("Merged on the fast track");
+  expect(items[1]!.textContent).toContain("abcdef012");
 });
 
 it("shows the raw output of a stop once the history has forgotten its check", async () => {

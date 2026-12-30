@@ -27,6 +27,7 @@ import { Avatar, type AvatarProps } from "./avatar";
 import { AvatarLabelPicker } from "./avatar-label-picker";
 import { BackgroundJobReason } from "./background-job-reason";
 import { DepthRails } from "./depth-rails";
+import { FastTrackIndicator } from "./fast-track-indicator";
 import { IconButton } from "./icon-button";
 import { CakeIcon, ChevronIcon, ResolveIcon, RestoreIcon } from "./icons";
 import { IntegrationIcon } from "./integration-icon";
@@ -67,6 +68,8 @@ export interface SessionListItemProps {
     showCurrent: boolean;
     integration?: string;
   };
+  /** Its finished work skips the merge queue. */
+  fastTrack?: boolean;
   /** Advisory to-do association; never replaces actual selection. */
   associated?: boolean;
   resolved: boolean;
@@ -171,6 +174,7 @@ export const SessionListItem = observer(function SessionListItem({
   integration,
   integrationUnavailable,
   handoff,
+  fastTrack = false,
   associated = false,
   resolved,
   activity,
@@ -426,6 +430,7 @@ export const SessionListItem = observer(function SessionListItem({
               )}
               {titleSource && <span className="sr-only"> {titleSource.name}</span>}
               {session.purpose && <SessionPurposeIndicator purpose={session.purpose} />}
+              {fastTrack && <FastTrackIndicator />}
             </span>
           }
           description={

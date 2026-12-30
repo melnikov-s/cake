@@ -14,6 +14,8 @@ export const emptyMergeQueueStorage = () =>
         holds: [],
         repairs: [],
         running: [],
+        paused: [],
+        outside: [],
       });
       return MergeQueueStorage.of({
         state,

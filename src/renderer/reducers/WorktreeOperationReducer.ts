@@ -56,6 +56,9 @@ export function applyWorktreeOperationCatalogUpdate(
     const holds = update.landingHolds ?? [];
     if (JSON.stringify(model.landingHolds) !== JSON.stringify(holds))
       model.landingHolds.splice(0, model.landingHolds.length, ...holds);
+    const fastTracks = update.fastTracks ?? [];
+    if (JSON.stringify(model.fastTracks) !== JSON.stringify(fastTracks))
+      model.fastTracks.splice(0, model.fastTracks.length, ...fastTracks);
     const waits = update.mergeWaits ?? [];
     if (JSON.stringify(model.mergeWaits) !== JSON.stringify(waits))
       model.mergeWaits.splice(0, model.mergeWaits.length, ...waits);

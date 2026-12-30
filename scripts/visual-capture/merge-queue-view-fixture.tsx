@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { applySnapshot, effect, untracked } from "r-state-tree";
+import { applySnapshot, createStore, effect, mount, untracked } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { defaultProjectSettings } from "../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
@@ -9,11 +9,19 @@ import type {
   MergeCheckRun,
 } from "../../src/contracts/worktrees/merge-queue-history";
 import type { MergeQueueWork } from "../../src/contracts/worktrees/merge-queue-work";
-import { agentProblem, checkProblem } from "../../src/domain/worktrees/mergeQueueProblems";
+import type { UncheckedMerge } from "../../src/contracts/worktrees/fast-track";
+import {
+  agentProblem,
+  checkProblem,
+  targetProblem,
+} from "../../src/domain/worktrees/mergeQueueProblems";
+import { browserMenus } from "../../src/renderer/client/BrowserMenus";
 import { App } from "../../src/renderer/components/app";
+import { ContextActionMenu } from "../../src/renderer/components/ui/context-action-menu";
 import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
 import { applyMergeCheckOutput } from "../../src/renderer/reducers/MergeCheckLogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../../src/renderer/reducers/WorktreeOperationReducer";
+import { BrowserMenuStore } from "../../src/renderer/stores/BrowserMenuStore";
 import { projectRecord, sessionSummary } from "../../tests/app/renderer/fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "../../tests/app/renderer/renderer-store-fixture";
 
@@ -37,6 +45,7 @@ const titles = {
   libraries: "Update vulnerable libraries",
   editor: "Protect the editor server from websites",
   repair: "Repair the merge batch of 2 sessions",
+  count: "Count a resolved session only once",
 };
 type Id = keyof typeof titles;
 const ids = Object.keys(titles) as Id[];
@@ -238,6 +247,20 @@ const failure = {
   ),
   merged: [],
 };
+const paused = {
+  ...targetProblem(
+    {
+      branch: "main",
+      target: commit(10),
+      command: "pnpm test:unit",
+      failedTests,
+      error: testError,
+    },
+    "Both tests also fail on main without this batch, since “Hide empty sidebar groups”.",
+    [failedCheck(failedBatch.checks[1]!)],
+  ),
+  merged: [],
+};
 const napped = failedCheck(
   {
     id: "napped",
@@ -262,7 +285,10 @@ interface Scene {
   work?: Partial<MergeQueueWork>;
   /** Why Project Chat holds the held session. */
   landingHold?: string;
+  /** Sessions that skip the queue. */
+  fastTracks?: Id[];
   batches: MergeBatchRecord[];
+  outside?: UncheckedMerge[];
 }
 const held = { sessionId: "libraries", inBatch: false, held: true as const };
 const collecting: Scene = {
@@ -306,7 +332,56 @@ const adding: Scene = {
     ...earlier,
   ],
 };
+const fastTrack: Scene = { ...collecting, fastTracks: ["retry"] };
 const scenes: Record<string, Scene> = {
+  "fast-track-menu": fastTrack,
+  "fast-track-confirm": fastTrack,
+  "fast-track-history": {
+    automatic: true,
+    batches: earlier,
+    outside: [
+      {
+        operationId: "count",
+        sessionId: "count",
+        title: titles.count,
+        repository: "/project/.git",
+        projectPath: path,
+        targetBranch: "main",
+        commit: commit(13),
+        mergedAt: ago(42),
+        how: "fast-track",
+      },
+    ],
+  },
+  paused: {
+    automatic: true,
+    fastTracks: ["count"],
+    queue: { sessions: waiting("passkey", "usage"), paused },
+    work: {
+      workers: [
+        {
+          sessionId: "count",
+          projectPath: path,
+          role: "repair-target",
+          task: "Repairing main: 2 failing tests",
+          since: ago(3),
+        },
+      ],
+      unfinished: ["retry"],
+    },
+    batches: [
+      {
+        ...failedBatch,
+        endedAt: ago(4),
+        sessions: [
+          { ...inBatch("passkey"), outcome: "left" },
+          { ...inBatch("usage"), outcome: "left" },
+        ],
+        problem: paused,
+      },
+      ...earlier,
+    ],
+  },
   waiting: collecting,
   "add-all": adding,
   "add-selected": adding,
@@ -609,14 +684,23 @@ const scenes: Record<string, Scene> = {
 };
 const scene = scenes[state]!;
 const listed = ids.filter(
-  (id) => id !== "editor" && (id !== "repair" || state === "repairing" || state === "merge-now"),
+  (id) =>
+    id !== "editor" &&
+    (id !== "count" || state === "paused") &&
+    (id !== "repair" || state === "repairing" || state === "merge-now"),
 );
 const working = new Set<string>([
   ...(scene.work?.unfinished ?? []),
   ...(scene.work?.workers ?? []).map(({ sessionId }) => sessionId),
 ]);
 
+const menus = mount(createStore(BrowserMenuStore));
 const fixture = createRendererStoreFixture({
+  client: {
+    // The desktop app shows this menu natively, which no page can draw.
+    electron: browserMenus(menus),
+    managedWorktrees: { setFastTrack: async () => ({ outcome: "confirm", inBatch: false }) },
+  },
   browserHost: query.has("browser"),
   projects: [
     {
@@ -676,12 +760,22 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
     }),
   ),
   landingHolds: scene.landingHold ? [{ sessionId: held.sessionId, reason: scene.landingHold }] : [],
+  fastTracks: listed
+    .filter((id) => id !== "repair")
+    .map((sessionId) => ({
+      sessionId,
+      enabled: scene.fastTracks?.includes(sessionId) ?? false,
+    })),
   mergeQueues: scene.queue ? [{ projectPaths: [path], ...scene.queue }] : [],
   mergeQueueWork: scene.work
     ? [{ projectPath: path, unfinished: [], workers: [], abandoned: [], ...scene.work }]
     : [],
 });
-applySnapshot(fixture.models.mergeBatches, { projectPath: path, batches: scene.batches });
+applySnapshot(fixture.models.mergeBatches, {
+  projectPath: path,
+  batches: scene.batches,
+  outside: scene.outside ?? [],
+});
 /** Made-up output, whichever step is open. */
 const output = [
   " ✓ tests/app/domain/mergeQueue.test.ts (41 tests) 812ms",
@@ -713,5 +807,6 @@ if (state === "settings") fixture.root.projectSettingsStore.open(path);
 createRoot(document.getElementById("root")!).render(
   <StoreProvider store={fixture.root}>
     <App browserMode={query.has("browser")} />
+    <ContextActionMenu store={menus} />
   </StoreProvider>,
 );

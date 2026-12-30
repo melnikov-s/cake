@@ -76,10 +76,10 @@ export const batchStartOf = (project: ProjectRecord | undefined): MergeBatchStar
   project?.autoMergeEnabled ? "automatic" : "manual";
 
 /**
- * Why no session of this project may merge past its queue, whatever Project Chat chose. All of these
- * are the user's decisions, so they are asked again whenever something is about to merge.
+ * Why no session of this project can use the fast track, whoever chose it. All of these are the
+ * user's decisions, so they are asked again whenever something is about to merge.
  */
-export const directMergeProblem = (project: ProjectRecord | undefined) => {
+export const fastTrackProblem = (project: ProjectRecord | undefined) => {
   if (!project) return "The project is not registered.";
   if (project.settings?.worktreeLanding === "pull-request")
     return "This project merges outside Cake.";

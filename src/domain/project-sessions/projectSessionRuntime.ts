@@ -111,7 +111,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import {
   familyMember,
   landingHoldReason,
-  mergesDirectly,
+  onFastTrack,
 } from "../../contracts/session-families/session-family-document";
 import type { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import type { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
@@ -532,7 +532,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
             : Option.isNone(landingCoordinator) ||
                 projectSettings?.worktreeLanding === "pull-request"
               ? "Auto-merge unavailable: this session runtime does not expose worktrees.reportReadiness."
-              : workerAutoMergePrompt(project, mergesDirectly(state, sessionId));
+              : workerAutoMergePrompt(project, onFastTrack(state, sessionId));
           const hold = landingHoldReason(state, sessionId);
           return [relationship, status, hold !== undefined && heldWorkerPrompt(hold)]
             .filter(Boolean)

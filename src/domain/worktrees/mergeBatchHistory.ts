@@ -36,16 +36,22 @@ import { repositoryOf } from "./mergeQueueRepository";
 /** The view reads a long log in parts of this size, from its end. */
 const OUTPUT_BYTES = 128 * 1_024;
 
-/** The batches of a project's repository, which other projects can share. */
+const sameItems = (before: ReadonlyArray<unknown>, after: ReadonlyArray<unknown>) =>
+  before.length === after.length && before.every((item, index) => item === after[index]);
+
+/** What a project's repository merged, which other projects can share. */
 export const observeBatches = Effect.fn("MergeBatchHistory.observeBatches")(function* (
   projectPath: string,
 ) {
   const repository = yield* repositoryOf(projectPath);
   return SubscriptionRef.changes((yield* MergeQueueStorage).state).pipe(
-    Stream.map(({ batches }) => batches.filter((batch) => batch.repository === repository)),
+    Stream.map(({ batches, outside }) => ({
+      batches: batches.filter((batch) => batch.repository === repository),
+      outside: outside.filter((merge) => merge.repository === repository),
+    })),
     Stream.changesWith(
       (before, after) =>
-        before.length === after.length && before.every((batch, index) => batch === after[index]),
+        sameItems(before.batches, after.batches) && sameItems(before.outside, after.outside),
     ),
   );
 });

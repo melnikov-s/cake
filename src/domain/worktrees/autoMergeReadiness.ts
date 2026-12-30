@@ -9,14 +9,14 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import {
   landingHoldReason,
-  mergesDirectly,
+  onFastTrack,
 } from "../../contracts/session-families/session-family-document";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { removeProject } from "../application/application";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
-import { directMergeProblem, joinsMergeQueue } from "./mergeQueuePolicy";
+import { fastTrackProblem, joinsMergeQueue } from "./mergeQueuePolicy";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 
 /** Restore only the preference, after ApplicationState hydration and before workers/endpoints.
@@ -405,8 +405,8 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
       return {
         eligible: true as const,
         ...(landingHold === undefined ? null : { landingHold }),
-        ...(mergesDirectly(document, target.sessionId) && !directMergeProblem(owner)
-          ? { mergeDirectly: true as const }
+        ...(onFastTrack(document, target.sessionId) && !fastTrackProblem(owner)
+          ? { fastTrack: true as const }
           : null),
       };
     }),

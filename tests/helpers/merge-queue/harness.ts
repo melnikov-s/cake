@@ -40,6 +40,7 @@ import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLoc
 import { setProjectSettings } from "../../../src/domain/projects/projects";
 import * as autoMerge from "../../../src/domain/worktrees/autoMerge";
 import { initialize, type setEnabled } from "../../../src/domain/worktrees/autoMergeReadiness";
+import * as fastTrack from "../../../src/domain/worktrees/fastTrack";
 import * as mergeBatchHistory from "../../../src/domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
 import * as mergeQueue from "../../../src/domain/worktrees/mergeQueue";
@@ -498,6 +499,8 @@ export function makeMergeQueueHarness(
         mergeNow: (input: MergeNowInput) => decisions.mergeNow(user, input),
         hold: (sessionIds: string[], held: boolean, reason?: string) =>
           decisions.holdWork(user, { sessionIds, held, ...(reason ? { reason } : null) }),
+        fastTrack: (sessionId: string, enabled: boolean, confirmed?: true) =>
+          fastTrack.chooseAsUser({ sessionId, enabled, ...(confirmed ? { confirmed } : null) }),
         sendBack: (note: string, ...sessions: ReviewedSession[]) =>
           decisions.returnWork(user, { sessions, note }),
       },
@@ -506,6 +509,9 @@ export function makeMergeQueueHarness(
       /** Newest first. */
       batchChanges: SubscriptionRef.changes(queueStorage.state),
       batches: SubscriptionRef.get(queueStorage.state).pipe(Effect.map(({ batches }) => batches)),
+      /** What merged without the queue, newest first. */
+      outside: SubscriptionRef.get(queueStorage.state).pipe(Effect.map(({ outside }) => outside)),
+      paused: SubscriptionRef.get(queueStorage.state).pipe(Effect.map(({ paused }) => paused)),
       /** What the view gets for one step while it is open. It ends with the step. */
       output: (run: MergeCheckRun, step = 0) =>
         mergeBatchHistory
@@ -552,6 +558,9 @@ export function makeMergeQueueHarness(
           stop: decide((decider) => decisions.stopBatch(decider)),
           mergeNow: (input: MergeNowInput) =>
             decide((decider) => decisions.mergeNow(decider, input)),
+          /** How the agent of a batch says that the target alone fails in this run. */
+          pause: (targetRun: string, reason = "It fails without the batch") =>
+            decide((decider) => decisions.stopBatch(decider, { reason, targetRun })),
           giveUp: (reason?: string) =>
             decide((decider) => decisions.stopBatch(decider, reason ? { reason } : {})),
           setBatchStart: (start: MergeBatchStart) =>
@@ -576,7 +585,10 @@ export function makeMergeQueueHarness(
           needsQueueCheck?: boolean;
         } = {},
       ) {
-        const { worktreePath, checkoutPath } = yield* startWorker(sessionId, project);
+        const known = [...owners].find(([, owner]) => owner === sessionId)?.[0];
+        const { worktreePath, checkoutPath } =
+          (yield* records()).find((item) => item.worktreePath === known) ??
+          (yield* startWorker(sessionId, project));
         active.delete(sessionId);
         const commit = site.commit(`Work of ${sessionId}`, files, checkoutPath ?? worktreePath);
         const { autoMergeProjects, autoMergeRunId = "" } = yield* state;

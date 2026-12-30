@@ -37,7 +37,7 @@ const operations = {
     compact-batch context create create-child deliveries deliveries.retry fork handoffs info
     list list-family model-switch-status open pending pending-info queue-command read rename
     reorder reply reports reports.acknowledge reports.read resolve review schedule scheduled
-    scheduled-info send send-batch send-now set-labels set-landing-hold set-merge-directly
+    scheduled-info send send-batch send-now set-fast-track set-labels set-landing-hold
     set-model set-purpose steer-queued thread tool-prune update-queued usage
   `,
   settings: `

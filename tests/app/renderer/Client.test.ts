@@ -575,6 +575,26 @@ describe("Client transport and device integration", () => {
     },
   );
 
+  it.each([
+    [undefined, []],
+    [false, ["Fast Track"]],
+    [true, ["Fast Track ✓"]],
+  ] as const)("offers the fast track only if there is a choice (%s)", async (fastTrack, labels) => {
+    using devices = browserDevices();
+    const showing = browserMenus(devices.menus).showSessionContextMenu({
+      sessionId: "session",
+      x: 0,
+      y: 0,
+      resolved: false,
+      delegated: true,
+      ...(fastTrack === undefined ? null : { fastTrack }),
+    });
+    const items = devices.menus.items.filter((item) => item.label?.startsWith("Fast Track"));
+    expect(items.map((item) => item.label)).toEqual(labels);
+    await devices.menus.choose(items[0] ?? devices.menus.items[0]!);
+    expect(await showing).toEqual({ action: labels.length ? "fast-track" : "move-to-user" });
+  });
+
   // These two browser-local authorities are device adapters outside the Root
   // tree. Keep their capability lifecycle real rather than hand-assembling peers.
   it("expires browser file capabilities and settles native-menu emulation exactly once", async () => {

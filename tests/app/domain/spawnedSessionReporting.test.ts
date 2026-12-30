@@ -1386,7 +1386,7 @@ it.effect(
                   ...createArgs,
                   workspacePath: projectPath,
                   worktreeName: "fix",
-                  mergeDirectly: true,
+                  fastTrack: true,
                 },
               },
               new AbortController().signal,
@@ -1397,31 +1397,31 @@ it.effect(
           assert.deepEqual((yield* f.storage.state()).spawnedSessions, []);
           yield* setEnabled(projectPath, true);
           const { sessionId } = yield* Schema.decodeUnknownEffect(
-            Schema.Struct({ sessionId: Schema.String, mergeDirectly: Schema.Literal(true) }),
+            Schema.Struct({ sessionId: Schema.String, fastTrack: Schema.Literal(true) }),
           )(yield* launch);
           yield* Deferred.await(f.entered);
           const isSet = Effect.map(
             f.storage.state(),
-            (state) => state.spawnedSessions[0]?.mergeDirectly === true,
+            (state) => state.spawnedSessions[0]?.fastTrack === true,
           );
           assert.equal(yield* isSet, true);
           const prompt = f.runtimeOptionsById.get(sessionId)?.sessionRelationshipPrompt;
           assert.ok(prompt);
-          assert.match(yield* Effect.promise(prompt), /merges directly/);
+          assert.match(yield* Effect.promise(prompt), /on the fast track/);
 
           const chat = { kind: "cake-chat" as const, sessionId: owner, projectPath, title: "Chat" };
           const set = (enabled: boolean, caller: agentControl.AgentControlCaller = chat) =>
             agentControl
-              .invoke("sessions.set-merge-directly", { sessionId, enabled }, caller)
+              .invoke("sessions.set-fast-track", { sessionId, enabled }, caller)
               .pipe(Effect.map((result) => JSON.stringify(result)));
           const listed = agentControl
             .invoke("sessions.list", { projection: "workflow" }, chat)
             .pipe(Effect.map((result) => JSON.stringify(result)));
-          assert.match(yield* listed, /merges-directly/);
+          assert.match(yield* listed, /fast-track/);
 
           assert.match(yield* set(false), /"ok":true/);
           assert.equal(yield* isSet, false);
-          assert.doesNotMatch(yield* listed, /merges-directly/);
+          assert.doesNotMatch(yield* listed, /fast-track/);
           for (const caller of [
             { ...chat, kind: "project-session" as const, sessionId },
             { ...chat, kind: "project-session" as const },
@@ -1437,7 +1437,7 @@ it.effect(
             ...createArgs,
             projectPath,
             worktreeName: "nested",
-            mergeDirectly: true,
+            fastTrack: true,
             source: worker,
           }).pipe(Effect.flip);
           assert.match(nested.message, /owning Project Chat/);
@@ -1458,8 +1458,8 @@ it.effect(
           assert.equal(yield* isSet, true);
           // What the user decides later still wins, and Project Chat can read that.
           yield* change({ mergeManagerSessionId: "manager" });
-          assert.match(yield* listed, /merges-directly, but not now: .*merge manager/);
-          assert.doesNotMatch(yield* Effect.promise(prompt), /merges directly/);
+          assert.match(yield* listed, /fast-track, but not now: .*merge manager/);
+          assert.doesNotMatch(yield* Effect.promise(prompt), /on the fast track/);
         }).pipe(
           Effect.provide(
             Layer.merge(

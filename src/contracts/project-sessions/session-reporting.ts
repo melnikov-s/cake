@@ -83,7 +83,7 @@ export type LandingHold = typeof LandingHold.Type;
 export const AgentProjectSessionCreate = Schema.Struct({
   purpose: Schema.optionalKey(SessionPurpose),
   landingHold: Schema.optionalKey(LandingHold),
-  mergeDirectly: Schema.optionalKey(Schema.Boolean),
+  fastTrack: Schema.optionalKey(Schema.Boolean),
   todoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   workspacePath: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
   name: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(500))),

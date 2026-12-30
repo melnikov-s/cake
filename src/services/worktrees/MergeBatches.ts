@@ -6,6 +6,7 @@ import type {
 import { Git } from "../git/Git";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type {
+  CommandResult,
   MergeAuthorization,
   MergeCheckCommand,
   MergeCheckObserver,
@@ -428,7 +429,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     batchPath: string,
     commit: string,
     command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
-  ) {
+  ): Effect.fn.Return<CommandResult, unknown> {
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
     const result = yield* commands
@@ -440,11 +441,24 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         timeout: `${command.timeoutSeconds} seconds`,
       })
       .pipe(Effect.result);
-    if (result._tag === "Failure") return result.failure.message;
+    if (result._tag === "Failure") {
+      const { reason, message, logPath } = result.failure;
+      const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
+        Effect.orElseSucceed(() => ({ text: "", truncated: false })),
+      );
+      const { failedTests, error } = checkFailureIn(output.text, output.truncated);
+      return {
+        passed: false,
+        reason,
+        output: message,
+        ...(failedTests ? { failedTests } : null),
+        ...(error ? { error } : null),
+      };
+    }
     const { text } = yield* readLogTail(fileSystem, result.success, OUTPUT_TAIL_BYTES).pipe(
       Effect.orElseSucceed(() => ({ text: "Output unavailable" })),
     );
-    return `Passed.\n${text}\nFull log: ${result.success}`;
+    return { passed: true, output: `Passed.\n${text}\nFull log: ${result.success}` };
   });
 
   const writeReceipts = Effect.fn("MergeBatches.writeReceipts")(function* (

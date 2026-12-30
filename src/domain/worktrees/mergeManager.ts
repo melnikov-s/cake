@@ -1,5 +1,5 @@
 import { Clock, DateTime, Effect, Struct, SubscriptionRef } from "effect";
-import { mergesDirectly } from "../../contracts/session-families/session-family-document";
+import { onFastTrack } from "../../contracts/session-families/session-family-document";
 import type { AutoMergeRequest, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type {
   InspectMergeQueueInput,
@@ -19,6 +19,7 @@ import { operationIdOf, receiptIn } from "./autoMergeSettlement";
 import { batchOfAgent } from "./mergeBatchHistory";
 import { managerProblem } from "./mergeManagerStatus";
 import { isQueued, standingOf } from "./mergeQueue";
+import { pausedProblem } from "./mergeQueuePause";
 import { repositoryOf } from "./mergeQueueRepository";
 import * as decisions from "./mergeQueueDecisions";
 import { asRefusal, authorize, refuse, type MergeQueueDecider } from "./mergeQueueDecisions";
@@ -36,6 +37,7 @@ export interface MergeManagerCaller {
 }
 
 const INSPECTED_BATCHES = 10;
+const INSPECTED_MERGES = 20;
 
 const saveManager = Effect.fn("MergeManager.save")(function* (
   projectPath: string,
@@ -166,9 +168,8 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
   const repository = yield* repositoryOf(project.path);
   const batch = state.mergeBatches?.get(repository);
-  const recorded = (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.filter(
-    (item) => item.repository === repository,
-  );
+  const stored = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  const recorded = stored.batches.filter((item) => item.repository === repository);
   if (batchId !== undefined && wantsHistory)
     return yield* refuse("Pass either batchId or history.");
   const named = recorded.filter((item) => item.id === batchId);
@@ -213,7 +214,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
           : "held"
         : request.state === "landing"
           ? request.queuedAt === undefined
-            ? "merging-directly"
+            ? "merging-on-fast-track"
             : "returned"
           : request.state === "failed"
             ? "failed"
@@ -243,11 +244,12 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
         ? null
         : { queuedAt: DateTime.formatIso(DateTime.makeUnsafe(request.queuedAt)) }),
       validationClaimed: request.needsQueueCheck !== true,
-      ...(mergesDirectly(document, request.sessionId) ? { mergeDirectly: true as const } : null),
+      ...(onFastTrack(document, request.sessionId) ? { fastTrack: true as const } : null),
       ...(finding ? { finding } : null),
     });
   }
   const problem = batch?.unfinished?.problem ?? batch?.running?.blocked ?? batch?.stopped?.problem;
+  const pause = stored.paused.find((item) => item.repository === repository);
   const lastBatch = batch?.results?.get(project.path);
   const work = state.mergeQueueWork?.find((item) => item.projectPath === project.path);
   const shown = state.mergeQueues?.find((item) => item.projectPaths.includes(project.path));
@@ -263,6 +265,17 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
     ...(nextBatch ? { nextBatch } : null),
     ...(batch?.running ? { activity: batch.running.activity } : null),
     ...(problem ? { problem } : null),
+    ...(pause ? { paused: pausedProblem(pause) } : null),
+    fastTracked: stored.outside
+      .filter((item) => item.repository === repository && item.how === "fast-track")
+      .slice(0, INSPECTED_MERGES)
+      .map(({ sessionId, title, targetBranch, commit, mergedAt }) => ({
+        sessionId,
+        title,
+        targetBranch,
+        ...(commit === undefined ? null : { commit }),
+        mergedAt: DateTime.formatIso(DateTime.makeUnsafe(mergedAt)),
+      })),
     ...(lastBatch ? { lastBatch } : null),
     decides: readOnly === undefined,
     mayStart:

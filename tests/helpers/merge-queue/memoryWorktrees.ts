@@ -630,13 +630,23 @@ export const memoryWorktrees = (
             Effect.onInterrupt(() => checks.kill(process)),
           );
           if (end?.reason === "exit" && end.exitCode === 0)
-            return `Passed.\n${checks.logs.get(log) ?? ""}\nFull log: ${log}`;
-          return failureMessage(
-            end?.reason === "exit"
-              ? `failed with exit code ${end.exitCode}`
-              : "timed out and was stopped",
-            log,
-          );
+            return {
+              passed: true,
+              output: `Passed.\n${checks.logs.get(log) ?? ""}\nFull log: ${log}`,
+            };
+          const { failedTests, error } = checkFailureIn(checks.logs.get(log) ?? "", false);
+          return {
+            passed: false,
+            reason: end?.reason === "exit" ? "exit" : "timeout",
+            output: failureMessage(
+              end?.reason === "exit"
+                ? `failed with exit code ${end.exitCode}`
+                : "timed out and was stopped",
+              log,
+            ),
+            failedTests,
+            error,
+          };
         });
 
       const setPublishing = (batchPath: string, publishing: MergePublication | undefined) =>

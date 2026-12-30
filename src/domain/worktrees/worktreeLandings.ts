@@ -13,6 +13,7 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { renderCakePrompt } from "../application/cake-prompts";
 import { mergeWaits } from "../triggers/mergeWaits";
+import { recordOutsideQueue } from "./mergesOutsideQueue";
 import { whileSwitchHeld } from "./autoMergeReadiness";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import { resolveCakePrompts } from "../../contracts/application/cake-prompt-defaults";
@@ -89,6 +90,7 @@ export const observeOperations = Effect.fn("WorktreeLandings.observeOperations")
         autoMergeProjects: state.autoMergeProjects ?? [],
         autoMergeRequests: state.autoMergeRequests ?? [],
         landingHolds: state.landingHolds ?? [],
+        fastTracks: state.fastTracks ?? [],
         mergeWaits: sessionWaits,
         mergeQueues: state.mergeQueues ?? [],
         mergeQueueWork: state.mergeQueueWork ?? [],
@@ -489,6 +491,14 @@ const performLanding: (
       projectPath: statusBeforeLanding.record.projectPath,
       sessionId: operation.sessionId,
       detail: `Landed on ${statusBeforeLanding.targetBranch}${commit ? ` · ${commit.slice(0, 12)}` : ""}${automatic && commit ? uncheckedRebaseNote(automatic.commit, commit) : ""}`,
+    });
+    yield* recordOutsideQueue({
+      operationId: operation.operationId,
+      sessionId: operation.sessionId,
+      projectPath: record.projectPath,
+      targetBranch: statusBeforeLanding.targetBranch,
+      ...(commit ? { commit } : null),
+      automatic: automatic !== undefined,
     });
     if (automatic) {
       // Retain the confirmed Git outcome even if authorization or resolution now fails.

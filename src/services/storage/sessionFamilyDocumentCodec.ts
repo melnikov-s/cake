@@ -65,6 +65,17 @@ const DecidedResults = Schema.Struct({
     Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.optionalKey(Schema.String) })),
   ),
 });
+/** What the fast track was called before. */
+const MergesDirectly = Schema.Struct({
+  spawnedSessions: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        sessionId: Schema.String,
+        mergeDirectly: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  ),
+});
 const StoredEnvelope = Schema.Struct({ version: Schema.Int, data: Schema.Unknown });
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 export const storageError = (operation: string, cause: unknown) =>
@@ -279,6 +290,19 @@ export const decodeSessionFamilyDocument = Effect.fn("SessionFamilyStorage.decod
     let document = yield* Schema.decodeUnknownEffect(SessionFamilyDocument)(data).pipe(
       Effect.mapError((cause) => storageError("load", cause)),
     );
+    const { spawnedSessions: formerly = [] } = yield* Schema.decodeUnknownEffect(MergesDirectly)(
+      data,
+    ).pipe(Effect.mapError((cause) => storageError("migrate", cause)));
+    const direct = new Set(
+      formerly.flatMap(({ sessionId, mergeDirectly }) => (mergeDirectly ? [sessionId] : [])),
+    );
+    if (direct.size)
+      document = {
+        ...document,
+        spawnedSessions: document.spawnedSessions.map((spawn) =>
+          direct.has(spawn.sessionId) ? { ...spawn, fastTrack: true as const } : spawn,
+        ),
+      };
     if (envelope.version < 13 && document.completionInbox) {
       const decided = yield* Schema.decodeUnknownEffect(DecidedResults)(envelope.data).pipe(
         Effect.mapError((cause) => storageError("migrate", cause)),

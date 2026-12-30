@@ -1,3 +1,4 @@
+import type { FastTrackResult, SetFastTrackInput } from "../../contracts/worktrees/fast-track";
 import type {
   AddToMergeBatchInput,
   AddToMergeBatchResult,
@@ -175,6 +176,7 @@ type SessionContextMenuAction = {
     | "move-to-user"
     | "move-to-delegated"
     | "review-branch"
+    | "fast-track"
     | "remove-from-recents";
 };
 
@@ -249,6 +251,8 @@ interface ElectronCommands {
       y: number;
       resolved: boolean;
       unread?: boolean;
+      /** Whether it is on the fast track. Undefined if there is no choice. */
+      fastTrack?: boolean;
       familyChild?: boolean;
       delegated?: boolean;
       permanent?: boolean;
@@ -491,6 +495,8 @@ interface ManagedWorktreeCommands {
     options?: ClientCommandOptions,
   ): Promise<AddToMergeBatchResult>;
   stopMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
+  /** Answers `confirm` and changes nothing if finished work would merge at once. */
+  setFastTrack(input: SetFastTrackInput, options?: ClientCommandOptions): Promise<FastTrackResult>;
   /** Merges the running batch or waiting work without the complete check. */
   mergeNow(
     projectPath: string,

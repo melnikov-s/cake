@@ -21,6 +21,7 @@ import type { MergeQueueStorage } from "../../services/storage/MergeQueueStorage
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
+import * as fastTracks from "./fastTrack";
 import * as readiness from "./autoMergeReadiness";
 import {
   announceMerged,
@@ -33,7 +34,7 @@ import {
 import { workIn } from "./workingDirectoryWork";
 import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
-import { isClosing, mergesPastQueue } from "./mergeQueue";
+import { isClosing, takesFastTrack } from "./mergeQueue";
 import { joinsMergeQueue } from "./mergeQueuePolicy";
 
 const emptyRequests: ReadonlyArray<AutoMergeRequest> = [];
@@ -111,6 +112,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       ? Option.none()
       : Option.some({ ...state, autoMergeRequests: requests, landingHolds }),
   );
+  yield* fastTracks.publish();
   for (const request of requests) {
     // The merge queue owns what waits in it, and what it returned to its session.
     if (
@@ -274,9 +276,9 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     const project = current.autoMergeProjects?.find(
       (item) => item.projectPath === request.projectPath,
     );
-    const direct = yield* mergesPastQueue(request);
+    const fastTrack = yield* takesFastTrack(request);
     const queued =
-      !direct &&
+      !fastTrack &&
       joinsMergeQueue(
         application.snapshot().projects.find((item) => item.path === request.projectPath),
         owner,
@@ -301,7 +303,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
                 : // The queue keeps held work in its place, as it does for its own holds.
                   !queued && hold !== undefined
                   ? ["landing-hold", landingHeld(hold)]
-                  : request.needsQueueCheck && !queued && !direct
+                  : request.needsQueueCheck && !queued && !fastTrack
                     ? [
                         "check-required",
                         "Nothing checked this work, and the project has no check command any more; fresh validated readiness required",
@@ -392,7 +394,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
           authorization.operations.get(request.workspacePath)?.cancellationRequested === true ||
           latest.commit !== request.commit ||
           // Without that, it belongs in the queue.
-          (direct && !(yield* mergesPastQueue(request))) ||
+          (fastTrack && !(yield* takesFastTrack(request))) ||
           busy
         )
           return yield* new WorktreeLandingError({

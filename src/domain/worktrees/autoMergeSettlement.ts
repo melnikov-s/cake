@@ -13,6 +13,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { recordOutsideQueue } from "./mergesOutsideQueue";
 import * as landings from "./worktreeLandings";
 
 /** How automatic merges end, one session at a time or in a batch. */
@@ -133,6 +134,16 @@ export const recordMerge = Effect.fn("AutoMerge.recordMerge")(function* (
 ) {
   const { record, receipt, landedCommit } = yield* readReceipt(request);
   if (!receipt) return;
+  if (request.queuedAt === undefined)
+    // Cake can quit right after the merge, before the landing could say so.
+    yield* recordOutsideQueue({
+      operationId: receipt.operationId,
+      sessionId: receipt.sessionId,
+      projectPath: record.projectPath,
+      targetBranch: record.baseBranch,
+      commit: landedCommit,
+      automatic: true,
+    });
   yield* recordActivity({
     id: `merge:${receipt.operationId}`,
     kind: "merge",

@@ -9,9 +9,11 @@ import {
   Semaphore,
   SubscriptionRef,
 } from "effect";
+import { UncheckedMerge } from "../../contracts/worktrees/fast-track";
 import { MergeFinding, MergeRepair } from "../../contracts/worktrees/merge-manager";
 import {
   FailedTests,
+  MergeQueueProblem,
   MERGE_HISTORY_LIMIT,
   MergeBatchRecord,
   MergeCheckRun,
@@ -117,6 +119,29 @@ export interface RunningMergeBatch extends Omit<
   "check"
 > {}
 
+/**
+ * A batch that waits because the target branch fails the same check without it. It outlives Cake,
+ * so that a restart neither forgets it nor checks again what is known to fail.
+ */
+const PausedMergeBatch = Schema.Struct({
+  batchId: Schema.String,
+  repository: Schema.String,
+  projectPath: Schema.String,
+  startedBy: Schema.Literals(["timer", "user", "project-chat"]),
+  targetBranch: Schema.String,
+  /** The commit of the target that failed. */
+  target: Schema.String,
+  /** The declarations that were in the batch. */
+  requestIds: Schema.Array(Schema.String),
+  problem: MergeQueueProblem,
+  agentSessionId: Schema.optionalKey(Schema.String),
+  /** Sessions that were named for the repair and ended without one, with what became of them. */
+  ended: Schema.Array(
+    Schema.Struct({ sessionId: Schema.String, title: Schema.String, reason: Schema.String }),
+  ),
+});
+export interface PausedMergeBatch extends Schema.Schema.Type<typeof PausedMergeBatch> {}
+
 const MergeQueueDocument = Schema.Struct({
   /** Newest first. */
   batches: Schema.Array(MergeBatchRecord),
@@ -132,6 +157,10 @@ const MergeQueueDocument = Schema.Struct({
   repairs: Schema.Array(MergeQueueWorker),
   /** Absent in files of older versions, whose batches ended with Cake. */
   running: Schema.Array(RunningMergeBatch).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** The next two are absent in files of older versions. One for a repository and branch. */
+  paused: Schema.Array(PausedMergeBatch).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** What merged without the queue, newest first. */
+  outside: Schema.Array(UncheckedMerge).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export interface MergeQueueDocument extends Schema.Schema.Type<typeof MergeQueueDocument> {}
 
@@ -161,14 +190,21 @@ const failure = (operation: string) => (cause: unknown) =>
     message: cause instanceof Error ? cause.message : String(cause),
   });
 
-const bounded = (document: MergeQueueDocument): MergeQueueDocument => {
+/** The newest ones of each repository. */
+const latest = <A extends { readonly repository: string }>(items: ReadonlyArray<A>) => {
   const counts = new Map<string, number>();
-  const batches = document.batches.filter(({ repository }) => {
+  return items.filter(({ repository }) => {
     const count = (counts.get(repository) ?? 0) + 1;
     counts.set(repository, count);
     return count <= MERGE_HISTORY_LIMIT;
   });
-  return batches.length === document.batches.length ? document : { ...document, batches };
+};
+const bounded = (document: MergeQueueDocument): MergeQueueDocument => {
+  const batches = latest(document.batches);
+  const outside = latest(document.outside);
+  return batches.length === document.batches.length && outside.length === document.outside.length
+    ? document
+    : { ...document, batches, outside };
 };
 
 /** No run of Cake goes on with this batch. What it had merged is in its record already. */
@@ -230,6 +266,8 @@ export const makeMergeQueueStorageLive = (stateDirectory: string) =>
         holds: stored?.holds ?? [],
         repairs: stored?.repairs ?? [],
         running,
+        paused: stored?.paused ?? [],
+        outside: stored?.outside ?? [],
       });
       const save = Effect.gen(function* () {
         const content = yield* Schema.encodeEffect(StoredDocument)({

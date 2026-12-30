@@ -221,6 +221,24 @@ export class MergeQueueStore extends Store<{
     return this.batches(projectPath).filter((batch) => batch.endedAt !== undefined);
   }
 
+  /** Finished batches and what merged on the fast track, newest first. */
+  merges(projectPath: string) {
+    const outside =
+      this.props.batches.projectPath === projectPath ? this.props.batches.outside : [];
+    return [
+      ...this.history(projectPath).map((batch) => ({
+        kind: "batch" as const,
+        at: batch.endedAt ?? batch.startedAt,
+        batch,
+      })),
+      ...outside.flatMap((merge) =>
+        merge.how === "fast-track"
+          ? [{ kind: "fast-track" as const, at: merge.mergedAt, merge }]
+          : [],
+      ),
+    ].sort((a, b) => b.at - a.at);
+  }
+
   check(projectPath: string, checkId: string | undefined) {
     return checkId === undefined
       ? undefined

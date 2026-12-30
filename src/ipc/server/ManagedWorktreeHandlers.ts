@@ -5,6 +5,7 @@ import * as managedWorktrees from "../../domain/worktrees/managedWorktrees";
 import * as worktreeChanges from "../../domain/worktrees/worktreeChanges";
 import * as worktreeCatalog from "../../domain/worktrees/worktreeCatalog";
 import * as autoMergeReadiness from "../../domain/worktrees/autoMergeReadiness";
+import * as fastTrack from "../../domain/worktrees/fastTrack";
 import * as mergeBatchHistory from "../../domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../domain/worktrees/mergeManager";
 import * as mergeQueue from "../../domain/worktrees/mergeQueue";
@@ -41,6 +42,8 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
     Effect.flatMap(RendererConnection, () =>
       mergeQueueDecisions.stopBatch({ by: "user", projectPath }),
     ).pipe(asMergeQueueError),
+  "managedWorktrees.setFastTrack": (input) =>
+    Effect.flatMap(RendererConnection, () => fastTrack.chooseAsUser(input)),
   "managedWorktrees.mergeNow": ({ projectPath, ...input }) =>
     Effect.flatMap(RendererConnection, () =>
       mergeQueueDecisions.mergeNow({ by: "user", projectPath }, input),

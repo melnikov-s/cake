@@ -140,6 +140,7 @@ const deliveries = {
   "managedWorktrees.mergeNow": "action",
   "managedWorktrees.holdMergeWork": "action",
   "managedWorktrees.returnMergeWork": "action",
+  "managedWorktrees.setFastTrack": "action",
   "managedWorktrees.setMergeManager": "action",
   "managedWorktrees.start-worktree-landing": "action",
   "managedWorktrees.start-worktree-rebase": "action",

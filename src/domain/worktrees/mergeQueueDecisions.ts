@@ -619,7 +619,7 @@ export const runCommand = (
 /** The agent gives up. That is a failure of the batch, which others have to hear of. */
 const giveUp = Effect.fn("MergeQueue.giveUp")(function* (
   decider: BatchAgentDecider,
-  reason: string | undefined,
+  { reason, targetRun }: StopMergeBatchInput,
 ) {
   yield* authorize(decider);
   if (reason === undefined)
@@ -627,6 +627,15 @@ const giveUp = Effect.fn("MergeQueue.giveUp")(function* (
       "Nothing was stopped: give the reason. The user and Project Chat read it.",
     );
   const batch = yield* batchOfAgent(decider);
+  const run = targetRun === undefined ? undefined : batch?.running.targetRuns?.get(targetRun);
+  if (batch && targetRun !== undefined && !run)
+    return yield* refuse(
+      `Nothing was stopped: ${targetRun} is no finished run on the target alone since the check failed. Run what failed with worktrees.runMergeCommand {sessions: [], command}, and use the ID that its result names.`,
+    );
+  if (run && "refusal" in run)
+    return yield* refuse(
+      `Nothing was stopped: that run does not show that the target already had this failure. ${run.refusal}`,
+    );
   if (batch)
     yield* updateBatch(batch.repository, (state) =>
       state.running?.agent?.sessionId === decider.sessionId
@@ -634,7 +643,10 @@ const giveUp = Effect.fn("MergeQueue.giveUp")(function* (
             ...state,
             running: {
               ...state.running,
-              agent: { ...state.running.agent, decision: { kind: "stop", reason } },
+              agent: {
+                ...state.running.agent,
+                decision: { kind: "stop", reason, ...(run ? { onTarget: run.failure } : null) },
+              },
             },
           }
         : state,
@@ -647,10 +659,12 @@ const giveUp = Effect.fn("MergeQueue.giveUp")(function* (
  */
 export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (
   decider: MergeQueueDecider,
-  { reason }: StopMergeBatchInput = {},
+  input: StopMergeBatchInput = {},
 ) {
-  if (decider.by === "batch-agent") return yield* giveUp(decider, reason);
+  if (decider.by === "batch-agent") return yield* giveUp(decider, input);
   yield* authorize(decider);
+  if (input.targetRun !== undefined)
+    return yield* refuse("Nothing was stopped: only the agent of a batch can give targetRun.");
   const repository = yield* repositoryOf(decider.projectPath);
   const requests = (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [];
   const { state: coordination } = yield* WorktreeLandingCoordinator;
@@ -1226,10 +1240,14 @@ export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
 ) {
   yield* authorizeBeyondBatch(decider);
   const repository = yield* repositoryOf(decider.projectPath);
+  const storage = yield* MergeQueueStorage;
+  const known = yield* SubscriptionRef.get(storage.state);
+  const paused = known.paused.find((item) => item.repository === repository);
   const stopped = (yield* SubscriptionRef.get(
     (yield* WorktreeLandingCoordinator).state,
   )).mergeBatches?.get(repository)?.stopped;
-  if (!stopped?.problem.cause)
+  const problem = paused?.problem ?? stopped?.problem;
+  if (!problem?.cause)
     return yield* refuse("Nothing changed: no problem of this queue needs a repair now.");
   if (
     !(yield* (yield* SessionFamilyStorage).state()).spawnedSessions.some(
@@ -1239,10 +1257,9 @@ export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
     return yield* refuse(
       `Nothing changed: ${sessionId} is not a session that was started for work in this project.`,
     );
-  const { cause, checkId, otherCheckIds = [], summary } = stopped.problem;
-  const storage = yield* MergeQueueStorage;
-  const batch = (yield* SubscriptionRef.get(storage.state)).batches.find(
-    (item) => item.repository === repository,
+  const { cause, checkId, otherCheckIds = [], summary } = problem;
+  const batch = known.batches.find((item) =>
+    paused ? item.id === paused.batchId : item.repository === repository,
   );
   const runs = [checkId, ...otherCheckIds].flatMap(
     (id) => batch?.checks.find((item) => item.id === id) ?? [],

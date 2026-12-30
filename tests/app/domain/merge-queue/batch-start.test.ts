@@ -205,7 +205,7 @@ it("starts when the last eligible worker stops without another enqueue", async (
       project.active.add("research");
       const chat = projectChatSessionId(project.root);
       yield* cake.storage.holdLanding("held", chat, "Review");
-      yield* cake.storage.setMergeDirectly("direct", chat, true);
+      yield* cake.storage.setFastTrack("direct", chat, true);
       expect(yield* cake.pass).toMatchObject({ workingSessions: 2, readySessions: 1 });
       project.waitingForInput.add("question");
       expect(yield* cake.pass).toMatchObject({ workingSessions: 1 });

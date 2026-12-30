@@ -7,10 +7,10 @@ import type { CompletionInboxItem } from "../../contracts/conversations/completi
 import { workflowRosterGroups as groups } from "../../contracts/project-sessions/workflow-roster";
 import {
   landingHoldReason,
-  mergesDirectly,
+  onFastTrack,
 } from "../../contracts/session-families/session-family-document";
 import { currentMergeWaits } from "../triggers/mergeWaits";
-import { directMergeProblem } from "../worktrees/mergeQueuePolicy";
+import { fastTrackProblem } from "../worktrees/mergeQueuePolicy";
 import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
 import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -203,7 +203,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const busy = runtime?.streaming || runtime?.waitingForBackground || runtime?.pending;
       const reviewed = spawn.landingHold === "agent-review";
       const hold = landingHoldReason(state, spawn.sessionId);
-      const directProblem = directMergeProblem(
+      const trackProblem = fastTrackProblem(
         application.projects.find((item) => item.path === spawn.projectPath),
       );
       const ready =
@@ -308,8 +308,8 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
                   ? `held: ${brief(hold)}`
                   : undefined,
             !landed &&
-              mergesDirectly(state, spawn.sessionId) &&
-              `merges-directly${directProblem ? `, but not now: ${brief(directProblem)}` : ""}`,
+              onFastTrack(state, spawn.sessionId) &&
+              `fast-track${trackProblem ? `, but not now: ${brief(trackProblem)}` : ""}`,
             autoMerge &&
               `auto-merge ${autoMerge.state}${autoMergeMessage ? `: ${brief(autoMergeMessage)}` : ""}`,
           ]

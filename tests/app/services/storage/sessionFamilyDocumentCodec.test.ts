@@ -78,6 +78,28 @@ const persistedData = (version: number) => ({
 const readBack = (document: unknown): JsonValue => JSON.parse(JSON.stringify(document));
 
 describe("session family persisted codec", () => {
+  it.effect("keeps sessions on the fast track that were stored under its earlier name", () =>
+    Effect.gen(function* () {
+      const stored = {
+        ...persistedData(DOCUMENT_VERSION),
+        spawnedSessions: [
+          { ...spawn, mergeDirectly: true },
+          { ...spawn, sessionId: "queued" },
+        ],
+      };
+      const document = yield* decodeSessionFamilyDocument(
+        readBack({ version: DOCUMENT_VERSION, data: stored }),
+      );
+      expect(
+        document.spawnedSessions.map(({ sessionId, fastTrack }) => [sessionId, fastTrack]),
+      ).toEqual([
+        ["child", true],
+        ["queued", undefined],
+      ]);
+      expect(JSON.stringify(document)).not.toContain("mergeDirectly");
+    }),
+  );
+
   it.effect.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(
     "migrates v%i membership and obligations to a current roundtrip",
     (version) =>

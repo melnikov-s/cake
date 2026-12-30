@@ -595,6 +595,8 @@ export const cakeRpcPayloadSchemas = {
     delegated: Schema.optionalKey(Schema.Boolean),
     permanent: Schema.optional(Schema.Boolean),
     canReview: Schema.optionalKey(Schema.Boolean),
+    /** Whether it skips the merge queue. Absent if the user cannot choose that now. */
+    fastTrack: Schema.optionalKey(Schema.Boolean),
     historical: Schema.optionalKey(Schema.Boolean),
     recent: Schema.optionalKey(Schema.Boolean),
   }),
@@ -946,6 +948,7 @@ const cakeRpcResultSchemas = {
         "move-to-user",
         "move-to-delegated",
         "review-branch",
+        "fast-track",
         "remove-from-recents",
       ]),
     ),

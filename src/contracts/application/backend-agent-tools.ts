@@ -228,16 +228,16 @@ const definitions = [
     },
   },
   {
-    command: "sessions.set-merge-directly",
+    command: "sessions.set-fast-track",
     scope: "global",
     discovery: {
       topic: "sessions",
-      summary: "Let a session your Project Chat delegated merge without the merge queue",
+      summary: "Put a session your Project Chat delegated on the fast track, or take it off",
       guidance: [
-        "Only when the user asks for it or has a standing rule for that kind of work, such as repairs of the queue or of a broken main. The work merges without the queue's full check, so nothing tests it together with other work first. At launch, pass sessions.create mergeDirectly: true instead.",
+        "Fast track: the work skips the merge queue and its full check, so nothing tests it together with other work first. Only when the user asks for it, when the user has a standing rule for that kind of work, or for the fix that a paused batch waits for. At launch, pass sessions.create fastTrack: true instead. The user can also change it in the session's menu.",
         "The worker declares readiness as usual. Cake then merges and resolves at once, with the usual Git checks and conflict handling, also while the queue is stopped. Work that already waits in the queue leaves it, also out of a running batch, which goes on without it. enabled: false puts work that has not started to merge back under the queue.",
         "It gives no other permission: a landing hold or a hold in the queue still keeps the work until it is released. Refused in a project with a merge manager, with Auto-merge off (mergeBatchStart manual) or that merges outside Cake. If the user changes to one of these later, the work goes through the queue again or waits.",
-        "Refused while Cake is landing the work. sessions.list projection:workflow and worktrees.mergeQueue show what is set. After a repair merged, a stopped queue still needs worktrees.restartMergeQueue.",
+        "Refused while Cake is landing the work. sessions.list projection:workflow and worktrees.mergeQueue show what is set. After a repair merged, a stopped queue still needs worktrees.restartMergeQueue; a paused batch goes on by itself.",
       ],
       examples: [
         { input: { sessionId: "session-id", enabled: true } },

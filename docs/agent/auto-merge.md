@@ -30,7 +30,7 @@ Cake lands a branch by replaying its commits onto the target, which drops merge 
 
 A project with a check command (project setting `mergeCheckCommand`) merges its delegated work in batches. Without a command, each session merges on its own as described above. `project.settings.update` and `projects.settings.update` set the command, [when a batch starts](#when-batches-start), `mergeCheckTimeoutSeconds` (1 to 86400, default 3600) and [the model of its agents](#the-model-of-these-sessions).
 
-- **Joining:** a finished session joins when it declares readiness. It does not have to claim `validationPassed`, because Cake runs the final checks. Work declared without that claim only ever merges through the queue, unless Project Chat lets it [merge directly](#merging-without-the-queue): if the project's check command is removed, it waits until there is one again or the session validates and declares readiness in a new turn. A worktree created from another worktree merges into that one directly and still needs the claim.
+- **Joining:** a finished session joins when it declares readiness. It does not have to claim `validationPassed`, because Cake runs the final checks. Work declared without that claim only ever merges through the queue, unless it is on the [fast track](#fast-track): if the project's check command is removed, it waits until there is one again or the session validates and declares readiness in a new turn. A worktree created from another worktree merges into that one directly and still needs the claim.
 - **Batches:** if batches start [automatically](#when-batches-start), Cake waits only while other sessions could join, and takes everything ready when the batch starts. No number limits a batch. While one runs, new work collects for the next, unless it can [join after a repair, or somebody adds it](#work-that-joins-a-running-batch). Projects on one repository share a queue, and it runs one batch at a time.
 - **Check:** Cake replays all branches onto the target in a separate checkout and runs the command there once with `/bin/sh`, for each project that has work in the batch. Exit code 0 passes. The project's setup commands run once when Cake makes that checkout, so a command that needs the dependencies of the batch installs them itself. `CAKE_MERGE_CHECK` holds the process ID of the running command, or of the step if several run at the same time, so a project's scripts can tell this check from a session's own run. Only the exact commit that passed reaches the target. If the target moved or the command changed meanwhile, Cake combines and checks again.
 - **Merged and closing:** all sessions of a batch merge in one step, and the queue, their rows and the history show all of them as merged at the same time. Then Cake resolves them one after the other, shown as "Merged · closing". That takes seconds per session, mostly to delete its worktree, and the next batch does not wait for it. If Cake quits meanwhile, it closes the rest after the restart. A session that cannot be resolved stays merged, does not hold up the others, and Project Chat hears about it.
@@ -73,7 +73,7 @@ The steps before that line run first and in order. If they pass, every line afte
 ### When a check fails
 
 1. **Only the failed tests, once more.** This needs a check command that says which tests failed and can run only those (below). Cake runs them on the same commit. If they pass, only the steps that had not run yet follow. If those pass too, the batch merges, and its history names the tests as unreliable.
-2. **An agent takes over.** If they fail again, if another step failed, or if Cake cannot tell which tests failed, Cake starts a session and gives it the batch: the failed step and tests, the log of that step, the combined commit, and the changes of each session with its context size and prompt cache. The view, the history and `worktrees.mergeQueue` (`activity: repairing`) name that session. Cake checks nothing by itself meanwhile, neither the target alone nor parts of the batch.
+2. **An agent takes over.** If they fail again, if another step failed, or if Cake cannot tell which tests failed, Cake starts a session and gives it the batch: the failed step and tests, the log of that step, the combined commit, and the changes of each session with its context size and prompt cache. The view, the history and `worktrees.mergeQueue` (`activity: repairing`) name that session. Cake checks nothing by itself meanwhile, neither the target alone nor parts of the batch. If the failure is already on the target branch, the batch [pauses](#when-the-target-branch-already-fails).
 3. **A new failure gets a new session.** If the check of the repaired batch fails with another failure, Cake starts a new session. It is told briefly what the earlier ones repaired and why, and builds on the combined commit that has their repairs. If the same failure comes back, the same session goes on, because it knows what it tried. A failure is the same if it is in the same step and shares a failed test. If the output does not name all failed tests, the same step is enough. A run without a verdict, such as a crash or a timeout, also stays with the session. Several failures at once go to one session. If any of them comes back, that session goes on.
 
 Only the newest session decides about the batch. Cake refuses the calls of an earlier one and closes it after its last turn, also while the batch runs. Its repair stays in the batch as a commit of its own, also if the target moves or work leaves. If it does not fit any more, Cake tells the current session, which repairs again what is still needed. Results that a session asked for itself, such as from `worktrees.runMergeCommand`, go to that session.
@@ -85,7 +85,7 @@ The agent decides what is best for the batch. It can combine:
 - **Send it back:** `worktrees.requestCorrection` gives work back to its session with what failed. A session with a warm prompt cache is cheap to continue. The agent may make a session of its batch smaller first with `sessions.tool-prune`. That is the one use of it without a user's request; Cake refuses it for every other session, and once the batch has ended.
 - **Reject it:** `worktrees.rejectMergeWork {sessionId, commit, reason}` takes work out of the batch for good. It shows as failed with the reason, and Project Chat gets that too. Branch, worktree and session are kept, and the session is not prompted. No batch takes it until its session declares readiness again.
 - `worktrees.startMergeBatch {sessions, recheck, repair?}` goes on with everything that is still in the batch.
-- `worktrees.stopMergeBatch {reason}` gives up.
+- `worktrees.stopMergeBatch {reason}` gives up, and with `targetRun` it [pauses the batch](#when-the-target-branch-already-fails).
 
 **What runs again:** a result counts only for the exact commit it was made on. After a fix or without some work the commit is another one, so `recheck` lists every step of the check, also those that run at the same time: run it completely (`all`), run a command in its place (`part`), or rely on the result for an earlier commit of this batch on the same target (`keep`). `part` and `keep` need a reason, and only a step that passed can be kept. Steps that never ran run completely. After a repair, the agent runs all tests again by default, not only the ones that failed. It may keep a check that its repair cannot affect. The history shows each of these decisions. If the target moves, nothing counts any more: the complete check runs, or, if there was a repair, the agent decides again.
 
@@ -136,13 +136,31 @@ After a failed check, the batch has to check again anyway. So before that check 
 The user can add waiting work to the batch that runs, all of it or a selection, with "Add all to current batch" or "Add 2 to current batch" under Next batch. If batches start automatically, this button comes first: without a selection it replaces "Check and merge all next", and with one that button stays beside it. If the user or a merge manager starts batches, the button is there in addition. A confirmation says how much checking time is lost, or that Cake does not know it.
 
 - **What happens:** the batch goes on with its sessions, its agent and its repairs, and takes the work before it checks or merges again. A running check starts again. No result from before the work was added merges anything. It is one step, so no other batch can start in between.
-- **During a repair:** the agent is not interrupted. The work joins once the agent has decided, and then the complete check runs.
+- **During a repair:** the agent is not interrupted. The work joins once the agent has decided, and then the complete check runs. If the agent [pauses the batch](#when-the-target-branch-already-fails) instead, the work joins when the batch goes on.
 - **What it may add to:** also a batch that was started with chosen sessions, and a merge manager's. It does not count as one of the two times that work joins by itself, and Cake does not compare what it costs. Not a merge manager's own repair of a batch, and nothing that already merges or stops.
 - **What stays out:** held work, sessions that still work, and work for another branch. Work that conflicts with the batch or its repair stays out too. Cake tries that beside the running check, which goes on if nothing fits. All of it keeps its place for the next batch, and the queue says why.
 - **Repairs of earlier batches:** what was [repaired for the added work](#repairs-of-a-batch-that-did-not-merge) comes along.
 - **If something changed:** if the batch ended, stops or merges, or if a session declared another commit, nothing is added and the user sees why. If Cake quits before the batch took the work, the work waits in the queue and has to be added again.
 - **In the view:** "Joins the current batch" until the batch has it, then "Added while the batch ran". `worktrees.mergeQueue` has `addedBy`.
 - **Agents:** `worktrees.addToMergeBatch {batchId, sessions: [{sessionId, commit}]}`, for whoever may start batches. Do not stop a batch and start another one for this. It is refused when only the user starts batches, if the batch has work of another project, and for work that the user chose for the next batch. The agent of a batch cannot use it.
+
+### When the target branch already fails
+
+A failure can come from the target branch itself, for example from work that merged on the [fast track](#fast-track). The agent of the batch gets a list of what merged since the last full check without one, and looks there first. It does not repair such a failure in the batch:
+
+1. **It confirms the failure.** It runs what failed with `worktrees.runMergeCommand {sessions: [], command}`, on the target alone. Cake compares the result with the failed check and says whether it is the same failure: a failed test with the same name, or the same error if the check names no tests.
+2. **It pauses the batch** with `worktrees.stopMergeBatch {targetRun, reason}`. Cake refuses that if the run passed, gave no result, ran on another commit of the target or failed in another way. So a failure of the batch does not wait for a repair that nobody can make.
+3. **Cake wakes Project Chat** with the failed test, the error, what the agent found and the work that recently merged without a full check.
+4. **Project Chat gets it repaired.** It sends the problem back to the session that caused it, or starts a new one, puts that session on the fast track, and names it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs it.
+5. **The batch goes on by itself** once the target has a new commit and no named session still works on it. It is combined with the new target and checked completely. Do not restart it.
+
+While a batch is paused, no batch takes work for that branch, also not work that joins later. Work for other branches goes on, and so does the fast track. The queue view and the session rows say Paused. The pause survives a restart of Cake.
+
+- **If a named session ends without a repair,** because it does nothing for a minute or was closed, Cake wakes Project Chat again and says so. A session that waits for an answer of the user, or whose finished work is held or being merged, still counts as being at it.
+- **If the repair waits in the queue** instead of being on the fast track, and its session is named, the next batch takes it along with the paused work.
+- **If the failure was a fluke,** `worktrees.restartMergeQueue {}` or Start again in the view checks the work again at once.
+- **If only the user starts batches,** there is no fast track. The user merges the repair with Merge now, and the batch that the user had started then goes on. Nothing else starts.
+- **Merge now** works on paused work as on any other.
 
 ### Merging now, without the complete check
 
@@ -183,7 +201,7 @@ If other sessions could still join this queue, Cake waits only until the first o
 - `mergeBatchTriggerSessions` sessions are ready (default 5, 0 turns this trigger off). The batch takes **all** ready work, even if more than that joined during a running batch.
 - `mergeBatchMinutes` have passed since the oldest ready session joined (default 15). Later arrivals never reset the wait.
 
-Cake counts working sessions delegated directly by Project Chat in their own managed worktrees, across projects sharing this repository and automatic queue. It excludes sessions already ready, idle or waiting for input, research and side chats, holds, direct merges and work for another queue. Work from a stopped batch can go along with a new batch but cannot start one or count toward the trigger.
+Cake counts working sessions delegated directly by Project Chat in their own managed worktrees, across projects sharing this repository and automatic queue. It excludes sessions already ready, idle or waiting for input, research and side chats, holds, work on the fast track and work for another queue. Work from a stopped batch can go along with a new batch but cannot start one or count toward the trigger.
 
 When a batch ends, Cake checks these conditions again immediately. Changes to the two settings apply to work already waiting. Projects sharing a queue use the earliest applicable limit. The user's start, [Merge now](#merging-now-without-the-complete-check), `worktrees.startMergeBatch` and `worktrees.restartMergeQueue` do not wait for these conditions.
 
@@ -197,7 +215,7 @@ It is the project’s saved Auto-merge preference: on means Automatically. So a 
 
 ### When the queue stops
 
-Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The user reads the notice too, so it says in plain words why the queue stopped, how that happened, what it means for the work and what happens next. `instructions` has the session IDs, also the one of the batch's closed agent, and what you can do, `output` the end of the raw output with the log path. The view and `worktrees.mergeQueue` give the same facts. The notice comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
+A stop is not a [pause](#when-the-target-branch-already-fails), after which the batch goes on by itself. Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The user reads the notice too, so it says in plain words why the queue stopped, how that happened, what it means for the work and what happens next. `instructions` has the session IDs, also the one of the batch's closed agent, and what you can do, `output` the end of the raw output with the log path. The view and `worktrees.mergeQueue` give the same facts. The notice comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
 
 After a stop, the waiting sessions have no next step. If Project Chat does not get the queue going or link a working repair session to their to-dos, those move to Needs attention.
 
@@ -211,25 +229,37 @@ A stopped batch also starts again when the user starts it in the merge queue, or
 
 ### The merge queue view
 
-Merge queue in Sessions opens the queue in place of Project Chat. The row shows how many sessions are ready, held or still working. If no batch starts by itself, a second line says why: the reason for a hold, that the user or the merge manager decides, or what stopped the queue. Under it are the sessions that the queue started or that repair it, and work that somebody sent back with a correction, for example after a failed check. Each shows its task and is not listed again under Delegated. A session that only has to rebase, because of a conflict or changes in a merge commit, stays under Delegated and shows that task there.
+Merge queue in Sessions opens the queue in place of Project Chat. The row shows how many sessions are ready, held or still working. If no batch starts by itself, a second line says why: the reason for a hold, that the user or the merge manager decides, or what stopped or paused the queue. Under it are the sessions that the queue started or that repair it, and work that somebody sent back with a correction, for example after a failed check. Each shows its task and is not listed again under Delegated. A session that only has to rebase, because of a conflict or changes in a merge commit, stays under Delegated and shows that task there.
 
-The view shows the running batch with each step of its check and its time, also of several steps that run at the same time, the agents that repair it and what each repaired, the sessions that wait for the next batch, delegated sessions that are still at work, problems with the failed tests and the session that repairs them, and past batches. There the user can start a batch with everything or with selected sessions, [add them to the running one](#adding-work-to-the-running-batch), hold, release or send back sessions, stop a check, [merge now](#merging-now-without-the-complete-check) without waiting for it, and choose when batches start. A click on a step, in the running batch or a past one, opens its log: the command, how long it took, how it ended, the path of the log, and all of its output, live while it runs. A step that has not started, did not run or kept an earlier result says so there. Each session is a link to its conversation, and Merge queue in the path above that conversation leads back.
+The view shows the running batch with each step of its check and its time, also of several steps that run at the same time, the agents that repair it and what each repaired, the sessions that wait for the next batch, delegated sessions that are still at work, problems with the failed tests and the session that repairs them. History has past batches and what merged on the fast track. There the user can start a batch with everything or with selected sessions, [add them to the running one](#adding-work-to-the-running-batch), hold, release or send back sessions, stop a check, [merge now](#merging-now-without-the-complete-check) without waiting for it, and choose when batches start. A click on a step, in the running batch or a past one, opens its log: the command, how long it took, how it ended, the path of the log, and all of its output, live while it runs. A step that has not started, did not run or kept an earlier result says so there. Each session is a link to its conversation, and Merge queue in the path above that conversation leads back.
 
-Merging with worktrees.merge or the Merge button does not go through the queue.
+Merging with worktrees.merge or the Merge button does not go through the queue. The next agent of a batch sees such merges in its list of unchecked work.
 
-### Merging without the queue
+### Fast track
 
-Project Chat can let a session that it delegated merge directly: `mergeDirectly: true` on `sessions.create`, or `sessions.set-merge-directly {sessionId, enabled: true}` later. Use it only when the user asks for it or has a standing rule for that kind of work, such as repairs of the queue itself, repairs of a broken main, or urgent work. Such work merges without the full check, and nothing tests it together with other work first.
+Each delegated session merges either through the queue, which is the default, or on the fast track. On the fast track it merges as soon as it is ready, also while the queue is stopped or paused. It still runs the checks for its own change. Only the full check together with everyone else's work is skipped.
 
-- **Merging:** the worker declares readiness as usual, also without `validationPassed`. Cake then merges and resolves the session at once, like in a project without a queue, with the same Git checks, conflict handling and outcome. It waits for no batch, also while the queue is stopped.
-- **Work that is already in the queue** leaves it and merges. If it is in a running batch, it leaves that too, unless main is just moving: then that merge finishes first. The batch goes on without it.
-- **A running batch** notices that main moved. It combines its work again on the new main and checks that before it merges.
-- **Holds win:** under a [landing hold](#landing-holds) or a hold in the queue, the work keeps its place in the queue, and merges directly once it is released.
-- **The user's settings win:** it is refused in a project with a merge manager, with batches that only the user starts, with Auto-merge off, or that merges outside Cake. If the user changes to one of these later, the choice has no effect until that ends. Until then the work waits in the queue, or in a project that merges outside Cake, merges there.
-- **Limits:** of all agents, only the Project Chat that delegated the session can set or clear it, and not while Cake is landing the work. It survives a restart. `enabled: false` puts work that has not started to merge under the queue again.
-- **Reading it:** the merge column of `sessions.list projection:workflow` says `merges-directly`. `worktrees.mergeQueue` and the result of `worktrees.reportReadiness` have `mergeDirectly`.
+A lightning icon marks such a session in every session list and in the merge queue view. The merge history marks what merged that way.
 
-After such a repair merged, the stopped queue still waits for `worktrees.restartMergeQueue {}`.
+**Who can choose it:**
+
+- **The user:** Fast Track in the session's menu, on or off at any time until it merges. If the work is finished and nothing holds it, Cake asks first, because it then merges at once.
+- **Project Chat:** `fastTrack: true` on `sessions.create`, or `sessions.set-fast-track {sessionId, enabled}` later. Only when the user asks for it, when the user has a standing rule for that kind of work, such as repairs of the queue or of the target branch, or for the repair that a [paused batch](#when-the-target-branch-already-fails) waits for.
+- **Nobody else:** a session cannot choose it for itself or for another one.
+
+**What it does:**
+
+- **Merging:** the worker declares readiness as usual, also without `validationPassed`. Cake then merges and resolves the session at once, like in a project without a queue, with the same Git checks, conflict handling and outcome.
+- **Work that is already in the queue** leaves it and merges. If it is in a running batch, it leaves that too, unless the target is just moving: then that merge finishes first. The batch goes on without it.
+- **A running batch** notices that the target moved. It combines its work again on the new target and checks that before it merges.
+- **Holds win:** under a [landing hold](#landing-holds) or a hold in the queue, the work keeps its place in the queue, and merges on the fast track once it is released.
+- **The user's settings win:** it is not available in a project with a merge manager, with batches that only the user starts, with Auto-merge off, or that merges outside Cake. If the user changes to one of these later, the choice has no effect until that ends. Until then the work waits in the queue, or in a project that merges outside Cake, merges there.
+- **Limits:** it cannot change while Cake is landing the work. It survives a restart. Taking it off puts work that has not started to merge under the queue again.
+- **Reading it:** the merge column of `sessions.list projection:workflow` says `fast-track`. `worktrees.mergeQueue` has `fastTrack` on such work, and `fastTracked` lists what merged that way lately. The result of `worktrees.reportReadiness` has `fastTrack`.
+
+After such a repair merged, a stopped queue still waits for `worktrees.restartMergeQueue {}`. A paused batch goes on by itself.
+
+[Merge now](#merging-now-without-the-complete-check) is something else: the user merges a whole batch or waiting work without waiting for the rest of its check.
 
 ### What agents can do with the queue
 
@@ -237,4 +267,4 @@ After such a repair merged, the stopped queue still waits for `worktrees.restart
 
 Project Chat also has [`worktrees.mergeNow`](#merging-now-without-the-complete-check), only for a user who asks for it.
 
-After a stop, give a session the repair and name it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs what. Cake takes the task from the failed check. The repair joins the queue like other work, or [merges directly](#merging-without-the-queue) if the user wants that for repairs.
+After a stop, give a session the repair and name it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs what. Cake takes the task from the failed check. The repair joins the queue like other work, or merges on the [fast track](#fast-track) if the user wants that for repairs. For a paused batch, always put the repair on the fast track.

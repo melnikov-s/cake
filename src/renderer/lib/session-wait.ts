@@ -23,6 +23,8 @@ export type SessionWait =
       readonly holdReason?: string;
       /** Why nothing merges now. It names the merge queue in full. */
       readonly stopped?: string;
+      /** It goes on by itself, once somebody has repaired the target branch. */
+      readonly paused?: true;
     }
   | {
       /** Another session. Cake wakes it once that one's work merges. */
@@ -57,7 +59,7 @@ export function sessionWaitLabel(wait: SessionWait) {
   if (wait.for === "session") return mergeWaitLabel(wait.title);
   if (wait.for === "project-chat") return landingHoldLabel(wait.reason);
   if (wait.merged) return "Merged";
-  if (wait.stopped) return "Queue stopped";
+  if (wait.stopped) return wait.paused ? "Queue paused" : "Queue stopped";
   if (wait.holdReason !== undefined) return landingHoldLabel(wait.holdReason);
   return wait.held ? "Held in queue" : "In merge queue";
 }

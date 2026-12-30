@@ -35,7 +35,7 @@ import { ProjectSessionError } from "../../contracts/project-sessions/project-se
 import * as projectSessionOperations from "./projectSessionOperations";
 import * as projectSessionLocations from "./projectSessionLocations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
-import { directMergeProblem } from "../worktrees/mergeQueuePolicy";
+import { fastTrackProblem } from "../worktrees/mergeQueuePolicy";
 import { remoteWorkspaceIntegration } from "../../services/integrations/remoteWorkspace";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { cakeModelCatalog } from "../model-presets/cake-model-selection";
@@ -59,8 +59,8 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
   readonly worktreeName?: string;
   readonly requester?: SessionRequester;
   readonly landingHold?: LandingHold;
-  /** Its finished work does not wait for the merge queue. */
-  readonly mergeDirectly?: boolean;
+  /** Its finished work skips the merge queue. */
+  readonly fastTrack?: boolean;
   /**
    * How the initial result reaches its creator; defaults to notification.
    * Ignore creates no obligation. Local user/UI creation without a source owes nothing.
@@ -101,9 +101,9 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
     input.worktreeName !== undefined &&
     input.requester?.sessionId === projectChatSessionId(input.projectPath) &&
     input.source?.sessionId === input.requester.sessionId;
-  if (input.mergeDirectly) {
+  if (input.fastTrack) {
     const problem = decidesLanding
-      ? directMergeProblem(
+      ? fastTrackProblem(
           (yield* ApplicationState)
             .snapshot()
             .projects.find((item) => item.path === input.projectPath),
@@ -112,7 +112,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
     if (problem)
       return yield* new ProjectSessionError({
         operation: "createPrompted",
-        message: `Nothing was started, because mergeDirectly is not possible here. ${problem}`,
+        message: `Nothing was started, because the fast track is not possible here. ${problem}`,
       });
   }
   if (
@@ -204,7 +204,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
         workingDirectory,
         requester,
         ...(input.landingHold ? { landingHold: input.landingHold } : null),
-        ...(input.mergeDirectly ? { mergeDirectly: true as const } : null),
+        ...(input.fastTrack ? { fastTrack: true as const } : null),
         title: input.name,
         reportDelivered: false,
         resultDelivery,
@@ -282,7 +282,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       status: "started" as const,
       ...(record ? { managedWorktree: record } : null),
       ...(input.landingHold ? { landingHold: input.landingHold } : null),
-      ...(input.mergeDirectly ? { mergeDirectly: true as const } : null),
+      ...(input.fastTrack ? { fastTrack: true as const } : null),
       ...(todoId ? { todoId } : null),
     };
   }).pipe(

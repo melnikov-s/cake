@@ -99,13 +99,15 @@ the counts or worktree. The counts are one total of committed and uncommitted li
 dot after them means that some are uncommitted, and the tooltip gives both parts. A delegated session that needs
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
 its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
-left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, or
-"Held in queue". Work held in the queue for a reason, and finished work whose merge Project Chat
+left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, "Queue paused" while the target
+branch waits for a repair, or "Held in queue". Work held in the queue for a reason, and finished work whose merge Project Chat
 holds, says "On hold" with the reason on a third line, in muted gray and cut at the end of the line,
 with all of it in the tooltip. The to-do of work that Project Chat holds says "On hold:" with the reason,
 and is not "Ready to merge".
+A small gray lightning icon after the title marks a session on the fast track, which skips the queue.
+The merge queue view and its history use the same icon.
 A queued session shows the merge icon where the status dot goes, not a dot in another color. It is
-muted gray and still while the session waits, is held or its queue stopped. While its batch runs,
+muted gray and still while the session waits, is held or its queue stopped or paused. While its batch runs,
 the icon has the accent color and a thin ring with a brighter arc that turns slowly around it; with
 reduced motion the ring stands still. The ring, not the color, tells it from waiting work and from
 the blue dot of a working session. The status icon of a to-do shows its queued work the same way. Amber and blue dots replace the icon; the
@@ -125,10 +127,10 @@ place of the activity time. Those sessions appear only there and do not count as
 Beside its name the row counts down to the next batch ("3 in 12 min · 1 held"), in seconds during the
 last minute, or says what the running batch does. When no batch starts by itself, a second muted line
 says why, cut at the end with all of it in the tooltip: "On hold:" with the reason, "Waits for you to
-start", "Merge manager decides", or what stopped the queue. The view says the same under its heading.
+start", "Merge manager decides", or what stopped or paused the queue. The view says the same under its heading.
 The row opens the queue in the main pane in place of Project Chat, without a composer. The Queue view leads with the current state and batch actions, problems, live steps with
 timing and logs, and included sessions. Earlier checks and repairs open on demand. A divider
-separates the next batch, even when it is empty. History shows past batches separately. Settings
+separates the next batch, even when it is empty. History shows past batches and fast-track merges separately. Settings
 opens the same batch-start controls as Project settings. In Code and Browser, the same Workspace strip also offers Chat,
 which shows the focused conversation without duplicating it in Main. Widgets is always available. It opens a directory of pinned tabs and recent widgets
 linked to this project, or the chosen full-pane widget. Back returns to the directory;

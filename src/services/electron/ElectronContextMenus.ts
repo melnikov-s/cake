@@ -228,6 +228,16 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                   : []),
                 { label: "Rename", click: () => finish("rename") },
                 copyId,
+                ...(request.fastTrack === undefined
+                  ? []
+                  : [
+                      {
+                        label: "Fast Track",
+                        type: "checkbox" as const,
+                        checked: request.fastTrack,
+                        click: () => finish("fast-track"),
+                      },
+                    ]),
               ];
               const movePurpose: MenuItemConstructorOptions[] = request.permanent
                 ? []

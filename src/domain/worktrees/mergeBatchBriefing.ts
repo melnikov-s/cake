@@ -3,6 +3,7 @@ import type {
   FailedTests,
   MergeBatchRecord,
 } from "../../contracts/worktrees/merge-queue-history";
+import { recentMergesText, type RecentMerge } from "./mergesOutsideQueue";
 import type { PromptContext } from "../../services/worktrees/WorktreeLandingAgent";
 import type { CheckedCommit } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { stepsOf, type FailedCheck, type FailedChecks } from "./mergeBatchChecks";
@@ -31,6 +32,8 @@ export interface BriefedBatch {
   readonly left: ReadonlyArray<Pick<MergeBatchRecord["sessions"][number], "title" | "reason">>;
   /** What earlier batches repaired for this work. */
   readonly carried: ReadonlyArray<CarriedRepair>;
+  /** What the target got since its last full check without one, newest first. */
+  readonly unchecked: ReadonlyArray<RecentMerge>;
 }
 
 const TEST_LIMIT = 50;
@@ -156,6 +159,11 @@ export const handoverOf = (situation: string, batch: BriefedBatch, first: boolea
             .join("\n\n")}`,
         ]
       : ["No check ran yet."]),
+    ...(first && batch.unchecked.length
+      ? [
+          `## Merged into ${batch.targetBranch} without a full check\n\nLook here first. Nothing checked this together with the rest, so it can be the cause:\n\n${recentMergesText(batch.unchecked)}`,
+        ]
+      : []),
     ...(first ? [instructions(batch)] : ["Decide again with the same tools, then end your turn."]),
   ].join("\n\n");
 
@@ -168,6 +176,12 @@ Nobody has been blamed yet. Find out what is wrong as fast as you can. Use your 
 - worktrees.runMergeCommand runs one command on ${targetBranch} alone (sessions: []) or together with the sessions that you name. Run only the failed tests, not the whole check. The result comes as a message, so end your turn after the call.
 - worktrees.startMergeBatch goes on with every session that is still in the batch.
 - worktrees.stopMergeBatch {reason} gives up. Nothing more merges, and Project Chat gets your reason.
+
+First find out whether the failure is already on ${targetBranch}, unless the changes of the batch clearly explain it:
+
+- Run exactly what failed with worktrees.runMergeCommand {sessions: [], command}.
+- If it fails there too, do not repair it in this batch, also if that is easy. Cake says in the result whether it is the same failure, and how to pause the batch with worktrees.stopMergeBatch {targetRun, reason}. Project Chat then gets it repaired on ${targetBranch}, and the batch goes on by itself.
+- If it passes when you run it again on the combined commit, it is only unreliable.
 
 For each piece of work that causes a failure, you choose:
 

@@ -64,9 +64,11 @@ export const mergeManagerProblem = (reason: string) => {
   return `${problem.detail} ${mergeStopText(problem, { waiting: [], restart: "manager" }).next}`;
 };
 
-/** What stopped the queue. A stop that somebody wanted is no problem. */
+/** What stopped or paused the queue. A stop that somebody wanted is no problem. */
 export const mergeQueueProblem = (queue: MergeQueue) =>
-  queue.stopped === "user" || queue.stopped === "agent" ? undefined : queue.problem;
+  queue.stopped === "user" || queue.stopped === "agent"
+    ? undefined
+    : (queue.problem ?? (queue.activity ? undefined : queue.paused));
 
 export interface MergeQueueState {
   readonly title: string;
@@ -122,6 +124,8 @@ export function mergeQueueState(
       why: problem?.summary,
     };
   }
+  if (problem && problem === queue.paused)
+    return { title: "Paused", short: withHeld("Paused"), facts, why: problem.summary };
   // Work that joined after the stop has a timer, and its batch takes the stopped work along.
   if (problem) {
     const again =
