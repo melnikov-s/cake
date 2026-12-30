@@ -101,7 +101,8 @@ it("discovers all projects' cold owners and nested metadata without opening conv
     navigationTargets: () =>
       pane.visible ? fixture.root.conversationNavigatorStore.metadataTargets() : [],
     loadedProjectSessions: () => [],
-    loadedCakeChatIds: () => [],
+    // The root starts global Cake Chat even without transcript demand. Keep its models loaded.
+    loadedCakeChatIds: () => fixture.root.cakeChatCollectionStore.registry.targets,
     projectSessionCatalogQueries: () => [],
     cakeChatCatalogQueries: () => [],
     projectSessionTargets: () => [],
