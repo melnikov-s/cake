@@ -2,12 +2,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
-import { toSnapshot, type StoreSnapshot } from "r-state-tree";
+import { onSnapshot, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
+import { browserInitialSnapshot } from "../../../src/renderer/bootstrap/browser-initial-snapshot";
 import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import { checkpoint } from "../../../src/renderer/persistence/WindowStatePersistence";
-import { browserWindowState } from "../../../src/renderer/persistence/browser-window-state";
+import {
+  browserWindowState,
+  phoneDraftStorage,
+} from "../../../src/renderer/persistence/browser-window-state";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -900,6 +904,152 @@ describe("forward from the queued-message editor", () => {
     await screen.findByRole("alert");
     expect(f.withdraw).not.toHaveBeenCalled();
     expect(f.source.chatStore.queuedPrompts[0]?.text).toBe("Changed");
+  });
+
+  describe("phone forwarding", () => {
+    const phoneDrafts = phoneDraftStorage("test-account");
+    const tab = () =>
+      browserWindowState(
+        () => sessionStorage.getItem("test-tab"),
+        (text) => sessionStorage.setItem("test-tab", text),
+      );
+    afterEach(() => {
+      phoneDrafts.write(sourceId, "");
+      phoneDrafts.write(destinationId, "");
+      sessionStorage.removeItem("test-tab");
+    });
+
+    function openPhone(withdraw?: () => Promise<void>) {
+      const state = tab();
+      const persist = () => state.save(() => toSnapshot(f.root));
+      const f = setup({
+        queued: !!withdraw,
+        withdraw,
+        phoneDrafts,
+        snapshot: state.snapshot && browserInitialSnapshot(state.snapshot, true),
+        save: async () => persist(),
+      });
+      // As in browser-main, a later snapshot (not just the explicit checkpoint)
+      // must preserve whichever owner has the draft.
+      const stop = onSnapshot(f.root, persist);
+      return {
+        ...f,
+        [Symbol.dispose]() {
+          stop();
+          f[Symbol.dispose]();
+        },
+      };
+    }
+
+    it.each(["forward", "restore"] as const)(
+      "persists one edited phone draft across reload on %s",
+      async (operation) => {
+        const gate = deferred();
+        const recover = operation === "restore";
+        const id = recover ? sourceId : destinationId;
+        let expected: string;
+        {
+          using first = openPhone(() => gate.promise);
+          const editor = await first.editQueue();
+          fireEvent.change(editor, { target: { value: "Edited on phone" } });
+          await first.forwardQueue();
+          await waitFor(() => expect(first.withdraw).toHaveBeenCalledOnce());
+          expect(phoneDrafts.read(destinationId)).toBe("Existing draft");
+          expected = phoneDrafts.read(id) + "\n\nEdited on phone";
+          if (recover) {
+            act(() => first.publishQueued([]));
+            await act(async () =>
+              gate.reject(new ClientError("rejected", "withdraw", "Metadata write failed", "")),
+            );
+            await screen.findByRole("alert");
+          } else await act(async () => gate.resolve());
+          expect(first.prompt).not.toHaveBeenCalled();
+          expect(first.withdraw).toHaveBeenCalledOnce();
+        }
+        if (recover) {
+          using retry = openPhone();
+          act(() => retry.root.draftMoveStore.offerRecovery());
+          expect(phoneDrafts.read(id)).not.toContain("Edited on phone");
+          await retry.user.click(screen.getByRole("button", { name: "Restore here" }));
+          expect(retry.prompt).not.toHaveBeenCalled();
+          expect(retry.withdraw).not.toHaveBeenCalled();
+        }
+        expect(phoneDrafts.read(id)).toBe(expected);
+        expect(tab().snapshot?.children?.draftMoveStore).not.toHaveProperty("state.recovery.text");
+        using reloaded = openPhone();
+        const draft = (recover ? reloaded.source : reloaded.destination).composerStore.draftStore;
+        expect(draft.text).toBe(expected);
+        expect(draft.submissionAttachments.filter((a) => a.kind === "image")).toHaveLength(
+          recover ? 2 : 1,
+        );
+        expect(draft.submissionAttachments).toEqual(expect.arrayContaining([image, note, context]));
+        act(() => reloaded.root.draftMoveStore.offerRecovery());
+        expect(screen.queryByRole("button", { name: "Restore here" })).toBeNull();
+        expect(reloaded.withdraw).not.toHaveBeenCalled();
+        expect(reloaded.prompt).not.toHaveBeenCalled();
+      },
+    );
+
+    it("retains recovery after a failed phone write, including a failed Restore here", async () => {
+      using f = openPhone(async () => {});
+      await f.editQueue();
+      {
+        using blocked = vi.spyOn(phoneDrafts, "write").mockImplementation(() => {
+          throw new Error("Phone full");
+        });
+        await f.forwardQueue();
+        const retry = await screen.findByRole("button", { name: "Restore here" });
+        const original = phoneDrafts.read(sourceId);
+        await f.user.click(retry);
+        expect(blocked).toHaveBeenCalledWith(sourceId, original + "\n\nWrong queue");
+        expect(f.input("Source").value).toBe(original);
+        expect(f.input("Destination").value).toBe("Existing draft");
+        expect(tab().snapshot?.children?.draftMoveStore).toMatchObject({
+          state: {
+            recovery: { text: "Wrong queue", attachments: f.queued.queuedInput!.attachments },
+          },
+        });
+      }
+      await f.user.click(screen.getByRole("button", { name: "Restore here" }));
+      expect(phoneDrafts.read(sourceId)?.split("Wrong queue")).toHaveLength(2);
+      expect(f.withdraw).toHaveBeenCalledOnce();
+      expect(f.prompt).not.toHaveBeenCalled();
+    });
+
+    it.each(["unchanged", "other tab", "local edit"])(
+      "keeps recovery on tab quota failure with %s",
+      async (change) => {
+        const gate = deferred();
+        let saves = 0;
+        using f = setup({
+          queued: true,
+          phoneDrafts,
+          save: async () => {
+            if (++saves === 2) await gate.promise;
+          },
+        });
+        await f.editQueue();
+        await f.forwardQueue();
+        await waitFor(() => expect(saves).toBe(2));
+        expect(phoneDrafts.read(destinationId)).toBe("Existing draft\n\nWrong queue");
+        if (change === "other tab") phoneDrafts.write(destinationId, "New work");
+        if (change === "local edit")
+          fireEvent.change(f.input("Destination"), { target: { value: "New work" } });
+        await act(async () => gate.reject(new Error("Tab full")));
+        expect(phoneDrafts.read(destinationId)).toBe(
+          change === "unchanged" ? "Existing draft" : "New work",
+        );
+        if (change === "local edit") expect(f.input("Destination").value).toBe("New work");
+        expect(toSnapshot(f.root.draftMoveStore)).toMatchObject({
+          state: {
+            recovery: { text: "Wrong queue", attachments: f.queued.queuedInput!.attachments },
+          },
+        });
+        expect(screen.getByRole("button", { name: "Restore here" })).toBeDefined();
+        expect(f.withdraw).toHaveBeenCalledOnce();
+        expect(f.prompt).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it("keeps edits after removal followed by a domain rejection, including the next snapshot and reload", async () => {

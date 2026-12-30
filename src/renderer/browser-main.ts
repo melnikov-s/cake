@@ -9,7 +9,7 @@ import { makeClient } from "./client/ClientLive";
 import { browserOutboxStorage } from "./persistence/outbox-storage";
 import { BrowserFiles } from "./client/BrowserFiles";
 import { makeWidgetDownloads } from "./client/widget-downloads";
-import { browserWindowState } from "./persistence/browser-window-state";
+import { browserWindowState, phoneDraftStorage } from "./persistence/browser-window-state";
 import { pollBrowserAuthentication } from "./client/BrowserAuthentication";
 import { BrowserMenuStore } from "./stores/BrowserMenuStore";
 import { ContextActionMenu } from "./components/ui/context-action-menu";
@@ -97,20 +97,9 @@ const onFullscreenChange = () => {
 };
 document.addEventListener("fullscreenchange", onFullscreenChange);
 const menus = mount(createStore(BrowserMenuStore));
-const draftKey = (sessionId: string) =>
-  "cake.phone.draft.v1:" + JSON.stringify([account, sessionId]);
 const client = makeClient(runtime, {
   phoneDrafts:
-    isPhoneLayout() && (!signInRequired || account)
-      ? {
-          read: (id) => localStorage.getItem(draftKey(id)),
-          write(id, text) {
-            const key = draftKey(id);
-            if (text) localStorage.setItem(key, text);
-            else localStorage.removeItem(key);
-          },
-        }
-      : undefined,
+    isPhoneLayout() && (!signInRequired || account) ? phoneDraftStorage(account) : undefined,
   kind: "browser",
   widgetDownloads: makeWidgetDownloads(),
   files,

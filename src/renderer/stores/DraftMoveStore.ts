@@ -145,9 +145,6 @@ export class DraftMoveStore extends Store<{
         label: "Restore here",
         run: async () => {
           if (this.busy || this.recovery !== content) return;
-          // Leave ToastStore.runAction's batch before writing and verifying phone text.
-          await Promise.resolve();
-          if (this.signal.aborted || this.busy || this.recovery !== content) return;
           const active = this.props.active();
           if (!active || active.kind === "automation-session") return this.offerRecovery();
           try {
@@ -168,21 +165,31 @@ export class DraftMoveStore extends Store<{
     destination: CaptureDestination,
     target: ComposerDraftStore,
     content: ForwardedDraft,
+    sourceId = "",
   ) {
+    // Leave this Store action (and any enclosing toast action) before the
+    // explicit batch. Phone text is written by a reaction when that batch ends.
+    await Promise.resolve();
+    if (this.signal.aborted) return false;
+    try {
+      if (this.checkTarget(destination, content.attachments, sourceId) !== target)
+        throw new Error("The destination changed.");
+    } catch (error) {
+      this.offerRecovery(error instanceof Error ? error.message : String(error));
+      return false;
+    }
     const before = capture(target);
     // One snapshot transition: a reload sees the recovery copy or the draft, never both.
-    batch(() => {
+    const after = batch(() => {
       target.setText(joinText(target.text, content.text));
       target.appendAttachments(content.attachments);
       this.recovery = undefined;
+      return capture(target);
     });
     try {
       target.verifyPhoneCheckpoint();
     } catch {
-      this.recovery = content;
-      this.offerRecovery("The phone draft could not be saved.");
-      target.verifyPhoneCheckpoint(before.text);
-      restore(target, before);
+      this.recoverPhoneDraft(target, before, after, content, before.text);
       return false;
     }
     // A shutdown snapshot can overtake this save. If retirement removes the
@@ -196,11 +203,16 @@ export class DraftMoveStore extends Store<{
       await this.props.persist();
     } catch (error) {
       saved = false;
-      if (!this.signal.aborted && !target.signal.aborted)
+      if (!this.signal.aborted && !target.signal.aborted) {
+        if (target.client.phoneDrafts) {
+          this.recoverPhoneDraft(target, before, after, content);
+          return false;
+        }
         this.notify(
           `Message kept in the destination draft, but could not be saved: ${error instanceof Error ? error.message : String(error)}. Keep this window open and save the draft before closing.`,
           "warning",
         );
+      }
     } finally {
       target.signal.removeEventListener("abort", retired);
     }
@@ -213,6 +225,31 @@ export class DraftMoveStore extends Store<{
       return false;
     }
     return saved;
+  }
+
+  private recoverPhoneDraft(
+    target: ComposerDraftStore,
+    before: DraftCheckpoint,
+    after: DraftCheckpoint,
+    content: ForwardedDraft,
+    previousText?: string,
+  ) {
+    this.recovery = content;
+    // A tab save may fail after the shared text was written. Only roll back
+    // our own change, never later edits here or in another phone tab.
+    try {
+      if (unchanged(target, after)) {
+        target.verifyPhoneCheckpoint(previousText);
+        restore(target, before);
+        this.offerRecovery("The phone draft could not be saved.");
+        return;
+      }
+    } catch {
+      // The shared record changed or is no longer readable. Leave it alone.
+    }
+    this.offerRecovery(
+      "The phone draft could not be verified. Check the destination before restoring.",
+    );
   }
 
   async forwardQueued(
@@ -254,15 +291,7 @@ export class DraftMoveStore extends Store<{
         this.offerRecovery();
         throw error;
       }
-      if (this.signal.aborted) return true;
-      try {
-        if (this.checkTarget(destination, content.attachments, sourceId) !== target)
-          throw new Error("The destination changed.");
-      } catch {
-        this.offerRecovery("Message removed from the queue. The destination changed.");
-        return true;
-      }
-      const saved = await this.accept(destination, target, content);
+      const saved = await this.accept(destination, target, content, sourceId);
       if (this.signal.aborted || this.recovery) return true;
       try {
         await this.open(destination);
