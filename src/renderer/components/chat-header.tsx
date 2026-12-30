@@ -4,10 +4,11 @@ import { ChatActionsContext } from "./ui/workspace-header";
 /** Total height the header covers, for content that must start or stop below it. */
 export const chatHeaderSpaceClassName = "h-[calc(3rem+1px)] touch:h-[calc(4rem+1px)]";
 
-/** The header's surface, on the transcript's scroller: over messages, but under section headings
+/** The header's surface, on the transcript's scroller. It is opaque, so a dark image scrolling
+ * under the row does not show between its parts. It sits over messages, but under section headings
  * (which the list stacks from 1000), so a heading joining the row is never behind it. */
 export const chatHeaderSurfaceClassName =
-  "before:pointer-events-none before:sticky before:top-0 before:z-999 before:-mb-[calc(3rem+1px)] before:block before:h-[calc(3rem+1px)] touch:before:-mb-[calc(4rem+1px)] touch:before:h-[calc(4rem+1px)] before:bg-background/88 before:backdrop-blur-md before:content-[''] in-data-heading-pinned:before:opacity-0 in-data-heading-pinned:before:transition-opacity in-data-heading-pinned:before:duration-200 motion-reduce:before:transition-none";
+  "before:pointer-events-none before:sticky before:top-0 before:z-999 before:-mb-[calc(3rem+1px)] before:block before:h-[calc(3rem+1px)] touch:before:-mb-[calc(4rem+1px)] touch:before:h-[calc(4rem+1px)] before:bg-background before:content-[''] in-data-heading-pinned:before:opacity-0 in-data-heading-pinned:before:transition-opacity in-data-heading-pinned:before:duration-200 motion-reduce:before:transition-none";
 
 /** The conversation's identity and buttons, on the row where its transcript pins section headings.
  *

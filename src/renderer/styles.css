@@ -87,10 +87,8 @@
   transition: --heading-dock 200ms ease-in-out;
 }
 
-/* Opaque, so the heading it replaces does not show through. */
 .transcript-heading[data-docked] {
   --heading-dock: 1;
-  background-color: var(--background);
 }
 
 /* The list makes only the pinned heading's container sticky. */
