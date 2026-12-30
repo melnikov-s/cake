@@ -1,6 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { countOf } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
+import { useFormRecording } from "../form-recording";
 import { Button } from "../ui/button";
 import {
   DialogBackdrop,
@@ -19,23 +20,25 @@ export const MergeQueueReturnDialog = observer(function MergeQueueReturnDialog({
 }) {
   const { mergeQueueStore: store, sessionMetadataStore } = useStore(RootStore);
   const { returning } = store;
+  const recording = useFormRecording();
   if (!returning) return null;
   const { sessionIds, note } = returning;
   const members = store.queue(projectPath).sessions.filter((session) => session.inBatch);
   const affected = members.filter(({ sessionId }) => sessionIds.includes(sessionId)).length;
   const sending = store.isPending("return");
+  const close = () => recording.leave(() => store.dropNote());
   const titles = sessionIds.map((id) => sessionMetadataStore.sessionTitle(id) ?? "Session");
   return (
     <DialogBackdrop
       aria-labelledby="merge-queue-return-title"
       aria-describedby="merge-queue-return-sessions merge-queue-return-effect"
-      onClose={() => store.dropNote()}
+      onClose={close}
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void store.sendBack(projectPath);
+            recording.submit(() => void store.sendBack(projectPath));
           }}
         >
           <DialogTitle id="merge-queue-return-title">
@@ -67,20 +70,26 @@ export const MergeQueueReturnDialog = observer(function MergeQueueReturnDialog({
             maxLength={16_384}
             autoFocus
             aria-label="What to change"
+            data-dictation-submission-owner={recording.owner}
             placeholder="What should change before this merges?"
             value={note}
             onChange={(event) => store.editNote(event.target.value)}
           />
           <DialogFooter>
-            <Button variant="ghost" disabled={sending} onClick={() => store.dropNote()}>
+            <Button variant="ghost" disabled={sending} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={sending || !note.trim()} aria-busy={sending}>
+            <Button
+              type="submit"
+              disabled={sending || (!note.trim() && !recording.active)}
+              aria-busy={sending}
+            >
               Request changes
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      {recording.confirmation}
     </DialogBackdrop>
   );
 });

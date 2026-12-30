@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { useFormRecording } from "./form-recording";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { Input } from "./ui/input";
@@ -30,9 +31,12 @@ export function UiDialog({
   const [value, setValue] = useState(
     request.kind === "confirm" ? "true" : (request.initialValue ?? ""),
   );
+  const answer = useRef(value);
+  answer.current = value;
+  const recording = useFormRecording();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void extensionUi.respond(value);
+    recording.submit(() => void extensionUi.respond(answer.current));
   };
   // Sign-in asks for addresses, codes and keys; a session's extension asks for an agent.
   // The dialog opens without being asked for, so it must not start listening on its own.
@@ -109,6 +113,7 @@ export function UiDialog({
           <div className="mt-4">
             <Textarea
               dictation={dictation}
+              data-dictation-submission-owner={recording.owner}
               aria-label={request.title}
               value={value}
               onChange={(event) => setValue(event.target.value)}
@@ -120,6 +125,7 @@ export function UiDialog({
           <div className="mt-4">
             <Input
               dictation={dictation}
+              data-dictation-submission-owner={recording.owner}
               aria-label={request.title}
               type={request.kind === "secret" ? "password" : "text"}
               value={value}
@@ -132,7 +138,7 @@ export function UiDialog({
         <ConfirmationActions>
           <ConfirmationAction
             variant="outline"
-            onClick={() => void extensionUi.respond(undefined, true)}
+            onClick={() => recording.leave(() => void extensionUi.respond(undefined, true))}
           >
             Cancel
           </ConfirmationAction>
@@ -146,6 +152,7 @@ export function UiDialog({
           </ConfirmationAction>
         </ConfirmationActions>
       </form>
+      {recording.confirmation}
     </Confirmation>
   );
 }

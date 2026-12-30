@@ -1,6 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { isCompleteCondition } from "../../../contracts/triggers/trigger-data";
 import { RootStore } from "../../stores/RootStore";
+import type { FormRecording } from "../form-recording";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { RadioGroup } from "../ui/radio-group";
@@ -8,7 +9,11 @@ import { AutomationTriggerFields } from "./automation-trigger-fields";
 import { AutomationTaskFields } from "./automation-task-fields";
 import { AutomationProjectField } from "./automation-project-field";
 
-export const AutomationDefinition = observer(function AutomationDefinition() {
+export const AutomationDefinition = observer(function AutomationDefinition({
+  recording,
+}: {
+  recording: FormRecording;
+}) {
   const hub = useStore(RootStore).automationsStore;
   const editor = hub.editor;
   const definition = editor.definition;
@@ -29,7 +34,7 @@ export const AutomationDefinition = observer(function AutomationDefinition() {
             <AutomationProjectField />
           </div>
           <AutomationTriggerFields />
-          <AutomationTaskFields />
+          <AutomationTaskFields recording={recording} />
           {definition.trigger._tag === "Webhook" &&
             (definition.context._tag !== "Project" || definition.task.attachments.length > 0) && (
               <p className="text-xs text-muted-foreground">
@@ -78,7 +83,7 @@ export const AutomationDefinition = observer(function AutomationDefinition() {
             variant="outline"
             className="mr-auto"
             disabled={editor.saving}
-            onClick={() => hub.showOverview()}
+            onClick={() => recording.leave(() => hub.showOverview())}
           >
             Cancel
           </Button>
@@ -87,7 +92,7 @@ export const AutomationDefinition = observer(function AutomationDefinition() {
           disabled={
             editor.saving ||
             !definition.name.trim() ||
-            !definition.task.prompt.trim() ||
+            (!definition.task.prompt.trim() && !recording.active) ||
             (definition.trigger._tag === "Webhook" &&
               (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(definition.trigger.filter.repository) ||
                 definition.context._tag !== "Project" ||
@@ -97,7 +102,7 @@ export const AutomationDefinition = observer(function AutomationDefinition() {
             !definition.task.configuration.provider ||
             !definition.task.configuration.modelId
           }
-          onClick={() => void hub.save()}
+          onClick={() => recording.submit(() => void hub.save())}
         >
           {editor.saving ? "Saving…" : editor.creating ? "Create automation" : "Save changes"}
         </Button>

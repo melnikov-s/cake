@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { observer, StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
 import { messageComments } from "../../contracts/conversations/original-input";
 import { queuedMessageText, queuedPromptTitle, queuedQuotes } from "../lib/queued-prompts";
 import { cn } from "../lib/utils";
 import { Markdown } from "./ai-elements/markdown";
+import { useFormRecording } from "./form-recording";
 import { SentAnnotation } from "./sent-annotations";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
@@ -26,7 +27,8 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
   entry: QueuedPrompt;
   initiallyEditing: boolean;
   onClose(): void;
-  onInteractionChange(active: boolean): void;
+  /** Until it is called without one, `dismiss` takes the place of closing the popover. */
+  onInteractionChange(dismiss: (() => void) | undefined): void;
 }) {
   const [editing, setEditing] = useState(initiallyEditing);
   const [draft, setDraft] = useState(entry.text);
@@ -35,12 +37,22 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
   const submitting = useRef(false);
   const forwardButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string>();
+  const recording = useFormRecording();
+  const close = () => recording.leave(onClose);
+  const dismissal = useRef(close);
+  dismissal.current = close;
   const interactionCallback = useRef(onInteractionChange);
   interactionCallback.current = onInteractionChange;
   useEffect(() => {
-    interactionCallback.current(saving || forwarding);
-    return () => interactionCallback.current(false);
-  }, [saving, forwarding]);
+    interactionCallback.current(
+      saving || forwarding
+        ? () => {}
+        : recording.active || recording.asking
+          ? () => dismissal.current()
+          : undefined,
+    );
+    return () => interactionCallback.current(undefined);
+  }, [saving, forwarding, recording.active, recording.asking]);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const editable = entry.editable !== false && !entry.provenance && store.canEditQueuedPrompt;
@@ -56,7 +68,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
     } else editButton.current?.focus();
   }, [editing]);
   const dictation = useOptionalStore(DictationStore);
-  const dictationOwner = useId();
+  const dictationOwner = recording.owner;
   /** The edited text once words still being recognized are in it; undefined if they never came. */
   const finishedDraft = async () => {
     const ticket = await dictation?.prepareSubmission(dictationOwner);
@@ -74,7 +86,12 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
     setError(undefined);
   };
   const save = async () => {
-    if (submitting.current || !available || (!draft.trim() && !entry.attachments.length)) return;
+    if (
+      submitting.current ||
+      !store.isQueuedPromptAvailable(entry) ||
+      (!textarea.current?.value.trim() && !entry.attachments.length)
+    )
+      return;
     submitting.current = true;
     setError(undefined);
     try {
@@ -93,7 +110,6 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
   const forward = async (destination: Parameters<ChatStore["forwardQueuedPrompt"]>[2]) => {
     if (submitting.current) return;
     submitting.current = true;
-    setForwarding(false);
     setError(undefined);
     try {
       const text = await finishedDraft();
@@ -108,6 +124,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       setSaving(false);
     }
   };
+  const empty = !draft.trim() && !recording.active && !entry.attachments.length;
   const text = queuedMessageText(entry);
   const quotes = queuedQuotes(entry.attachments);
   const quoteList = quotes.length > 0 && (
@@ -170,7 +187,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
           tooltip="Close"
           ariaLabel="Close queued message"
           disabled={saving}
-          onClick={onClose}
+          onClick={close}
         >
           <CloseIcon />
         </IconButton>
@@ -189,7 +206,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
-              void save();
+              recording.submit(() => void save());
             }
           }}
         />
@@ -220,7 +237,10 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
             anchorRef={forwardButton}
             open
             onOpenChange={setForwarding}
-            onSelect={(destination) => void forward(destination)}
+            onSelect={(destination) => {
+              setForwarding(false);
+              recording.submit(() => void forward(destination));
+            }}
           />
         </StoreProvider>
       )}
@@ -237,26 +257,30 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
               variant="ghost"
               size="sm"
               className="mr-auto"
-              disabled={saving || !available || (!draft.trim() && !entry.attachments.length)}
+              disabled={saving || !available || empty}
               onClick={() => setForwarding(true)}
             >
               Forward to another session
             </Button>
           )}
-          <Button variant="ghost" size="sm" disabled={saving} onClick={finishEdit}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={() => recording.leave(finishEdit)}
+          >
             Cancel
           </Button>
           <Button
             size="sm"
-            disabled={
-              saving || !available || entry.pending || (!draft.trim() && !entry.attachments.length)
-            }
-            onClick={() => void save()}
+            disabled={saving || !available || entry.pending || empty}
+            onClick={() => recording.submit(() => void save())}
           >
             {saving ? "Saving…" : "Save"}
           </Button>
         </div>
       )}
+      {recording.confirmation}
     </PopoverContent>
   );
 });

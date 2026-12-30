@@ -1,12 +1,17 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../../stores/RootStore";
 import { ModelPicker } from "../model-picker";
+import type { FormRecording } from "../form-recording";
 import { ChatComposer } from "../chat-composer";
 import { ComposerInput } from "../ai-elements/composer";
 import { Button } from "../ui/button";
 import { AttachmentTile } from "../ui/attachment-tile";
 
-export const AutomationTaskFields = observer(function AutomationTaskFields() {
+export const AutomationTaskFields = observer(function AutomationTaskFields({
+  recording,
+}: {
+  recording: FormRecording;
+}) {
   const root = useStore(RootStore);
   const editor = root.automationsStore.editor;
   const task = editor.definition?.task;
@@ -21,6 +26,7 @@ export const AutomationTaskFields = observer(function AutomationTaskFields() {
         input={
           <ComposerInput
             dictation
+            data-dictation-submission-owner={recording.owner}
             aria-label="Automation task"
             placeholder="What should this automation do?"
             className="min-h-24"

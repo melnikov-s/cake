@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useOptionalStore } from "r-state-tree/react";
 import { DictationStore, type DictationSubmission } from "../stores/DictationStore";
-import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
 import { annotationDismissalEvent } from "../lib/annotation-dismissal";
 import { isTouchPress } from "../lib/last-press";
 import { isTextField } from "../lib/text-field";
+import { useFormRecording } from "./form-recording";
 import { DialogBackdrop, DialogContent, DialogFooter, DialogTitle } from "./ui/dialog";
 
 /** On touch, returning to a text field would open the keyboard over the text just annotated. */
@@ -31,7 +31,8 @@ export function useAnnotationDismissal({
   onDismiss(): void;
   onSubmit(value: string): void | boolean;
 }) {
-  const owner = useId();
+  const recording = useFormRecording();
+  const { owner } = recording;
   const mounted = useRef(true);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -40,7 +41,6 @@ export function useAnnotationDismissal({
     };
   }, []);
   const voice = useOptionalStore(DictationStore);
-  const recorded = useOptionalStore(RootStore)?.recordedDictationStore;
   const [confirming, setConfirming] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -48,8 +48,6 @@ export function useAnnotationDismissal({
   const keepButton = useRef<HTMLButtonElement>(null);
   const ticket = useRef<DictationSubmission | undefined>(undefined);
   const pending = useRef<Promise<void> | undefined>(undefined);
-  /** The Submit that waits for a recording's words. Dismissing withdraws it. */
-  const waitingSubmit = useRef<object | undefined>(undefined);
   const selection = useRef({ start: 0, end: 0 });
   const state = useRef({ enabled, changed, onDismiss, onSubmit, confirming });
   state.current = { enabled, changed, onDismiss, onSubmit, confirming };
@@ -67,7 +65,7 @@ export function useAnnotationDismissal({
     return (
       state.current.enabled &&
       ((state.current.changed && !!input.current?.value.trim()) ||
-        !!recorded?.isRecordingFor(owner) ||
+        recording.active ||
         (!!voice?.activeTargetId &&
           voice.hasSpeechToFinish(voice.activeTargetId) &&
           input.current?.dataset.dictationSubmissionOwner === owner))
@@ -115,7 +113,7 @@ export function useAnnotationDismissal({
   }
   function dismiss() {
     if (pending.current) return;
-    waitingSubmit.current = undefined;
+    recording.withdraw();
     if (!hasDraft()) {
       state.current.onDismiss();
       return;
@@ -135,14 +133,9 @@ export function useAnnotationDismissal({
     });
   }
   function submit() {
-    if (!recorded?.isRecordingFor(owner)) return submitField();
-    const waiting = {};
-    waitingSubmit.current = waiting;
     // The field shows how the transcription goes and offers to cancel or retry it.
-    setConfirming(false);
-    void recorded.finishFor(owner).then((inserted) => {
-      if (inserted && waitingSubmit.current === waiting && mounted.current) submitField();
-    });
+    if (recording.active) setConfirming(false);
+    recording.submit(submitField);
   }
 
   // Capture phase is essential: a tool/navigation click must not unmount the draft first.
@@ -279,6 +272,7 @@ export function useAnnotationDismissal({
               onClick={() => {
                 voice?.completeSubmission(ticket.current, true);
                 if (voice?.activeTargetId) voice.stop(voice.activeTargetId);
+                recording.discard();
                 ticket.current = undefined;
                 setConfirming(false);
                 state.current.onDismiss();

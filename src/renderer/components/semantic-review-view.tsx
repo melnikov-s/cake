@@ -4,6 +4,7 @@ import { MetaList } from "./ui/meta-list";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
+import { useFormRecording, type FormRecording } from "./form-recording";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
 import { Textarea } from "./ui/textarea";
@@ -105,11 +106,15 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   const [complete, setComplete] = useState(false);
   const fullscreen = root.fullscreenSurfaceStore;
   const surfaceId = `semantic-review:${state.id}`;
-  const close = review.close;
+  const { close } = review;
+  const recording = useFormRecording();
+  const requestClose = () => recording.leave(close);
+  const closeRequest = useRef(requestClose);
+  closeRequest.current = requestClose;
   const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   useLayoutEffect(() => {
     if (!dialog.current) return;
-    const release = fullscreen.open(surfaceId, dialog.current, close);
+    const release = fullscreen.open(surfaceId, dialog.current, () => closeRequest.current());
     // The dialog and its popovers portal outside the workspace root.
     const app = document.getElementById("root");
     const wasInert = app?.inert ?? false;
@@ -123,7 +128,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       if (navigated.current || document.activeElement !== opener || opener === document.body)
         root.workspaceSession?.conversationSessionStore.composerStore.draftStore.requestFocus();
     };
-  }, [fullscreen, root, surfaceId, close, opener]);
+  }, [fullscreen, root, surfaceId, opener]);
   useLayoutEffect(() => {
     // The Review Chat composer mounts after the skeleton and can take focus.
     if (state.kind === "ready") backButton.current?.focus({ preventScroll: true });
@@ -159,8 +164,10 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   function setCompletion(next: boolean) {
     // "Complete review" opens the existing output workflow. Evict only the
     // in-memory preparation; the editor and its saved Review Chat stay open.
-    if (next && !review.complete(state.id)) return;
-    setComplete(next);
+    recording.submit(() => {
+      if (next && !review.complete(state.id)) return;
+      setComplete(next);
+    });
   }
 
   const stats = doc?.files.reduce(
@@ -172,7 +179,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       ref={dialog}
       aria-label="Semantic review"
       className="block p-0 motion-safe:animate-none phone:p-0"
-      onClose={close}
+      onClose={requestClose}
     >
       <section className="safe-x flex h-full min-h-0 w-full flex-col bg-background pt-(--safe-top) text-foreground">
         <header
@@ -191,7 +198,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             aria-label="Back to Project Session"
             aria-disabled={returning || undefined}
             className="shrink-0 [app-region:no-drag]"
-            onClick={() => void back()}
+            onClick={() => recording.leave(() => void back())}
           >
             <ArrowLeftIcon /> Back
           </Button>
@@ -233,6 +240,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             doc={state.document}
             complete={complete}
             setComplete={setCompletion}
+            recording={recording}
             checkingRevision={checkingRevision}
           />
         ) : state.kind === "loading" ? (
@@ -253,6 +261,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
           </section>
         )}
       </section>
+      {recording.confirmation}
     </DialogBackdrop>
   );
 });
@@ -295,11 +304,13 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
   doc,
   complete,
   setComplete,
+  recording,
   checkingRevision,
 }: {
   doc: ReviewDocument;
   complete: boolean;
   setComplete(next: boolean): void;
+  recording: FormRecording;
   checkingRevision: boolean;
 }) {
   const root = useStore(RootStore);
@@ -315,6 +326,8 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
     [busy, setBusy] = useState(false),
     [chatWidth, setChatWidth] = useState(320);
   const { output, suggestion } = editor;
+  const latestOutput = useRef(output);
+  latestOutput.current = output;
   const file = doc.files[index];
   const flow =
     !complete && !file && doc.flowLinks.length
@@ -447,6 +460,7 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
               </div>
               <Textarea
                 dictation
+                data-dictation-submission-owner={recording.owner}
                 id="review-output"
                 className="min-h-[45vh] w-full resize-y rounded-md border border-border bg-muted/25 p-4 leading-relaxed"
                 value={output}
@@ -484,8 +498,16 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || !output.trim()}
-                  onClick={() => void action(() => navigator.clipboard.writeText(output), "Copied")}
+                  disabled={busy || (!output.trim() && !recording.active)}
+                  onClick={() =>
+                    recording.submit(
+                      () =>
+                        void action(
+                          () => navigator.clipboard.writeText(latestOutput.current),
+                          "Copied",
+                        ),
+                    )
+                  }
                 >
                   Copy prompt
                 </Button>

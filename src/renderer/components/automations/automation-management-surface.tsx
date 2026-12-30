@@ -2,6 +2,7 @@ import { AutomationNotes } from "./automation-notes";
 import { useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../../stores/RootStore";
+import { useFormRecording } from "../form-recording";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { ArrowLeftIcon, ReloadIcon } from "../ui/icons";
@@ -17,6 +18,7 @@ import { AutomationStateStatus } from "./automation-status";
 export const AutomationManagementSurface = observer(function AutomationManagementSurface() {
   const root = useStore(RootStore);
   const archiveButton = useRef<HTMLButtonElement>(null);
+  const recording = useFormRecording();
   const dismissArchive = () => {
     root.automationsStore.dismissArchiveConfirmation();
     archiveButton.current?.focus();
@@ -28,7 +30,11 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
   const state =
     hub.catalog.automations.find((item) => item.id === id)?.state ?? editor.automation?.state;
   const back = (
-    <IconButton tooltip="All automations" className="-ml-1.5" onClick={() => hub.showOverview()}>
+    <IconButton
+      tooltip="All automations"
+      className="-ml-1.5"
+      onClick={() => recording.leave(() => hub.showOverview())}
+    >
       <ArrowLeftIcon />
     </IconButton>
   );
@@ -147,7 +153,7 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
                       key={tab}
                       size="sm"
                       active={hub.tab === tab}
-                      onClick={() => void hub.showTab(tab)}
+                      onClick={() => recording.submit(() => void hub.showTab(tab))}
                     >
                       {tab[0]!.toUpperCase() + tab.slice(1)}
                     </SegmentedControlButton>
@@ -172,7 +178,7 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
               <LoadingState label="Loading automation" />
             </div>
           ) : hub.tab === "definition" || editor.creating ? (
-            <AutomationDefinition />
+            <AutomationDefinition recording={recording} />
           ) : hub.tab === "notes" ? (
             <AutomationNotes store={hub.notes} />
           ) : (
@@ -180,6 +186,7 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
           )}
         </>
       )}
+      {recording.confirmation}
       {hub.archiveConfirmationId && (
         <DialogBackdrop
           aria-label="Archive automation"

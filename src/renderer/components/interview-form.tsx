@@ -4,6 +4,7 @@ import { observer } from "r-state-tree/react";
 import type { InterviewStore } from "../stores/InterviewStore";
 import type { InterviewField } from "../../contracts/interviews/interview";
 import { listedOptions, multipleAnswer, type InterviewFormValue } from "../lib/interview-form";
+import { useFormRecording } from "./form-recording";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -68,6 +69,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
   const view = store.record.request.view;
   const fields = view.type === "form" ? view.fields : [];
   const { values, customRows, step, requested } = store;
+  const recording = useFormRecording();
   const navigated = useRef(false);
   const stepContent = useRef<HTMLDivElement>(null);
   const otherInputs = useRef(new Map<string, HTMLTextAreaElement>());
@@ -83,10 +85,11 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
     field.type === "checkbox"
       ? shown[field.id] !== undefined
       : answerText(field, shown[field.id]) !== undefined;
-  const goTo = (next: number) => {
-    navigated.current = true;
-    store.goTo(next);
-  };
+  const goTo = (next: number) =>
+    recording.submit(() => {
+      navigated.current = true;
+      store.goTo(next);
+    });
   useEffect(() => {
     // Keep keyboard flow on the new question, but never steal focus on mount.
     if (!navigated.current) return;
@@ -106,7 +109,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
   };
   const submitAll = () => {
     if (disabled) return;
-    void store.respond({ ...values });
+    recording.submit(() => void store.respond({ ...values }));
   };
   const advanceFromText = (event: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     if (
@@ -229,6 +232,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
               {field.type === "textarea" ? (
                 <Textarea
                   dictation
+                  data-dictation-submission-owner={recording.owner}
                   id={`${group}-${field.id}`}
                   className={cn(inputClassName, "min-h-24 resize-y py-2")}
                   placeholder={field.placeholder}
@@ -268,6 +272,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                   <div className={cn(radioRowClassName, "border-border/75 bg-card/45")}>
                     <Textarea
                       dictation
+                      data-dictation-submission-owner={recording.owner}
                       rows={1}
                       aria-label={`${field.label} other option`}
                       placeholder="Other…"
@@ -330,6 +335,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                     />
                     <Textarea
                       dictation
+                      data-dictation-submission-owner={recording.owner}
                       rows={1}
                       aria-label={`${field.label} other option`}
                       placeholder="Other…"
@@ -353,6 +359,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
               ) : field.type === "text" ? (
                 <Textarea
                   dictation
+                  data-dictation-submission-owner={recording.owner}
                   rows={1}
                   id={`${group}-${field.id}`}
                   className={cn(inputClassName, "min-h-9 resize-none px-2.5")}
@@ -397,7 +404,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                   size="sm"
                   variant="outline"
                   disabled={store.responding}
-                  onClick={() => void store.respond(undefined, true)}
+                  onClick={() => recording.leave(() => void store.respond(undefined, true))}
                 >
                   Skip
                 </Button>
@@ -409,6 +416,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
           </div>
         )}
       </div>
+      {recording.confirmation}
     </div>
   );
 });

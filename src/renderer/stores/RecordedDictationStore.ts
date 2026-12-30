@@ -202,7 +202,9 @@ export class RecordedDictationStore extends Store<{
   }
 
   private targetRemoved(recording: Recording) {
-    if (!this.signal.aborted && this.recording === recording) this.complete("insert");
+    if (this.signal.aborted || this.recording !== recording) return;
+    if (this.canFinish) this.complete("insert");
+    else this.cancel();
   }
 
   cancel() {
@@ -294,7 +296,7 @@ export class RecordedDictationStore extends Store<{
       if (recording.target.signal.aborted) {
         this.props.toasts.show({
           tone: "error",
-          title: "Dictation failed in a chat that is gone",
+          title: `Dictation failed in a ${this.place(recording.target)} that is gone`,
           message: errorMessage(error),
         });
         return this.end(recording, "failed");
@@ -319,7 +321,7 @@ export class RecordedDictationStore extends Store<{
     if (target.signal.aborted) {
       this.props.toasts.show({
         tone: "warning",
-        title: "The chat you dictated in is gone",
+        title: `The ${this.place(target)} you dictated in is gone`,
         message: text,
         action: { label: "Copy text", run: () => navigator.clipboard.writeText(text) },
       });
@@ -339,6 +341,11 @@ export class RecordedDictationStore extends Store<{
         title: "Dictated message not sent",
         message: "What you said is in the message box of that chat.",
       });
+  }
+
+  /** Only a chat can send. */
+  private place(target: RecordingTarget) {
+    return target.send ? "chat" : "text field";
   }
 
   private emptyMessage(delivery: Delivery) {

@@ -24,6 +24,7 @@ export const phoneDictationScenario = {
     "no-access",
     "unsupported",
     "lost",
+    "leaving",
   ],
 } as const;
 
@@ -143,6 +144,16 @@ export async function preparePhoneDictation(
   const notice = page.locator('[data-slot="recording-notice"]');
   await expect(button("Dictate")).toBeVisible();
   if (state === "default") return;
+  if (state === "leaving") {
+    await page.getByRole("combobox", { name: "Message" }).fill("/schedule");
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Schedule a message" });
+    await dialog.getByRole("button", { name: "Dictate" }).tap();
+    await expect(page.getByRole("timer")).toHaveText("0:02", { timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(page.getByRole("alertdialog", { name: "Discard dictation?" })).toBeVisible();
+    return;
+  }
   await button("Dictate").tap();
   if (["unavailable", "no-access", "unsupported"].includes(state)) {
     await expect(notice).toBeVisible();

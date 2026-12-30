@@ -45,7 +45,8 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
   /** Titles take two lines instead of one. */
   fullTitles?: boolean;
 } & ReturnType<typeof useOpenedPrompt>) {
-  const interaction = useRef(false);
+  /** Takes the place of closing the open popover while it saves or records. */
+  const dismissOpened = useRef<(() => void) | undefined>(undefined);
   return (
     <>
       {(["steering", "queued"] as const).map((state) => {
@@ -84,7 +85,8 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                   key={promptKey}
                   open={openedPrompt?.id === promptKey}
                   onOpenChange={(open) => {
-                    if (!interaction.current)
+                    if (dismissOpened.current) dismissOpened.current();
+                    else
                       setOpenedPrompt(open ? { id: promptKey, editing: false, entry } : undefined);
                   }}
                 >
@@ -284,8 +286,8 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                       entry={entry}
                       initiallyEditing={openedPrompt.editing}
                       onClose={() => setOpenedPrompt(undefined)}
-                      onInteractionChange={(active) => {
-                        interaction.current = active;
+                      onInteractionChange={(dismiss) => {
+                        dismissOpened.current = dismiss;
                       }}
                     />
                   )}

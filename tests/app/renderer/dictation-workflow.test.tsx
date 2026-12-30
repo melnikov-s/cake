@@ -42,7 +42,8 @@ import {
 import { installedDictationState } from "../../helpers/dictation";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { dictatedForms, sentBy } from "./fixtures/dictated-forms";
+import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 
 function deferred<T>() {
@@ -293,20 +294,22 @@ function renderDictation(
   applyConversationUpdate(session.model, initialUpdate);
   let revision = 1;
   const surface = (composerKey: number) => (
-    <StoreProvider store={fixture.root.dictationStore}>
-      {options.hotkeys && <DictationHotkeys root={fixture.root} />}
-      <SettingsDictationSection
-        store={fixture.root.settingsStore.dictation}
-        prompts={fixture.root.settingsStore.cakePrompts}
-        cleanup={fixture.root.settingsStore.speechCleanup}
-      />
-      <Chat
-        key={composerKey}
-        parkComposerFocusWhileDictating={options.parkComposerFocusWhileDictating}
-        store={session.conversationSessionStore.chatStore}
-        embedded
-        composerFocusEnabled={options.composerFocusEnabled ?? false}
-      />
+    <StoreProvider store={fixture.root}>
+      <StoreProvider store={fixture.root.dictationStore}>
+        {options.hotkeys && <DictationHotkeys root={fixture.root} />}
+        <SettingsDictationSection
+          store={fixture.root.settingsStore.dictation}
+          prompts={fixture.root.settingsStore.cakePrompts}
+          cleanup={fixture.root.settingsStore.speechCleanup}
+        />
+        <Chat
+          key={composerKey}
+          parkComposerFocusWhileDictating={options.parkComposerFocusWhileDictating}
+          store={session.conversationSessionStore.chatStore}
+          embedded
+          composerFocusEnabled={options.composerFocusEnabled ?? false}
+        />
+      </StoreProvider>
     </StoreProvider>
   );
   let composerKey = 0;
@@ -1310,6 +1313,48 @@ describe("Dictation writing-field workflow", () => {
       ),
     );
   });
+
+  it.each(Object.keys(dictatedForms))(
+    "submits a form with its dictated words: %s",
+    async (name) => {
+      const form = dictatedForms[name]!();
+      using f = renderDictation({
+        client: { electron: { setFullscreenSurfaceOpen: async () => undefined }, ...form.client },
+      });
+      await f.user.click(mode());
+      for (const part of form.parts ?? [])
+        f.publish({ _tag: "PartUpdated", sessionId: "dictation-session", part });
+      const element = form.open(f.root, "dictation-session");
+      using _overlay =
+        element &&
+        unmountOnDispose(
+          render(
+            <StoreProvider store={f.root}>
+              <StoreProvider store={f.root.dictationStore}>{element}</StoreProvider>
+            </StoreProvider>,
+          ),
+        );
+      if (form.enter) await f.user.click(screen.getByRole("button", { name: form.enter }));
+      const field = [
+        ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          "textarea, input[type=text]",
+        ),
+      ].findLast(
+        (node) => node !== message() && node.closest('[data-slot="dictation-field"], form'),
+      )!;
+      await f.user.click(field);
+      listening();
+      await f.audio.push(new Float32Array(16_384).fill(0.1));
+      await f.recognize(f.requests.length - 1, "Spoken words");
+      expect(field.value).toContain("Spoken words");
+      const recognized = f.requests.length;
+      await f.user.click(screen.getAllByRole("button", { name: form.submit }).at(-1)!);
+      // The queued message also waits for what was said last.
+      if (f.requests.length > recognized) await f.recognize(recognized, "Spoken words");
+      await waitFor(() => expect(form.sent).toHaveBeenCalledOnce());
+      expect(sentBy(form)).toContain("Spoken words");
+    },
+  );
 
   it("stops listening when a field turns into a password", async () => {
     using f = renderDictation();

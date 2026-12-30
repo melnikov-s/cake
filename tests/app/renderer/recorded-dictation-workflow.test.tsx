@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { createStore, mount, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -23,7 +24,9 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { RootStore } from "../../../src/renderer/stores/RootStore";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { dictatedForms, interviewForm, sentBy } from "./fixtures/dictated-forms";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import type { TestClientOverrides } from "./test-client";
 
 const FIRST = "first-session";
 const OTHER = "other-session";
@@ -118,7 +121,12 @@ function fakeRecorder() {
 }
 
 function openPhone(
-  options: { snapshot?: StoreSnapshot; problem?: string | null; parts?: UiPart[] } = {},
+  options: {
+    snapshot?: StoreSnapshot;
+    problem?: string | null;
+    parts?: UiPart[];
+    client?: TestClientOverrides;
+  } = {},
 ) {
   const connection = mount(createStore(ConnectionStore, {}));
   connection.connectionChanged(true);
@@ -137,9 +145,11 @@ function openPhone(
     browserHost: true,
     opusRecorder: recorder,
     client: {
+      ...options.client,
       recordedDictation: { append: mac.append, finish: mac.finish, close: mac.close },
-      sessionChats: { prompt },
-      projectSessions: { open: async () => undefined },
+      sessionChats: { prompt, ...options.client?.sessionChats },
+      projectSessions: { open: async () => undefined, ...options.client?.projectSessions },
+      electron: { setFullscreenSurfaceOpen: async () => undefined },
     },
   });
   const { root } = fixture;
@@ -195,10 +205,14 @@ function openPhone(
   const view = render(surface(FIRST));
   const user = userEvent.setup();
   const tap = (name: string) => user.click(screen.getByRole("button", { name }));
+  const overlays: ReturnType<typeof render>[] = [];
   return {
     root,
     user,
     tap,
+    /** Shows a part of the app that is not in the chat. */
+    overlay: (element: ReactElement) =>
+      void overlays.push(render(<StoreProvider store={root}>{element}</StoreProvider>)),
     mac,
     recorder,
     prompt,
@@ -206,6 +220,7 @@ function openPhone(
     show: (sessionId: string) => view.rerender(surface(sessionId)),
     connect: (connected: boolean) => act(async () => connection.connectionChanged(connected)),
     [Symbol.dispose]() {
+      for (const overlay of overlays) overlay.unmount();
       view.unmount();
       fixture[Symbol.dispose]();
       connection[Symbol.dispose]();
@@ -839,4 +854,157 @@ it("sends notes with the words for the message box, and keeps words that arrive 
   await settle();
   expect(sent()).toHaveLength(2);
   expect(message().value).toBe("too late for this message");
+});
+
+const WORDS = "Say it with these words.";
+
+/** Opens a form, types into its field and records after that. */
+async function recordInto(name: string, typed = "") {
+  const form = dictatedForms[name]!();
+  const phone = openPhone({ client: form.client, parts: form.parts });
+  phone.mac.text = WORDS;
+  const element = form.open(phone.root, FIRST);
+  if (element) phone.overlay(element);
+  if (form.enter) await phone.tap(form.enter);
+  const field = await waitFor(() => {
+    const found = [
+      ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "textarea, input[type=text]",
+      ),
+    ].findLast(
+      (node) =>
+        node !== message() && node.parentElement!.querySelector('button[aria-label="Dictate"]'),
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  if (typed) await phone.user.type(field, typed);
+  await phone.user.click(within(field.parentElement!).getByRole("button", { name: "Dictate" }));
+  await phone.recorder.speak(60);
+  return {
+    form,
+    phone,
+    field,
+    // Every form ends with its own buttons, after those of the page.
+    press: (label: string) =>
+      phone.user.click(screen.getAllByRole("button", { name: label }).at(-1)!),
+    [Symbol.dispose]: () => phone[Symbol.dispose](),
+  };
+}
+const discardQuestion = () => screen.queryByRole("alertdialog", { name: "Discard dictation?" });
+
+it.each(Object.keys(dictatedForms))(
+  "sends typed and recorded words of a form at once: %s",
+  async (name) => {
+    using open = await recordInto(name, "Typed.");
+    await open.press(open.form.submit);
+    await settle();
+    expect(open.form.sent).toHaveBeenCalledOnce();
+    expect(sentBy(open.form)).toMatch(/Typed\. Say it with these words/);
+  },
+);
+
+it.each(Object.keys(dictatedForms))(
+  "asks before a form is closed during a recording: %s",
+  async (name) => {
+    using open = await recordInto(name);
+    await open.press(open.form.close);
+    const question = () => within(discardQuestion()!);
+    await open.phone.user.click(question().getByRole("button", { name: "Keep editing" }));
+    expect(open.phone.recorder.starts[0]!.stop).not.toHaveBeenCalled();
+    expect(open.field.isConnected).toBe(true);
+
+    await open.press(open.form.close);
+    await open.phone.user.click(question().getByRole("button", { name: "Discard" }));
+    await settle();
+    expect(open.field.isConnected).toBe(false);
+    expect(open.phone.mac.reports.map(({ outcome }) => outcome)).toEqual(["cancelled"]);
+    expect(sentBy(open.form)).not.toContain("Say it");
+    expect(open.phone.root.toastStore.toasts).toEqual([]);
+  },
+);
+
+it.each([
+  "scheduled message",
+  "review output",
+  "merge queue note",
+  "branch summary focus",
+  "automation prompt",
+])("lets a form that needs text be submitted while the only text is recorded: %s", async (name) => {
+  using open = await recordInto(name);
+  await open.press(open.form.submit);
+  await settle();
+  expect(sentBy(open.form)).toContain("Say it with these words");
+});
+
+it("keeps a submitted form open with the reason until its words are there", async () => {
+  using open = await recordInto("merge queue note", "Typed.");
+  const { phone, form } = open;
+  phone.mac.failFinish = refused("engine", "The speech engine stopped.");
+  await open.press(form.submit);
+  await settle();
+  expect(screen.getByRole("alert").textContent).toContain("Your recording is kept.");
+  phone.mac.failFinish = undefined;
+  phone.mac.text = " ";
+  await open.press(form.submit);
+  await settle();
+  expect(screen.getByText("No speech was heard.")).toBeTruthy();
+  expect(form.sent).not.toHaveBeenCalled();
+  await open.press(form.submit);
+  expect(sentBy(form)).toContain("Typed.");
+});
+
+it("takes back a submit that waits for words when the form is left", async () => {
+  using open = await recordInto("merge queue note");
+  const answer = Promise.withResolvers<void>();
+  open.phone.mac.finishing = answer.promise;
+  await open.press(open.form.submit);
+  await open.press(open.form.close);
+  answer.resolve();
+  await settle();
+  await open.press("Keep editing");
+  expect(open.form.sent).not.toHaveBeenCalled();
+  expect(open.field.value).toBe(WORDS);
+});
+
+it("asks before a queued message is closed by a tap beside it or Escape", async () => {
+  using open = await recordInto("queued message");
+  await open.phone.user.click(message());
+  expect(discardQuestion()).toBeTruthy();
+  await open.phone.user.keyboard("{Escape}");
+  expect(discardQuestion()).toBeNull();
+  await open.phone.user.keyboard("{Escape}");
+  expect(discardQuestion()).toBeTruthy();
+  await open.press("Keep editing");
+  expect(open.field.isConnected).toBe(true);
+  expect(open.phone.recorder.starts[0]!.stop).not.toHaveBeenCalled();
+});
+
+it("puts the words into an interview answer before it shows the next question", async () => {
+  using phone = openPhone();
+  phone.mac.text = WORDS;
+  phone.overlay(
+    interviewForm(phone.root, FIRST, [
+      { id: "notes", label: "Notes", type: "textarea" },
+      { id: "more", label: "More", type: "text" },
+    ]),
+  );
+  const form = within(screen.getByRole("form", { name: "Interview" }));
+  await phone.user.click(form.getByRole("button", { name: "Dictate" }));
+  await phone.recorder.speak(60);
+  await phone.user.click(form.getByRole("button", { name: "Next" }));
+  await settle();
+  expect(form.getByRole("textbox", { name: "More" })).toBeTruthy();
+  await phone.user.click(form.getByRole("button", { name: "Back" }));
+  expect(form.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe(WORDS);
+});
+
+it("shows the words when a field goes away without being closed by the person", async () => {
+  using open = await recordInto("extension question");
+  act(() => (open.phone.root.extensionUiStore.request = undefined));
+  await settle();
+  expect(open.phone.root.toastStore.toasts.at(-1)).toMatchObject({
+    title: "The text field you dictated in is gone",
+    message: WORDS,
+  });
 });

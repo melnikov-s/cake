@@ -166,8 +166,8 @@ export const RecordingBar = observer(function RecordingBar({
 });
 
 /** Unlike a chat, a transient field may disappear or opt out while audio is in flight.
- * Its recording is insert-only: the form still owns Save, Add or Send, and must wait for
- * `finishFor` before it reads the field. */
+ * Its recording is insert-only: the form still owns Save, Add or Send, and uses
+ * `useFormRecording` to wait for the words. If the field goes away without that, they are shown. */
 export const FieldRecording = observer(function FieldRecording({
   id,
   form,
@@ -181,10 +181,9 @@ export const FieldRecording = observer(function FieldRecording({
   const controller = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     return () => {
-      if (dictation?.targetId === id) dictation.cancel();
       controller.current?.abort();
     };
-  }, [dictation, id]);
+  }, []);
   if (!dictation) return null;
   const active = dictation.targetId === id;
   return (

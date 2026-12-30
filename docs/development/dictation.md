@@ -357,9 +357,13 @@ discard filters of a desktop window do not reach the phone.
 `RecordingTarget` is all the recorder knows about a field: an ID, how to insert text, how to send,
 and a signal for when the field is gone. A field other than a chat supplies its own.
 
-A field that closes cancels its recording, so a form must not read the field while it is recorded
-into. An annotation waits for `RecordedDictationStore.finishFor` when it is added or saved. It stays
-open if the text does not come or no speech was heard, and asks before it is left.
+A form must not read or close a field while words for it are on their way.
+[`useFormRecording`](../../src/renderer/components/form-recording.tsx) does this for every form with
+a dictation field, annotations included. `submit` waits for `RecordedDictationStore.finishFor`, and
+the form stays open if the text does not come or no speech was heard. `leave` asks before a
+recording is dropped. In the desktop app, both act at once. The form gives `owner` to its field as
+`data-dictation-submission-owner`. A field that goes away in another way, for example because the
+person opens another chat, shows its words in a notice with a Copy button.
 
 ### Problems
 

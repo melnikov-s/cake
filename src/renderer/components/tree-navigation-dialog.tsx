@@ -7,6 +7,7 @@ import {
   ConfirmationDescription,
   ConfirmationTitle,
 } from "./ai-elements/confirmation";
+import { useFormRecording } from "./form-recording";
 import { FullscreenSurface } from "./fullscreen-surface";
 import { ActionCard } from "./ui/action-card";
 import { Textarea } from "./ui/textarea";
@@ -40,19 +41,21 @@ export const TreeNavigationDialog = observer(function TreeNavigationDialog({
   store: CommandPaneStore;
 }) {
   const prompt = store.navigationPrompt;
+  const recording = useFormRecording();
   if (!prompt) return null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void store.confirmNavigation();
+    recording.submit(() => void store.confirmNavigation());
   };
+  const cancel = () => recording.leave(() => store.cancelNavigation());
 
   return (
     <FullscreenSurface
       eyebrow="Session tree"
       mode="dialog"
       title="Continue from this message"
-      onClose={() => store.cancelNavigation()}
+      onClose={cancel}
     >
       <Confirmation
         aria-labelledby="tree-navigation-title"
@@ -79,7 +82,10 @@ export const TreeNavigationDialog = observer(function TreeNavigationDialog({
                 className={
                   prompt.summaryMode === choice.value ? "border-ring bg-accent/40" : undefined
                 }
-                onClick={() => store.selectNavigationSummary(choice.value)}
+                onClick={() => {
+                  if (choice.value !== prompt.summaryMode)
+                    recording.leave(() => store.selectNavigationSummary(choice.value));
+                }}
               />
             ))}
           </div>
@@ -88,28 +94,26 @@ export const TreeNavigationDialog = observer(function TreeNavigationDialog({
               Summary focus
               <Textarea
                 dictation
+                data-dictation-submission-owner={recording.owner}
                 className="mt-1.5 min-h-24 resize-y"
                 value={prompt.customInstructions}
                 onChange={(event) => store.setNavigationInstructions(event.target.value)}
                 placeholder="Focus on decisions, unfinished work, and important files…"
                 maxLength={16_384}
-                required
+                required={!recording.active}
                 autoFocus
               />
             </label>
           )}
           <ConfirmationActions>
-            <ConfirmationAction
-              type="button"
-              variant="outline"
-              onClick={() => store.cancelNavigation()}
-            >
+            <ConfirmationAction type="button" variant="outline" onClick={cancel}>
               Cancel
             </ConfirmationAction>
             <ConfirmationAction type="submit">Continue here</ConfirmationAction>
           </ConfirmationActions>
         </form>
       </Confirmation>
+      {recording.confirmation}
     </FullscreenSurface>
   );
 });
