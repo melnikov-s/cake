@@ -98,6 +98,8 @@ interface Facts {
   readonly busy: ReadonlySet<string>;
   readonly workers: ReadonlySet<string>;
   readonly delegations: readonly Delegation[];
+  /** What the document says still moves a session on. */
+  readonly pending: ReadonlyMap<string, string>;
 }
 
 const workerKey = (parentSessionId: string, handleId: string) => `${parentSessionId}/${handleId}`;
@@ -135,6 +137,35 @@ function delegationsOf(
   });
 }
 
+/**
+ * Reads the document once for all sessions. It keeps every session ever delegated and every report
+ * nobody read yet, so looking through it again for each session blocked Cake's main process.
+ */
+function pendingIn(document: SessionFamilyDocument, busy: ReadonlySet<string>) {
+  const pending = new Map<string, string>();
+  for (const { recipientSessionId, status } of document.boardDeliveries ?? [])
+    if (status === "pending" || status === "admitted")
+      pending.set(recipientSessionId, "board delivery");
+  for (const item of document.deferredReferences ?? []) {
+    if (item.admissions) continue;
+    const sender = parseCrossSessionMessage(item.text)?.metadata.sender.sessionId;
+    if (sender) pending.set(sender, "report undelivered");
+  }
+  for (const { id, sessionId, userInputOnly } of document.coordinatorDigest ?? [])
+    if (!userInputOnly && !id.startsWith(STALL_PREFIX))
+      pending.set(sessionId, "report undelivered");
+  for (const turn of document.turns) {
+    // Cake gave up on delivering one that failed too often.
+    if (turn.reported || (turn.deliveryFailureCount ?? 0) >= NOTICE_DELIVERY_MAX_FAILURES) continue;
+    pending.set(turn.sessionId, "reply owed");
+    pending.set(turn.senderSessionId, "reply owed");
+  }
+  for (const family of document.families)
+    if (familyMemberIds(family).some((id) => busy.has(id)))
+      pending.set(family.parentSessionId, "child working");
+  return pending;
+}
+
 const gather = Effect.fn("DelegatedStalls.gather")(function* () {
   const document = yield* (yield* SessionFamilyStorage).state();
   const { live, conversations, sessionIds } = yield* workingSessions();
@@ -160,6 +191,7 @@ const gather = Effect.fn("DelegatedStalls.gather")(function* () {
         .map(({ parentSessionId, handleId }) => workerKey(parentSessionId, handleId)),
     ),
     delegations: delegationsOf(document, (yield* ApplicationState).snapshot()),
+    pending: pendingIn(document, busy),
   } satisfies Facts;
 });
 
@@ -213,38 +245,8 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
   if (document.pendingWithdrawals?.includes(sessionId)) return "resolving";
   if (todo?.needsAttention) return "needs attention";
   if (todo?.snoozedUntil) return "snoozed";
-  const family = document.families.find((item) => item.parentSessionId === sessionId);
-  if (family && familyMemberIds(family).some((id) => busy.has(id))) return "child working";
-  if (
-    document.turns.some(
-      (turn) =>
-        !turn.reported &&
-        (turn.sessionId === sessionId || turn.senderSessionId === sessionId) &&
-        // Cake gave up on delivering this one.
-        (turn.deliveryFailureCount ?? 0) < NOTICE_DELIVERY_MAX_FAILURES,
-    )
-  )
-    return "reply owed";
-  if (
-    document.coordinatorDigest?.some(
-      (item) =>
-        item.sessionId === sessionId && !item.userInputOnly && !item.id.startsWith(STALL_PREFIX),
-    ) ||
-    document.deferredReferences?.some(
-      (item) =>
-        !item.admissions &&
-        parseCrossSessionMessage(item.text)?.metadata.sender.sessionId === sessionId,
-    )
-  )
-    return "report undelivered";
-  if (
-    document.boardDeliveries?.some(
-      (item) =>
-        item.recipientSessionId === sessionId &&
-        (item.status === "pending" || item.status === "admitted"),
-    )
-  )
-    return "board delivery";
+  const pending = facts.pending.get(sessionId);
+  if (pending) return pending;
   if (landingPending(sessionId, facts)) return "landing";
   if (holdContinues(delegation, facts)) return "held";
   const reference = shortId(sessionId);

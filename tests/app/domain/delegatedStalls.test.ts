@@ -1,10 +1,11 @@
 import { it } from "@effect/vitest";
 import { Effect, FiberMap, Layer, Schedule, SubscriptionRef } from "effect";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import type { ScheduledMessage } from "../../../src/contracts/scheduled-messages/scheduled-message-data";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
@@ -18,6 +19,7 @@ import { WorktreeLandingCompletion } from "../../../src/services/worktrees/Workt
 import { WorktreeLandingCoordinator } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { emptyMergeQueueStorage } from "../../helpers/fakes/mergeQueueStorage";
+import { DOCUMENT_VERSION } from "../../../src/services/storage/sessionFamilyDocumentCodec";
 
 import {
   cakeRun,
@@ -622,6 +624,66 @@ describe("delegated sessions without a next step", () => {
       yield* cake.pass(WAKE * 3);
       expect(cake.turnsOf(chatId)).toHaveLength(1);
       expect(yield* cake.todoOf(worker)).toEqual(before);
+    }),
+  );
+
+  // Every report was once decoded again for every session ever delegated, which blocked Cake's main
+  // process, and with it all input, for most of a second after each change.
+  it.effect("decodes waiting reports as often for many delegated sessions as for one", () =>
+    Effect.gen(function* () {
+      const id = (index: number) => `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      const reports = Array.from({ length: 5 }, (_, index) => ({
+        id: `report-${index}`,
+        recipientSessionId: chatId,
+        attentionTodoId: "to-do",
+        text: encodeCrossSessionMessage("The checks passed.", {
+          version: 1,
+          messageId: id(index),
+          threadId: id(index),
+          sequence: 1,
+          expectsResponse: false,
+          resultDelivery: "ignore",
+          sender: { sessionId: id(100 + index), title: "Worker", kind: "project-session" },
+        }),
+      }));
+      const decodes = (sessions: number) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const disk = makeDisk();
+            const sessionPurposes = Array.from({ length: sessions }, (_, index) => ({
+              sessionId: id(1_000 + index),
+              projectPath: project,
+              purpose: "delegated",
+              createdPurpose: "delegated",
+              delegatedBySessionId: chatId,
+            }));
+            const data = {
+              families: [],
+              turns: [],
+              spawnedSessions: [],
+              sessionPurposes,
+              deferredReferences: reports,
+            };
+            disk.files.set(
+              "state/session-families.json",
+              JSON.stringify({ version: DOCUMENT_VERSION, data }),
+            );
+            const cake = yield* start(disk);
+            yield* cake.pass(3);
+            const parse = vi.spyOn(JSON, "parse");
+            yield* cake.storage.setBoardDeliveryPaused(id(0), true);
+            yield* cake.pass(3);
+            const count = parse.mock.calls.filter(([text]) =>
+              text.startsWith('{"version":1,"messageId"'),
+            ).length;
+            parse.mockRestore();
+            expect((yield* cake.storage.state()).sessionPurposes).toHaveLength(sessions);
+            return count;
+          }),
+        );
+      const one = yield* decodes(1);
+      expect(one).toBeGreaterThanOrEqual(reports.length);
+      expect(yield* decodes(50)).toBe(one);
     }),
   );
 
