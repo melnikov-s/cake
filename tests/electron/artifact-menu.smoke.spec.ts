@@ -265,7 +265,8 @@ test("Widget keeps its live frame and unsaved edits from side pane to fullscreen
     const frame = artifact.locator("iframe");
     const detail = frame.contentFrame().getByRole("button", { name: "Explore detail" });
     await expect(detail).toBeVisible();
-    await detail.click();
+    // Pointer hit regions of an iframe in a hidden window can lag the document, so use the keyboard.
+    await detail.press("Enter");
     await expect(frame.contentFrame().getByRole("button", { name: "Hide detail" })).toBeVisible();
     const src = await frame.getAttribute("src");
     await frame

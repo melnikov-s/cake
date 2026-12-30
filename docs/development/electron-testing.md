@@ -112,6 +112,8 @@ Every automated launch stays off the user's screen: tests, visual captures, perf
   a regular app for the first few hundredths of a second.
 
 DOM input focus and real fake-device microphone capture work in hidden windows.
+Pointer input to an iframe can get lost there for a whole test: use `press("Enter")` on a control
+in a widget instead of `click()` when the pointer is not what the test is about.
 `tests/electron/background-windows.smoke.spec.ts` covers the guard.
 
 `pnpm dev`, `dev:manual`, `start` and `start:direct` are for a person who wants to see the app, and

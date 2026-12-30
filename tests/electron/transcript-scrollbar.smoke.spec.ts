@@ -47,6 +47,20 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
     const viewportHeight = await height();
     const atBottom = () => expect.poll(gap).toBeLessThanOrEqual(1);
     const idle = () => expect(revealed).toHaveCount(0);
+    // Counts reveals: on a busy Mac the thumb can be gone again when the input call returns.
+    const reveals = async (input: () => Promise<unknown>) => {
+      const count = await revealCount();
+      await input();
+      await expect.poll(revealCount).toBeGreaterThan(count);
+    };
+    const paintsThumb = () =>
+      expect(async () => {
+        await page.keyboard.press("End");
+        await atBottom();
+        await idle();
+        await page.keyboard.press("PageUp");
+        await expect.poll(contrast, { timeout: 500 }).toBeGreaterThan(12);
+      }).toPass({ timeout: 15_000 });
     const jumpToBottom = async () => {
       const count = await revealCount();
       await jump.click();
@@ -256,9 +270,8 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
         await jumpToBottom();
       }
       // Native track press navigates without any prior hover reveal.
-      await page.mouse.click(rect.x + rect.width - 13, surface.y);
+      await reveals(() => page.mouse.click(rect.x + rect.width - 13, surface.y));
       await expect.poll(gap).toBeGreaterThan(0);
-      await expect(revealed).toHaveCount(1);
       await idle();
       await transcript.focus();
       await page.keyboard.press("End");
@@ -289,6 +302,7 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
     expect(await revealCount()).toBe(beforeNested);
     await box.evaluate((node) => node.remove());
 
+    const beforeTouch = await revealCount();
     const cdp = await page.context().newCDPSession(page);
     const bounds = (await transcript.boundingBox())!;
     const x = bounds.x + bounds.width / 2;
@@ -301,14 +315,13 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
       });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await expect.poll(gap).toBeGreaterThan(30);
-    await expect(revealed).toHaveCount(1);
+    await expect.poll(revealCount).toBeGreaterThan(beforeTouch);
     await idle();
     await cdp.detach();
 
     await transcript.focus();
     await expect(transcript).toBeFocused();
-    await page.keyboard.press("PageUp");
-    await expect(revealed).toHaveCount(1);
+    await reveals(() => page.keyboard.press("PageUp"));
     await idle();
     await page.keyboard.press("End");
     await atBottom();
@@ -329,11 +342,9 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
         once: true,
       });
     });
-    await page.keyboard.press("PageUp");
-    await expect(revealed).toHaveCount(1);
+    await reveals(() => page.keyboard.press("PageUp"));
     expect(await transcript.evaluate((node) => node.getAnimations().length)).toBe(0);
-    // PageUp still scrolls for a few frames, so the thumb can move before its screenshot.
-    await expect.poll(contrast).toBeGreaterThan(12);
+    await paintsThumb();
     await idle();
     expect(await contrast()).toBeLessThanOrEqual(1);
     await page.emulateMedia({ forcedColors: "active" });
@@ -351,8 +362,7 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
     });
     await expect.poll(background).not.toBe(light);
     await expect.poll(contrast).toBeLessThanOrEqual(1);
-    await page.keyboard.press("PageUp");
-    await expect.poll(contrast).toBeGreaterThan(12);
+    await paintsThumb();
     await screenshot("dark-visible");
     await expect.poll(contrast).toBeLessThanOrEqual(1);
   } finally {

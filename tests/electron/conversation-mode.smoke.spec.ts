@@ -26,6 +26,7 @@ async function launch({
   nativeSpeech,
   postProcessedText,
   holdFirstRecognition = false,
+  onlyTestFrames = false,
 }: {
   reasoning?: boolean;
   recognizeSpeech?: boolean;
@@ -38,6 +39,8 @@ async function launch({
   nativeSpeech?: { helper: string; pocketTts: string };
   postProcessedText?: string;
   holdFirstRecognition?: boolean;
+  /** Drops the fake microphone's own silence, which counts toward the pause before a send. */
+  onlyTestFrames?: boolean;
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "cake-conversation-"));
   const userData = join(directory, "user-data"),
@@ -287,7 +290,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       ),
     )
     .toBe(true);
-  await page.evaluate(() => {
+  await page.evaluate((onlyTestFrames) => {
     const tracks: MediaStreamTrack[] = [];
     const contexts: AudioContext[] = [];
     const resume = AudioContext.prototype.resume;
@@ -303,6 +306,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       constructor(context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
         super(context, name, options);
         processors.push(this);
+        if (onlyTestFrames)
+          this.port.addEventListener("message", (event) => {
+            if (event.isTrusted && event.data instanceof Float32Array)
+              event.stopImmediatePropagation();
+          });
       }
     };
     const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -321,7 +329,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     Object.assign(globalThis, {
       conversationAudioFixture: { tracks, contexts, nodes, endedNodes, processors },
     });
-  });
+  }, onlyTestFrames);
   const configure = async (processingMode: "raw" | "utility" = "raw") => {
     await expect(async () => {
       const section = page.getByRole("button", { name: /Voice & Dictation/ });
@@ -1078,7 +1086,7 @@ test("voice mode survives a focus change, and a locked screen ends it with a rea
 });
 
 test("voice countdown ignores empty noise recognition, preserves typed text and still accepts a genuine yeah", async () => {
-  const f = await launch({ recognitionTexts: ["", "yeah"] });
+  const f = await launch({ recognitionTexts: ["", "yeah"], onlyTestFrames: true });
   try {
     await f.configure();
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
@@ -1126,7 +1134,10 @@ test("voice countdown ignores empty noise recognition, preserves typed text and 
 });
 
 test("live words appear in the focused composer, countdown cancellation retains them, and resumed speech sends the complete draft", async () => {
-  const f = await launch({ recognitionTexts: ["First thought", "and more"] });
+  const f = await launch({
+    recognitionTexts: ["First thought", "and more"],
+    onlyTestFrames: true,
+  });
   try {
     await f.configure();
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
@@ -1150,7 +1161,8 @@ test("live words appear in the focused composer, countdown cancellation retains 
     expect(f.responses).toHaveLength(0);
     await f.frames([[0.1, 8]]);
     await expect(input).toHaveValue("Typed prefix First thought and more");
-    await f.frames([[0, 30]]);
+    // Detection takes 4096 samples at a time, so three seconds need a little more than 30 frames.
+    await f.frames([[0, 35]]);
     await expect.poll(() => f.responses.length).toBe(1);
     await expect(input).toHaveValue("");
     await expect(
