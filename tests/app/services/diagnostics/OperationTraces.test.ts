@@ -4,6 +4,7 @@ import { Effect, FileSystem, Layer, Path, Schema, Tracer } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import type { DiagnosticsSearchInput } from "../../../../src/contracts/diagnostics/diagnostics-search";
+import { discoveryResultText } from "../../../../src/contracts/agent/discovery-result-text";
 import { ClientReport } from "../../../../src/contracts/diagnostics/client-report";
 import { searchDiagnostics } from "../../../../src/domain/diagnostics/searchDiagnostics";
 import {
@@ -12,12 +13,14 @@ import {
 } from "../../../../src/services/clients/ClientConnections";
 import { ClientReports } from "../../../../src/services/diagnostics/ClientReports";
 import { makeDiagnosticsLive } from "../../../../src/services/diagnostics/DiagnosticsLive";
+import { logLimits } from "../../../../src/services/diagnostics/log-budget";
 import { isLongOperation } from "../../../../src/services/diagnostics/long-operations";
 import { OperationTraces } from "../../../../src/services/diagnostics/OperationTraces";
 import {
   makeResourceIncidentsLive,
   ResourceIncidents,
 } from "../../../../src/services/diagnostics/ResourceIncidents";
+import { toJsonValue } from "../../../../src/utils/to-json-value";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const START = Date.parse("2026-12-26T10:00:00Z");
@@ -228,6 +231,88 @@ it.effect("reads a session's queue timeline by turn and batch after restart", ()
     expect(yield* timeline({ turnId: "turn-1" })).toEqual(lines);
     expect(yield* timeline({ batchId: "batch-1" })).toEqual(lines.slice(2));
     expect(yield* everythingWritten(directory)).not.toContain("SECRET");
+  }).pipe(Effect.provide(platform)),
+);
+
+/** The log as it is after exactly this much was written since the start of the UTC day. */
+const fillLog = Effect.fn(function* (directory: string, bytes: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const line = (note: string) =>
+    `${JSON.stringify({ timestamp: "2026-12-26T00:00:01.000Z", level: "INFO", message: ["Filler", { note }], event: "Filler" })}\n`;
+  const usual = line("x".repeat(900));
+  const rest = bytes % usual.length;
+  yield* fs.writeFileString(
+    path.join(directory, "desktop.log"),
+    line("x".repeat(900 + rest)) + usual.repeat(Math.floor(bytes / usual.length) - 1),
+  );
+});
+
+it.effect("after routine entries used their share, errors are kept and the gap is reported", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* fillLog(directory, logLimits.operational * 0.75 - logLimits.notice);
+    yield* Effect.gen(function* () {
+      expect((yield* page({ level: "info" })).gaps).toBeUndefined();
+      yield* Effect.logInfo("Routine");
+      yield* settle;
+      yield* TestClock.adjust("5 hours");
+      yield* Effect.logError("Thing broke");
+      yield* settle;
+      const found = yield* page({ since: "1h", level: "info", kinds: ["log"] });
+      expect(found.entries.map(({ summary }) => summary)).toEqual(["error: Thing broke"]);
+      expect(found.gaps).toEqual([
+        "desktop.log reached its daily size limit for routine entries at 2026-12-26T10:00:00.000Z. Until 2026-12-27T00:00:00.000Z, info entries were left out, so a missing one proves nothing.",
+      ]);
+      // Nothing is missing among warnings and errors.
+      expect((yield* page({ since: "1h" })).gaps).toBeUndefined();
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("a search over the time after the log was full says that silence proves nothing", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    const gap =
+      "desktop.log reached its daily size limit at 2026-12-26T10:00:00.000Z. Until 2026-12-27T00:00:00.000Z, entries were left out, errors too, so missing entries prove nothing.";
+    yield* fillLog(directory, logLimits.operational - logLimits.notice);
+    yield* Effect.gen(function* () {
+      yield* Effect.logError("Lost");
+      yield* settle;
+    }).pipe(Effect.provide(cake(directory)));
+    // Also after a restart, which must not let the file outgrow its limit.
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("5 hours");
+      for (let index = 0; index < 20; index++) yield* Effect.logError(`Lost ${index}`);
+      yield* settle;
+      const found = yield* page({ since: "1h", kinds: ["log"] });
+      expect(found.entries.filter(({ summary }) => summary.includes("Lost"))).toEqual([]);
+      expect(found.gaps).toEqual([gap]);
+      expect(
+        discoveryResultText(
+          "diagnostics.search",
+          toJsonValue({ ok: true, command: "diagnostics.search", value: found }),
+        ),
+      ).toContain(`gap: ${gap}`);
+      expect((yield* page({ until: "2026-12-26T09:59:00Z", since: "1d" })).gaps).toBeUndefined();
+      expect((yield* page({ since: "1h", kinds: ["trace"] })).gaps).toBeUndefined();
+      yield* fail("Things.write");
+      yield* settle;
+      const [saved] = (yield* page({ kinds: ["trace"], operation: "Things.write" })).entries;
+      expect(yield* searchDiagnostics({ id: saved!.id })).toMatchObject({ notes: [gap] });
+
+      const { size } = yield* (yield* FileSystem.FileSystem).stat(
+        (yield* Path.Path).join(directory, "desktop.log"),
+      );
+      expect(Number(size)).toBeLessThanOrEqual(logLimits.operational);
+      yield* TestClock.setTime(Date.parse("2026-12-27T00:00:01Z"));
+      yield* Effect.logError("Recorded again");
+      yield* settle;
+      const next = yield* page({ since: "2026-12-27T00:00:00Z", kinds: ["log"] });
+      expect(next.entries.map(({ summary }) => summary)).toEqual(["error: Recorded again"]);
+      expect(next.gaps).toBeUndefined();
+      expect((yield* page({ since: "1d" })).gaps).toEqual([gap]);
+    }).pipe(Effect.provide(cake(directory)));
   }).pipe(Effect.provide(platform)),
 );
 

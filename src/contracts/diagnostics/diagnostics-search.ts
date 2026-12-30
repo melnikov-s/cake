@@ -59,6 +59,8 @@ export const DiagnosticsPage = Schema.Struct({
   total: Schema.Int,
   nextOffset: Schema.NullOr(Schema.Int),
   entries: Schema.Array(DiagnosticEntry),
+  /** When a log had reached its daily limit, so that missing entries prove nothing. */
+  gaps: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export interface DiagnosticsPage extends Schema.Schema.Type<typeof DiagnosticsPage> {}
 
@@ -95,6 +97,7 @@ export const diagnosticsSearchDefinition = {
     "A trace ID joins a click or key press in a window, the requests it started, the operations and log lines behind them, and errors in that window.",
     "For a session timeline use sessionId and order: oldest. pid, turnId and batchId select log lines only. A missing exit has unknown cause; stopRequest=cake records intent, not proof of cause.",
     "Log entries below Warning are left out unless level, trace, sessionId, operation or a log identifier is given.",
+    "A gap line means a log had reached its daily size limit in the time searched. Entries missing from then on prove nothing.",
     "Error messages, chat text, paths and URLs are never recorded in traces and never shown here. Errors have a type, code and code locations in Cake's built files. A detail says which log file holds the rest.",
   ],
   examples: [

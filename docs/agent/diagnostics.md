@@ -20,6 +20,16 @@ Filters can be combined: `since`, `until`, `kinds`, `trace`, `sessionId`, `opera
 | `incident`  | Too much memory, CPU or disk writing, with its evidence                                               | The newest 20                                                 |
 | `operation` | What Cake did in the last five minutes, from memory. Only with `kinds: ["operation"]` or a `trace` ID | Until Cake quits; less than five minutes when it is very busy |
 
+## When the log is cut off
+
+Each host's log takes 2 MiB per UTC day. Routine info entries stop at three quarters of that; the rest is for warnings, errors, and session, merge and agent process entries. If a limit was reached in the time you search, the result has a `gap` line (`gaps` in JSON) with the log and the time from which entries are missing, until the UTC day ends:
+
+```text
+gap: desktop.log reached its daily size limit at 2026-12-26T10:00:00.000Z. Until 2026-12-27T00:00:00.000Z, entries were left out, errors too, so missing entries prove nothing.
+```
+
+Then do not conclude from "0 entries" that nothing went wrong. Saved traces and incidents have limits of their own and can still cover that time. The gap for info entries is only shown when the search includes them. Logs written by Cake builds from before this notice existed have no `gap` line: if a log has no entries at all for hours in which Cake was in use, treat that as unknown too.
+
 ## Follow a session through a restart
 
 ```json

@@ -1,6 +1,7 @@
 import {
   Array as Arr,
   Cause,
+  Clock,
   Context,
   Effect,
   FileSystem,
@@ -12,7 +13,7 @@ import {
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { countDiskWrite } from "./disk-write-ledger";
-import { diskDay, logAdmission, logLimits } from "./log-budget";
+import { diskDay, LOG_LIMIT_REACHED, logAdmission, logFileDay, logLimits } from "./log-budget";
 import { loggedFailure, type OperationRecorder } from "./operation-recorder";
 import { safeFields } from "./safe-fields";
 import type { ShutdownRecord } from "./shutdown-diagnostics";
@@ -46,7 +47,7 @@ export const makeShutdownLogWriter = (
       if (day === today && spent + size > logLimits.shutdown) return;
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       const current = existsSync(file) ? statSync(file) : undefined;
-      const yesterday = current && diskDay(current.mtimeMs) !== today;
+      const yesterday = current && day !== today && logFileDay(file) !== today;
       if (day !== today) {
         day = today;
         spent = yesterday ? 0 : (current?.size ?? 0);
@@ -73,6 +74,11 @@ export const makeShutdownLogWriter = (
   };
 };
 
+interface LogRecord {
+  readonly line: string;
+  readonly day: number;
+}
+
 /** Host-owned operational logs, separate from Pi's transcript authority. */
 export const makeBackendLoggingLive = (
   directory: string,
@@ -90,6 +96,7 @@ export const makeBackendLoggingLive = (
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const fiber = yield* Effect.fiber;
+    const clock = yield* Clock.Clock;
     const file = path.join(directory, `${host}.log`);
     const maxBytes = options?.maxFileBytes ?? logLimits.operational;
     const dailyBytes = options?.dailyBytes ?? logLimits.operational;
@@ -97,10 +104,13 @@ export const makeBackendLoggingLive = (
     yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
     const current = (yield* fs.exists(file)) ? yield* fs.stat(file) : undefined;
     let bytes = Number(current?.size ?? 0);
-    let day = current?.mtime._tag === "Some" ? diskDay(current.mtime.value.getTime()) : diskDay();
+    let day = current ? logFileDay(file) : undefined;
+    // Counted when a line is accepted, so that waiting lines are included.
     let spent = bytes;
+    let spentDay = day;
     let pending = 0;
     const admit = logAdmission();
+    const noticeDays = new Map<"routine" | "all", number>();
 
     const rotate = Effect.fn("BackendLogging.rotate")(function* () {
       for (let index = logLimits.backups; index >= 1; index--) {
@@ -113,14 +123,8 @@ export const makeBackendLoggingLive = (
       bytes = 0;
     });
     const write = Effect.fn("BackendLogging.write")(
-      function* (records: string[]) {
+      function* (records: LogRecord[]) {
         pending = 0;
-        const today = diskDay();
-        if (day !== today) {
-          if (bytes) yield* rotate();
-          day = today;
-          spent = 0;
-        }
         let chunk = "";
         const append = Effect.fnUntraced(function* () {
           if (!chunk) return;
@@ -128,16 +132,20 @@ export const makeBackendLoggingLive = (
           countDiskWrite(file, chunk);
           chunk = "";
         });
-        for (const line of records) {
+        for (const { line, day: today } of records) {
           const size = Buffer.byteLength(line);
-          if (size + spent > dailyBytes) continue;
+          // By the time in the line, not of this write: a file holds exactly one day.
+          if (day !== today) {
+            yield* append();
+            if (bytes) yield* rotate();
+            day = today;
+          }
           if (bytes + size > maxBytes) {
             yield* append();
             yield* rotate();
           }
           chunk += line;
           bytes += size;
-          spent += size;
         }
         yield* append();
       },
@@ -147,7 +155,7 @@ export const makeBackendLoggingLive = (
     // Logger.batched serializes flushes and drains on scope close. Bound its input, not
     // just its output. A slow disk can hold one more in-flight chunk of the same size.
     const batched = yield* Logger.batched(
-      Logger.make<string, string>(({ message }) => message),
+      Logger.make<LogRecord, LogRecord>(({ message }) => message),
       {
         window: "250 millis",
         flush: write,
@@ -203,14 +211,36 @@ export const makeBackendLoggingLive = (
         const size = Buffer.byteLength(line);
         // Leave room for exits, state transitions and failures after routine traffic.
         const important = level !== "INFO" || /^(Agent process |Session |Merge )/.test(title ?? "");
-        if (
-          size > limit ||
-          pending + size > logLimits.pending ||
-          (day === diskDay() && pending + spent + size > dailyBytes * (important ? 1 : 0.75))
-        )
+        const today = diskDay(event.date.getTime());
+        if (spentDay !== today) {
+          spentDay = today;
+          spent = 0;
+        }
+        const add = (text: string) => {
+          const added = Buffer.byteLength(text);
+          pending += added;
+          spent += added;
+          batched.log({ ...event, message: { line: text, day: today } });
+        };
+        const fits = (added: number, share: number) => spent + added <= dailyBytes * share;
+        if (!fits(size + logLimits.notice, important ? 1 : 0.75)) {
+          // Without this line, the silence that follows reads as "nothing went wrong".
+          const missing = important ? "all" : "routine";
+          if (noticeDays.get(missing) === today) return;
+          noticeDays.set(missing, today);
+          const notice =
+            JSON.stringify({
+              timestamp,
+              level: "WARN",
+              message: [LOG_LIMIT_REACHED, { routineOnly: !important }],
+              event: LOG_LIMIT_REACHED,
+            }) + "\n";
+          // The routine notice must leave room for the other one.
+          if (fits(Buffer.byteLength(notice) + (important ? 0 : logLimits.notice), 1)) add(notice);
           return;
-        pending += size;
-        batched.log({ ...event, message: line });
+        }
+        if (size > limit || pending + size > logLimits.pending) return;
+        add(line);
       } catch {
         // Bad getters and cyclic data must not turn logging into a backend failure.
       }
@@ -226,7 +256,7 @@ export const makeBackendLoggingLive = (
               logLevel: "Warn",
               cause: Cause.empty,
               fiber,
-              date: new Date(),
+              date: new Date(clock.currentTimeMillisUnsafe()),
             });
         };
       }),

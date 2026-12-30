@@ -14,6 +14,7 @@ import type {
   TraceNeighbour,
   TraceOperation,
 } from "../../contracts/diagnostics/saved-trace";
+import { diskDay, diskDayStart, LOG_LIMIT_REACHED } from "../../services/diagnostics/log-budget";
 import { OperationalLogs, type LogEntry } from "../../services/diagnostics/OperationalLogs";
 import { OperationTraces } from "../../services/diagnostics/OperationTraces";
 import { ResourceIncidents } from "../../services/diagnostics/ResourceIncidents";
@@ -194,6 +195,39 @@ const includes = (parts: readonly (string | undefined)[], query: string | undefi
   !query || parts.some((part) => part?.toLowerCase().includes(query.toLowerCase()));
 const ranks = { info: 0, warning: 1, error: 2 };
 
+/** When a log left entries out because of its daily limit, which holds until the UTC day ends. */
+const logGaps = Effect.fn("Diagnostics.logGaps")(function* (
+  since: number,
+  until: number,
+  level: DiagnosticsSearchInput["level"] = "info",
+) {
+  const notices = (yield* (yield* OperationalLogs).read({
+    since: diskDayStart(diskDay(since)),
+    until,
+    containing: LOG_LIMIT_REACHED,
+  })).filter(
+    ({ event, fields }) =>
+      event === LOG_LIMIT_REACHED && (level === "info" || fields?.routineOnly !== true),
+  );
+  // Newest first, so the first notice of a day stays: a restart can add another.
+  const first = new Map(
+    notices.map(({ at, file, fields }) => {
+      const log = file.replace(/\.\d$/, "");
+      const routineOnly = fields?.routineOnly === true;
+      return [`${log} ${diskDay(at)} ${routineOnly}`, { at, log, routineOnly }];
+    }),
+  );
+  return [...first.values()].map(({ at, log, routineOnly }) =>
+    words(
+      `${log} reached its daily size limit${routineOnly ? " for routine entries" : ""} at ${new Date(at).toISOString()}.`,
+      `Until ${new Date(diskDayStart(diskDay(at) + 1)).toISOString()},`,
+      routineOnly
+        ? "info entries were left out, so a missing one proves nothing."
+        : "entries were left out, errors too, so missing entries prove nothing.",
+    ),
+  );
+});
+
 const search = Effect.fn("Diagnostics.search")(function* (input: DiagnosticsSearchInput) {
   const now = yield* Clock.currentTimeMillis;
   const since = moment(input.since ?? "1h", now);
@@ -252,11 +286,13 @@ const search = Effect.fn("Diagnostics.search")(function* (input: DiagnosticsSear
   // Reverse equal timestamps too: log files are read from the end.
   if (input.order === "oldest") matching.reverse();
   const { items, total, nextOffset } = agentListPage(matching, input);
+  const gaps = kinds.includes("log") ? yield* logGaps(since, until, level) : [];
   const page: DiagnosticsPage = {
     since: new Date(since).toISOString(),
     total,
     nextOffset,
     entries: items.map(({ entry }) => entry),
+    ...(gaps.length ? { gaps } : null),
   };
   return page;
 });
@@ -357,6 +393,13 @@ const detail = Effect.fn("Diagnostics.detail")(function* (id: string) {
   }
   const saved = yield* traces.read(id);
   if (saved) {
+    const end = Date.parse(saved.at);
+    const notes = [
+      ...(saved.omitted
+        ? [`${saved.omitted} shorter operations of this trace were not saved.`]
+        : []),
+      ...(yield* logGaps(end - saved.ms, end)),
+    ];
     const result: DiagnosticDetail = {
       ...fromTrace(saved).entry,
       ...(saved.fields ? { fields: saved.fields } : null),
@@ -365,9 +408,7 @@ const detail = Effect.fn("Diagnostics.detail")(function* (id: string) {
       ownTime: ownTimes(saved.ownTime),
       ...(saved.alongside.length ? { alongside: neighbours(saved.alongside) } : null),
       log: yield* logOf(saved.trace, now),
-      ...(saved.omitted
-        ? { notes: [`${saved.omitted} shorter operations of this trace were not saved.`] }
-        : null),
+      ...(notes.length ? { notes } : null),
     };
     return result;
   }
@@ -387,19 +428,24 @@ const detail = Effect.fn("Diagnostics.detail")(function* (id: string) {
   const stored = (yield* traces.saved(now - RETENTION_MS)).filter(({ trace }) => trace === id);
   const first = live?.operations[0];
   if (!first && !log.length && !stored.length) return undefined;
+  const at = first
+    ? new Date(traces.recorder.wallTime(live.start)).toISOString()
+    : (log[0]?.at ?? stored[0]!.at);
+  const notes = [
+    ...stored.map((trace) => `Saved as ${trace.id}`),
+    ...(yield* logGaps(Date.parse(at), first ? now : Date.parse(at))),
+  ];
   const result: DiagnosticDetail = {
     id,
     trace: id,
-    at: first
-      ? new Date(traces.recorder.wallTime(live.start)).toISOString()
-      : (log[0]?.at ?? stored[0]!.at),
+    at,
     kind: "operation",
     summary: first
       ? `${live.operations.length} operations in memory, starting with ${first.name}`
       : "No longer in memory",
     ...(live ? { timeline: timeline(live.operations), ownTime: ownTimes(live.ownTime) } : null),
     log,
-    ...(stored.length ? { notes: stored.map((trace) => `Saved as ${trace.id}`) } : null),
+    ...(notes.length ? { notes } : null),
   };
   return result;
 });

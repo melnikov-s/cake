@@ -188,6 +188,27 @@ it("rotates bounded logs and degrades to console on disk failure without failing
   expect(target.warn).toHaveBeenCalledTimes(1);
 });
 
+it("does not charge a receipt file with several days to today", () => {
+  const directory = mkdtempSync(join(tmpdir(), "cake-shutdown-days-"));
+  directories.push(directory);
+  const file = join(directory, "desktop-shutdown.log");
+  const record = (operation: string, at: Date): ShutdownRecord => ({
+    timestamp: at.toISOString(),
+    run: "run",
+    event: "started",
+    operation,
+    elapsedMs: 0,
+  });
+  const old = `${JSON.stringify(record("old", new Date(Date.now() - 3 * 86_400_000)))}\n`;
+  writeFileSync(file, old.repeat(Math.ceil((300 * 1024) / old.length)));
+  const start = () => makeShutdownLogWriter(directory, "desktop", { console: quietConsole() });
+  start()(record("first", new Date()));
+  start()(record("second", new Date()));
+  expect(readFileSync(file, "utf8")).toMatch(/"first".*\n.*"second"/);
+  expect(readFileSync(file, "utf8")).not.toContain('"old"');
+  expect(readdirSync(directory)).toHaveLength(2);
+});
+
 it("reports real Git service calls already outstanding at quit, with distinct safe IDs", async () => {
   const gates = [deferred<string>(), deferred<string>()] as const;
   const entered = deferred<void>();

@@ -301,7 +301,10 @@ export function discoveryResultText(command: string, value: JsonValue): string |
       const { value: found } = Schema.decodeUnknownSync(DiagnosticsSearchOutput)(value);
       return "entries" in found
         ? table(
-            `${heading("entries", found)} since ${found.since}`,
+            [
+              `${heading("entries", found)} since ${found.since}`,
+              ...(found.gaps ?? []).map((gap) => `gap: ${gap}`),
+            ].join("\n"),
             ["at", "kind", "summary", "session", "trace", "id"],
             found.entries.map((item) => [
               item.at,

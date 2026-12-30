@@ -1,5 +1,7 @@
-import { diagnosticId } from "./responsiveness-diagnostics";
+import { closeSync, openSync, readSync } from "node:fs";
+import { Option, Schema } from "effect";
 import type { SafeFields } from "../../contracts/diagnostics/saved-trace";
+import { diagnosticId } from "./responsiveness-diagnostics";
 
 export const logLimits = {
   backups: 3,
@@ -7,11 +9,40 @@ export const logLimits = {
   shutdown: 256 * 1024,
   record: 64 * 1024,
   pending: 256 * 1024,
+  /** Kept free so that reaching the daily limit can itself be recorded. */
+  notice: 256,
 };
 
-/** One day's allowance fits in one file. Its mtime and size survive a restart without
- * any counter writes. Roll on the first actual write of a new UTC day, never on idle. */
-export const diskDay = (time = Date.now()) => Math.floor(time / 86_400_000);
+const DAY_MS = 86_400_000;
+export const diskDay = (time = Date.now()) => Math.floor(time / DAY_MS);
+export const diskDayStart = (day: number) => day * DAY_MS;
+
+/** Title of the line that says what the log leaves out for the rest of its UTC day. */
+export const LOG_LIMIT_REACHED = "Cake log limit reached";
+
+const decodeFirstLine = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ timestamp: Schema.String })),
+);
+
+/** The UTC day a log file belongs to. Files roll on the first write of a new day, so its first
+ * line tells, and its size is what that day has used, also after a restart. The mtime does not
+ * tell: a file from before daily rolling holds many days, and must not be charged to today. */
+export function logFileDay(file: string): number | undefined {
+  try {
+    const descriptor = openSync(file, "r");
+    try {
+      const head = Buffer.alloc(logLimits.record);
+      const length = readSync(descriptor, head, 0, head.length, 0);
+      const line = head.toString("utf8", 0, length).split("\n", 1)[0];
+      const at = Date.parse(Option.getOrUndefined(decodeFirstLine(line))?.timestamp ?? "");
+      return Number.isNaN(at) ? undefined : diskDay(at);
+    } finally {
+      closeSync(descriptor);
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 /** Before Logger.batched: it otherwise retains every message until the next flush.
  * Never retain the event, fiber, or a caller's object. */

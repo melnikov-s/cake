@@ -196,6 +196,52 @@ it.effect("charges the byte quota across restarts and reserves space for lifecyc
   }).pipe(Effect.provide(platform)),
 );
 
+it.effect("does not charge a log file with several days to today, and rolls it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const file = path.join(directory, "desktop.log");
+    const now = Date.parse("2026-12-30T07:35:30Z");
+    yield* TestClock.setTime(now);
+    const line = (at: string) =>
+      `${JSON.stringify({ message: ["Old", { note: "x".repeat(400) }], level: "INFO", timestamp: at })}\n`;
+    // As a version without daily rolling left it: too large, and last written just now.
+    yield* fs.writeFileString(
+      file,
+      line("2026-12-28T15:42:12.926Z").repeat(8) + line("2026-12-30T07:35:28.683Z"),
+    );
+    yield* fs.utimes(file, new Date(now), new Date(now));
+    yield* Effect.logInfo("After the restart").pipe(
+      Effect.provide(makeBackendLoggingLive(directory, "desktop", { dailyBytes: 2048 })),
+    );
+    expect(yield* fs.readFileString(file)).toContain("After the restart");
+    expect(yield* fs.readFileString(`${file}.1`)).toContain("2026-12-30T07:35:28.683Z");
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("keeps each UTC day in its own file with its own allowance", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const file = (yield* Path.Path).join(directory, "desktop.log");
+    yield* TestClock.setTime(Date.parse("2026-12-29T23:59:59.900Z"));
+    yield* Effect.gen(function* () {
+      for (let index = 0; index < 40; index++) yield* Effect.logWarning(`Yesterday ${index}`);
+      // Both days are in one batch.
+      yield* TestClock.adjust("150 millis");
+      yield* Effect.logWarning("Today");
+    }).pipe(Effect.provide(makeBackendLoggingLive(directory, "desktop", { dailyBytes: 2048 })));
+    const today = yield* fs.readFileString(file);
+    expect(today).toContain("Today");
+    expect(today).not.toContain("Yesterday");
+    const yesterday = yield* fs.readFileString(`${file}.1`);
+    expect(yesterday).not.toContain("Today");
+    expect(yesterday.match(/"event":"Cake log limit reached"/g)).toHaveLength(1);
+    expect(Buffer.byteLength(yesterday)).toBeLessThanOrEqual(2048);
+  }).pipe(Effect.provide(platform)),
+);
+
 it.effect("unavailable log directories do not prevent the backend from running", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
