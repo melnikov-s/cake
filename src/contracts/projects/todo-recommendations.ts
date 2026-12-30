@@ -119,7 +119,7 @@ export const emptyTodoRecommendations = (): TodoRecommendations => ({
 });
 
 /** After this many skips the user is asked whether to close the to-do, once its turn comes again. */
-export const SKIPS_BEFORE_ASKING = 2;
+const SKIPS_BEFORE_ASKING = 2;
 
 /** What the sessions and subagents that to-dos link do now. */
 export interface LinkedWork {
