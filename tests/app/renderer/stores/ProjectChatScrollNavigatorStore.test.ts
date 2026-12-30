@@ -67,6 +67,16 @@ it("becomes the live chat once a newer page reaches it, without a gap or a repea
   expect(f.shown()).toEqual(range(10, 81));
 });
 
+it("prepends a joined window ahead of previously loaded history without replacing it", async () => {
+  const f = setup({ jump: { parts: messages(20, 50), cursor: "older" } });
+  const history = f.model.earlierParts;
+  f.pager.prepend(messages(40, 60), "middle");
+  expect(await f.navigator.jump("jump", "m20")).toBe(true);
+  expect(f.model.earlierParts).toBe(history);
+  expect(f.shown()).toEqual(range(20, 80));
+  expect(f.pager.nextCursor).toBe("older");
+});
+
 it("lands in the live chat when the page of a heading already reaches it", async () => {
   const f = setup({ jump: { parts: messages(45, 65), newerCursor: "n1" } });
   expect(await f.navigator.jump("jump", "m50")).toBe(true);

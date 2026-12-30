@@ -200,7 +200,8 @@ it.each([0, 2, 4, 8])(
       await act(async () => session.todos.selectConversation(task.id));
       const edge = () => document.querySelector('[data-slot="history-edge"]');
       await edges.settle();
-      expect(session.model.earlierParts).toHaveLength(0);
+      const loaded = session.model.earlierParts;
+      expect(loaded).toHaveLength(0);
       expect(screen.queryByText("Search further back")).toBeNull();
       if (gap) {
         expect(edge()).not.toBeNull();
@@ -211,7 +212,8 @@ it.each([0, 2, 4, 8])(
       // Only skipped payloads outside the short cache are fetched again on demand.
       const reads = gap + 1 + Math.max(0, gap - 4);
       expect(history).toHaveBeenCalledTimes(reads);
-      expect(session.model.earlierParts).toHaveLength(gap);
+      expect(session.model.earlierParts).toBe(loaded);
+      expect(loaded).toHaveLength(gap);
       expect(session.history.hasMore).toBe(true);
       expect(edge()).toBeNull();
       await act(async () => {

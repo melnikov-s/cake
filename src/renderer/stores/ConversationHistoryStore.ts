@@ -7,6 +7,18 @@ import { todoMessageMatches } from "../lib/todo-message-matches";
 import { describeError } from "../lib/error-details";
 import { readableParts } from "../reducers/readableParts";
 
+// A gap can span enough pages to exceed the argument limit of unshift(...parts).
+// Shift the existing history once and publish the entire range together.
+function prependParts(history: UiPart[], parts: readonly UiPart[]) {
+  if (!parts.length) return;
+  batch(() => {
+    const previous = history.length;
+    history.length += parts.length;
+    if (previous) history.copyWithin(parts.length, 0, previous);
+    for (const [index, part] of parts.entries()) history[index] = part;
+  });
+}
+
 /** Window-local paging workflow. Pi owns disk originals; Conversation owns their
  * transient projection. One request at a time; disposal cancels reads, never model runs. */
 export class ConversationHistoryStore extends Store<{
@@ -103,7 +115,7 @@ export class ConversationHistoryStore extends Store<{
   /** Adds messages read elsewhere that end where the loaded ones start; `cursor` continues them. */
   prepend(parts: readonly UiPart[], cursor: string | undefined) {
     this.cancel();
-    this.props.model.earlierParts = observable([...parts, ...this.props.model.earlierParts]);
+    prependParts(this.props.model.earlierParts, parts);
     this.cursor = cursor;
     this.loaded = true;
   }
@@ -194,8 +206,7 @@ export class ConversationHistoryStore extends Store<{
           range.push(uniqueParts(page.parts, ids));
         }
         batch(() => {
-          if (range.length === 1) model.earlierParts.unshift(...range[0]!);
-          else model.earlierParts = observable([...range.reverse().flat(), ...model.earlierParts]);
+          prependParts(model.earlierParts, range.length === 1 ? range[0]! : range.reverse().flat());
           for (const key of pages.keys()) this.completedCursors.add(key);
           this.cursor = next;
           this.loaded = true;
