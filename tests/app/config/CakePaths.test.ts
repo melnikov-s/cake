@@ -19,6 +19,7 @@ describe("resolveCakePaths", () => {
       piAgent: "/Users/fixture/.pi/agent",
       piSessions: "/Users/fixture/.pi/agent/sessions",
       piResolvedSessions: "/Users/fixture/.pi/agent/resolved-sessions",
+      widgetTemplates: "/Users/fixture/.cake/widget-templates",
       piCakeSessions: "/Users/fixture/.cake/pi",
       piReviewSessions: "/Users/fixture/.cake/pi/review-sessions",
       piWidgetSessions: "/Users/fixture/.cake/pi/widget-sessions",

@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
+import { Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { expect, vi } from "vitest";
+import { ArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-lineage";
+import type { JsonValue } from "../../../../src/contracts/serialization/json-contract";
+import { inlineWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import { collectGarbage } from "../../../../src/domain/artifacts/artifactGarbageCollection";
 import type {
@@ -521,6 +524,202 @@ it.effect("instantiates a project skill's widget template from an integration se
         const state = yield* session.call("artifacts.state.read", { lineageId: "my-board" });
         expect(state.result).toMatchObject({ version: 1, value: { notes: [] } });
         noPi();
+      }),
+      root,
+    );
+  }),
+);
+
+const page = (text: string) => `<!doctype html><html><body><h1>${text}</h1></body></html>`;
+const programOf = Effect.fn("Test.programOf")(function* (lineageId: string) {
+  const id = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(lineageId);
+  const snapshot = (yield* (yield* ArtifactStorage).read(id))?.snapshot;
+  return snapshot?.kind === "widget" ? snapshot.payload.source : undefined;
+});
+it.effect("saves, uses, replaces, restores and removes one of Cake's own widget templates", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const templates = join(root, "widget-templates");
+    const saved = Effect.promise(() => readdir(templates).catch(() => []));
+    const board = {
+      name: "seats",
+      description: "Seats of a room",
+      instructions: "Data: {seats: number}.",
+      language: "html",
+      source: page("Version one"),
+      sample: { seats: 4 },
+    };
+    const rendered: JsonValue[] = [];
+    yield* inBackend(
+      Effect.gen(function* () {
+        const { call } = yield* openSession;
+        const instance = (id: string) => ({
+          id,
+          title: "Seats",
+          template: "seats",
+          initialState: { seats: 12 },
+          fallback: { markdown: "12 seats" },
+        });
+
+        // A session with no template gets nothing saved by calls that fail.
+        for (const [change, reason] of [
+          [{ source: page("cannot start") }, "ReferenceError"],
+          [{ language: "react", source: "export default function (" }, "Expected identifier"],
+          [
+            { language: "react", source: 'import "not-installed"; export default () => null' },
+            "not-installed",
+          ],
+          [{ name: "../escape" }, "Invalid widgets.templates.save input"],
+          [{ name: ".versions" }, "Invalid widgets.templates.save input"],
+          [{ name: "Seats/board" }, "Invalid widgets.templates.save input"],
+          [{ description: "Two\nlines" }, "Invalid widgets.templates.save input"],
+        ] as const) {
+          const failed = yield* call("widgets.templates.save", { ...board, ...change });
+          expect(failed.row?.state, JSON.stringify(change)).toBe("error");
+          expect(failed.result).toContain(reason);
+          expect(yield* saved).toEqual([]);
+        }
+        rendered.length = 0;
+
+        const first = yield* call("widgets.templates.save", board);
+        expect(first.result).toMatchObject({ name: "seats", saved: true });
+        expect(first.result).not.toHaveProperty("replacedVersion");
+        expect(first.row?.outputContent).toContainEqual(expect.objectContaining({ type: "image" }));
+        expect(rendered).toEqual([{ seats: 4 }]);
+
+        const { result: list } = yield* call("widgets.templates.list", {});
+        expect(list.templates).toEqual([{ name: "seats", description: "Seats of a room" }]);
+        const { result: guide } = yield* call("widgets.templates.read", { name: "seats" });
+        expect(guide).toMatchObject({
+          instructions: "Data: {seats: number}.",
+          previousVersions: [],
+        });
+        expect(guide).not.toHaveProperty("source");
+        // The example call works as it is.
+        const example = yield* call(guide.example.command, guide.example.input);
+        expect(example.row).toMatchObject({ artifactId: "my-seats", artifactRevision: 1 });
+        expect(rendered.at(-1)).toEqual({ seats: 4 });
+        const made = yield* call("widgets.instantiate", instance("hall"));
+        expect(made.result).toMatchObject({
+          execution: { reusedFrom: "template:seats", compiled: true },
+        });
+
+        const second = yield* call("widgets.templates.save", {
+          ...board,
+          source: page("Version two"),
+        });
+        expect(second.result).toMatchObject({ replacedVersion: 1 });
+        // A failed replacement keeps the current version.
+        yield* call("widgets.templates.save", { ...board, source: page("cannot start") });
+        const { result: current } = yield* call("widgets.templates.read", {
+          name: "seats",
+          source: true,
+        });
+        expect(current).toMatchObject({ source: page("Version two"), previousVersions: [1] });
+        expect(yield* programOf("hall")).toContain("Version one");
+        expect(
+          (yield* call("widgets.update-from-template", { lineageId: "hall" })).result,
+        ).toMatchObject({ updated: true, template: "seats" });
+        expect(yield* programOf("hall")).toContain("Version two");
+
+        expect((yield* call("widgets.templates.restore", { name: "seats" })).result).toEqual({
+          name: "seats",
+          restored: 1,
+          replaced: 2,
+        });
+        yield* call("widgets.instantiate", instance("older-again"));
+        expect(yield* programOf("older-again")).toContain("Version one");
+
+        expect((yield* call("widgets.templates.remove", { name: "seats" })).result).toEqual({
+          name: "seats",
+          removed: true,
+          keptAsVersion: 3,
+        });
+        expect((yield* call("widgets.templates.list", {})).result).toMatchObject({
+          templates: [],
+          removed: ["seats"],
+        });
+        const gone = yield* call("widgets.instantiate", instance("too-late"));
+        expect(gone.result).toContain("Cake has no template with that name either");
+        const stuck = yield* call("widgets.update-from-template", { lineageId: "hall" });
+        expect(stuck.row?.state).toBe("error");
+        // Widgets that were made from it stay as they are.
+        expect(yield* programOf("hall")).toContain("Version two");
+        expect(
+          (yield* call("artifacts.present", { reference: "cake://artifact/hall" })).row,
+        ).toMatchObject({ artifactId: "hall", artifactRevision: 2 });
+        expect((yield* call("artifacts.state.read", { lineageId: "hall" })).result).toMatchObject({
+          value: { seats: 12 },
+        });
+        noPi();
+      }),
+      root,
+      interactive,
+      (_sessionId, { token }, _signal, initialState = null) =>
+        Effect.suspend(() => {
+          rendered.push(initialState);
+          return inlineWidgetDocument(token)?.includes("cannot start")
+            ? Effect.fail(
+                new RenderedWidgetCaptureError({
+                  kind: "widget",
+                  message: "ReferenceError: board is not defined",
+                }),
+              )
+            : Effect.succeed({ pngBase64: pixel, diagnostics: [] });
+        }),
+    );
+  }),
+);
+
+it.effect("prefers a project skill's template to Cake's own of the same name, and says so", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const skill = join(root, ".agents", "skills", "board");
+    yield* Effect.promise(async () => {
+      await mkdir(skill, { recursive: true });
+      await writeFile(join(skill, "SKILL.md"), "---\nname: board\ndescription: A board\n---\n");
+      await writeFile(
+        join(skill, "widget.json"),
+        JSON.stringify({ language: "html", source: "board.html" }),
+      );
+      await writeFile(join(skill, "board.html"), page("From the skill"));
+    });
+    yield* inBackend(
+      Effect.gen(function* () {
+        const { call } = yield* openSession;
+        const make = (id: string) =>
+          call("widgets.instantiate", {
+            id,
+            title: "Board",
+            template: "board",
+            initialState: {},
+            fallback: { markdown: "A board." },
+          });
+        const saved = yield* call("widgets.templates.save", {
+          name: "board",
+          description: "A board",
+          instructions: "Data: {}.",
+          language: "html",
+          source: page("From Cake"),
+          sample: {},
+        });
+        expect(saved.result.notice).toContain("means the skill's template");
+        expect((yield* call("widgets.templates.read", { name: "board" })).result.notice).toContain(
+          "means the skill's template",
+        );
+        expect((yield* make("one")).result.execution.reusedFrom).toBe("skill:board");
+
+        // A broken skill template fails; it doesn't turn into another program.
+        yield* Effect.promise(() => writeFile(join(skill, "widget.json"), "{}"));
+        const broken = yield* call("widgets.update-from-template", { lineageId: "one" });
+        expect(broken.result).toContain("could not be prepared");
+
+        // Without a template of its own, the skill no longer hides Cake's.
+        yield* Effect.promise(() => rm(join(skill, "widget.json")));
+        expect(
+          (yield* call("widgets.update-from-template", { lineageId: "one" })).result,
+        ).toMatchObject({ updated: true });
+        expect(yield* programOf("one")).toContain("From Cake");
       }),
       root,
     );

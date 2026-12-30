@@ -47,6 +47,7 @@ import { makePiAgentResourcesLive } from "../services/pi/live/PiAgentResourcesLi
 import { makePiModelsLive } from "../services/pi/live/PiModelsLive";
 import { makeMcpSettingsLayer } from "../services/pi/McpSettings";
 import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
+import { makeWidgetTemplatesLive } from "../services/widgets/WidgetTemplatesLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { PermanentChatsLive } from "../layers/PermanentChats";
 import {
@@ -249,6 +250,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ).pipe(Layer.provide(makeProcessMeterLive(hostProcesses))),
     makeChatMemoryStorageLive(paths.state),
     makeModelPresetPromptsLive(paths.prompts),
+    makeWidgetTemplatesLive(paths.widgetTemplates),
     makeAppearanceStorageLive(paths.state),
     makeLocalMcpSettingsLive(paths.state),
     LocalMcpServer.layer,

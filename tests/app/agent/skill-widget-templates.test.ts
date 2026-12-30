@@ -26,6 +26,10 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
+const unused = async (): Promise<never> => {
+  throw new Error("Not used here");
+};
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "cake-skill-templates-"));
   roots.push(root);
@@ -212,6 +216,14 @@ describe("skill-supplied widget templates", () => {
       compileArtifactBrowser: f.compile,
       captureWidgetInstance: f.captureWidgetInstance,
       persistArtifact: f.persistArtifact,
+      templateLibrary: {
+        list: async () => ({ templates: [{ name: "seats", description: "Seats" }], removed: [] }),
+        read: unused,
+        load: unused,
+        save: unused,
+        restore: unused,
+        remove: unused,
+      },
       onEvent: () => undefined,
     });
     try {
@@ -244,6 +256,13 @@ describe("skill-supplied widget templates", () => {
         new AbortController().signal,
       );
       expect(JSON.stringify(help)).toContain("keeps its ID, links, attachments");
+      expect(
+        await runtime.callCakeOperation?.(
+          "widgets.templates.list",
+          {},
+          new AbortController().signal,
+        ),
+      ).toMatchObject({ total: 1, templates: [{ name: "seats" }] });
     } finally {
       await runtime.dispose();
     }

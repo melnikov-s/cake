@@ -59,7 +59,10 @@ const operations = {
     debug.stack debug.start debug.status debug.stop debug.variables enter open script.run
     selections.add selections.clear selections.list selections.remove selections.set
   `,
-  widgets: `attach attachments detach instantiate present update-from-template`,
+  widgets: `
+    attach attachments detach instantiate present templates.list templates.read templates.remove
+    templates.restore templates.save update-from-template
+  `,
   worktrees: `
     assignQueueRepair discard holdMergeWork merge merge-and-resolve mergeNow mergeQueue
     proposeSquashMessage rebase rejectMergeWork reportReadiness requestCorrection

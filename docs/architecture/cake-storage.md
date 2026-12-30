@@ -46,6 +46,9 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── artifacts/
 │   └── reviews/
 ├── prompts/                       # Model preset Markdown prompt files
+├── widget-templates/              # WidgetTemplates; one folder per template, usable from every chat
+│   ├── <name>/                    # SKILL.md, widget.json, the source and sample.json
+│   └── .versions/<name>/<n>/      # Replaced and removed versions, the newest 20 per name
 ├── pi/
 │   ├── review-sessions/
 │   ├── widget-sessions/
@@ -95,6 +98,31 @@ Earlier builds kept the Mac's appearance in `window-state.json` and the to-do li
 the old values stay in place for the previous one, and `imported` tells whether that build changed
 them since. If `appearance.json` can't be read, Cake uses the defaults and refuses changes instead
 of overwriting the file.
+
+## Widget templates
+
+`WidgetTemplates` owns `CakePaths.widgetTemplates` (`$CAKE_HOME/widget-templates`, default
+`~/.cake/widget-templates`). The files are the only copy: nothing about them is in
+`application.json`, no list is cached, and each call reads the folder. The commands that use them are in the
+[artifact protocol](s4-artifact-protocol.md#cakes-own-widget-templates). Cake ships no template.
+
+A template is a folder with the format of a skill that has a widget template: `SKILL.md` with
+`name` (equal to the folder's), a one-line `description` and the instructions; `widget.json` with
+language and source file; and the source. `sample.json` is the data of the example call; a folder
+copied here by hand can lack it. An incomplete folder and hidden folders are not listed.
+
+- **Names** are lowercase letters, digits and hyphens, up to 64. They are checked before a path is
+  built. Files are read only if they resolve inside the template's folder, and previous versions
+  are written only inside the root, also when something there is a symbolic link.
+- **Saving** writes the new version to a hidden folder beside the current one. Then the current
+  folder moves to `.versions/<name>/<n>`, with the next number, and the new one takes its place. If
+  that fails, the current one moves back. If Cake stops between the two moves, the template is
+  missing and `widgets.templates.restore` brings it back.
+- **Removing** is the first of these moves, so it can be undone too. **Restoring** copies a version
+  back with all its files, and keeps what it replaces.
+- Reads and writes run one at a time in the backend that owns this home folder.
+
+Widgets hold their own copy of the program, so no change here reaches an existing widget.
 
 ## Model preset prompts
 

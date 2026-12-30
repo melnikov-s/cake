@@ -5,7 +5,7 @@ import type { CakeOperationOptions } from "./cake-operation-options";
 import type { JsonObject, JsonValue } from "../serialization/json-contract";
 
 export const cakeToolDescription =
-  "Cake controls: {command,input}. Known commands need no discovery; {} lists topics, <topic> lists commands, <operation>.help gives inputs, .output-schema gives results. Programmatic calls return {command,result} JSON; agent text is compact. Static HTML: html.present; interactive: widgets.present; prepared skill: widgets.instantiate directly; existing: artifacts.present.";
+  "Cake controls: {command,input}. Known commands need no discovery; {} lists topics, <topic> lists commands, <operation>.help gives inputs, .output-schema gives results. Programmatic calls return {command,result} JSON; agent text is compact. Static HTML: html.present; interactive: widgets.templates.list, else widgets.present; skill template: widgets.instantiate; existing: artifacts.present.";
 
 const commandSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)).annotate({
   description: "Exact topic or operation command. Omit for the help index.",

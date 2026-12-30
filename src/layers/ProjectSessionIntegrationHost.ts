@@ -8,6 +8,7 @@ import type { CakeModelPresetCatalog } from "../contracts/model-presets/cake-mod
 import type { WorktreeLandingCoordinator } from "../contracts/worktrees/worktree-contract";
 import type { JsonValue } from "../contracts/serialization/json-contract";
 import type { WidgetCandidate } from "../contracts/widgets/widget-candidate";
+import type { WidgetTemplateLibrary } from "../contracts/widgets/widget-template-library";
 import type { WidgetBrowserOutput } from "../contracts/widgets/widget-browser-output";
 import type { CompiledInlineWidgetDocument } from "../services/widgets/inline-widget-service";
 import type { ProjectSessionControlInvocation } from "../contracts/project-sessions/project-session-data";
@@ -157,6 +158,8 @@ export interface ProjectSessionIntegrationHostOptions {
   readonly retainWidgetBrowser?: (
     compiled: CompiledInlineWidgetDocument,
   ) => Promise<WidgetBrowserOutput>;
+  /** The files of Cake's own templates. This host compiles them. */
+  readonly templateFiles?: Omit<WidgetTemplateLibrary, "load">;
   readonly openWidgetBrowser?: (
     browser: WidgetBrowserOutput,
   ) => Promise<CompiledInlineWidgetDocument>;
@@ -237,6 +240,7 @@ export class ProjectSessionIntegrationHost {
   private readonly retainWidgetBrowser: NonNullable<
     ProjectSessionIntegrationHostOptions["retainWidgetBrowser"]
   >;
+  private readonly templateFiles: ProjectSessionIntegrationHostOptions["templateFiles"];
   private readonly openWidgetBrowser: NonNullable<
     ProjectSessionIntegrationHostOptions["openWidgetBrowser"]
   >;
@@ -275,6 +279,7 @@ export class ProjectSessionIntegrationHost {
       (async () => {
         throw new Error("Durable widget browser output retention is unavailable");
       });
+    this.templateFiles = options.templateFiles;
     this.openWidgetBrowser =
       options.openWidgetBrowser ??
       (async () => {
@@ -335,6 +340,7 @@ export class ProjectSessionIntegrationHost {
 
   runtimeIntegrations(sessionId: string): ProjectSessionRuntimeIntegrations {
     const reviewContextPath = this.reviewRepository.reviewContextPath;
+    const { templateFiles } = this;
     return {
       requestUi: (request) => this.requestUiFromRenderer(request),
       requestApplicationControl: (invocation, signal, turnIds) =>
@@ -352,6 +358,25 @@ export class ProjectSessionIntegrationHost {
       buildChosenModelWidget: (input) => this.buildChosenModelWidget(input),
       buildChosenModelHtml: (input) => this.buildChosenModelHtml(input),
       captureWidgetInstance: (input) => this.captureWidgetInstance(input),
+      ...(templateFiles
+        ? {
+            templateLibrary: {
+              ...templateFiles,
+              load: async (name) => {
+                const template = await templateFiles.read(name);
+                if (!template) return undefined;
+                const { language, source } = template;
+                const compiled = await this.compileWidget(language, source, "artifact");
+                return {
+                  language,
+                  source,
+                  browser: await this.retainWidgetBrowser(compiled),
+                  library: true,
+                };
+              },
+            },
+          }
+        : null),
       readArtifactState: (lineageId) =>
         this.execute(this.artifactRepository.readState(sessionId, lineageId)),
       replaceArtifactState: (input) =>

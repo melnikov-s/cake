@@ -36,6 +36,11 @@ import {
 } from "../../contracts/artifacts/artifact-contract";
 
 import {
+  checkTemplatesFirst,
+  createWidgetTemplateOperations,
+  findWidgetTemplate,
+} from "../widgets/cake-widget-template-operations";
+import {
   authoredWidgetGuidance,
   createAuthoredWidgets,
   widgetSourceVariants,
@@ -396,6 +401,8 @@ export function createCakeArtifactOperations(
     return options.resolveArtifact(stableReference(reference));
   };
 
+  const findTemplate = findWidgetTemplate(options.resolveWidgetTemplate, options.templateLibrary);
+
   /** The template that the widget still has the program of. Rejects when that is no template. */
   const unchangedTemplate = async ({
     id,
@@ -409,8 +416,8 @@ export function createCakeArtifactOperations(
       if (first.kind === "widget" && skill) origin = templateOrigin(skill, first.payload.source);
     }
     const adopt =
-      "To replace its program with a template's and keep its saved data, name the skill in template.";
-    if (!origin) throw new Error(`Widget ${id} was not made from a skill's template. ${adopt}`);
+      "To replace its program with a template's and keep its saved data, name it in template.";
+    if (!origin) throw new Error(`Widget ${id} was not made from a template. ${adopt}`);
     if (templateOrigin(origin.skill, payload.source).sourceDigest !== origin.sourceDigest)
       throw new Error(
         `The source of widget ${id} was changed after it came from template ${JSON.stringify(origin.skill)}. An update would discard those changes. ${adopt}`,
@@ -1064,6 +1071,7 @@ export function createCakeArtifactOperations(
   const captureWidgetInstance = options.captureWidgetInstance;
   if (captureWidgetInstance)
     operations.push(
+      ...createWidgetTemplateOperations(options),
       {
         command: "artifacts.capture",
         topic: "artifacts",
@@ -1122,8 +1130,8 @@ export function createCakeArtifactOperations(
         summary: "Instantiate prepared widget",
         inputSchema: widgetInstantiateSchema,
         guidance: [
-          "Supply template (loaded skill) or exact linked reference, new ID and matching initialState. Prepared templates need no generation, compilation or discovery.",
-          "Use the loaded skill's complete call directly; no further reads, discovery or generation.",
+          "Supply template or exact linked reference, new ID and matching initialState. template is the name of a loaded skill with a widget template or of one of Cake's own templates, which every project and chat has: widgets.templates.list. On the same name the skill comes first.",
+          "Use the complete call from the skill or from widgets.templates.read; no further reads, discovery or generation.",
           "Template mutable state and hardcoded seed data are not copied as authoritative data. Supply the complete independent document in initialState. Read the template source/state contract first if needed.",
           "For existing data/content use artifacts.state.read then artifacts.state.update. To show the same document again use artifacts.present. Only source/behavior changes or old hardcoded content need artifacts.replace.",
           "A fresh rendered initial-state capture is returned, not the template's preview. This is not a new model review and does not verify every interaction. Publication is inline; do not add a redundant embed.",
@@ -1149,20 +1157,18 @@ export function createCakeArtifactOperations(
           },
         ],
         result:
-          "New revision-one widget reference and fresh initial-state PNG, with explicit reuse execution facts. No generation or model review. A skill template is compiled once per session, at startup or on first use.",
+          "New revision-one widget reference and fresh initial-state PNG, with explicit reuse execution facts. No generation or model review. A skill template is compiled once per session, at startup or on first use; one of Cake's own is read and compiled for each call.",
         async execute(input, context) {
           // SAFETY: CakeOperationRegistry parsed input with widgetInstantiateSchema.
           const instance = input as typeof widgetInstantiateSchema.Type;
           const runtime = runtimeContext(context);
           const origin = conversationRow(context);
           if (context.signal.aborted) throw new Error("Widget instantiation was cancelled");
-          const reference =
-            "reference" in instance
-              ? stableReference(instance.reference)
-              : `skill:${instance.template}`;
+          let reference: string;
           let implementation: WidgetTemplate;
           let template: WidgetTemplateOrigin | undefined;
           if ("reference" in instance) {
+            reference = stableReference(instance.reference);
             const original = (await resolveArtifact(reference)).record.artifact;
             if (original.kind !== "widget")
               throw new Error("Widget instantiation requires a linked widget template");
@@ -1171,17 +1177,18 @@ export function createCakeArtifactOperations(
             implementation = original.payload;
             template = original.payload.template;
           } else {
-            if (!options.resolveWidgetTemplate)
+            if (!findTemplate)
               throw new Error(
-                `Skill widget templates are unavailable in this session. ${withoutTemplate}`,
+                `Widget templates are unavailable in this session. ${withoutTemplate}`,
               );
             try {
-              implementation = await options.resolveWidgetTemplate(instance.template);
+              implementation = await findTemplate(instance.template);
             } catch (error) {
               if (error instanceof WidgetTemplateMissing)
                 throw new Error(`${error.message} ${withoutTemplate}`);
               throw error;
             }
+            reference = `${implementation.library ? "template" : "skill"}:${instance.template}`;
             template = templateOrigin(instance.template, implementation.source);
           }
           const preview = await captureWidgetInstance({
@@ -1233,7 +1240,7 @@ export function createCakeArtifactOperations(
                 reusedFrom: reference,
                 retainedBrowserOutput: true,
                 generated: false,
-                compiled: false,
+                compiled: implementation.library === true,
                 modelReviewed: false,
               },
             },
@@ -1244,14 +1251,14 @@ export function createCakeArtifactOperations(
       {
         command: "widgets.update-from-template",
         topic: "widgets",
-        summary: "Update widget to current skill template",
+        summary: "Update widget to its current template",
         inputSchema: widgetTemplateUpdateSchema,
         guidance: [
-          "For a widget made with widgets.instantiate {template}, when its skill's template was fixed or extended. It gets the template's current program as a new revision and keeps its ID, links, attachments, backend runtime and saved state. Open views change to it.",
-          "Cake finds the template by its recorded skill name among the skills whose templates this chat can use, reads its files again and compiles them. The skill may have moved to another folder.",
+          "For a widget made with widgets.instantiate {template}, when the template was fixed or extended. It gets the template's current program as a new revision and keeps its ID, links, attachments, backend runtime and saved state. Open views change to it.",
+          "Cake finds the template by its recorded name, as widgets.instantiate does: first the skills whose templates this chat can use, then Cake's own templates. It reads the files again and compiles them. So a widget from a skill also finds one of Cake's own templates that has the skill's name.",
           "Before publishing, Cake renders the new program with the current saved state. If the template is missing, does not compile or fails to render, nothing changes and the error says why. Check the returned picture too: a program can render and still misread older data.",
           "Cake never converts saved state. If the new program needs another format, change the data with artifacts.state.update.",
-          "A widget that no template made, or whose source was changed since, is refused. Pass template with a skill name to adopt that template anyway: it replaces the widget's own program, including those changes, and keeps the saved state. Ask the user first unless they already want that.",
+          "A widget that no template made, or whose source was changed since, is refused. Pass template with a name to adopt that template anyway: it replaces the widget's own program, including those changes, and keeps the saved state. Ask the user first unless they already want that.",
           "To undo, publish the previous revision again with artifacts.restore, where available. Saved state is not part of a revision.",
         ],
         examples: [
@@ -1270,8 +1277,7 @@ export function createCakeArtifactOperations(
           const update = input as typeof widgetTemplateUpdateSchema.Type;
           const { sessionId } = runtimeContext(context);
           const origin = conversationRow(context);
-          if (!options.resolveWidgetTemplate)
-            throw new Error("Skill widget templates are unavailable in this session.");
+          if (!findTemplate) throw new Error("Widget templates are unavailable in this session.");
           if (!options.readArtifactState) throw new Error("Artifact state is unavailable");
           const current = await resolveArtifact(update.lineageId);
           const widget = current.record.artifact;
@@ -1280,7 +1286,7 @@ export function createCakeArtifactOperations(
               `Artifact ${update.lineageId} is ${widget.kind}. Only widgets can be updated from a template.`,
             );
           const skill = update.template ?? (await unchangedTemplate(widget));
-          const { language, source, browser } = await options.resolveWidgetTemplate(skill, {
+          const { language, source, browser } = await findTemplate(skill, {
             current: true,
           });
           if (context.signal.aborted) throw new Error("Widget update was cancelled");
@@ -1345,6 +1351,7 @@ export function createCakeArtifactOperations(
       summary: "Write, check and publish an interactive widget",
       guidance: [
         "Prefer inline Markdown when it is enough, and html.present for static HTML. Use a widget for interaction or saved state.",
+        ...(options.templateLibrary ? [checkTemplatesFirst] : []),
         ...authoredWidgetGuidance,
         ...(builds ? chosenModelGuidance.widget : []),
         "brief records the purpose, audience and facts for later revisions. initialState is the widget's first saved JSON.",
@@ -1428,6 +1435,7 @@ export function createCakeArtifactOperations(
       summary: "Generate interactive widget",
       guidance: [
         "Prefer ordinary inline Markdown—including Mermaid and small tables—whenever it communicates the result clearly. Create a widget only for a substantial, reusable, or genuinely interactive/visual deliverable, especially when requested.",
+        ...(options.templateLibrary ? [checkTemplatesFirst] : []),
         "Static HTML: html.present. Interactive generation: supply goal, audience, verified facts, bounded data and Markdown fallback; specialist writes source.",
         "Data: state.read/update. Show: artifacts.present. Independent copy: widgets.instantiate exact reference. Source/behavior: artifacts.replace.",
         "Accepted PNG is initial state, not live selection. Before implementation inspect matching revision AND selected-state pixels; request a screenshot for live state. Compare real implementation pixels; source/descriptions are not visual proof.",

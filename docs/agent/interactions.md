@@ -4,6 +4,7 @@
 
 Use Markdown/media when sufficient. html.present {id,title,html,height?}: static HTML/CSS, no scripts/network/host styles. Supply colors/fonts; inspect pixels before visual claims.
 widgets.present: interactive HTML (widget.language: "html") or React for libraries/components. Browser/visual acceptance required; repairs preserve language.
+Before writing a widget, check `widgets.templates.list`: [Cake's own templates](widget-authoring.md#cakes-own-widget-templates) work in every chat.
 Loaded skill template: use its complete widgets.instantiate call directly. No extra discovery, generation or installation.
 
 ## Static HTML

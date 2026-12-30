@@ -2,12 +2,14 @@ import { Schema } from "effect";
 import type { InlineWidgetLanguage } from "./inline-widget-contract";
 import type { WidgetBrowserOutput } from "./widget-browser-output";
 
-/** A skill-supplied renderer prepared before the session accepts drawing requests. */
+/** A widget program that is ready to use, from a skill or from Cake's own templates. */
 export interface WidgetTemplate {
   readonly language: InlineWidgetLanguage;
   readonly source: string;
   readonly browser: WidgetBrowserOutput;
   readonly generationSessionId?: string;
+  /** One of Cake's own templates, read and compiled for this call. */
+  readonly library?: true;
 }
 
 /** The template that a widget's source came from. It applies only while the source has this digest. */
@@ -17,7 +19,7 @@ export const WidgetTemplateOrigin = Schema.Struct({
 });
 export type WidgetTemplateOrigin = typeof WidgetTemplateOrigin.Type;
 
-/** The session has no such skill, or the skill supplies no template. */
+/** There is no template with this name. */
 export class WidgetTemplateMissing extends Error {}
 
 /** What an agent that wants a new widget can do when a skill's template can't be used. */

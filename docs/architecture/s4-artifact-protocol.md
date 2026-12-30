@@ -393,7 +393,7 @@ Choose widget operations by what changes, not by whether the user says "edit":
 - `artifacts.state.read` plus `artifacts.state.update` edits document content in
   an existing data-driven widget. Its implementation owns validation and layout;
   state updates do not compile, invoke models, or create source revisions.
-- `widgets.instantiate` creates an independent document from a loaded skill's
+- `widgets.instantiate` creates an independent document from [one of Cake's own templates](#cakes-own-widget-templates), a loaded skill's
   prepared widget template (`template: <skill name>`) or a linked exact widget
   revision (`reference: <exact ref>`), plus explicit new JSON state. It reuses
   retained source/browser output and captures that new initial state without
@@ -459,6 +459,33 @@ unchanged. Native editing, persistence and reopening remain widget responsibilit
 A template has no invented generation conversation ID; a deliberate source/behavior
 revision starts a new reviewed generation branch with the current source/state.
 
+### Cake's own widget templates
+
+Cake keeps templates of its own in its home folder, for every project, chat and integration.
+[Storage](cake-storage.md#widget-templates) describes the files; the format is that of a skill with
+a template, and both are compiled and authorized in the same way. Cake ships none and names none.
+
+- `widgets.templates.list {query?, offset?, limit?}` returns names with one line about each, and
+  the names of removed templates that can come back.
+- `widgets.templates.read {name, source?}` returns the instructions, a complete example call with
+  the sample data, the folder and the numbers of previous versions; `source: true` adds the program.
+- `widgets.templates.save {name, description, instructions, language, source, sample}` compiles the
+  program and renders it with the sample, in the same sandbox as a widget that an agent writes.
+  Only then does it write anything. It returns the picture. It needs a connected desktop window.
+- `widgets.templates.restore {name, version?}` and `widgets.templates.remove {name}`.
+
+They are granted together with `widgets.instantiate`, to Project Sessions, Project Chats and global
+Cake Chat, with Pi or another integration. Reading and compiling happens at each use, not once per
+session, so the next call anywhere gets a new or changed template. The result of
+`widgets.instantiate` then says `compiled: true` and `reusedFrom: "template:<name>"`.
+
+**One lookup, skills first.** `widgets.instantiate {template}` and `widgets.update-from-template`
+find a name with the same function (`findWidgetTemplate`). A skill that the session can use and that
+has a `widget.json` comes first, so a project's own template keeps working when Cake gets one of the
+same name. Otherwise Cake's own template is used, also if a skill has the name but no template. A
+skill's template that can't be prepared fails and is not replaced by Cake's. While a skill hides
+Cake's template, `read` and `save` say so in `notice`.
+
 ### Updating a widget from its template
 
 A widget keeps the program it was created with. `widgets.update-from-template
@@ -469,9 +496,11 @@ running backend runtime reloads, and earlier revisions stay in history. ID, link
 attachments, title, description, fallback, brief and `payload.runtime` stay as they are.
 
 **Finding the template.** `widgets.instantiate` and this command store
-`payload.template: {skill, sourceDigest}`. Only the skill name identifies the
-template, never its folder, so a skill may move to another place that the calling chat
-can use templates from. The origin counts only while the digest matches the revision's
+`payload.template: {skill, sourceDigest}`. `skill` is the
+template's name, also for one of Cake's own. Only the name identifies the
+template, never its folder. So a skill may move to another place that the calling chat
+can use templates from, and a widget from a skill follows [Cake's own template](#cakes-own-widget-templates)
+of that name where the skill is not available. The origin counts only while the digest matches the revision's
 source; commands that change the source need not clear it. A copy made with `reference`
 inherits it. Widgets from before this field are recognized by the brief of revision one
 (`Reused implementation from skill:<name>`), if the source still equals that revision's.
@@ -480,7 +509,7 @@ inherits it. Widgets from before this field are recognized by the brief of revis
 the caller names the `template` to adopt. Adoption replaces the program and records the
 new origin. A five-option prototype must keep its option IDs, as in every revision.
 
-**Preparation.** The skill's files are read and compiled again, not taken from the
+**Preparation.** The template's files are read and compiled again, not taken from the
 session's prepared copy. If language, source and browser output all match, the result is
 `updated: false` and nothing is published. Browser output includes the widget libraries
 and Cake's widget runtime, so a new version of those is an update too.

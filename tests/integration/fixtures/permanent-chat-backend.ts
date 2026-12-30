@@ -4807,6 +4807,59 @@ const usesTemplates = Effect.gen(function* () {
   }
 });
 
+const otherProject = join(home, "other-project");
+/** A template saved in one chat works at once in every other, in no project's folder. */
+const sharesTemplates = Effect.gen(function* () {
+  const call = Effect.fn("Test.templateCall")(function* (
+    id: string,
+    name: "pi" | "claude",
+    command: string,
+    input: JsonObject,
+  ) {
+    const chat = yield* acquireAvailable(id);
+    yield* chat.applyConfiguration(choose(name === "pi" ? first : claude));
+    return yield* agentCalls(chat, name, { command, input });
+  });
+  const otherChat = projectChatSessionId(otherProject);
+  // These chats are open, with their agents, before the template exists.
+  for (const id of [CAKE_CHAT_SESSION_ID, otherChat])
+    for (const name of ["pi", "claude"] as const)
+      assert.match(
+        JSON.stringify(yield* call(id, name, "widgets.templates.list", {})),
+        /total[^,]*0/,
+      );
+  const saved = yield* call(chatId, "claude", "widgets.templates.save", {
+    name: "seats",
+    description: "Seats of a room",
+    instructions: "Data: {seats: number}.",
+    language: "html",
+    source: "<!doctype html><html><body><h1>Seats</h1></body></html>",
+    sample: { seats: 4 },
+  });
+  assert.equal(saved.state, "success", JSON.stringify(saved));
+  assert.deepEqual(yield* Effect.promise(() => readdir(paths.widgetTemplates)), ["seats"]);
+  for (const [place, id] of [
+    ["same-project", chatId],
+    ["other-project", otherChat],
+    ["global", CAKE_CHAT_SESSION_ID],
+  ] as const)
+    for (const name of ["pi", "claude"] as const) {
+      const listed = yield* call(id, name, "widgets.templates.list", {});
+      assert.match(JSON.stringify(listed), /Seats of a room/);
+      const guide = yield* call(id, name, "widgets.templates.read", { name: "seats" });
+      assert.match(JSON.stringify(guide), /Data: \{seats: number\}/);
+      const made = yield* call(id, name, "widgets.instantiate", {
+        id: `seats-${place}-${name}`,
+        title: "Seats",
+        template: "seats",
+        initialState: { seats: 12 },
+        fallback: { markdown: "12 seats" },
+      });
+      assert.equal(made.artifactId, `seats-${place}-${name}`, JSON.stringify(made));
+      step(`${place} chat on ${name} uses Cake's own template`);
+    }
+});
+
 /** The user draws in a widget that another session made, and says "look at this" to the chat. */
 const looksAtWidgets = Effect.gen(function* () {
   const storage = yield* ArtifactStorage;
@@ -5783,6 +5836,16 @@ try {
               items: [todo("00000000-0000-4000-8000-0000000000b1", "Fix the login page")],
             },
           },
+          ...(process.env.CAKE_TEST_PART === "Cake's templates"
+            ? [
+                {
+                  path: otherProject,
+                  name: "Other project",
+                  addedAt: timestamp,
+                  lastOpenedAt: timestamp,
+                },
+              ]
+            : []),
         ],
         modelPresets: [first, second, chatGpt, claude],
         defaultModelPresetId: first.id,
@@ -5832,6 +5895,9 @@ try {
   } else if (process.env.CAKE_TEST_PART === "widget templates") {
     await writeTemplates();
     await backend(usesTemplates, {}, captureLayer);
+  } else if (process.env.CAKE_TEST_PART === "Cake's templates") {
+    await mkdir(otherProject);
+    await backend(sharesTemplates, {}, captureLayer);
   } else if (process.env.CAKE_TEST_PART === "look at this") {
     await writeTemplates();
     await backend(looksAtWidgets, {}, captureLayer);

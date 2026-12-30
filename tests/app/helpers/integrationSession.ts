@@ -43,6 +43,7 @@ import { SessionBindingStorage } from "../../../src/services/storage/SessionBind
 import { RenderedWidgetCapture } from "../../../src/services/widgets/RenderedWidgetCapture";
 import { makeWidgetBrowserOutputsLive } from "../../../src/services/widgets/WidgetBrowserOutputsLive";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
+import { makeWidgetTemplatesLive } from "../../../src/services/widgets/WidgetTemplatesLive";
 import { pixel } from "../../fixtures/interactive-integration";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -95,6 +96,7 @@ const backend = (
     }),
     Layer.succeed(RenderedWidgetCapture, { preflight: () => Effect.void, capture }),
     Layer.mock(WidgetPackages, { directory: join(root, "widget-packages") }),
+    makeWidgetTemplatesLive(join(root, "widget-templates")),
     Layer.mock(ReviewStorage, {
       agentSessionDirectory: (cwd, id, threadId) => join(cwd, id, threadId),
       reviewContextPath: (cwd, id) => join(cwd, `${id}.md`),

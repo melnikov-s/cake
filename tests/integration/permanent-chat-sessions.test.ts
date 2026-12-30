@@ -18,6 +18,7 @@ it.concurrent.each([
   ["waiting on Claude", "sends what waits behind a report's turn, the user's messages first"],
   ["artifacts", "shows what its agent presents, on Pi and Claude, also after a restart"],
   ["widget templates", "uses the widget template of a skill in its own folder, and no other"],
+  ["Cake's templates", "shares a saved widget template with every other chat, on Pi and Claude"],
   ["look at this", "sees the current state of a linked widget, on Pi and Claude, and of no other"],
   ["chosen models", "builds widgets with a model the user names, on Pi and Claude, and no other"],
   ["spoken", "saves what the agent says while it works, and files its answers to reports"],

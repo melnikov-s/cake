@@ -77,6 +77,7 @@ export function everyCommand() {
     requireImageResults: present(),
     resolveWidgetTemplate: present(),
     captureWidgetInstance: present(),
+    templateLibrary: present(),
     resolveArtifact: present(),
     resolveArtifactForPresentation: present(),
     hasLinkedArtifacts: present(),

@@ -23,6 +23,7 @@ import { ProjectSessionIntegrationHost } from "./ProjectSessionIntegrationHost";
 import { PiModels } from "../services/pi/PiModels";
 import { RenderedWidgetCapture } from "../services/widgets/RenderedWidgetCapture";
 import { WidgetBrowserOutputs } from "../services/widgets/WidgetBrowserOutputs";
+import { WidgetTemplates } from "../services/widgets/WidgetTemplates";
 import { WidgetPackages } from "../services/widgets/WidgetPackages";
 import { compileInlineWidget } from "../services/widgets/inline-widget-service";
 import { RenderedWidgetCaptureError } from "../contracts/widgets/rendered-widget-capture-errors";
@@ -60,6 +61,7 @@ export const makeProjectSessionRuntimeHostLive = (
   never,
   | WidgetBrowserOutputs
   | WidgetPackages
+  | WidgetTemplates
   | ArtifactProjection
   | ArtifactStorage
   | MessageBoardStorage
@@ -77,6 +79,7 @@ export const makeProjectSessionRuntimeHostLive = (
       const artifactRuntime = yield* Effect.serviceOption(ArtifactRuntime);
       const browserOutputs = yield* WidgetBrowserOutputs;
       const widgetPackages = yield* WidgetPackages;
+      const widgetTemplates = yield* WidgetTemplates;
       const artifactProjection = yield* ArtifactProjection;
       const families = yield* SessionFamilyStorage;
       const clientEvents = yield* ClientEvents;
@@ -195,6 +198,13 @@ export const makeProjectSessionRuntimeHostLive = (
               packageDirectory: widgetPackages.directory,
             }),
           retainWidgetBrowser: (compiled) => runAdapter(browserOutputs.retain(compiled)),
+          templateFiles: {
+            list: () => runAdapter(widgetTemplates.list()),
+            read: (name) => runAdapter(widgetTemplates.read(name)),
+            save: (draft) => runAdapter(widgetTemplates.save(draft)),
+            restore: (name, version) => runAdapter(widgetTemplates.restore(name, version)),
+            remove: (name) => runAdapter(widgetTemplates.remove(name)),
+          },
           openWidgetBrowser: (browser) => runAdapter(browserOutputs.open(browser)),
           runReviewedWidget: generateReviewedWidget,
           captureWidget: (targetSessionId, widget, signal, initialState, viewport) =>

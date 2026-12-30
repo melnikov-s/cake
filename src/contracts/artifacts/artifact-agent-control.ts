@@ -20,6 +20,7 @@ import type {
   ExplicitCakeModelSelection,
 } from "../model-presets/cake-model-selection";
 import type { LoadWidgetTemplate } from "../widgets/widget-template";
+import type { WidgetTemplateLibrary } from "../widgets/widget-template-library";
 import type { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 import type { WidgetPreview } from "../widgets/widget-preview";
 import type { JsonValue } from "../serialization/json-contract";
@@ -67,7 +68,10 @@ export interface CakeArtifactOperationOptions {
     | undefined;
   /** Rejects when the caller could not see a screenshot returned from this call. */
   requireImageResults?(toolCallId: string): Promise<void>;
+  /** The templates of skills that this session can use. They come before Cake's own. */
   resolveWidgetTemplate?: LoadWidgetTemplate;
+  /** Cake's own templates. */
+  templateLibrary?: WidgetTemplateLibrary;
   captureWidgetInstance?(input: {
     sessionId: string;
     browser: WidgetBrowserOutput;

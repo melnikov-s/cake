@@ -64,6 +64,7 @@ export function configureCakeSessionRuntime(
     replaceArtifactState,
     updateArtifactState,
     captureWidgetInstance,
+    templateLibrary,
     ...runtime
   } = options;
   const host = PreparedAgentHost.access(runtime.integrationHost);
@@ -123,6 +124,7 @@ export function configureCakeSessionRuntime(
     replaceArtifactState,
     updateArtifactState,
     captureWidgetInstance,
+    templateLibrary,
   };
   return {
     ...runtime,

@@ -9,6 +9,7 @@ export type ProjectSessionRuntimeIntegrations = Pick<
   | "messageBoardControl"
   | "generateInlineWidget"
   | "captureWidgetInstance"
+  | "templateLibrary"
   | "reviseInlineWidget"
   | "renderAuthoredWidget"
   | "buildChosenModelWidget"

@@ -26,6 +26,30 @@ type CompileTemplate = (
   source: string,
 ) => Promise<WidgetBrowserOutput>;
 
+/** The program that a folder's widget.json names, or undefined without that file. */
+export async function readWidgetTemplateSource(
+  baseDir: string,
+): Promise<Pick<WidgetTemplate, "language" | "source"> | undefined> {
+  let manifestText: string;
+  try {
+    manifestText = await readFile(resolve(baseDir, "widget.json"), "utf8");
+  } catch (error) {
+    const decoded = Schema.decodeUnknownOption(FsError)(error);
+    if (decoded._tag === "Some" && decoded.value.code === "ENOENT") return undefined;
+    throw error;
+  }
+  const manifest = Schema.decodeUnknownResult(Schema.fromJsonString(Manifest))(manifestText);
+  if (Result.isFailure(manifest)) throw new Error(`Invalid widget.json: ${manifest.failure}`);
+  const root = await realpath(baseDir);
+  const path = await realpath(resolve(root, manifest.success.source));
+  if (!canonicalPathIsInsideRoot(root, path))
+    throw new Error("Widget template source must stay inside its skill directory");
+  const metadata = await stat(path);
+  if (!metadata.isFile() || metadata.size > 1_048_576)
+    throw new Error("Widget template source must be a file no larger than 1 MiB");
+  return { language: manifest.success.language, source: await readFile(path, "utf8") };
+}
+
 /** Prepare opted-in skill renderers at session startup, not on the document request path.
  * Uses the existing compiler/package environment; never installs dependencies or changes settings.
  * The resulting map is a session resource snapshot, not another artifact or mutable document.
@@ -36,27 +60,10 @@ export async function prepareSkillWidgetTemplates(
 ): Promise<ResolveWidgetTemplate> {
   const prepared = await Promise.allSettled(
     skills.map(async (skill) => {
-      let manifestText: string;
-      try {
-        manifestText = await readFile(resolve(skill.baseDir, "widget.json"), "utf8");
-      } catch (error) {
-        const decoded = Schema.decodeUnknownOption(FsError)(error);
-        if (decoded._tag === "Some" && decoded.value.code === "ENOENT") return undefined;
-        throw error;
-      }
-      const manifest = Schema.decodeUnknownResult(Schema.fromJsonString(Manifest))(manifestText);
-      if (Result.isFailure(manifest)) throw new Error(`Invalid widget.json: ${manifest.failure}`);
-      const root = await realpath(skill.baseDir);
-      const path = await realpath(resolve(root, manifest.success.source));
-      if (!canonicalPathIsInsideRoot(root, path))
-        throw new Error("Widget template source must stay inside its skill directory");
-      const metadata = await stat(path);
-      if (!metadata.isFile() || metadata.size > 1_048_576)
-        throw new Error("Widget template source must be a file no larger than 1 MiB");
-      const source = await readFile(path, "utf8");
+      const program = await readWidgetTemplateSource(skill.baseDir);
+      if (!program) return undefined;
       if (!compile) throw new Error("Widget template preparation is unavailable in this session");
-      const language = manifest.success.language;
-      return { source, language, browser: await compile(language, source) };
+      return { ...program, browser: await compile(program.language, program.source) };
     }),
   );
   const entries = new Map<string, (typeof prepared)[number]>();

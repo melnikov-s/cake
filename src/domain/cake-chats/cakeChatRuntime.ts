@@ -118,6 +118,7 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import type { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import type { WidgetTemplateLibrary } from "../../contracts/widgets/widget-template-library";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
 import type { PlanUsages } from "../../services/integrations/PlanUsages";
 import { TokenUsages } from "../../services/integrations/TokenUsages";
@@ -170,6 +171,11 @@ const CAKE_CHAT_OPERATIONS = [
   "widgets.present",
   "widgets.instantiate",
   "widgets.update-from-template",
+  "widgets.templates.list",
+  "widgets.templates.read",
+  "widgets.templates.save",
+  "widgets.templates.restore",
+  "widgets.templates.remove",
   "widgets.attach",
   "widgets.detach",
   "widgets.attachments",
@@ -422,6 +428,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       ),
       { signal },
     );
+  const withTemplates = <A>(use: (templates: WidgetTemplateLibrary) => Promise<A>) =>
+    withWidgetHost(undefined, ({ templateLibrary }) => templateLibrary && use(templateLibrary));
   const agentControl = makeSubagentControl({
     runEffect: (effect, signal) => run(effect, { signal }),
   });
@@ -739,6 +747,14 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         withWidgetHost(input.signal, (host) => host.buildChosenModelHtml?.(input)),
       captureWidgetInstance: (input) =>
         withWidgetHost(input.signal, (host) => host.captureWidgetInstance?.(input)),
+      templateLibrary: {
+        list: () => withTemplates((templates) => templates.list()),
+        read: (name) => withTemplates((templates) => templates.read(name)),
+        load: (name) => withTemplates((templates) => templates.load(name)),
+        save: (draft) => withTemplates((templates) => templates.save(draft)),
+        restore: (name, version) => withTemplates((templates) => templates.restore(name, version)),
+        remove: (name) => withTemplates((templates) => templates.remove(name)),
+      },
       compileArtifactBrowser: (language, source) =>
         withWidgetHost(undefined, (host) => host.compileArtifactBrowser?.(language, source)),
       onCakeChatInputConsumed: (text, signal) => {

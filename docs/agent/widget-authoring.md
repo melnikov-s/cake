@@ -57,6 +57,18 @@ Inline and attached widgets use the configured voice: HTML `globalThis.cakeSpeec
 Provide speak(text,{from}?), pause, resume and stop. speak returns a Promise; snapshot includes status, error, chunk/chunks and start/end offsets for sentence highlighting. Keep text readable when speech fails.
 Only one speaker runs; unmount/close stops it. Missing output configuration gives a readable error. No microphone, voice choice or audio-file capability is granted; display/request widgets have no speech.
 
+## Cake's own widget templates
+
+Before you write a widget, check whether a template fits. Cake's own templates work in every project and chat, on every integration, without a skill or a restart.
+
+- `widgets.templates.list {query?}`: names, with one line about each.
+- `widgets.templates.read {name}`: purpose, data format and a complete `widgets.instantiate` call. Replace its id, title, data and fallback, and send it. The source is not needed.
+- `widgets.templates.save {name,description,instructions,language,source,sample}`: saves one for all chats. Use it for a widget that will be needed again with other data, or when the user asks for it. The program must take all its data from saved state. Write instructions for an agent that doesn't know this chat or project. Cake compiles the program and renders it with sample; if that fails, nothing is saved. Check the returned picture.
+- `widgets.templates.restore {name,version?}` and `widgets.templates.remove {name}`.
+
+To change a template, read it with `source:true` and save it whole: a save replaces everything in its folder. The replaced version stays recoverable, the newest 20 per name, also after a removal. Widgets made from a template are separate: saving or removing one never changes them. Bring a widget up to date with [`widgets.update-from-template`](#update-a-widget-to-its-templates-current-version).
+A skill in the session whose template has the same name comes first. widgets.templates.read and save then return a notice; `reusedFrom` is `skill:<name>` or `template:<name>`.
+
 ## Prepared skill templates
 
 A loaded skill may supply widget.json with language and skill-relative source. Cake prepares its renderer once per session, at startup or on first use, from already-added widget libraries; ordinary creation reuses retained output. If Cake refuses the template, use widgets.present.
@@ -66,7 +78,7 @@ No artifact/editor search, extra renderer reads, codemode generation, package/se
 ## Update a widget to its template's current version
 
 A widget keeps the program it was made with, so a fixed template doesn't reach it by itself. `widgets.update-from-template {lineageId}` publishes the template's current program as a new revision of the same widget. ID, links, attachments, backend runtime and saved state stay, and open views change to it.
-Cake finds the template by its recorded skill name, also after the skill moved, and renders the new program with the current saved state first. A missing, broken or failing template changes nothing. `updated: false` means that the widget was already current.
+Cake finds the template by its recorded name: first the skills this chat can use, then Cake's own templates. So a widget from a skill also follows one of Cake's own templates with that name once the skill is gone. Cake reads the current files and renders the new program with the current saved state first. A missing, broken or failing template changes nothing. `updated: false` means that the widget was already current.
 Look at the returned picture. Cake doesn't convert saved data; if the new program needs another format, use `artifacts.state.update`.
-A widget that no template made, or whose source was changed since, is refused. `template: "<skill>"` adopts that template anyway: the widget's own program is replaced, the saved state stays. Ask the user first unless they already want that.
+A widget that no template made, or whose source was changed since, is refused. `template: "<name>"` adopts that template anyway: the widget's own program is replaced, the saved state stays. Ask the user first unless they already want that.
 Update only the widgets the user means; there is no automatic or bulk update.

@@ -15,6 +15,8 @@ export interface CakePaths {
   cakeChat: string;
   state: string;
   prompts: string;
+  /** Widget templates that every chat and session can use, one folder each. */
+  widgetTemplates: string;
   sessionFamilies: string;
   resolvedProjectMetadata: string;
   artifacts: string;
@@ -60,6 +62,7 @@ export function resolveCakePaths(options: ResolveCakePathsOptions): CakePaths {
     cakeChat: join(home, "pi", "global-chat"),
     state,
     prompts: join(home, "prompts"),
+    widgetTemplates: join(home, "widget-templates"),
     sessionFamilies: join(state, "session-families.json"),
     resolvedProjectMetadata: join(state, "resolved-project-metadata"),
     artifacts: join(state, "artifacts"),

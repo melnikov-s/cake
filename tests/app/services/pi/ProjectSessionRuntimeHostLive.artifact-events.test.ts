@@ -46,6 +46,7 @@ import {
 } from "../../../../src/services/storage/SessionFamilyStorage";
 import { RenderedWidgetCapture } from "../../../../src/services/widgets/RenderedWidgetCapture";
 import { WidgetPackages } from "../../../../src/services/widgets/WidgetPackages";
+import { makeWidgetTemplatesLive } from "../../../../src/services/widgets/WidgetTemplatesLive";
 import { makeWidgetBrowserOutputsLive } from "../../../../src/services/widgets/WidgetBrowserOutputsLive";
 import { WidgetBrowserOutputs } from "../../../../src/services/widgets/WidgetBrowserOutputs";
 import { RenderedWidgetCaptureError } from "../../../../src/contracts/widgets/rendered-widget-capture-errors";
@@ -139,6 +140,7 @@ const makeHarness = async (
     fakePiModels(),
     Layer.mock(RenderedWidgetCapture, capture ? { capture } : {}),
     Layer.mock(WidgetPackages, { directory: join(root, "widget-packages") }),
+    makeWidgetTemplatesLive(join(root, "widget-templates")),
     makeWidgetBrowserOutputsLive(join(root, "artifacts", "browser-outputs")),
     Layer.mock(ReviewStorage, {
       agentSessionDirectory: (workingDirectory, sessionId, threadId) =>
@@ -1056,7 +1058,7 @@ describe("widgets.update-from-template", () => {
     [
       "is missing",
       async (project: string) => rm(skillFolder(project), { recursive: true }),
-      /"notes-board" is not loaded in this session\.$/,
+      /"notes-board" is not loaded in this session\. Cake has no template with that name either/,
     ],
     [
       "does not compile",
@@ -1113,7 +1115,7 @@ describe("widgets.update-from-template", () => {
     });
     const update = (input: object) => board.call("widgets.update-from-template", input);
     await expect(update({ lineageId: "hand-written" })).rejects.toThrow(
-      /was not made from a skill's template.*name the skill in template/,
+      /was not made from a template.*name it in template/,
     );
     await writeTemplate(board.project, page("other"), "other-board");
     expect(
@@ -1184,6 +1186,32 @@ describe("widgets.update-from-template", () => {
     await writeTemplate(board.home, page("version two"));
     expect((await board.update()).json).toMatchObject({ updated: true });
     expect((await board.widget()).payload.source).toBe(page("version two"));
+  });
+
+  it("updates a widget from a project's skill to Cake's own template of that name, once the skill is gone", async () => {
+    const board = await makeBoard();
+    const { template: _template, ...payload } = (await board.widget()).payload;
+    // Made before Cake recorded where a widget came from.
+    await board.integrations.persistArtifact!({ ...(await board.widget()), id: "older", payload });
+    await board.integrations.templateLibrary!.save({
+      name: "notes-board",
+      description: "Notes",
+      instructions: "Data: {notes: string[]}.",
+      language: "html",
+      source: page("Cake's own"),
+      sample: { notes: [] },
+    });
+    // The skill still comes first.
+    expect((await board.update()).json).toMatchObject({ updated: false });
+
+    await rm(skillFolder(board.project), { recursive: true });
+    for (const lineageId of ["my-notes", "older"])
+      expect((await board.call("widgets.update-from-template", { lineageId })).json).toMatchObject({
+        updated: true,
+        template: "notes-board",
+      });
+    expect((await board.widget()).payload.source).toBe(page("Cake's own"));
+    expect(await board.state()).toMatchObject({ version: 1, value: { notes: ["first"] } });
   });
 
   it("denies a session that the widget is not linked to", async () => {
