@@ -92,6 +92,18 @@ await child.exited;`),
   );
 });
 
+test("flags stale exceptions when a wait was replaced or moved", () => {
+  assert.deepEqual(
+    scan(`// test-time: process — Waiting for a file from the external worker.
+await worker.finished;
+await delay(20);`),
+    [
+      [1, "unused"],
+      [3, "wait"],
+    ],
+  );
+});
+
 test("an exception needs a category and a local explanation and does not cover a second wait", () => {
   for (const kind of ["virtual", "process", "measurement", "watchdog"]) {
     assert.deepEqual(

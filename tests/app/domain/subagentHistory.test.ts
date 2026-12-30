@@ -563,7 +563,7 @@ it.effect(
         const delivered = completionResult(parent, result);
         expect(delivered.reportRef).toBe(ref);
         const message = subagentCompletionMessage(
-          Schema.decodeUnknownSync(jsonValueSchema)(delivered),
+          yield* Schema.decodeUnknownEffect(jsonValueSchema)(delivered),
         );
         expect(message.startsWith("Background subagent complete: Audit every goal\n\n")).toBe(true);
         expect(message).toContain(full.slice(0, 4_000));
@@ -578,7 +578,7 @@ it.effect(
         const toolResult = parentResult(parent, result);
         expect(toolResult.reportRef).toBe(ref);
         if (parentProfile === "CakeChatSession") {
-          const [answer] = Schema.decodeUnknownSync(
+          const [answer] = yield* Schema.decodeUnknownEffect(
             Schema.Array(Schema.Struct({ text: Schema.String, entryId: Schema.String })),
           )(toolResult.parts);
           expect(answer?.entryId).toBe(entryId);

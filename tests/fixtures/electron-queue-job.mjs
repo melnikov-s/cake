@@ -31,9 +31,17 @@ if (["detached", "parallel", "alongside", "workers", "ended-launch"].includes(mo
     });
   if (mode === "alongside") {
     const first = launch(name);
-    while (!existsSync(join(root, `${name}.started`)))
-      // test-time: process — Wait for the sibling launcher's on-disk started marker.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve, reject) => {
+      const check = () => {
+        if (existsSync(join(root, `${name}.started`))) {
+          watcher.close();
+          resolve();
+        }
+      };
+      const watcher = watch(root, check);
+      watcher.once("error", reject);
+      check();
+    });
     await Promise.all([first, launch(`${name}-second`, { alongside: true })]);
   } else if (mode === "ended-launch") {
     // The launch is over before the supervisor looks at it.

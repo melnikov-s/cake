@@ -66,14 +66,15 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
     passkeys = next;
     signal.notify();
   };
-  const save = (added?: StoredPasskey) =>
+  const save = Effect.fn("PasskeyRegistry.save")((added?: StoredPasskey) =>
     Effect.gen(function* () {
       if (unreadable) yield* setAsideUnreadablePasskeys(directory);
       unreadable = false;
       yield* savePasskeys(directory, added ? [...passkeys, added] : passkeys);
       // Before the next write, which would leave it out.
       if (added) change([...passkeys, added]);
-    }).pipe(Effect.provideContext(services), writes.withPermits(1), Effect.uninterruptible);
+    }).pipe(Effect.provideContext(services), writes.withPermits(1), Effect.uninterruptible),
+  );
   // Quitting waits for the last write.
   yield* Effect.addFinalizer(() => writes.withPermits(1)(Effect.void));
 

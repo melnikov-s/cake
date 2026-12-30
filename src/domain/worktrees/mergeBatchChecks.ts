@@ -219,21 +219,20 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
    * Undefined, without a check that still runs, once `wanted` is false. If Cake closes, the checks
    * go on.
    */
-  const whileWanted = <A, E, R, E2, R2>(
+  const whileWanted = Effect.fn("MergeBatchChecks.whileWanted")(function* <A, E, R, E2, R2>(
     run: Effect.Effect<A, E, R>,
     wanted: Effect.Effect<boolean, E2, R2>,
-  ) =>
-    Effect.gen(function* () {
-      const result = yield* Effect.raceFirst(
-        run,
-        wanted.pipe(
-          Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (still) => still }),
-          Effect.as(undefined),
-        ),
-      ).pipe(Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : stop())));
-      if (result === undefined) yield* stop();
-      return result;
-    });
+  ) {
+    const result = yield* Effect.raceFirst(
+      run,
+      wanted.pipe(
+        Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (still) => still }),
+        Effect.as(undefined),
+      ),
+    ).pipe(Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : stop())));
+    if (result === undefined) yield* stop();
+    return result;
+  });
 
   /** Runs a check, or waits for one that an earlier run of Cake started, and keeps its result. */
   const follow = Effect.fn("MergeBatchChecks.follow")(function* (

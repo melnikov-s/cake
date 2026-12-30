@@ -209,15 +209,15 @@ const collect = Effect.fnUntraced(function* (storage: Storage) {
 });
 
 /** Repeats an operation with a failure at its first step, then at its second, until none is left. */
-const atEachStep = Effect.fnUntraced(function* <E>(
+const atEachStep = Effect.fnUntraced(function* <E, PrepareError, CheckError>(
   kind: "crash" | "error",
-  prepare: (fixture: Fixture) => Effect.Effect<unknown, { readonly _tag: string }>,
+  prepare: (fixture: Fixture) => Effect.Effect<unknown, PrepareError>,
   run: (storage: Storage) => Effect.Effect<unknown, E>,
   check: (
     storage: Storage,
     fixture: Fixture,
     completed: boolean,
-  ) => Effect.Effect<unknown, { readonly _tag: string }>,
+  ) => Effect.Effect<unknown, CheckError>,
 ) {
   for (let at = 1; ; at++) {
     const fixture = yield* setup();

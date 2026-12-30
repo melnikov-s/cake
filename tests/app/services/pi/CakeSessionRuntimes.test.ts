@@ -142,7 +142,7 @@ describe("CakeSessionRuntimes", () => {
     () =>
       Effect.gen(function* () {
         const updates = yield* Queue.unbounded<ConversationLifecycle>();
-        const allowFinish = yield* Deferred.make<void>();
+        const allowFinish = Promise.withResolvers<void>();
         let latest = "";
         const snapshotRead = vi.fn(async () => ({
           ...snapshot,
@@ -184,7 +184,7 @@ describe("CakeSessionRuntimes", () => {
                     },
                   });
                 }
-                await Effect.runPromise(Deferred.await(allowFinish));
+                await allowFinish.promise;
                 runtime.onEvent({
                   type: "streaming",
                   sessionId: snapshot.sessionId,
@@ -218,7 +218,7 @@ describe("CakeSessionRuntimes", () => {
             sessionId: snapshot.sessionId,
             streaming: true,
           });
-          yield* Deferred.succeed(allowFinish, undefined);
+          allowFinish.resolve();
           assert.deepEqual(yield* Queue.take(updates), {
             _tag: "StreamingChanged",
             sessionId: snapshot.sessionId,
@@ -317,7 +317,7 @@ describe("CakeSessionRuntimes", () => {
       () =>
         Effect.gen(function* () {
           const started = yield* Deferred.make<void>();
-          const release = yield* Deferred.make<void>();
+          const release = Promise.withResolvers<void>();
           const finalized = yield* Deferred.make<void>();
           let finalizations = 0;
           const layer = makeCakeSessionRuntimesLayer({
@@ -334,7 +334,7 @@ describe("CakeSessionRuntimes", () => {
                 }),
                 [operationName]: async () => {
                   Deferred.doneUnsafe(started, Effect.void);
-                  await Effect.runPromise(Deferred.await(release));
+                  await release.promise;
                   return { status: "compacted" };
                 },
               }),
@@ -351,7 +351,7 @@ describe("CakeSessionRuntimes", () => {
           const interruption = yield* Fiber.interrupt(operation).pipe(Effect.forkScoped);
           assert.equal(finalizations, 0);
           assert.equal(operation.pollUnsafe(), undefined);
-          yield* Deferred.succeed(release, undefined);
+          release.resolve();
           yield* Fiber.join(interruption);
           yield* Deferred.await(finalized);
           assert.equal(finalizations, 1);
@@ -361,7 +361,7 @@ describe("CakeSessionRuntimes", () => {
 
   it.live("reports that upkeep ended, although the runtime sends no event for it", () =>
     Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       const layer = makeCakeSessionRuntimesLayer({
         sessionIds: () => Stream.empty,
         catalog: () => Stream.empty,
@@ -378,7 +378,7 @@ describe("CakeSessionRuntimes", () => {
             compactIfIdle: async () => {
               compacting = true;
               runtimeOptions.onEvent({ type: "snapshot", snapshot });
-              await Effect.runPromise(Deferred.await(release));
+              await release.promise;
               compacting = false;
               return { status: "compacted" };
             },
@@ -410,7 +410,7 @@ describe("CakeSessionRuntimes", () => {
       );
       yield* handle.compactIfIdle().pipe(Effect.forkScoped);
       assert.equal(yield* Queue.take(updates), true);
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
       assert.equal(yield* Queue.take(updates), false);
     }),
   );
@@ -420,7 +420,7 @@ describe("CakeSessionRuntimes", () => {
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const release = Promise.withResolvers<void>();
         const layer = makeCakeSessionRuntimesLayer({
           sessionIds: () => Stream.empty,
           catalog: () => Stream.empty,
@@ -432,7 +432,7 @@ describe("CakeSessionRuntimes", () => {
               ...fakeRuntime(runtimeOptions, () => undefined),
               prompt: async () => {
                 Deferred.doneUnsafe(started, Effect.void);
-                await Effect.runPromise(Deferred.await(release));
+                await release.promise;
               },
             }),
         }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -446,7 +446,7 @@ describe("CakeSessionRuntimes", () => {
         yield* Deferred.await(started);
         assert.deepEqual(yield* handle.compactIfIdle(), { status: "busy" });
         assert.deepEqual(yield* handle.toolPruneIfIdle(), { status: "busy" });
-        yield* Deferred.succeed(release, undefined);
+        release.resolve();
       }),
   );
 
@@ -571,7 +571,7 @@ describe("CakeSessionRuntimes", () => {
   it.effect("serializes whole-queue edits across handles to the same runtime", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       const attempted = yield* Deferred.make<void>();
       const edits: string[] = [];
       const layer = makeCakeSessionRuntimesLayer({
@@ -585,9 +585,8 @@ describe("CakeSessionRuntimes", () => {
             ...fakeRuntime(runtimeOptions, () => undefined),
             reorderPendingMessage: async () => {
               edits.push("reorder-start");
-              await Effect.runPromise(
-                Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
-              );
+              Deferred.doneUnsafe(entered, Effect.void);
+              await release.promise;
               edits.push("reorder-end");
               return { items: [] };
             },
@@ -612,7 +611,7 @@ describe("CakeSessionRuntimes", () => {
       yield* Deferred.await(attempted);
       yield* Effect.yieldNow;
       assert.deepEqual(edits, ["reorder-start"]);
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
       yield* Fiber.join(reorder);
       yield* Fiber.join(remove);
       assert.deepEqual(edits, ["reorder-start", "reorder-end", "remove"]);
@@ -636,7 +635,7 @@ describe("CakeSessionRuntimes", () => {
           stop?: unknown;
         }>();
         const recovered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const release = Promise.withResolvers<void>();
         const record = {
           sessionId: "session-1",
           workingDirectory: "/project",
@@ -660,7 +659,7 @@ describe("CakeSessionRuntimes", () => {
               recoverInput: async (restored) => {
                 assert.equal(restored.turnId, input.turnId);
                 Deferred.doneUnsafe(recovered, Effect.void);
-                await Effect.runPromise(Deferred.await(release));
+                await release.promise;
                 runtimeOptions.onTurnResult?.(restored.turnId, {
                   stopReason: "stop",
                   text: "Verified effects",
@@ -702,7 +701,7 @@ describe("CakeSessionRuntimes", () => {
           (yield* handle.snapshot()).parts.some((part) => part.id === "restart-recovery"),
           false,
         );
-        yield* Deferred.succeed(release, undefined);
+        release.resolve();
         const outcomes = [yield* Queue.take(settlements)];
         if (continuation !== "restart") outcomes.push(yield* Queue.take(settlements));
         assert.ok(outcomes.some((event) => event.turnId === input.turnId));
@@ -716,7 +715,7 @@ describe("CakeSessionRuntimes", () => {
   it.effect("delivers one aborted settlement even when the prompt finishes afterward", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       const returned = yield* Deferred.make<void>();
       const outcomes: string[] = [];
       const stops: unknown[] = [];
@@ -734,18 +733,15 @@ describe("CakeSessionRuntimes", () => {
             ...fakeRuntime(runtimeOptions, () => undefined),
             prompt: (_text, _delivery, _attachments, _markdown, turnId) => {
               if (turnId) executingTurnIds = [turnId];
-              return Effect.runPromise(
-                Effect.gen(function* () {
-                  yield* Deferred.succeed(started, undefined);
-                  yield* Deferred.await(release);
-                  yield* Deferred.succeed(returned, undefined);
-                }),
-              );
+              Deferred.doneUnsafe(started, Effect.void);
+              return release.promise.then(() => {
+                Deferred.doneUnsafe(returned, Effect.void);
+              });
             },
             executingTurnIds: () => executingTurnIds,
-            abort: (stop) => {
+            abort: async (stop) => {
               runtimeStops.push(stop);
-              return Effect.runPromise(Deferred.succeed(release, undefined)).then(() => undefined);
+              release.resolve();
             },
           }),
       }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -1053,7 +1049,7 @@ describe("CakeSessionRuntimes", () => {
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const release = Promise.withResolvers<void>();
         const settled = yield* Queue.unbounded<string>();
         const storageContext = yield* Layer.build(makeRuntimeRecoveryStorageTestLayer());
         const storage = Context.get(storageContext, RuntimeRecoveryStorage);
@@ -1072,13 +1068,13 @@ describe("CakeSessionRuntimes", () => {
                 prompt: async (text, _delivery, _attachments, _markdown, turnId) => {
                   if (text === "stop me") {
                     executing = turnId ? [turnId] : [];
-                    await Effect.runPromise(Deferred.succeed(started, undefined));
-                    await Effect.runPromise(Deferred.await(release));
+                    Deferred.doneUnsafe(started, Effect.void);
+                    await release.promise;
                   } else if (text === "fail again") throw new Error("Fresh failure");
                 },
                 abort: async () => {
                   executing = [];
-                  Deferred.doneUnsafe(release, Effect.void);
+                  release.resolve();
                 },
               }),
           }).pipe(Layer.provide(Layer.succeed(RuntimeRecoveryStorage, storage))),
@@ -1110,7 +1106,7 @@ describe("CakeSessionRuntimes", () => {
 
   it.effect("a failure is the latest turn outcome across restart until a resumed turn starts", () =>
     Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       const started = yield* Deferred.make<void>();
       const settled = yield* Queue.unbounded<string>();
       const storage = Context.get(
@@ -1128,8 +1124,8 @@ describe("CakeSessionRuntimes", () => {
             ...fakeRuntime(runtimeOptions, () => undefined),
             prompt: async (text) => {
               if (text === "fast request") throw new Error("Daily premium limit reached");
-              await Effect.runPromise(Deferred.succeed(started, undefined));
-              await Effect.runPromise(Deferred.await(release));
+              Deferred.doneUnsafe(started, Effect.void);
+              await release.promise;
             },
           }),
       }).pipe(Layer.provide(Layer.succeed(RuntimeRecoveryStorage, storage)));
@@ -1164,7 +1160,7 @@ describe("CakeSessionRuntimes", () => {
       assert.equal((yield* storage.get("session-1"))?.state, "active");
       assert.equal((yield* (yield* restart).currentStatus(target))?.latestTurnOutcome, undefined);
 
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
       assert.equal(yield* Queue.take(settled), "complete");
       const restored = yield* (yield* restart).currentStatus(target);
       assert.equal(restored?.latestTurnOutcome, "complete");
@@ -1178,7 +1174,7 @@ describe("CakeSessionRuntimes", () => {
   it.effect("projects queued input and completed Pi runs as idle before bookkeeping settles", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       const activity = yield* Queue.unbounded<void>();
       let streaming = false;
       let executingIds: string[] = [];
@@ -1200,10 +1196,10 @@ describe("CakeSessionRuntimes", () => {
               return streaming;
             },
             executingTurnIds: () => executingIds,
-            prompt: () =>
-              Effect.runPromise(
-                Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
-              ),
+            prompt: () => {
+              Deferred.doneUnsafe(started, Effect.void);
+              return release.promise;
+            },
           });
         },
       }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -1248,14 +1244,14 @@ describe("CakeSessionRuntimes", () => {
       assert.equal((yield* sessions.currentStatus(target))?.workingStartedAt, startedAt + 7_000);
       emitStreaming(false);
       yield* Queue.take(activity);
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
     }),
   );
 
   it.effect("passes queued input metadata at acceptance and settles only after execution", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       const settled = yield* Deferred.make<void>();
       const admissions: Array<{ turnId: string; text: string; delivery: string }> = [];
       const layer = makeCakeSessionRuntimesLayer({
@@ -1267,13 +1263,10 @@ describe("CakeSessionRuntimes", () => {
         createRuntime: (runtimeOptions) =>
           Effect.succeed({
             ...fakeRuntime(runtimeOptions, () => undefined),
-            prompt: () =>
-              Effect.runPromise(
-                Effect.gen(function* () {
-                  yield* Deferred.succeed(started, undefined);
-                  yield* Deferred.await(release);
-                }),
-              ),
+            prompt: () => {
+              Deferred.doneUnsafe(started, Effect.void);
+              return release.promise;
+            },
           }),
       }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
       const context = yield* Layer.build(layer);
@@ -1294,7 +1287,7 @@ describe("CakeSessionRuntimes", () => {
       ]);
       yield* Deferred.await(started);
       assert.equal(Option.isNone(yield* Deferred.poll(settled)), true);
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
       yield* Deferred.await(settled);
     }),
   );
@@ -1302,7 +1295,7 @@ describe("CakeSessionRuntimes", () => {
   it.effect("counts unconsumed input as active but permits resolution once execution settles", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
       let executingIds: string[] = [];
       let settle = () => undefined;
       const layer = makeCakeSessionRuntimesLayer({
@@ -1318,14 +1311,11 @@ describe("CakeSessionRuntimes", () => {
           return Effect.succeed({
             ...fakeRuntime(runtimeOptions, () => undefined),
             executingTurnIds: () => executingIds,
-            prompt: (_text, _images, _mode, _presentation, turnId) =>
-              Effect.runPromise(
-                Effect.gen(function* () {
-                  executingIds = turnId ? [turnId] : [];
-                  yield* Deferred.succeed(entered, undefined);
-                  yield* Deferred.await(release);
-                }),
-              ),
+            prompt: (_text, _images, _mode, _presentation, turnId) => {
+              executingIds = turnId ? [turnId] : [];
+              Deferred.doneUnsafe(entered, Effect.void);
+              return release.promise;
+            },
           });
         },
       }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -1351,7 +1341,7 @@ describe("CakeSessionRuntimes", () => {
       settle();
       assert.equal((yield* sessions.currentStatus(target))?.streaming, false);
       assert.equal((yield* sessions.currentStatus(target))?.workingStartedAt, undefined);
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
     }),
   );
 
@@ -1876,8 +1866,8 @@ describe("CakeSessionRuntimes", () => {
   it.effect("awaits asynchronous runtime finalization after the last Scope releases", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const finalizations = yield* Ref.make(0);
+      const release = Promise.withResolvers<void>();
+      let finalizations = 0;
       const layer = makeCakeSessionRuntimesLayer({
         sessionIds: () => Stream.empty,
         catalog: () => Stream.empty,
@@ -1885,13 +1875,11 @@ describe("CakeSessionRuntimes", () => {
         inspect: () => Effect.succeed(undefined),
         createRuntime: (runtimeOptions) =>
           Effect.succeed(
-            fakeRuntime(runtimeOptions, () =>
-              Deferred.succeed(started, undefined).pipe(
-                Effect.andThen(Deferred.await(release)),
-                Effect.andThen(Ref.update(finalizations, (count) => count + 1)),
-                Effect.runPromise,
-              ),
-            ),
+            fakeRuntime(runtimeOptions, async () => {
+              Deferred.doneUnsafe(started, Effect.void);
+              await release.promise;
+              finalizations += 1;
+            }),
           ),
         changelog: () => Effect.succeed("# Changelog"),
       }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -1903,11 +1891,11 @@ describe("CakeSessionRuntimes", () => {
       const closing = yield* Scope.close(owner, Exit.void).pipe(Effect.forkChild);
       yield* Deferred.await(started);
       assert.equal(closing.pollUnsafe(), undefined);
-      assert.equal(yield* Ref.get(finalizations), 0);
+      assert.equal(finalizations, 0);
 
-      yield* Deferred.succeed(release, undefined);
+      release.resolve();
       yield* Fiber.join(closing);
-      assert.equal(yield* Ref.get(finalizations), 1);
+      assert.equal(finalizations, 1);
     }),
   );
 

@@ -514,26 +514,25 @@ export const followCheck = Effect.fn("MergeBatchHistory.followCheck")(function* 
   const services = yield* Effect.context<MergeQueueStorage>();
   return {
     observer: {
-      started: (
-        logs: readonly [string, ...string[]],
-        commands: ReadonlyArray<string> | undefined,
-      ) =>
-        Effect.gen(function* () {
-          const startedAt = yield* Clock.currentTimeMillis;
-          yield* changeRun(batchId, runId, (current) => ({
-            ...current,
-            startedAt,
-            ...(commands
-              ? {
-                  steps: commands.map((command, index) => ({
-                    command,
-                    ...(index === 0 ? { startedAt } : null),
-                    ...(logs[index] === undefined ? null : { logPath: logs[index] }),
-                  })),
-                }
-              : { logPath: logs[0] }),
-          }));
-        }).pipe(Effect.provideContext(services)),
+      started: Effect.fn("MergeBatchHistory.started")(
+        (logs: readonly [string, ...string[]], commands: ReadonlyArray<string> | undefined) =>
+          Effect.gen(function* () {
+            const startedAt = yield* Clock.currentTimeMillis;
+            yield* changeRun(batchId, runId, (current) => ({
+              ...current,
+              startedAt,
+              ...(commands
+                ? {
+                    steps: commands.map((command, index) => ({
+                      command,
+                      ...(index === 0 ? { startedAt } : null),
+                      ...(logs[index] === undefined ? null : { logPath: logs[index] }),
+                    })),
+                  }
+                : { logPath: logs[0] }),
+            }));
+          }).pipe(Effect.provideContext(services)),
+      ),
       stepStarted: (index: number, startedAt: number) =>
         changeRun(batchId, runId, (current) => ({
           ...current,

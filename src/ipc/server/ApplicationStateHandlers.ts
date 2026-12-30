@@ -40,17 +40,21 @@ export const applicationStateHandlers = ApplicationRpc.of({
   ),
   "application.recordActivityNotice": (notice) =>
     recordActivity({ ...notice, id: `window:${notice.id}`.slice(0, 1_024) }),
-  "application.respondWindowControl": ({ controlRequestId, result }) =>
-    Effect.gen(function* () {
-      const { connectionId } = yield* RendererConnection;
-      yield* (yield* RendererRequestCoordinator).respondWindowControl(
-        connectionId,
-        controlRequestId,
-        result,
-      );
-    }).pipe(
-      Effect.mapError((cause) => new ApplicationSettingsMutationError({ message: cause.message })),
-    ),
+  "application.respondWindowControl": Effect.fn("Rpc.application.respondWindowControl")(
+    ({ controlRequestId, result }) =>
+      Effect.gen(function* () {
+        const { connectionId } = yield* RendererConnection;
+        yield* (yield* RendererRequestCoordinator).respondWindowControl(
+          connectionId,
+          controlRequestId,
+          result,
+        );
+      }).pipe(
+        Effect.mapError(
+          (cause) => new ApplicationSettingsMutationError({ message: cause.message }),
+        ),
+      ),
+  ),
   "application.getState": () => getState(),
   "application.observeState": () => Stream.unwrap(observeState()),
   "application.getAppearance": () => getAppearance(),

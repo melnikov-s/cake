@@ -291,7 +291,6 @@ it.effect.each([0, 1000, 5000])(
           transcriptOpens.mockClear();
           exactLookups.mockClear();
           projections.mockClear();
-          // test-time: measurement — Measure the stages of a cold open on the real filesystem.
           const start = performance.now();
           // Match the backend calls awaited by ProjectWorkbenchStore before presentation.
           const entry = yield* lookup({ sessionId });

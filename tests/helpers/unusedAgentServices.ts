@@ -1,5 +1,7 @@
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { FetchHttpClient } from "effect/http";
+import { ClientConnectionsLive } from "../../src/services/clients/ClientConnections";
+import { coordinationStorageHarness } from "../app/helpers/coordinationStorageHarness";
 import { ClientEventsLive } from "../../src/services/clients/ClientEventsLive";
 import { SubagentCoordinatorLive } from "../../src/services/subagents/SubagentCoordinator";
 import { makeSubagentStorageTestLayer } from "../app/helpers/subagentStorageFixture";
@@ -9,9 +11,10 @@ import { Layer } from "effect";
 import { AbandonedHelpers } from "../../src/services/diagnostics/AbandonedHelpers";
 import { ArtifactRuntime } from "../../src/services/artifact-runtime/ArtifactRuntime";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
-import { ArtifactViews } from "../../src/services/artifacts/ArtifactViews";
+import { ArtifactViewsLive } from "../../src/services/artifacts/ArtifactViews";
 import { AutomationConfiguration } from "../../src/services/automations/AutomationConfiguration";
 import { AutomationNotes } from "../../src/services/storage/AutomationNotes";
+import { AutomationStorage } from "../../src/services/storage/AutomationStorage";
 import { AutomationRecords } from "../../src/services/automations/AutomationRecords";
 import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
 import { DiscussionTitleRequests } from "../../src/services/discussion-sessions/DiscussionTitleRequests";
@@ -31,7 +34,7 @@ import { ProcessUse } from "../../src/services/diagnostics/ProcessUse";
 import { ProjectAccess } from "../../src/services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ProjectSessionRuntimeHost } from "../../src/services/pi/ProjectSessionRuntimeHost";
-import { RendererRequestCoordinator } from "../../src/services/renderer-requests/RendererRequestCoordinator";
+import { RendererRequestCoordinatorLive } from "../../src/services/renderer-requests/RendererRequestCoordinator";
 import { ResourceIncidents } from "../../src/services/diagnostics/ResourceIncidents";
 import { ReviewStorage } from "../../src/services/storage/ReviewStorage";
 import { SavedImages } from "../../src/services/filesystem/SavedImages";
@@ -53,25 +56,19 @@ const coordinator = SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStora
 // These commands share their declared context with branches the fixtures do not exercise.
 // Layer.mock dies on an unexpected method call. Provide these *outside* the actual fixture
 // so that its real services always win.
-const emptyRecords = Layer.mock(AutomationRecords, {
-  snapshot: () => ({
-    revision: 0,
-    automations: [],
-    occurrences: [],
-    runs: [],
-    artifactSchedules: [],
-    pausedArtifactIds: [],
-  }),
-});
+const emptyRecords = AutomationRecords.layer.pipe(Layer.provide(Layer.mock(AutomationStorage, {})));
+const rendererRequests = RendererRequestCoordinatorLive.pipe(
+  Layer.provide(Layer.merge(ClientEventsLive, ClientConnectionsLive)),
+);
 const unusedAgentServices = Layer.mergeAll(
   Layer.mock(AbandonedHelpers, {}),
   Layer.mock(ArtifactRuntime, {}),
-  Layer.mock(ArtifactViews, {}),
+  ArtifactViewsLive.pipe(Layer.provide(ClientConnectionsLive)),
   Layer.mock(AutomationConfiguration, { homeDirectory: "/unused" }),
   Layer.mock(AutomationNotes, {}),
   NodeChildProcessSpawner.layer.pipe(Layer.provide(files)),
   ClientEventsLive,
-  Layer.mock(DiscussionTitleRequests, {}),
+  DiscussionTitleRequests.layer,
   Layer.mock(DiskWrites, {}),
   files,
   Layer.mock(Freezes, {}),
@@ -84,7 +81,7 @@ const unusedAgentServices = Layer.mergeAll(
   Layer.mock(ProcessUse, {}),
   Layer.mock(ProjectAccess, {}),
   Layer.mock(ProjectSessionRuntimeHost, {}),
-  Layer.mock(RendererRequestCoordinator, {}),
+  rendererRequests,
   Layer.mock(ResourceIncidents, {}),
   Layer.mock(ReviewStorage, {
     agentSessionDirectory: unexpected,
@@ -92,8 +89,10 @@ const unusedAgentServices = Layer.mergeAll(
     discussionParentContextPath: unexpected,
   }),
   Layer.mock(SavedImages, { copyOf: unexpected }),
-  Layer.mock(SessionCatalogChanges, {}),
-  Layer.mock(SessionCoordination, {}),
+  SessionCatalogChanges.layer,
+  SessionCoordination.layer.pipe(
+    Layer.provide(Layer.suspend(() => coordinationStorageHarness().layer)),
+  ),
   coordinator,
   Layer.mock(SubagentEnvironment, {}),
   Layer.mock(Terminal, {}),
@@ -138,6 +137,6 @@ export const unusedTriggerServices = Layer.mergeAll(
 export const unusedUpdateServices = Layer.mergeAll(
   fakeApplicationState(),
   Layer.mock(CakeSessionRuntimes, {}),
-  Layer.mock(RendererRequestCoordinator, {}),
+  rendererRequests,
   coordinator,
 );

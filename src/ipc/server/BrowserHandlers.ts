@@ -13,13 +13,12 @@ const withConnection = <A, E, R>(operation: (connectionId: number) => Effect.Eff
   Effect.flatMap(RendererConnection, ({ connectionId }) => operation(connectionId));
 
 export const browserHandlers = BrowserRpc.middleware(RendererConnectionMiddleware).of({
-  "browser.open-browser": (request) =>
-    Effect.gen(function* () {
-      const { connectionId } = yield* RendererConnection;
-      const document = yield* Effect.serviceOption(RendererDocumentLifetime);
-      const browser = yield* Browser;
-      return yield* browser.open(connectionId, request, Option.getOrUndefined(document));
-    }),
+  "browser.open-browser": Effect.fn("Rpc.browser.open-browser")(function* (request) {
+    const { connectionId } = yield* RendererConnection;
+    const document = yield* Effect.serviceOption(RendererDocumentLifetime);
+    const browser = yield* Browser;
+    return yield* browser.open(connectionId, request, Option.getOrUndefined(document));
+  }),
   "browser.close-browser-page": ({ sessionId }) =>
     withConnection((connectionId) =>
       Effect.flatMap(Browser, (browser) => browser.closeSession(connectionId, sessionId)).pipe(

@@ -268,209 +268,211 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
   const storage = handle.profile !== "SubagentSession" ? yield* SessionFamilyStorage : undefined;
   // `takesUpdates`: this delivery alone takes the waiting reports. `locked`: it also holds the
   // delivery lock. FYIs have a single consumer (human sends, serialized separately) and need neither.
-  const admission = ({ takesUpdates, locked }: { takesUpdates: boolean; locked: boolean }) =>
-    Effect.gen(function* () {
-      if (handle.profile !== "CakeChatSession" && input.crossSession)
-        yield* inheritTaskInputProtection(
-          input.crossSession.sender.sessionId,
-          input.sessionId,
-        ).pipe(asError("deliver"));
-      const message =
-        handle.profile === "CakeChatSession"
-          ? yield* prepareCoordinatorMessage(input).pipe(asError("deliver"))
-          : input;
-      // Only passive source notifications wait; explicit questions and deliberate steering still run.
+  const admission = Effect.fn("SessionChats.admission")(function* ({
+    takesUpdates,
+    locked,
+  }: {
+    takesUpdates: boolean;
+    locked: boolean;
+  }) {
+    if (handle.profile !== "CakeChatSession" && input.crossSession)
+      yield* inheritTaskInputProtection(input.crossSession.sender.sessionId, input.sessionId).pipe(
+        asError("deliver"),
+      );
+    const message =
+      handle.profile === "CakeChatSession"
+        ? yield* prepareCoordinatorMessage(input).pipe(asError("deliver"))
+        : input;
+    // Only passive source notifications wait; explicit questions and deliberate steering still run.
+    if (
+      storage &&
+      input.crossSession &&
+      !input.attachments.length &&
+      delivery !== "steer" &&
+      isReferenceNotification(
+        encodeCrossSessionMessage(message.text, message.crossSession ?? input.crossSession),
+      )
+    ) {
+      const crossSession = message.crossSession ?? input.crossSession;
+      // The entire admission already owns withNoticeDelivery below.
+      const requests = (yield* storage.state()).turns.filter((turn) =>
+        turn.replyMessageIds?.includes(crossSession.messageId),
+      );
+      const report = {
+        id: crossSession.messageId,
+        recipientSessionId: input.sessionId,
+        text: encodeCrossSessionMessage(message.text, crossSession),
+        ...(crossSession.sourceMessageRef
+          ? { resultMessageRef: crossSession.sourceMessageRef }
+          : null),
+        ...(requests[0] ? { responseKey: requests[0].turnId } : null),
+      };
+      const turnIds = requests.map((turn) => turn.turnId);
       if (
-        storage &&
-        input.crossSession &&
-        !input.attachments.length &&
-        delivery !== "steer" &&
-        isReferenceNotification(
-          encodeCrossSessionMessage(message.text, message.crossSession ?? input.crossSession),
-        )
-      ) {
-        const crossSession = message.crossSession ?? input.crossSession;
-        // The entire admission already owns withNoticeDelivery below.
-        const requests = (yield* storage.state()).turns.filter((turn) =>
-          turn.replyMessageIds?.includes(crossSession.messageId),
-        );
-        const report = {
-          id: crossSession.messageId,
-          recipientSessionId: input.sessionId,
-          text: encodeCrossSessionMessage(message.text, crossSession),
-          ...(crossSession.sourceMessageRef
-            ? { resultMessageRef: crossSession.sourceMessageRef }
-            : null),
-          ...(requests[0] ? { responseKey: requests[0].turnId } : null),
-        };
-        const turnIds = requests.map((turn) => turn.turnId);
-        if (
-          !(yield* projectTodoAttention.hold(
-            report,
-            {
-              sessionId: crossSession.sender.sessionId,
-            },
-            turnIds,
-          ))
-        )
-          yield* storage.deferReferenceNotice(report, turnIds);
-        return TurnId.make(input.crossSession.messageId);
-      }
-      const references =
-        takesUpdates &&
-        storage &&
-        !message.crossSession &&
-        !(handle.profile === "ProjectSession" && /^[!/]/.test(message.text))
-          ? ((yield* storage.state().pipe(asError("deliver"))).deferredReferences?.filter(
-              (item) => item.recipientSessionId === input.sessionId && !item.attentionTodoId,
-            ) ?? [])
-          : [];
-      // A user message carries the quiet inbox without changing its requested delivery.
-      const userMessage =
-        takesUpdates &&
-        primary &&
-        !message.crossSession &&
-        !(handle.profile === "ProjectSession" && /^[!/]/.test(message.text))
-          ? yield* cakeChatDigest.prepareUserMessage(handle, message.text).pipe(asError("deliver"))
-          : undefined;
-      const reportPage = pendingReportPage(references);
-      const prepared = message.crossSession
-        ? { text: message.text }
-        : yield* prepareForChat(input.sessionId, userMessage?.text ?? message.text).pipe(
-            asError("deliver"),
-          );
-      const transportText = yield* artifactPresentationContext
-        .prepareInput(
-          input,
-          message.crossSession
-            ? encodeCrossSessionMessage(message.text, message.crossSession)
-            : addReferenceNotifications(prepared.text, reportPage, references.length),
-        )
-        .pipe(asError("deliver"));
-      const text = reviewContext
-        ? reviewChatReminder(reviewContext) + transportText
-        : transportText;
-      if (locked && storage && !message.crossSession)
-        yield* resumeAfterUserInput(input.sessionId).pipe(asError("deliver"));
-      const carriesUpdates = Boolean(
-        takesUpdates && storage && !message.crossSession && !/^[!/]/.test(message.text),
-      );
-      const human = !message.crossSession && !/^[!/]/.test(message.text);
-      const original = human && origin === "human" ? input.original : undefined;
-      const passive: readonly StoredPassiveNotice[] =
-        storage && human && origin === "human"
-          ? yield* takePassiveNotices(handle, input.sessionId).pipe(asError("deliver"))
-          : [];
-      const attachments = projectAttachments(
-        yield* prepareTaskInputs(
-          input.sessionId,
-          handle.profile === "CakeChatSession",
-          message.attachments,
-        ).pipe(asError("deliver")),
-      );
-      const reportPresentation = pendingReportPresentation(reportPage);
-      // A person's message keeps its identity and exact text. Cake context (session updates,
-      // reports, to-dos, artifact view) travels as hidden model context of the same input,
-      // never as part of the visible, editable queue row. The sender's id becomes the turn id.
-      const admissionId =
-        input.selectedTodoId !== undefined ||
-        input.openSubjectId !== undefined ||
-        passive.length ||
-        reportPage.length ||
-        reviewContext ||
-        original ||
-        (human && (text !== message.text || input.clientId !== undefined))
-          ? (input.clientId ?? crypto.randomUUID())
-          : undefined;
-      if (storage && admissionId && passive.length)
-        yield* storage.markPassiveNoticeAdmission(
-          passive.map((notice) => notice.id),
-          admissionId,
-        );
-      const turnId = TurnId.make(
-        yield* admitWithinDeadline(
-          handle,
+        !(yield* projectTodoAttention.hold(
+          report,
           {
-            sessionId: input.sessionId,
-            // Pi names the input by this id, or by the cross-session message id it carries.
-            turnId: admissionId ?? message.crossSession?.messageId,
+            sessionId: crossSession.sender.sessionId,
           },
-          admissionId
-            ? handle.submit({
-                turnId: admissionId,
-                delivery,
-                text: passive.length ? `${text}\n\n${passiveNoticeContext(passive)}` : text,
-                attachments,
-                markdown: input.renderUserMessageAsMarkdown,
-                ...(delivery === "prompt" && input.resumeQueue && !message.crossSession
-                  ? { resumeQueue: true }
-                  : null),
-                internal: {
-                  _tag: "UserWithReminders",
-                  text,
-                  notices: passive,
-                  reportNotices: reportPresentation.notices,
-                  updates: reportPresentation.updates,
-                  ...(userMessage?.sessionReports.length && handle.profile === "CakeChatSession"
-                    ? { sessionReports: userMessage.sessionReports }
-                    : null),
-                  userText: message.text,
-                  ...(original ? { original } : null),
-                  ...(input.selectedTodoId === undefined
-                    ? null
-                    : { selectedTodoId: input.selectedTodoId }),
-                  ...(input.openSubjectId === undefined
-                    ? null
-                    : { openSubjectId: input.openSubjectId }),
-                  ...(reviewContext === undefined ? null : { reviewContext }),
-                },
-                ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),
-                ...(input.responseMode ? { responseMode: input.responseMode } : null),
-              })
-            : deliverConversation(
-                Effect.succeed(handle),
-                delivery,
-                text,
-                attachments,
-                input.renderUserMessageAsMarkdown,
-                input.presentationMode,
-                input.responseMode,
-              ),
-        ).pipe(asError("deliver")),
-      );
-      if (storage && admissionId && passive.length)
-        yield* storage.markPassiveNoticeAdmission(
-          passive.map((notice) => notice.id),
-          admissionId,
-          true,
+          turnIds,
+        ))
+      )
+        yield* storage.deferReferenceNotice(report, turnIds);
+      return TurnId.make(input.crossSession.messageId);
+    }
+    const references =
+      takesUpdates &&
+      storage &&
+      !message.crossSession &&
+      !(handle.profile === "ProjectSession" && /^[!/]/.test(message.text))
+        ? ((yield* storage.state().pipe(asError("deliver"))).deferredReferences?.filter(
+            (item) => item.recipientSessionId === input.sessionId && !item.attentionTodoId,
+          ) ?? [])
+        : [];
+    // A user message carries the quiet inbox without changing its requested delivery.
+    const userMessage =
+      takesUpdates &&
+      primary &&
+      !message.crossSession &&
+      !(handle.profile === "ProjectSession" && /^[!/]/.test(message.text))
+        ? yield* cakeChatDigest.prepareUserMessage(handle, message.text).pipe(asError("deliver"))
+        : undefined;
+    const reportPage = pendingReportPage(references);
+    const prepared = message.crossSession
+      ? { text: message.text }
+      : yield* prepareForChat(input.sessionId, userMessage?.text ?? message.text).pipe(
+          asError("deliver"),
         );
-      if (userMessage?.digestIds.length)
-        yield* (yield* SessionFamilyStorage)
-          .removeDigest(userMessage.digestIds)
-          .pipe(asError("deliver"));
-      // Admission is not user-facing handling. Keep the obligation across omission/abort/restart.
-      if (storage && reportPage.length)
-        yield* storage
-          .markReferenceAdmissions(reportPage.map((item) => item.id))
-          .pipe(asError("deliver"));
-      // The user's message carried the pending batch, so its timer is cancelled.
-      if (storage && carriesUpdates)
-        yield* storage.closeUpdateBatch(input.sessionId).pipe(asError("deliver"));
-      // A change notice, not admission: the input is already saved and running.
-      yield* handle.publishSessionChanged().pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.void
-            : Effect.logWarning("Could not announce a delivered message", {
-                sessionId: input.sessionId,
-                turnId,
-                cause: Cause.pretty(cause),
-              }),
-        ),
-        Effect.forkDetach,
+    const transportText = yield* artifactPresentationContext
+      .prepareInput(
+        input,
+        message.crossSession
+          ? encodeCrossSessionMessage(message.text, message.crossSession)
+          : addReferenceNotifications(prepared.text, reportPage, references.length),
+      )
+      .pipe(asError("deliver"));
+    const text = reviewContext ? reviewChatReminder(reviewContext) + transportText : transportText;
+    if (locked && storage && !message.crossSession)
+      yield* resumeAfterUserInput(input.sessionId).pipe(asError("deliver"));
+    const carriesUpdates = Boolean(
+      takesUpdates && storage && !message.crossSession && !/^[!/]/.test(message.text),
+    );
+    const human = !message.crossSession && !/^[!/]/.test(message.text);
+    const original = human && origin === "human" ? input.original : undefined;
+    const passive: readonly StoredPassiveNotice[] =
+      storage && human && origin === "human"
+        ? yield* takePassiveNotices(handle, input.sessionId).pipe(asError("deliver"))
+        : [];
+    const attachments = projectAttachments(
+      yield* prepareTaskInputs(
+        input.sessionId,
+        handle.profile === "CakeChatSession",
+        message.attachments,
+      ).pipe(asError("deliver")),
+    );
+    const reportPresentation = pendingReportPresentation(reportPage);
+    // A person's message keeps its identity and exact text. Cake context (session updates,
+    // reports, to-dos, artifact view) travels as hidden model context of the same input,
+    // never as part of the visible, editable queue row. The sender's id becomes the turn id.
+    const admissionId =
+      input.selectedTodoId !== undefined ||
+      input.openSubjectId !== undefined ||
+      passive.length ||
+      reportPage.length ||
+      reviewContext ||
+      original ||
+      (human && (text !== message.text || input.clientId !== undefined))
+        ? (input.clientId ?? crypto.randomUUID())
+        : undefined;
+    if (storage && admissionId && passive.length)
+      yield* storage.markPassiveNoticeAdmission(
+        passive.map((notice) => notice.id),
+        admissionId,
       );
-      return turnId;
-    });
+    const turnId = TurnId.make(
+      yield* admitWithinDeadline(
+        handle,
+        {
+          sessionId: input.sessionId,
+          // Pi names the input by this id, or by the cross-session message id it carries.
+          turnId: admissionId ?? message.crossSession?.messageId,
+        },
+        admissionId
+          ? handle.submit({
+              turnId: admissionId,
+              delivery,
+              text: passive.length ? `${text}\n\n${passiveNoticeContext(passive)}` : text,
+              attachments,
+              markdown: input.renderUserMessageAsMarkdown,
+              ...(delivery === "prompt" && input.resumeQueue && !message.crossSession
+                ? { resumeQueue: true }
+                : null),
+              internal: {
+                _tag: "UserWithReminders",
+                text,
+                notices: passive,
+                reportNotices: reportPresentation.notices,
+                updates: reportPresentation.updates,
+                ...(userMessage?.sessionReports.length && handle.profile === "CakeChatSession"
+                  ? { sessionReports: userMessage.sessionReports }
+                  : null),
+                userText: message.text,
+                ...(original ? { original } : null),
+                ...(input.selectedTodoId === undefined
+                  ? null
+                  : { selectedTodoId: input.selectedTodoId }),
+                ...(input.openSubjectId === undefined
+                  ? null
+                  : { openSubjectId: input.openSubjectId }),
+                ...(reviewContext === undefined ? null : { reviewContext }),
+              },
+              ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),
+              ...(input.responseMode ? { responseMode: input.responseMode } : null),
+            })
+          : deliverConversation(
+              Effect.succeed(handle),
+              delivery,
+              text,
+              attachments,
+              input.renderUserMessageAsMarkdown,
+              input.presentationMode,
+              input.responseMode,
+            ),
+      ).pipe(asError("deliver")),
+    );
+    if (storage && admissionId && passive.length)
+      yield* storage.markPassiveNoticeAdmission(
+        passive.map((notice) => notice.id),
+        admissionId,
+        true,
+      );
+    if (userMessage?.digestIds.length)
+      yield* (yield* SessionFamilyStorage)
+        .removeDigest(userMessage.digestIds)
+        .pipe(asError("deliver"));
+    // Admission is not user-facing handling. Keep the obligation across omission/abort/restart.
+    if (storage && reportPage.length)
+      yield* storage
+        .markReferenceAdmissions(reportPage.map((item) => item.id))
+        .pipe(asError("deliver"));
+    // The user's message carried the pending batch, so its timer is cancelled.
+    if (storage && carriesUpdates)
+      yield* storage.closeUpdateBatch(input.sessionId).pipe(asError("deliver"));
+    // A change notice, not admission: the input is already saved and running.
+    yield* handle.publishSessionChanged().pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logWarning("Could not announce a delivered message", {
+              sessionId: input.sessionId,
+              turnId,
+              cause: Cause.pretty(cause),
+            }),
+      ),
+      Effect.forkDetach,
+    );
+    return turnId;
+  });
   const exclusive = admission({ takesUpdates: true, locked: true });
   if (!storage) return yield* exclusive.pipe(asError("deliver"));
   // Serialize preparation through durable admission, never a model answer. The lock is

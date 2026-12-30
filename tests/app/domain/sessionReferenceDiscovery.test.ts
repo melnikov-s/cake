@@ -25,7 +25,10 @@ import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SessionArchiveStorage } from "../../../src/services/storage/SessionArchiveStorage";
 import { makeSessionArchiveStorageLive } from "../../../src/services/storage/SessionArchiveStorageLive";
-import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import {
+  SessionBindingStorage,
+  type SessionBindingError,
+} from "../../../src/services/storage/SessionBindingStorage";
 import { sessionDirectoryPath } from "../../../src/services/storage/session-files";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
@@ -64,7 +67,7 @@ const withProfile = <A, E>(
     readonly bind: (
       workingDirectory: string,
       sessionId: string,
-    ) => Effect.Effect<void, { readonly _tag: string }, SessionBindingStorage>;
+    ) => Effect.Effect<void, SessionBindingError, SessionBindingStorage>;
     readonly archiveFile: string;
     readonly archiveReads: () => number;
   }) => Effect.Effect<

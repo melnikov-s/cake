@@ -787,14 +787,12 @@ export const makeSessionFamilyStorageLive = (
             }),
           (leaseScope) => Scope.close(leaseScope, Exit.void),
         );
-      const withMemberLock: SessionFamilyStorage["Service"]["withMemberLock"] = (
-        sessionId,
-        effect,
-      ) =>
-        Effect.gen(function* () {
-          const family = yield* familyForMember(sessionId);
-          return yield* withKeyLock(family?.parentSessionId ?? sessionId, effect);
-        });
+      const withMemberLock: SessionFamilyStorage["Service"]["withMemberLock"] = Effect.fn(
+        "SessionFamilyStorage.withMemberLock",
+      )(function* (sessionId, effect) {
+        const family = yield* familyForMember(sessionId);
+        return yield* withKeyLock(family?.parentSessionId ?? sessionId, effect);
+      });
       const update = Effect.fn("SessionFamilyStorage.update")(
         (change: (document: SessionFamilyDocument) => SessionFamilyDocument) =>
           lock.withPermits(1)(
@@ -2748,39 +2746,43 @@ export const makeSessionFamilyStorageLive = (
         releaseLanding,
         handoffOwnership,
         registerPurpose,
-        convertSubject: (chatId, topicId, todoId, ownsChat) =>
-          lock.withPermits(1)(
-            Effect.gen(function* () {
-              const document = yield* loadUnlocked();
-              const changed: SessionRelationship[] = [];
+        convertSubject: Effect.fn("SessionFamilyStorage.convertSubject")(
+          (chatId, topicId, todoId, ownsChat) =>
+            lock.withPermits(1)(
+              Effect.gen(function* () {
+                const document = yield* loadUnlocked();
+                const changed: SessionRelationship[] = [];
+                const sessionPurposes = document.sessionPurposes?.map((item) => {
+                  if (
+                    item.subject?.chatId !== chatId ||
+                    item.subject.subjectId !== topicId ||
+                    !ownsChat(item.projectPath)
+                  )
+                    return item;
+                  changed.push(item);
+                  return { ...item, subject: { ...item.subject, subjectId: todoId } };
+                });
+                if (sessionPurposes && changed.length)
+                  yield* saveUnlocked({ ...document, sessionPurposes });
+                return changed;
+              }),
+            ),
+        ),
+        transitionSubject: Effect.fn("SessionFamilyStorage.transitionSubject")(
+          (sessionId, change) =>
+            update((document) => {
               const sessionPurposes = document.sessionPurposes?.map((item) => {
-                if (
-                  item.subject?.chatId !== chatId ||
-                  item.subject.subjectId !== topicId ||
-                  !ownsChat(item.projectPath)
-                )
-                  return item;
-                changed.push(item);
-                return { ...item, subject: { ...item.subject, subjectId: todoId } };
+                if (item.sessionId !== sessionId || !item.subject) return item;
+                if ("focusExited" in change) return Struct.omit(item, ["focusExited"]);
+                if ("integration" in change)
+                  return { ...item, subjectIntegration: change.integration };
+                return item.subject.subjectId === change.retiredId
+                  ? { ...item, subject: { ...item.subject, subjectId: change.replacement } }
+                  : item;
               });
-              if (sessionPurposes && changed.length)
-                yield* saveUnlocked({ ...document, sessionPurposes });
-              return changed;
+              return sessionPurposes ? { ...document, sessionPurposes } : document;
             }),
-          ),
-        transitionSubject: (sessionId, change) =>
-          update((document) => {
-            const sessionPurposes = document.sessionPurposes?.map((item) => {
-              if (item.sessionId !== sessionId || !item.subject) return item;
-              if ("focusExited" in change) return Struct.omit(item, ["focusExited"]);
-              if ("integration" in change)
-                return { ...item, subjectIntegration: change.integration };
-              return item.subject.subjectId === change.retiredId
-                ? { ...item, subject: { ...item.subject, subjectId: change.replacement } }
-                : item;
-            });
-            return sessionPurposes ? { ...document, sessionPurposes } : document;
-          }),
+        ),
         setPurpose,
         registerParent,
         recordReport,
@@ -2818,34 +2820,38 @@ export const makeSessionFamilyStorageLive = (
             effect,
             (take) => take,
           ),
-        withNoticeDeliveryDeadline: (recipientSessionId, operation, effect) =>
-          withNoticeDeliveryLock(
-            noticeDeliveryLocks,
-            recipientSessionId,
-            operation,
-            effect,
-            (take) =>
-              take.pipe(
-                Effect.timeoutOrElse({
-                  duration: NOTICE_DELIVERY_WAIT_TIMEOUT,
-                  orElse: () =>
-                    Effect.fail(
-                      new SessionFamilyStorageError({
-                        operation,
-                        message:
-                          "Another delivery to this conversation is still running. Try again shortly.",
-                      }),
-                    ),
-                }),
-              ),
-          ),
+        withNoticeDeliveryDeadline: Effect.fn("SessionFamilyStorage.withNoticeDeliveryDeadline")(
+          (recipientSessionId, operation, effect) =>
+            withNoticeDeliveryLock(
+              noticeDeliveryLocks,
+              recipientSessionId,
+              operation,
+              effect,
+              (take) =>
+                take.pipe(
+                  Effect.timeoutOrElse({
+                    duration: NOTICE_DELIVERY_WAIT_TIMEOUT,
+                    orElse: () =>
+                      Effect.fail(
+                        new SessionFamilyStorageError({
+                          operation,
+                          message:
+                            "Another delivery to this conversation is still running. Try again shortly.",
+                        }),
+                      ),
+                  }),
+                ),
+            ),
+        ),
         withUserDelivery: (recipientSessionId, effect) =>
           Effect.scoped(
             RcMap.get(userDeliveryLocks, recipientSessionId).pipe(
               Effect.flatMap((order) => order.withPermits(1)(effect)),
             ),
           ),
-        withNoticeDeliveryIfAvailable: (recipientSessionId, operation, effect) =>
+        withNoticeDeliveryIfAvailable: Effect.fn(
+          "SessionFamilyStorage.withNoticeDeliveryIfAvailable",
+        )((recipientSessionId, operation, effect) =>
           Effect.scoped(
             Effect.gen(function* () {
               const lock = yield* RcMap.get(noticeDeliveryLocks, recipientSessionId);
@@ -2868,6 +2874,7 @@ export const makeSessionFamilyStorageLive = (
               );
             }),
           ),
+        ),
         takePendingUpdates: (recipientSessionId, effect) =>
           Effect.scoped(
             RcMap.get(pendingUpdateLocks, recipientSessionId).pipe(

@@ -9,11 +9,14 @@ import {
 export const nativePreviewTunnelHandlers = NativePreviewTunnelRpc.middleware(
   RendererConnectionMiddleware,
 ).of({
-  "browser.open-native-preview": ({ sessionId, endpoint, secret }) =>
-    Effect.gen(function* () {
-      const { connectionId } = yield* RendererConnection;
-      const tunnels = yield* NativePreviewTunnels;
-      const localEndpoint = yield* tunnels.open(connectionId, sessionId, { endpoint, secret });
-      return { endpoint: localEndpoint };
-    }),
+  "browser.open-native-preview": Effect.fn("Rpc.browser.open-native-preview")(function* ({
+    sessionId,
+    endpoint,
+    secret,
+  }) {
+    const { connectionId } = yield* RendererConnection;
+    const tunnels = yield* NativePreviewTunnels;
+    const localEndpoint = yield* tunnels.open(connectionId, sessionId, { endpoint, secret });
+    return { endpoint: localEndpoint };
+  }),
 });

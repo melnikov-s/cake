@@ -58,7 +58,9 @@ it.effect(
           needsAttention: false,
         });
       }).pipe(Effect.provide(projectTodoLayer()));
-      const persisted = Schema.decodeUnknownSync(ProjectTodos)(JSON.parse(JSON.stringify(saved)));
+      const persisted = yield* Schema.decodeUnknownEffect(ProjectTodos)(
+        JSON.parse(JSON.stringify(saved)),
+      );
       yield* Effect.gen(function* () {
         let item = persisted.items[0]!;
         for (const input of [

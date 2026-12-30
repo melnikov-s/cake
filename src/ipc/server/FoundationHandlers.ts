@@ -10,13 +10,12 @@ export const makeFoundationHandlers = (homeDirectory: string) => {
   let activeStreams = 0;
 
   return FoundationRpc.of({
-    "application.getHomeDirectory": () =>
-      Effect.gen(function* () {
-        yield* RendererConnection;
-        const access = yield* ProjectAccess;
-        yield* access.allow(homeDirectory);
-        return homeDirectory;
-      }),
+    "application.getHomeDirectory": Effect.fn("Rpc.application.getHomeDirectory")(function* () {
+      yield* RendererConnection;
+      const access = yield* ProjectAccess;
+      yield* access.allow(homeDirectory);
+      return homeDirectory;
+    }),
     "projects.observeCatalog": () => Stream.unwrap(projects.observeCatalog()),
     "application.observeEvents": () =>
       Stream.unwrap(

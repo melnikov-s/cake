@@ -527,7 +527,7 @@ export const IntegrationSessionsLive = Layer.effect(
         history
           .contextMetadata(target, options)
           .pipe(Effect.map((saved) => saved ?? active(target)?.contextMetadata())),
-      currentModifiedAt: (target) =>
+      currentModifiedAt: Effect.fn("IntegrationSessions.currentModifiedAt")((target) =>
         storage.get(target.sessionId).pipe(
           Effect.matchEffect({
             onFailure: () => Effect.succeed(undefined),
@@ -541,6 +541,7 @@ export const IntegrationSessionsLive = Layer.effect(
                 : native.currentModifiedAt(target),
           }),
         ),
+      ),
       acquire,
       acquireCurrent: (target) => current("acquireCurrent", target.sessionId, target),
       acquireSession: (id) => current("acquireSession", id),
@@ -550,7 +551,7 @@ export const IntegrationSessionsLive = Layer.effect(
             ? Effect.succeed(true)
             : inactive(target, false, () => native.hasCurrent(target)),
         ),
-      currentStatus: (target) =>
+      currentStatus: Effect.fn("IntegrationSessions.currentStatus")((target) =>
         Effect.suspend(() => {
           const state = active(target);
           return state
@@ -559,6 +560,7 @@ export const IntegrationSessionsLive = Layer.effect(
                 Effect.flatMap((saved) => (saved ? Effect.succeed(saved) : lostStatus(target))),
               );
         }),
+      ),
       currentTurnIds: (target) =>
         Effect.suspend(() => {
           const state = active(target);
@@ -580,7 +582,7 @@ export const IntegrationSessionsLive = Layer.effect(
             ? Effect.succeed(state.settlement(id))
             : inactive(target, "unknown" as const, () => native.turnSettlement(target, id));
         }),
-      liveSessions: () =>
+      liveSessions: Effect.fn("IntegrationSessions.liveSessions")(() =>
         native.liveSessions().pipe(
           Effect.map((sessions) => [
             ...sessions,
@@ -594,8 +596,9 @@ export const IntegrationSessionsLive = Layer.effect(
             })),
           ]),
         ),
+      ),
       liveSessionChanges: () => Stream.merge(native.liveSessionChanges(), work.changes()),
-      activeWorkingDirectories: () =>
+      activeWorkingDirectories: Effect.fn("IntegrationSessions.activeWorkingDirectories")(() =>
         native
           .activeWorkingDirectories()
           .pipe(
@@ -610,6 +613,7 @@ export const IntegrationSessionsLive = Layer.effect(
               ),
             ),
           ),
+      ),
     });
   }),
 );

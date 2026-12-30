@@ -416,7 +416,7 @@ describe("Workboard policy", () => {
                 { signal: new AbortController().signal, toolCallId: "page", runtime: {} },
               ),
             );
-            const { result } = Schema.decodeUnknownSync(Page)(structuredContent);
+            const { result } = yield* Schema.decodeUnknownEffect(Page)(structuredContent);
             sizes.push(result.entries.length);
             after = result.nextAfter;
           }

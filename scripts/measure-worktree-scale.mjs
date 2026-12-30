@@ -37,6 +37,7 @@ try {
       "tests/helpers/unusedAgentServices.ts",
       "tests/helpers/fakes/applicationState.ts",
       "tests/app/helpers/subagentStorageFixture.ts",
+      "tests/app/helpers/coordinationStorageHarness.ts",
       "tests/app/helpers/triggerTestLayer.ts",
     ]) {
       await mkdir(resolve(source, file, ".."), { recursive: true });

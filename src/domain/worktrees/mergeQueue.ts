@@ -1,3 +1,5 @@
+import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
+import type { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 import { createHash } from "node:crypto";
 import { safeError } from "../../utils/safe-error";
 import {
@@ -249,7 +251,10 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   forced?: Forced,
 ): Effect.fn.Return<
   Standing,
-  Effect.Error<ReturnType<typeof workIn>> | { readonly message: string },
+  | Effect.Error<ReturnType<typeof workIn>>
+  | ManagedWorktreeError
+  | SessionFamilyStorageError
+  | WorktreeLandingError,
   | ApplicationState
   | ManagedWorktrees
   | MergeQueueStorage

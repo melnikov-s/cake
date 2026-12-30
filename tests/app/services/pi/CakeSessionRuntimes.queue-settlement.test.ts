@@ -90,8 +90,8 @@ const humanInput = (turnId: string): RuntimeRecoveryInput => {
 const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   setup: {
     stoppedRecord?: RuntimeRecoveryRecord;
-    abortCleanup?: Deferred.Deferred<void>;
-    queuedDelivery?: Deferred.Deferred<void>;
+    abortCleanup?: Promise<void>;
+    queuedDelivery?: Promise<void>;
     admitTurn?: CakeSessionRuntimeAcquireOptions["admitTurn"];
   } = {},
 ) {
@@ -125,7 +125,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   const cleanupSettled = yield* Deferred.make<void>();
   const consumed = new Set<string>();
   const outcomes: Settlement[] = [];
-  let release = Deferred.makeUnsafe<void>();
+  let release = Promise.withResolvers<void>();
   let streaming = false;
   let steering: string[] = [];
   let followUp: string[] = [];
@@ -168,25 +168,25 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
       if (streaming) {
         (opts?.streamingBehavior === "steer" ? steering : followUp).push(text);
         Queue.offerUnsafe(deliveries, text);
-        if (setup.queuedDelivery) await Effect.runPromise(Deferred.await(setup.queuedDelivery));
+        if (setup.queuedDelivery) await setup.queuedDelivery;
         return;
       }
       if (failNextRun) throw new Error("Promoted run preparation failed");
       streaming = true;
-      release = Deferred.makeUnsafe<void>();
+      release = Promise.withResolvers<void>();
       const turnId = controller.consumeUserMessage(text);
       if (turnId) consumed.add(turnId);
       sessionManager.appendMessage({ role: "user", content: text, timestamp: 0 });
       Queue.offerUnsafe(deliveries, text);
-      await Effect.runPromise(Deferred.await(release));
+      await release.promise;
       streaming = false;
       controller.settleTurn();
     },
     abort: async () => {
       aborts += 1;
       streaming = false;
-      Deferred.doneUnsafe(release, Effect.void);
-      if (setup.abortCleanup) await Effect.runPromise(Deferred.await(setup.abortCleanup));
+      release.resolve();
+      if (setup.abortCleanup) await setup.abortCleanup;
     },
   } as unknown as AgentSession;
   const controller = createCakeSessionRuntimeTurnController({
@@ -334,7 +334,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
     pollDelivery: () => Queue.poll(deliveries),
     nextRestoration: () => Queue.take(restorations),
     cleanupSettled: Deferred.await(cleanupSettled),
-    finish: () => Deferred.succeed(release, undefined),
+    finish: () => Effect.sync(release.resolve),
     failNextRun: () => {
       failNextRun = true;
     },
@@ -635,15 +635,15 @@ describe("CakeSessionRuntimes queue settlement", () => {
     Effect.gen(function* () {
       // Keep turn settlement from doing its own journal write until after the
       // native edit gate observes the injected storage failure.
-      const queuedDelivery = yield* Deferred.make<void>();
-      const f = yield* fixture({ queuedDelivery });
+      const queuedDelivery = Promise.withResolvers<void>();
+      const f = yield* fixture({ queuedDelivery: queuedDelivery.promise });
       yield* f.submit(input("active"));
       yield* f.submit(input("withdrawn"));
       const [item] = (yield* f.handle.pendingMessages()).items;
       assert.ok(item);
       f.failNextSave();
       const failure = yield* Effect.flip(f.handle.removeQueuedMessage(item.itemId)).pipe(
-        Effect.ensuring(Deferred.succeed(queuedDelivery, undefined)),
+        Effect.ensuring(Effect.sync(queuedDelivery.resolve)),
       );
       assert.match(failure.message, /queue edit was applied.*recovery metadata could not be saved/);
       assert.deepEqual((yield* f.handle.pendingMessages()).items, []);
@@ -895,8 +895,8 @@ describe("CakeSessionRuntimes queue settlement", () => {
 
   it.effect("a human admitted during abort cleanup waits and concurrent retries run once", () =>
     Effect.gen(function* () {
-      const cleanup = yield* Deferred.make<void>();
-      const f = yield* fixture({ abortCleanup: cleanup });
+      const cleanup = Promise.withResolvers<void>();
+      const f = yield* fixture({ abortCleanup: cleanup.promise });
       yield* f.submit(input("active"));
       yield* f.submit(input("held"));
       const before = (yield* f.handle.pendingMessages()).items;
@@ -909,7 +909,7 @@ describe("CakeSessionRuntimes queue settlement", () => {
       assert.deepEqual(ids, ["human", "human"]);
       assert.ok(Option.isNone(yield* f.pollDelivery()));
       assert.deepEqual((yield* f.reopened())?.inputs, [input("held"), human]);
-      yield* Deferred.succeed(cleanup, undefined);
+      cleanup.resolve();
       yield* f.cleanupSettled;
       assert.match(yield* f.nextDelivery(), /passive-result/);
       assert.ok(Option.isNone(yield* f.pollDelivery()));

@@ -86,7 +86,15 @@ describe("which failures ask for a trace", () => {
   });
   const refused = new RefusedError({ operation: "open", message: "Pick a project first" });
 
-  it.effect.each<readonly [string, Effect.Effect<void, { readonly _tag: string }>]>([
+  it.effect.each<
+    readonly [
+      string,
+      Effect.Effect<
+        void,
+        RefusedError | ReturnType<typeof internalError> | PlatformError.PlatformError
+      >,
+    ]
+  >([
     ["success", Effect.void],
     ["cancellation", Effect.interrupt],
     ["a refused request", Effect.fail(refused)],
@@ -113,33 +121,44 @@ describe("which failures ask for a trace", () => {
     }),
   );
 
-  it.effect.each<readonly [string, Effect.Effect<void, { readonly _tag: string }>, string, string]>(
+  it.effect.each<
+    readonly [
+      string,
+      Effect.Effect<
+        void,
+        | RefusedError
+        | ThingStorageError
+        | PlatformError.PlatformError
+        | ReturnType<ReturnType<typeof piSdkError>>
+      >,
+      string,
+      string,
+    ]
+  >([
+    ["a defect", Effect.die(new TypeError("boom")), "TypeError", "entry"],
+    ["a system error", Effect.fail(permission), "PlatformError", "entry"],
     [
-      ["a defect", Effect.die(new TypeError("boom")), "TypeError", "entry"],
-      ["a system error", Effect.fail(permission), "PlatformError", "entry"],
-      [
-        "a storage error",
-        Effect.fail(new ThingStorageError({ operation: "save", message: "disk" })),
-        "ThingStorageError",
-        "entry",
-      ],
-      [
-        "a plain exception that a typed error says it came from",
-        Effect.fail(piSdkError("inspect")(new TypeError("boom"))),
-        "PiSdkError",
-        "entry",
-      ],
-      [
-        "a system error that callers turned into a refusal",
-        Effect.fail(permission).pipe(
-          Effect.withSpan("inner"),
-          Effect.mapError(() => refused),
-        ),
-        "PlatformError",
-        "inner",
-      ],
+      "a storage error",
+      Effect.fail(new ThingStorageError({ operation: "save", message: "disk" })),
+      "ThingStorageError",
+      "entry",
     ],
-  )("%s", ([, effect, type, origin]) =>
+    [
+      "a plain exception that a typed error says it came from",
+      Effect.fail(piSdkError("inspect")(new TypeError("boom"))),
+      "PiSdkError",
+      "entry",
+    ],
+    [
+      "a system error that callers turned into a refusal",
+      Effect.fail(permission).pipe(
+        Effect.withSpan("inner"),
+        Effect.mapError(() => refused),
+      ),
+      "PlatformError",
+      "inner",
+    ],
+  ])("%s", ([, effect, type, origin]) =>
     Effect.gen(function* () {
       const { requests, run } = recording();
       yield* run(Effect.asVoid(effect).pipe(Effect.withSpan("entry")));

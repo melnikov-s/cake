@@ -138,12 +138,11 @@ export const makeDesktopSharingLive = (
             );
           }).pipe((effect) => Effect.uninterruptible(lock.withPermits(1)(effect))),
         );
-      const publish = (next: DesktopSharingState) =>
-        Effect.gen(function* () {
-          state = next;
-          yield* SubscriptionRef.set(updates, next);
-          signIns.changed();
-        });
+      const publish = Effect.fn("DesktopSharing.publish")(function* (next: DesktopSharingState) {
+        state = next;
+        yield* SubscriptionRef.set(updates, next);
+        signIns.changed();
+      });
       /** The owner's confirmation counts for everything that Settings asked about. */
       const checkOwner = Effect.fnUntraced(function* (
         input: DesktopSharingPreferences,

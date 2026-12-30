@@ -275,8 +275,8 @@ export const makeProjectSessionRuntimeHostLive = (
                   .update({ ...input, sessionId: targetSessionId })
                   .pipe(Effect.provideService(ClientEvents, clientEvents)),
               ),
-            upsert: (workingDirectory, artifact, stagedState, inPlace) =>
-              Effect.gen(function* () {
+            upsert: Effect.fn("ProjectSessionRuntimeHost.artifacts.upsert")(
+              function* (workingDirectory, artifact, stagedState, inPlace) {
                 const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(artifact.id);
                 const revision =
                   artifact.revision === 1
@@ -303,9 +303,10 @@ export const makeProjectSessionRuntimeHostLive = (
                 if (stagedState)
                   clientEvents.broadcast({ type: "artifact-state-invalidated", lineageId });
                 return artifactRevisionToRecord(revision);
-              }),
-            get: (_workingDirectory, sessionId, artifactId) =>
-              Effect.gen(function* () {
+              },
+            ),
+            get: Effect.fn("ProjectSessionRuntimeHost.artifacts.get")(
+              function* (_workingDirectory, sessionId, artifactId) {
                 const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(artifactId);
                 const linked = yield* provideArtifactServices(
                   artifactWorkflows.listEffectiveSessionArtifacts(sessionId),
@@ -314,7 +315,8 @@ export const makeProjectSessionRuntimeHostLive = (
                   (candidate) => candidate.revision.lineageId === lineageId,
                 )?.revision;
                 return revision ? artifactRevisionToRecord(revision) : undefined;
-              }),
+              },
+            ),
             listSession: (_workingDirectory, sessionId) =>
               provideArtifactServices(
                 artifactWorkflows.listEffectiveSessionArtifacts(sessionId),
@@ -323,13 +325,14 @@ export const makeProjectSessionRuntimeHostLive = (
                   items.map(({ revision }) => artifactRevisionToRecord(revision)),
                 ),
               ),
-            linkSession: (record, sessionId) =>
-              Effect.gen(function* () {
+            linkSession: Effect.fn("ProjectSessionRuntimeHost.artifacts.linkSession")(
+              function* (record, sessionId) {
                 const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(
                   record.artifact.id,
                 );
                 yield* provideArtifactServices(artifactWorkflows.linkSession(lineageId, sessionId));
-              }),
+              },
+            ),
             resolve: resolveForSession,
             read: (targetSessionId, reference) =>
               provideArtifactServices(agentArtifactAccess.read(targetSessionId, reference)),
@@ -338,8 +341,8 @@ export const makeProjectSessionRuntimeHostLive = (
                 artifactWorkflows.hasEffectiveSessionArtifacts(targetSessionId),
               ),
             listMetadata: listMetadataForSession,
-            history: (targetSessionId, reference) =>
-              Effect.gen(function* () {
+            history: Effect.fn("ProjectSessionRuntimeHost.artifacts.history")(
+              function* (targetSessionId, reference) {
                 const parsed = parseArtifactRef(
                   yield* Schema.decodeUnknownEffect(ArtifactStableRef)(reference),
                 );
@@ -364,9 +367,10 @@ export const makeProjectSessionRuntimeHostLive = (
                     linkMode: effective.link.selection.mode,
                   }),
                 );
-              }),
-            restore: (workingDirectory, targetSessionId, input) =>
-              Effect.gen(function* () {
+              },
+            ),
+            restore: Effect.fn("ProjectSessionRuntimeHost.artifacts.restore")(
+              function* (workingDirectory, targetSessionId, input) {
                 const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(
                   input.lineageId,
                 );
@@ -386,9 +390,10 @@ export const makeProjectSessionRuntimeHostLive = (
                   targetSessionId,
                   `cake://artifact/${lineageId}@r${revision.metadata.revision}`,
                 );
-              }),
-            link: (targetSessionId, reference) =>
-              Effect.gen(function* () {
+              },
+            ),
+            link: Effect.fn("ProjectSessionRuntimeHost.artifacts.link")(
+              function* (targetSessionId, reference) {
                 return yield* provideArtifactServices(
                   agentArtifactAccess
                     .link(targetSessionId, reference)
@@ -397,9 +402,10 @@ export const makeProjectSessionRuntimeHostLive = (
                       Effect.provideService(ClientEvents, clientEvents),
                     ),
                 );
-              }),
-            unlink: (targetSessionId, lineageIdInput) =>
-              Effect.gen(function* () {
+              },
+            ),
+            unlink: Effect.fn("ProjectSessionRuntimeHost.artifacts.unlink")(
+              function* (targetSessionId, lineageIdInput) {
                 const lineageId =
                   yield* Schema.decodeUnknownEffect(ArtifactLineageId)(lineageIdInput);
                 yield* provideArtifactServices(
@@ -407,7 +413,8 @@ export const makeProjectSessionRuntimeHostLive = (
                 );
                 clientEvents.broadcast({ type: "artifact-catalog-invalidated", lineageId });
                 yield* artifactProjection.cleanupLineage(targetSessionId, lineageId);
-              }),
+              },
+            ),
           },
           reviewRepository: {
             reviewContextPath: reviews.reviewContextPath,

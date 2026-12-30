@@ -38,12 +38,11 @@ export const artifactHandlers = ArtifactRpc.of({
     Stream.unwrap(
       Effect.map(RendererConnection, ({ connectionId }) => widgetUpdates.poll(input, connectionId)),
     ),
-  "artifacts.setGlobal": ({ lineageId, global }) =>
-    Effect.gen(function* () {
-      const result = yield* artifactWorkflows.setArtifactGlobal(lineageId, global);
-      (yield* ClientEvents).broadcast({ type: "artifact-catalog-invalidated", lineageId });
-      return result;
-    }),
+  "artifacts.setGlobal": Effect.fn("Rpc.artifacts.setGlobal")(function* ({ lineageId, global }) {
+    const result = yield* artifactWorkflows.setArtifactGlobal(lineageId, global);
+    (yield* ClientEvents).broadcast({ type: "artifact-catalog-invalidated", lineageId });
+    return result;
+  }),
   "artifacts.delete": ({ lineageId }) => runtimeError(globalArtifacts.deleteArtifact(lineageId)),
   "artifacts.runtimeStatus": ({ lineageId }) =>
     runtimeError(globalArtifacts.controlRuntime(lineageId, "status")),
@@ -136,41 +135,37 @@ export const artifactHandlers = ArtifactRpc.of({
   "artifacts.readExact": (request) => artifacts.readExact(request),
   "artifacts.referenceMetadata": ({ reference }) => artifacts.referenceMetadata(reference),
   "artifacts.compareText": (request) => artifacts.compareText(request),
-  "artifacts.restore": (request) =>
-    Effect.gen(function* () {
-      const result = yield* artifacts.restore(request);
-      (yield* ClientEvents).broadcast({
-        type: "artifact-catalog-invalidated",
-        lineageId: request.lineageId,
-      });
-      return result;
-    }),
-  "artifacts.link": (request) =>
-    Effect.gen(function* () {
-      const result = yield* artifacts.link(request);
-      (yield* ClientEvents).broadcast({
-        type: "artifact-catalog-invalidated",
-        lineageId: request.lineageId,
-      });
-      return result;
-    }),
-  "artifacts.unlink": (request) =>
-    Effect.gen(function* () {
-      yield* artifacts.unlink(request);
-      (yield* ClientEvents).broadcast({
-        type: "artifact-catalog-invalidated",
-        lineageId: request.lineageId,
-      });
-    }),
-  "artifacts.setSelection": (request) =>
-    Effect.gen(function* () {
-      const result = yield* artifacts.setSelection(request);
-      (yield* ClientEvents).broadcast({
-        type: "artifact-catalog-invalidated",
-        lineageId: request.lineageId,
-      });
-      return result;
-    }),
+  "artifacts.restore": Effect.fn("Rpc.artifacts.restore")(function* (request) {
+    const result = yield* artifacts.restore(request);
+    (yield* ClientEvents).broadcast({
+      type: "artifact-catalog-invalidated",
+      lineageId: request.lineageId,
+    });
+    return result;
+  }),
+  "artifacts.link": Effect.fn("Rpc.artifacts.link")(function* (request) {
+    const result = yield* artifacts.link(request);
+    (yield* ClientEvents).broadcast({
+      type: "artifact-catalog-invalidated",
+      lineageId: request.lineageId,
+    });
+    return result;
+  }),
+  "artifacts.unlink": Effect.fn("Rpc.artifacts.unlink")(function* (request) {
+    yield* artifacts.unlink(request);
+    (yield* ClientEvents).broadcast({
+      type: "artifact-catalog-invalidated",
+      lineageId: request.lineageId,
+    });
+  }),
+  "artifacts.setSelection": Effect.fn("Rpc.artifacts.setSelection")(function* (request) {
+    const result = yield* artifacts.setSelection(request);
+    (yield* ClientEvents).broadcast({
+      type: "artifact-catalog-invalidated",
+      lineageId: request.lineageId,
+    });
+    return result;
+  }),
   "artifacts.materialize": (request) => artifacts.materialize(request),
   "artifacts.observeEvents": () =>
     Stream.unwrap(

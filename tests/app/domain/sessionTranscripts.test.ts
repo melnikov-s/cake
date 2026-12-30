@@ -25,6 +25,7 @@ import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSess
 import { makeIntegrationHistory, sessionOrigin } from "../../../src/services/integrations/history";
 import {
   IntegrationRegistry,
+  type IntegrationUnavailable,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
 import { makeCakeSessionRuntimesLive } from "../../../src/services/pi/CakeSessionRuntimes";
@@ -33,7 +34,10 @@ import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/
 import { appendToolPrunedBranch } from "../../../src/services/pi/runtime/session-tool-prune";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
-import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import {
+  SessionBindingStorage,
+  type SessionBindingError,
+} from "../../../src/services/storage/SessionBindingStorage";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
@@ -70,7 +74,7 @@ interface Computer {
     history: IntegrationHistory,
   ) => Effect.Effect<
     string,
-    { readonly _tag: string },
+    SessionBindingError | IntegrationUnavailable,
     IntegrationRegistry | SessionBindingStorage
   >;
   readonly read: (input: SessionRead, readerId?: string) => ReturnType<typeof readSession>;

@@ -709,7 +709,6 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
           await browserExpect(sent.last()).toBeVisible({ timeout: 60_000 });
           // test-time: measurement — Measure end-to-end WebKit transcription latency after Done.
           const textMs = Date.now() - pressedAt;
-          // test-time: measurement — Prorate idle traffic over the measured recording interval.
           const bytes = sizeOf() - from - idlePerSecond * ((pressedAt - startedAt) / 1000);
           const heard = await sent.last().innerText();
           const errorRate = wordErrorRate(speech.text, heard.replace(/^You\n+/, ""));

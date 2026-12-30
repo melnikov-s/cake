@@ -4350,10 +4350,7 @@ const claudeLimit = Effect.gen(function* () {
   step("claude: an unread steering message and a crash");
 
   // It can also end before it reads a message that steers nothing.
-  const loseFirst = Effect.fnUntraced(function* (
-    text: string,
-    end: Effect.Effect<unknown, { readonly _tag: string }>,
-  ) {
+  const loseFirst = Effect.fnUntraced(function* <E>(text: string, end: Effect.Effect<unknown, E>) {
     const asked = said().length;
     fake.set({ window: million, beginsAfter: 5_000 });
     yield* chat.prompt(text);
@@ -4422,13 +4419,13 @@ const steersTooLate = Effect.gen(function* () {
   const recorded = (text: string) =>
     Effect.map(saved, (all) => all.filter((item) => item.text === text).length);
   /** Antigravity has the message while it writes its reply. */
-  const steerLate = Effect.fnUntraced(function* (
+  const steerLate = Effect.fnUntraced(function* <E = never>(
     text: string,
-    start: Effect.Effect<unknown, { readonly _tag: string }> = chat.prompt("REPLY_SLOWLY"),
+    start?: Effect.Effect<unknown, E>,
   ) {
     agy.set({});
     const before = prompts().length;
-    yield* start;
+    yield* start ?? chat.prompt("REPLY_SLOWLY");
     yield* until("the prompt", Effect.sync(prompts), (all) => all.length === before + 1);
     yield* until(
       "the reply",

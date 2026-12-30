@@ -30,21 +30,23 @@ import * as todos from "../../../../src/domain/projects/projectTodos";
 import {
   APPLICATION_DOCUMENT_NAME,
   ApplicationStorage,
+  type ApplicationStorageError,
   makeApplicationStorageLive,
 } from "../../../../src/services/storage/ApplicationStorage";
 import {
   makeScheduledMessageStorageLive,
   ScheduledMessageStorage,
+  type ScheduledMessageStorageError,
 } from "../../../../src/services/storage/ScheduledMessageStorage";
 
 type Snapshot<A> = { readonly revision: number; readonly value: A };
-interface CommitState<A> {
+interface CommitState<A, StorageError> {
   readonly snapshot: () => A;
   readonly changes: () => Stream.Stream<Snapshot<A>>;
   readonly transact: <E>(
     transition: (current: A) => Effect.Effect<A, E>,
-  ) => Effect.Effect<A, E | { readonly _tag: string }>;
-  readonly load: () => Effect.Effect<A, { readonly _tag: string }>;
+  ) => Effect.Effect<A, E | StorageError>;
+  readonly load: () => Effect.Effect<A, StorageError>;
   readonly document: string;
 }
 
@@ -116,7 +118,11 @@ it.effect(
 const makeApplication = Effect.fn("StateCommitTest.makeApplication")(function* (
   directory: string,
   fs: FileSystem.FileSystem,
-): Effect.fn.Return<CommitState<ApplicationValue>, { readonly _tag: string }, Scope.Scope> {
+): Effect.fn.Return<
+  CommitState<ApplicationValue, ApplicationStorageError>,
+  ApplicationStorageError,
+  Scope.Scope
+> {
   const context = yield* Layer.build(
     ApplicationState.layer.pipe(
       Layer.provideMerge(makeApplicationStorageLive(directory, `${directory}/prompts`)),
@@ -142,8 +148,8 @@ const makeScheduled = Effect.fn("StateCommitTest.makeScheduled")(function* (
   directory: string,
   fs: FileSystem.FileSystem,
 ): Effect.fn.Return<
-  CommitState<ReadonlyArray<ScheduledMessage>>,
-  { readonly _tag: string },
+  CommitState<ReadonlyArray<ScheduledMessage>, ScheduledMessageStorageError>,
+  ScheduledMessageStorageError,
   Scope.Scope
 > {
   const context = yield* Layer.build(
@@ -170,18 +176,18 @@ const makeScheduled = Effect.fn("StateCommitTest.makeScheduled")(function* (
 
 // Run the same commit laws against both real storage/projection pairs. Only the
 // filesystem's cleanup gate and pre-rename refusal are controlled by the test.
-const commitTests = <A>(
+const commitTests = <A, StorageError>(
   name: string,
   makeState: (
     directory: string,
     fs: FileSystem.FileSystem,
-  ) => Effect.Effect<CommitState<A>, { readonly _tag: string }, Scope.Scope>,
+  ) => Effect.Effect<CommitState<A, StorageError>, StorageError, Scope.Scope>,
   first: (value: A) => A,
   unrelated: (value: A) => A,
 ) => {
   const withState = <B, E, R>(
     use: (
-      state: CommitState<A>,
+      state: CommitState<A, StorageError>,
       fs: Effect.Success<ReturnType<typeof makeFileSystem>>,
     ) => Effect.Effect<B, E, R>,
   ) =>

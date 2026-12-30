@@ -676,49 +676,48 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         Effect.andThen(sourceEvent),
       );
     },
-    onTurnSettled: (event) =>
-      Effect.gen(function* () {
-        if (
-          Option.isSome(automationEvents) &&
-          !sideChatSessionId &&
-          event.outcome === "complete" &&
-          event.result?.stopReason === "stop" &&
-          event.result.entryId
-        )
-          yield* publishChatAutomationEvent({
-            event: "assistant-response-completed",
-            eventId: `${target.sessionId}:${event.result.entryId}`,
-            sessionId: target.sessionId,
-            sourceMessageId: event.result.entryId,
-            text: event.result.text,
-            ...(project === undefined ? null : { projectPath: project.path }),
-          }).pipe(Effect.provideService(AutomationEvents, automationEvents.value));
-        yield* coordination.settleTurn(event.turnId, event.outcome);
-        const turn = (yield* families.state()).turns.find((item) => item.turnId === event.turnId);
-        const text = turn ? implicitTurnResultFor(event.result, turn.senderSessionId) : undefined;
-        if (turn)
-          yield* families.settleTurn(
-            event.turnId,
-            event.outcome,
-            text
-              ? {
-                  outcome: "result",
-                  text,
-                  ...(event.result?.entryId
-                    ? { resultMessageRef: messageReference(senderSessionId, event.result.entryId) }
-                    : null),
-                }
-              : undefined,
-            event.stop,
-            undefined,
-            event.result?.answeredTurnIds,
-          );
-        yield* catalogs.publish({
-          _tag: "CakeChatSessionChanged",
+    onTurnSettled: Effect.fn("CakeChats.onTurnSettled")(function* (event) {
+      if (
+        Option.isSome(automationEvents) &&
+        !sideChatSessionId &&
+        event.outcome === "complete" &&
+        event.result?.stopReason === "stop" &&
+        event.result.entryId
+      )
+        yield* publishChatAutomationEvent({
+          event: "assistant-response-completed",
+          eventId: `${target.sessionId}:${event.result.entryId}`,
           sessionId: target.sessionId,
-          resolved: false,
-        });
-      }),
+          sourceMessageId: event.result.entryId,
+          text: event.result.text,
+          ...(project === undefined ? null : { projectPath: project.path }),
+        }).pipe(Effect.provideService(AutomationEvents, automationEvents.value));
+      yield* coordination.settleTurn(event.turnId, event.outcome);
+      const turn = (yield* families.state()).turns.find((item) => item.turnId === event.turnId);
+      const text = turn ? implicitTurnResultFor(event.result, turn.senderSessionId) : undefined;
+      if (turn)
+        yield* families.settleTurn(
+          event.turnId,
+          event.outcome,
+          text
+            ? {
+                outcome: "result",
+                text,
+                ...(event.result?.entryId
+                  ? { resultMessageRef: messageReference(senderSessionId, event.result.entryId) }
+                  : null),
+              }
+            : undefined,
+          event.stop,
+          undefined,
+          event.result?.answeredTurnIds,
+        );
+      yield* catalogs.publish({
+        _tag: "CakeChatSessionChanged",
+        sessionId: target.sessionId,
+        resolved: false,
+      });
+    }),
     onTurnActivityChanged: catalogs.publish({
       _tag: "CakeChatSessionChanged",
       sessionId: target.sessionId,

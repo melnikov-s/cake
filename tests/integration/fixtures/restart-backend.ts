@@ -370,7 +370,7 @@ try {
             ]);
             const source = options.runtime.messageReferenceControl;
             assert.ok(source);
-            const messages = Schema.decodeUnknownSync(MessageListResult)(
+            const messages = yield* Schema.decodeUnknownEffect(MessageListResult)(
               yield* Effect.promise(() =>
                 source.list({ sessionId, roles: ["user"] }, new AbortController().signal),
               ),

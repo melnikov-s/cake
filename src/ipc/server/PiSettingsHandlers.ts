@@ -12,13 +12,14 @@ const reloadSessions = (operation: string) =>
 
 export const piSettingsHandlers = PiSettingsRpc.of({
   "piSettings.extensions": () => Effect.flatMap(PiSettings, (settings) => settings.extensions()),
-  "piSettings.setExtensionEnabled": (toggle) =>
-    Effect.gen(function* () {
+  "piSettings.setExtensionEnabled": Effect.fn("Rpc.piSettings.setExtensionEnabled")(
+    function* (toggle) {
       const settings = yield* PiSettings;
       const value = yield* settings.setExtensionEnabled(toggle);
       yield* reloadSessions("setExtensionEnabled");
       return value;
-    }),
+    },
+  ),
   "piSettings.get": () => Effect.flatMap(PiSettings, (settings) => settings.load()),
   "piSettings.update": ({ update }) => piSettings.update(update),
   "piSettings.reload": () => piSettings.reload(),

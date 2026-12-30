@@ -564,6 +564,9 @@ const parent = (
   runEffect: (effect) => Effect.runPromise(effect),
 });
 
+const decodeResult = Schema.decodeUnknownEffect(subagentData.SubagentResult);
+const decodeStart = Schema.decodeUnknownEffect(subagentData.SubagentStartReceipt);
+
 const completeChild = Effect.fn("SubagentsTest.completeChild")(function* (
   fixture: Fixture,
   sessionId: string,
@@ -708,10 +711,9 @@ it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
       const plugin = { ...pi, integration: "scripted", options: { tier: "fast" } };
       const preset = { ...plugin, id: "00000000-0000-4000-8000-000000000001", name: "Inspector" };
       yield* Effect.gen(function* () {
-        const context = yield* Effect.context<SubagentControlRequirements>();
+        const run = Effect.runPromiseWith(yield* Effect.context<SubagentControlRequirements>());
         const control = makeSubagentControl({
-          runEffect: (effect, signal) =>
-            Effect.runPromise(Effect.provide(effect, context), { signal }),
+          runEffect: (effect, signal) => run(effect, { signal }),
         })(() => options, caller.workingDirectory);
         let subagentDefaultModel: CakeModelChoice = { source: "inherit" };
         const operations = new CakeOperationRegistry(
@@ -735,9 +737,7 @@ it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
           expected: ExplicitCakeModelSelection,
           usesPreset = false,
         ) {
-          const receipt = Schema.decodeUnknownSync(subagentData.SubagentStartReceipt)(
-            (yield* Effect.promise(() => start(input))).json,
-          );
+          const receipt = yield* decodeStart((yield* Effect.promise(() => start(input))).json);
           const id = yield* Queue.take(fixture.childStarted);
           const worker = (yield* Ref.get(fixture.constructedOptions)).find(
             (item) => item.sessionId === id,
@@ -753,9 +753,7 @@ it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
           assert.deepEqual(receipt.resolvedModel.fallbacks, []);
           assert.deepEqual(saved?.resolvedModel, receipt.resolvedModel);
           yield* completeChild(fixture, id);
-          const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const report = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(report.status, "complete");
           assert.equal(report.handleId, receipt.handleId);
           assert.deepEqual(report.resolvedModel, receipt.resolvedModel);
@@ -863,7 +861,7 @@ describe("subagent exact message references", () => {
           };
         });
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<SubagentControlRequirements>();
+          const run = Effect.runPromiseWith(yield* Effect.context<SubagentControlRequirements>());
           const caller = cakeChatParent(fixture);
           const options = {
             ...caller.options,
@@ -881,8 +879,7 @@ describe("subagent exact message references", () => {
             },
           };
           const control = makeSubagentControl({
-            runEffect: (effect, signal) =>
-              Effect.runPromise(Effect.provide(effect, context), { signal }),
+            runEffect: (effect, signal) => run(effect, { signal }),
           })(() => options, caller.workingDirectory);
           const registry = new CakeOperationRegistry(
             createAgentControlOperations(
@@ -903,11 +900,9 @@ describe("subagent exact message references", () => {
           );
           const signal = new AbortController().signal;
           const start = (task: string) =>
-            Effect.promise(async () =>
-              Schema.decodeUnknownSync(subagentData.SubagentStartReceipt)(
-                await control.start({ task, continuation }, caller.parentSessionId, signal),
-              ),
-            );
+            Effect.promise(() =>
+              control.start({ task, continuation }, caller.parentSessionId, signal),
+            ).pipe(Effect.flatMap(decodeStart));
           const intended = yield* start("Intended investigator");
           const sibling = yield* start("Independent investigator");
           const started =
@@ -1152,17 +1147,16 @@ describe("subagent exact message references", () => {
           Effect.succeed([]),
         );
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<SubagentControlRequirements>();
+          const run = Effect.runPromiseWith(yield* Effect.context<SubagentControlRequirements>());
           const caller = cakeChatParent(fixture);
           const options = {
             ...caller.options,
             runtime: { ...caller.options.runtime, messageReferenceControl: source },
           };
           const control = makeSubagentControl({
-            runEffect: (effect, signal) =>
-              Effect.runPromise(Effect.provide(effect, context), { signal }),
+            runEffect: (effect, signal) => run(effect, { signal }),
           })(() => options, caller.workingDirectory);
-          const receipt = Schema.decodeUnknownSync(subagentData.SubagentStartReceipt)(
+          const receipt = yield* decodeStart(
             yield* Effect.promise(() =>
               control.start(
                 { continuation: "resume", task: "Assess this exact source", messageRefs: [first] },
@@ -1257,11 +1251,10 @@ describe("subagent attachment references", () => {
         );
         const storage = fakeTaskInputStorage({ authorizeForward, grant });
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<SubagentControlRequirements>();
+          const run = Effect.runPromiseWith(yield* Effect.context<SubagentControlRequirements>());
           const caller = cakeChatParent(fixture);
           const control = makeSubagentControl({
-            runEffect: (effect, signal) =>
-              Effect.runPromise(Effect.provide(effect, context), { signal }),
+            runEffect: (effect, signal) => run(effect, { signal }),
           })(() => caller.options, caller.workingDirectory);
           yield* Effect.promise(() =>
             control.start(
@@ -1612,7 +1605,9 @@ describe("agent-owned context forks", () => {
             };
             yield* Effect.gen(function* () {
               yield* Effect.gen(function* () {
-                const context = yield* Effect.context<SubagentControlRequirements>();
+                const run = Effect.runPromiseWith(
+                  yield* Effect.context<SubagentControlRequirements>(),
+                );
                 const forwardingCaller = makeSubagentParent(
                   {
                     ...caller.options,
@@ -1631,8 +1626,7 @@ describe("agent-owned context forks", () => {
                   },
                   sessionId,
                   caller.workingDirectory,
-                  (effect, signal) =>
-                    Effect.runPromise(Effect.provide(effect, context), { signal }),
+                  (effect, signal) => run(effect, { signal }),
                 );
                 const outcome = attachTodo
                   ? yield* projectTodos.create(root, {
@@ -1896,9 +1890,7 @@ describe("Cake Chat project investigators", () => {
             { continuation: "resume", task: "Cannot start" },
             cakeChatParent(fixture),
           );
-          const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const report = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(report.status, "error");
           assert.equal(report.failurePhase, "start");
           assert.match(report.error ?? "", /Fixture worker failed to load/);
@@ -2037,9 +2029,7 @@ describe("Cake Chat project investigators", () => {
           assert.equal(options.isolatedSystemPrompt, readOnlySubagentSystemPrompt());
           assert.equal(receipt.projectPath, undefined);
           yield* completeChild(fixture, sessionId);
-          const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const report = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(report.status, "complete");
           assert.equal(report.projectPath, undefined);
           assert.equal(report.parts.length, 1);
@@ -2166,9 +2156,7 @@ describe("Cake Chat project investigators", () => {
         assert.equal((yield* handleOf(receipt.handleId))?.status, "running");
         assert.equal(yield* Queue.size(fixture.reports), 0);
         yield* completeChild(fixture, sessionId);
-        const first = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* Queue.take(fixture.reports),
-        );
+        const first = yield* decodeResult(yield* Queue.take(fixture.reports));
         assert.equal(first.status, "complete");
         assert.match(JSON.stringify(first.parts), /config.ts:12/);
 
@@ -2221,9 +2209,7 @@ describe("Cake Chat project investigators", () => {
           // The user's Project Session auto-compact choice never reaches a worker.
           assert.equal(worker?.alwaysAutoCompact, true);
           yield* completeChild(fixture, sessionId);
-          const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const report = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(report.status, "error");
           assert.equal(report.error, exhausted);
           assert.deepEqual(report.parts, []);
@@ -2274,13 +2260,11 @@ describe("Cake Chat project investigators", () => {
         assert.equal(yield* Queue.take(fixture.childStarted), sessionId);
         yield* TestClock.adjust("3 hours");
         const during = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
-          Schema.decodeUnknownSync(subagentData.SubagentHandleId)(receipt.handleId),
+          yield* Schema.decodeUnknownEffect(subagentData.SubagentHandleId)(receipt.handleId),
         );
         assert.equal(during?.status, "running");
         yield* completeChild(fixture, sessionId);
-        const followUp = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* Queue.take(fixture.reports),
-        );
+        const followUp = yield* decodeResult(yield* Queue.take(fixture.reports));
         assert.equal(followUp.status, "complete");
         yield* SubscriptionRef.changes(coordinator.state).pipe(
           Stream.filter((state) => state.handles.size === 0),
@@ -2331,11 +2315,7 @@ describe("Cake Chat project investigators", () => {
         const constructed = yield* Ref.get(fixture.constructedOptions);
         assert.equal(constructed.at(-1)?.cwd, "/repo/src/system/agents");
         yield* completeChild(fixture, sessionId);
-        assert.equal(
-          Schema.decodeUnknownSync(subagentData.SubagentResult)(yield* Queue.take(fixture.reports))
-            .status,
-          "complete",
-        );
+        assert.equal((yield* decodeResult(yield* Queue.take(fixture.reports))).status, "complete");
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
@@ -2367,9 +2347,7 @@ describe("Cake Chat project investigators", () => {
           true,
         );
         yield* subagentLifetime.abort("parent-cake-chat", first.handleId);
-        const cancelled = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* Queue.take(fixture.reports),
-        );
+        const cancelled = yield* decodeResult(yield* Queue.take(fixture.reports));
         assert.equal(cancelled.handleId, first.handleId);
         assert.equal(cancelled.status, "aborted");
         assert.deepEqual(cancelled.parts, []);
@@ -2422,9 +2400,7 @@ describe("Cake Chat project investigators", () => {
             "parent-cake-chat",
           );
           yield* completeChild(fixture, sessionId);
-          const first = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const first = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(first.parts.length, 1);
           assert.match(JSON.stringify(first), /config.ts:12/);
           assert.doesNotMatch(JSON.stringify(first), /PRIVATE_/);
@@ -2442,15 +2418,10 @@ describe("Cake Chat project investigators", () => {
             "follow-up",
             true,
           );
-          assert.equal(
-            Schema.decodeUnknownSync(subagentData.SubagentStartReceipt)(followUp).handleId,
-            receipt.handleId,
-          );
+          assert.equal((yield* decodeStart(followUp)).handleId, receipt.handleId);
           assert.equal(yield* Queue.take(fixture.childStarted), sessionId);
           yield* completeChild(fixture, sessionId);
-          const second = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const second = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(second.parts.length, 1);
           assert.doesNotMatch(JSON.stringify(second), /PRIVATE_/);
           assert.equal(yield* Ref.get(fixture.constructions), 1);
@@ -2609,9 +2580,7 @@ describe("Subagents", () => {
           );
           const child = yield* Queue.take(original.childStarted);
           yield* completeChild(original, child);
-          const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(original.reports),
-          );
+          const result = yield* decodeResult(yield* Queue.take(original.reports));
           assert.equal(result.handleId, started.handleId);
           assert.equal(result.status, "complete");
           assert.equal(subagentData.SubagentResult.make(result).parts.length, 1);
@@ -2639,9 +2608,7 @@ describe("Subagents", () => {
           const caller = chat ? cakeChatParent(recovered) : parent(recovered);
           yield* subagents.restore(pending, caller, true);
           yield* subagents.restore(pending, caller, true);
-          const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(recovered.reports),
-          );
+          const result = yield* decodeResult(yield* Queue.take(recovered.reports));
           assert.equal(
             result.parts[0] && JSON.stringify(result.parts[0]).includes(reference),
             true,
@@ -2688,9 +2655,7 @@ describe("Subagents", () => {
             Stream.runHead,
           );
           if (continuation === "resume") {
-            const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-              yield* Queue.take(fixture.reports),
-            );
+            const result = yield* decodeResult(yield* Queue.take(fixture.reports));
             assert.equal(result.status, "error");
             assert.equal(result.failurePhase, "start");
           } else {
@@ -2803,9 +2768,7 @@ describe("Subagents", () => {
           assert.equal(started.continuation, "resume");
           const childId = yield* Queue.take(fixture.childStarted);
           yield* completeChild(fixture, childId);
-          const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* Queue.take(fixture.reports),
-          );
+          const result = yield* decodeResult(yield* Queue.take(fixture.reports));
           assert.equal(result.handleId, started.handleId);
           assert.equal(result.status, "complete");
           const worker = (yield* (yield* SubagentCoordinator).storage.list())[0];
@@ -3355,10 +3318,7 @@ describe("Subagents", () => {
         );
         yield* Effect.forEach(admitted, (turn) => Deferred.succeed(turn.gate, undefined));
         const result = yield* subagents.wait("parent", worker.handleId);
-        assert.equal(
-          Schema.decodeUnknownSync(subagentData.SubagentResult)(result).status,
-          "complete",
-        );
+        assert.equal((yield* decodeResult(result)).status, "complete");
         yield* Effect.forEach(running.slice(1), (turn) => Deferred.succeed(turn.gate, undefined));
       }).pipe(Effect.provide(fixture.layer));
     }),
@@ -3464,10 +3424,7 @@ describe("Subagents", () => {
         });
         yield* subagentLifetime.abort("parent", queued.handleId);
         const canceled = yield* subagents.wait("parent", queued.handleId);
-        assert.equal(
-          Schema.decodeUnknownSync(subagentData.SubagentResult)(canceled).status,
-          "aborted",
-        );
+        assert.equal((yield* decodeResult(canceled)).status, "aborted");
         yield* Effect.forEach(activeIds, (id) => completeChild(fixture, id), { discard: true });
         yield* Effect.yieldNow;
         assert.equal(yield* Ref.get(fixture.constructions), 4);
@@ -3507,9 +3464,7 @@ describe("Subagents", () => {
           assert.equal(setup?.sessionId, turns[0]!.sessionId);
           assert.equal(setup?.newSession, true);
           for (const { gate } of turns) yield* Deferred.succeed(gate, undefined);
-          const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* subagents.wait("parent", handleId),
-          );
+          const result = yield* decodeResult(yield* subagents.wait("parent", handleId));
           assert.equal(result.status, "complete");
           assert.equal(yield* Queue.size(fixture.childTurns), 0);
           // From now on it continues its own conversation.
@@ -3553,9 +3508,7 @@ describe("Subagents", () => {
         yield* Effect.gen(function* () {
           yield* subagents.restore(saved, parent(restarted), true);
           // Reading what became of it starts nothing.
-          const canceled = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-            yield* subagents.wait("parent", saved.handleId),
-          );
+          const canceled = yield* decodeResult(yield* subagents.wait("parent", saved.handleId));
           assert.equal(canceled.status, "aborted");
           assert.equal(yield* Ref.get(restarted.constructions), 0);
           yield* followUp(saved.handleId);
@@ -3586,10 +3539,7 @@ describe("Subagents", () => {
           .wait(outerTurn.sessionId, nested.handleId)
           .pipe(Effect.timeoutOption("2 seconds"));
         assert.ok(Option.isSome(waited), "The nested worker never got a result");
-        assert.equal(
-          Schema.decodeUnknownSync(subagentData.SubagentResult)(waited.value).status,
-          "aborted",
-        );
+        assert.equal((yield* decodeResult(waited.value)).status, "aborted");
         assert.equal(yield* Queue.size(fixture.childTurns), 0);
 
         yield* subagentInputs.prompt(
@@ -3818,14 +3768,13 @@ describe("Subagents", () => {
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<SubagentControlRequirements>();
+          const run = Effect.runPromiseWith(yield* Effect.context<SubagentControlRequirements>());
           const caller = profile === "project" ? parent(fixture) : cakeChatParent(fixture);
           const control = makeSubagentControl({
-            runEffect: (effect, signal) =>
-              Effect.runPromise(Effect.provide(effect, context), { signal }),
+            runEffect: (effect, signal) => run(effect, { signal }),
           })(() => caller.options, caller.workingDirectory);
           const signal = new AbortController().signal;
-          const receipt = Schema.decodeUnknownSync(subagentData.SubagentStartReceipt)(
+          const receipt = yield* decodeStart(
             yield* Effect.promise(() =>
               control.start(
                 { continuation: "resume", task: "Investigate" },
@@ -3905,9 +3854,9 @@ describe("Subagents", () => {
           const saved = (yield* coordinator.storage.list())[0];
           const input = saved?.pendingInputs.find((input) => input.turnId === human.turnId);
           assert.ok(input);
-          const reloaded = Schema.decodeUnknownSync(Schema.fromJsonString(RuntimeRecoveryInput))(
-            JSON.stringify(input),
-          );
+          const reloaded = yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(RuntimeRecoveryInput),
+          )(JSON.stringify(input));
           assert.equal(reloaded.markdown, true);
           assert.equal(reloaded.delivery, "follow-up");
           const unauthorized = yield* Effect.flip(
@@ -4208,9 +4157,7 @@ describe("Subagents", () => {
         yield* TestClock.adjust("6 hours");
         assert.equal(waiter.pollUnsafe(), undefined);
         yield* completeChild(fixture, childId);
-        const initial = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* Fiber.join(waiter),
-        );
+        const initial = yield* decodeResult(yield* Fiber.join(waiter));
         assert.equal(initial.status, "complete");
 
         const followUp = yield* subagentInputs
@@ -4220,9 +4167,7 @@ describe("Subagents", () => {
         yield* TestClock.adjust("6 hours");
         assert.equal(followUp.pollUnsafe(), undefined);
         yield* completeChild(fixture, childId);
-        const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* Fiber.join(followUp),
-        );
+        const result = yield* decodeResult(yield* Fiber.join(followUp));
         assert.equal(result.status, "complete");
         assert.equal(yield* Ref.get(fixture.constructions), 1);
         yield* subagentLifetime.close("parent", receipt.handleId);
@@ -4276,10 +4221,7 @@ describe("Subagents", () => {
         assert.match(JSON.stringify(handle?.result?.parts), /Partial evidence gathered/);
         yield* completeChild(fixture, siblingId);
         const result = yield* subagents.wait("parent", sibling.handleId);
-        assert.equal(
-          Schema.decodeUnknownSync(subagentData.SubagentResult)(result).status,
-          "complete",
-        );
+        assert.equal((yield* decodeResult(result)).status, "complete");
       });
       yield* program.pipe(Effect.provide(fixture.layer));
     }),
@@ -4301,9 +4243,7 @@ describe("Subagents", () => {
         yield* subagentLifetime.abort("parent", byParent, undefined, "parent");
         const byUser = yield* launch;
         yield* subagentLifetime.abort("parent", byUser);
-        const told = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* Queue.take(fixture.reports),
-        );
+        const told = yield* decodeResult(yield* Queue.take(fixture.reports));
         assert.equal(told.handleId, byUser);
         assert.equal(told.status, "aborted");
         assert.equal(yield* Queue.size(fixture.reports), 0);
@@ -4962,7 +4902,7 @@ describe("answers of a run with queued follow-ups", () => {
         );
         assert.equal(report && pendingReportRef(report), run.ref("second"));
 
-        const foreground = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+        const foreground = yield* decodeResult(
           yield* subagents.wait(parentSessionId, run.handleId),
         );
         assert.equal(foreground.reportRef, run.ref("second"));
@@ -4974,9 +4914,7 @@ describe("answers of a run with queued follow-ups", () => {
         const next = yield* Queue.take(fixture.childTurns);
         transcript.push(inputRow(next.turnId), answerRow("third", "Third.", [next.turnId]));
         yield* Deferred.succeed(next.gate, undefined);
-        const alone = Schema.decodeUnknownSync(subagentData.SubagentResult)(
-          yield* subagents.wait(parentSessionId, run.handleId),
-        );
+        const alone = yield* decodeResult(yield* subagents.wait(parentSessionId, run.handleId));
         assert.equal(alone.earlierAnswers, undefined);
         assert.equal(alone.reportRef, run.ref("third"));
       }).pipe(Effect.provide(fixture.layer));

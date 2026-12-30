@@ -1,7 +1,7 @@
 import { makeAutomationNotesLive } from "../../../src/services/storage/AutomationNotes";
 import { AgentControlTestLive } from "./agentControlTestLayer";
 import { NodePath } from "@effect/platform-node-shared";
-import { Context, Deferred, Effect, FileSystem, Layer, Queue, Ref, Stream } from "effect";
+import { Context, Effect, FileSystem, Layer, Queue, Ref, Stream } from "effect";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -86,10 +86,8 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
     attachments: readonly Attachment[];
     turnId: string;
   }>();
-  const completions = new Map<
-    string,
-    Map<string, { completion: Deferred.Deferred<void, Error>; idle: Deferred.Deferred<void> }>
-  >();
+  type PendingTurn = { completion: PromiseWithResolvers<void>; idle: PromiseWithResolvers<void> };
+  const completions = new Map<string, Map<string, PendingTurn>>();
   const pendingTurn = (sessionId: string, turnId?: string) => {
     const turns = completions.get(sessionId);
     return turnId === undefined ? turns?.values().next().value : turns?.get(turnId);
@@ -106,15 +104,12 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
     createRuntime: (options) =>
       Effect.sync(() => {
         const sessionId = options.sessionId ?? "unexpected-missing-id";
-        const pending = new Map<
-          string,
-          { completion: Deferred.Deferred<void, Error>; idle: Deferred.Deferred<void> }
-        >();
+        const pending = new Map<string, PendingTurn>();
         completions.set(sessionId, pending);
         captured.push(options);
         const runtime: CakeSessionRuntime = {
           ...fakeRuntime(options, () => {
-            Effect.runSync(Queue.offer(disposed, sessionId));
+            Queue.offerUnsafe(disposed, sessionId);
           }),
           sessionId,
           sessionFile: `/sessions/${sessionId}.jsonl`,
@@ -137,17 +132,17 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
           ) => {
             if (!turnId) throw new Error("The managed runtime must supply an accepted turn ID");
             const turn = {
-              completion: Deferred.makeUnsafe<void, Error>(),
-              idle: Deferred.makeUnsafe<void>(),
+              completion: Promise.withResolvers<void>(),
+              idle: Promise.withResolvers<void>(),
             };
             pending.set(turnId, turn);
             options.onInitialTranscriptPersisted?.();
-            Effect.runSync(Queue.offer(started, { sessionId, text, options, attachments, turnId }));
+            Queue.offerUnsafe(started, { sessionId, text, options, attachments, turnId });
             try {
-              await Effect.runPromise(Deferred.await(turn.completion));
+              await turn.completion.promise;
             } finally {
               pending.delete(turnId);
-              Deferred.doneUnsafe(turn.idle, Effect.void);
+              turn.idle.resolve();
             }
           },
           recoverInput: (input) => {
@@ -166,9 +161,8 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
           },
           abort: async () => {
             const active = [...pending.values()];
-            for (const turn of active)
-              Deferred.doneUnsafe(turn.completion, Effect.fail(new TurnCanceledError("Stopped")));
-            await Promise.all(active.map((turn) => Effect.runPromise(Deferred.await(turn.idle))));
+            for (const turn of active) turn.completion.reject(new TurnCanceledError("Stopped"));
+            await Promise.all(active.map((turn) => turn.idle.promise));
           },
         };
         return runtime;
@@ -251,13 +245,13 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
     fail: (sessionId: string, turnId?: string) => {
       const completion = pendingTurn(sessionId, turnId)?.completion;
       return completion
-        ? Deferred.fail(completion, new Error("Provider rejected the request"))
+        ? Effect.sync(() => completion.reject(new Error("Provider rejected the request")))
         : Effect.die(`Unknown test session ${sessionId}`);
     },
     complete: (sessionId: string, turnId?: string) => {
       const completion = pendingTurn(sessionId, turnId)?.completion;
       return completion
-        ? Deferred.succeed(completion, undefined)
+        ? Effect.sync(completion.resolve)
         : Effect.die(`Unknown test session ${sessionId}`);
     },
   };

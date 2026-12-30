@@ -363,10 +363,7 @@ describe("delegated sessions without a next step", () => {
         ),
       ),
     );
-  const nextSteps: Record<
-    string,
-    (cake: Cake, worker: string) => Effect.Effect<unknown, { readonly _tag: string }>
-  > = {
+  const nextSteps = {
     "a command runs in the background": (cake, worker) =>
       Effect.sync(() => cake.background.add(worker)),
     "a turn runs": (cake, worker) => Effect.sync(() => cake.running.set(worker, () => undefined)),
@@ -447,12 +444,12 @@ describe("delegated sessions without a next step", () => {
       cake.setTodo(worker, { needsAttention: true, attentionReason: "Choose the format." }),
     "its to-do is done": (cake, worker) => cake.setTodo(worker, { state: "done" }),
     "it was resolved": (cake, worker) => cake.resolve(worker),
-  };
-  it.effect.each(Object.keys(nextSteps))("wakes nobody when %s", (name) =>
+  } satisfies Record<string, (cake: Cake, worker: string) => unknown>;
+  it.effect.each(Object.entries(nextSteps))("wakes nobody when %s", ([, nextStep]) =>
     Effect.gen(function* () {
       const cake = yield* start(makeDisk());
       const worker = yield* cake.handled();
-      yield* nextSteps[name]!(cake, worker);
+      yield* nextStep(cake, worker);
       const before = yield* cake.todoOf(worker);
       yield* cake.pass(WAKE * 3);
       expect(cake.turnsOf(chatId)).toHaveLength(1);

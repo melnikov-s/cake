@@ -130,95 +130,92 @@ export function makeClient(
         connection: HostConnection;
       },
 ): Client {
-  const withAttachments = <Success, Failure>(
+  const withAttachments = Effect.fn("Client.withAttachments")(function* <Success, Failure>(
     client: CakeIpcClientService,
     attachments: ReadonlyArray<Attachment> | undefined,
     send: (attachments: ReadonlyArray<Attachment>) => Effect.Effect<Success, Failure>,
-  ) =>
-    Effect.gen(function* () {
-      if ((host?.kind !== "remote" && host?.kind !== "browser") || !attachments?.length)
-        return yield* send(attachments ?? []);
-      const ids: string[] = [];
-      const prepare = Effect.gen(function* () {
-        const prepared: Attachment[] = [];
-        // Only selected device files and image bytes cross this boundary. Source/browser
-        // references retain their existing backend semantics and require no upload.
-        for (const attachment of attachments) {
-          if (attachment.kind !== "file" && attachment.kind !== "image") {
-            prepared.push(attachment);
-            continue;
-          }
-          const image = attachment.kind === "image";
-          const size = image
-            ? Math.floor((attachment.data.length * 3) / 4) -
-              (attachment.data.endsWith("==") ? 2 : attachment.data.endsWith("=") ? 1 : 0)
-            : host.kind === "browser"
-              ? host.files.get(attachment.path).size
-              : (yield* client.filesystem["read-selected-file"]({
-                  path: attachment.path,
-                  offset: 0,
-                })).size;
-          const { id } = yield* client.attachmentUploads.open(
-            image
-              ? { kind: "image", name: attachment.name, size, mimeType: attachment.mimeType }
-              : { kind: "file", name: attachment.name, size },
-          );
-          ids.push(id);
-          if (image) {
-            for (let offset = 0; offset < size;) {
-              const data = attachment.data.slice((offset / 3) * 4, (offset / 3) * 4 + 262_144);
-              yield* client.attachmentUploads.chunk({ id, offset, data });
-              offset +=
-                Math.floor((data.length * 3) / 4) -
-                (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
-            }
-          } else {
-            for (let offset = 0; offset < size;) {
-              const { data, size: currentSize } =
-                host.kind === "browser"
-                  ? {
-                      data: yield* Effect.promise(() =>
-                        browserFileChunk(host.files.get(attachment.path), offset),
-                      ),
-                      size: host.files.get(attachment.path).size,
-                    }
-                  : yield* client.filesystem["read-selected-file"]({
-                      path: attachment.path,
-                      offset,
-                    });
-              if (currentSize !== size) throw new Error("Selected file changed during transfer");
-              yield* client.attachmentUploads.chunk({ id, offset, data });
-              offset +=
-                Math.floor((data.length * 3) / 4) -
-                (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
-            }
-          }
-          const { reference } = yield* client.attachmentUploads.finish({ id });
-          prepared.push(
-            image
-              ? {
-                  kind: "image",
-                  name: attachment.name,
-                  mimeType: attachment.mimeType,
-                  data: reference,
-                }
-              : { kind: "file", name: attachment.name, path: reference },
-          );
+  ) {
+    if ((host?.kind !== "remote" && host?.kind !== "browser") || !attachments?.length)
+      return yield* send(attachments ?? []);
+    const ids: string[] = [];
+    const prepare = Effect.gen(function* () {
+      const prepared: Attachment[] = [];
+      // Only selected device files and image bytes cross this boundary. Source/browser
+      // references retain their existing backend semantics and require no upload.
+      for (const attachment of attachments) {
+        if (attachment.kind !== "file" && attachment.kind !== "image") {
+          prepared.push(attachment);
+          continue;
         }
-        return prepared;
-      });
-      const prepared = yield* prepare.pipe(
-        Effect.onError(() =>
-          Effect.forEach(
-            ids,
-            (id) => client.attachmentUploads.discard({ id }).pipe(Effect.ignore),
-            { discard: true },
-          ),
-        ),
-      );
-      // Uploads of a connection that ends before the turn is admitted expire on the server.
-      return yield* send(prepared);
+        const image = attachment.kind === "image";
+        const size = image
+          ? Math.floor((attachment.data.length * 3) / 4) -
+            (attachment.data.endsWith("==") ? 2 : attachment.data.endsWith("=") ? 1 : 0)
+          : host.kind === "browser"
+            ? host.files.get(attachment.path).size
+            : (yield* client.filesystem["read-selected-file"]({
+                path: attachment.path,
+                offset: 0,
+              })).size;
+        const { id } = yield* client.attachmentUploads.open(
+          image
+            ? { kind: "image", name: attachment.name, size, mimeType: attachment.mimeType }
+            : { kind: "file", name: attachment.name, size },
+        );
+        ids.push(id);
+        if (image) {
+          for (let offset = 0; offset < size;) {
+            const data = attachment.data.slice((offset / 3) * 4, (offset / 3) * 4 + 262_144);
+            yield* client.attachmentUploads.chunk({ id, offset, data });
+            offset +=
+              Math.floor((data.length * 3) / 4) -
+              (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+          }
+        } else {
+          for (let offset = 0; offset < size;) {
+            const { data, size: currentSize } =
+              host.kind === "browser"
+                ? {
+                    data: yield* Effect.promise(() =>
+                      browserFileChunk(host.files.get(attachment.path), offset),
+                    ),
+                    size: host.files.get(attachment.path).size,
+                  }
+                : yield* client.filesystem["read-selected-file"]({
+                    path: attachment.path,
+                    offset,
+                  });
+            if (currentSize !== size) throw new Error("Selected file changed during transfer");
+            yield* client.attachmentUploads.chunk({ id, offset, data });
+            offset +=
+              Math.floor((data.length * 3) / 4) -
+              (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+          }
+        }
+        const { reference } = yield* client.attachmentUploads.finish({ id });
+        prepared.push(
+          image
+            ? {
+                kind: "image",
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                data: reference,
+              }
+            : { kind: "file", name: attachment.name, path: reference },
+        );
+      }
+      return prepared;
     });
+    const prepared = yield* prepare.pipe(
+      Effect.onError(() =>
+        Effect.forEach(ids, (id) => client.attachmentUploads.discard({ id }).pipe(Effect.ignore), {
+          discard: true,
+        }),
+      ),
+    );
+    // Uploads of a connection that ends before the turn is admitted expire on the server.
+    return yield* send(prepared);
+  });
 
   const withClient = <Success, Failure>(
     operation: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,

@@ -441,16 +441,7 @@ it.effect("reopens a session whose integration never finishes closing, after 10 
 
 const other = "00000000-0000-4000-8000-0000000000b2";
 /** `sessions.pending` and `sessions.reorder`, as each kind of caller reaches them. */
-const queueFrom = (
-  f: Effect.Success<ReturnType<typeof fixture>>,
-  target = sessionId,
-): Record<
-  "Cake Chat" | "a Project Session",
-  {
-    readonly pending: Effect.Effect<unknown, { readonly _tag: string }>;
-    readonly moveFirst: (itemId: string) => Effect.Effect<unknown, { readonly _tag: string }>;
-  }
-> => {
+const queueFrom = (f: Effect.Success<ReturnType<typeof fixture>>, target = sessionId) => {
   const { signal } = new AbortController();
   const control = Effect.gen(function* () {
     const { runtime } = yield* acquireOptions({ location, sessionId: other, newSession: false });
@@ -536,9 +527,15 @@ describe("reading the queue of a custom-integration session with no pane open", 
     it.live(`still tells ${caller} that a Pi session is not open, without opening it`, () =>
       Effect.gen(function* () {
         const f = yield* fixture(yield* temporaryRoot);
-        expect(String(yield* Effect.exit(queueFrom(f, other)[caller].pending))).toContain(
-          `Pi Session ${other} has not been assembled`,
-        );
+        expect(
+          String(
+            yield* Effect.exit(
+              Effect.gen(function* () {
+                return yield* queueFrom(f, other)[caller].pending;
+              }),
+            ),
+          ),
+        ).toContain(`Pi Session ${other} has not been assembled`);
         expect(f.piCreates).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(platform)),
     );

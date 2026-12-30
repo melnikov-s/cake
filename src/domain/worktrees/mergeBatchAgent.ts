@@ -211,7 +211,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
         projectPath: about.projectPath,
         title,
         text,
-        beforeTurn: ({ sessionId, workingDirectory }) =>
+        beforeTurn: Effect.fn("MergeBatchAgent.beforeTurn")(({ sessionId, workingDirectory }) =>
           Effect.gen(function* () {
             const since = yield* Clock.currentTimeMillis;
             session = { sessionId, workingDirectory, projectPath: about.projectPath, since };
@@ -226,6 +226,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
             Effect.provideContext(services),
             Effect.provideService(WorktreeLandingCoordinator, coordinator),
           ),
+        ),
       })
       .pipe(Effect.provideService(Scope.Scope, scope), Effect.result);
     if (started._tag === "Failure") {

@@ -1273,7 +1273,7 @@ it.effect(
           { signal: new AbortController().signal, toolCallId: "list-100", runtime: {} },
         ),
       );
-      const { result: page } = Schema.decodeUnknownSync(
+      const { result: page } = yield* Schema.decodeUnknownEffect(
         Schema.Struct({ command: Schema.Literal("todos.list"), result: ProjectTodoList }),
       )(result.structuredContent);
       expect(page.items.map((item) => item.id)).toEqual(
@@ -1907,7 +1907,7 @@ it.effect.each(["todos.update", "todos.update-many"] as const)(
           needsAttention: Schema.Boolean,
           note: Schema.optionalKey(Schema.String),
         });
-        const { result: value } = Schema.decodeUnknownSync(
+        const { result: value } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             result: Schema.Union([Schema.Struct({ receipts: Schema.Tuple([receipt]) }), receipt]),
           }),

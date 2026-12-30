@@ -17,7 +17,7 @@ const register = Effect.fn("LocalMcpServer.register")(function* (endpoint: Local
     yield* registry.addTool({
       tool,
       annotations: Context.empty(),
-      handle: (payload: Schema.Json | undefined) =>
+      handle: Effect.fn("LocalMcpListener.handle")((payload: Schema.Json | undefined) =>
         Effect.gen(function* () {
           const input = yield* Schema.decodeUnknownEffect(jsonObjectSchema)(payload ?? {});
           const carry = yield* carryOperation;
@@ -55,6 +55,7 @@ const register = Effect.fn("LocalMcpServer.register")(function* (endpoint: Local
             ),
           ),
         ),
+      ),
     });
   }
 });

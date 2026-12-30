@@ -15,6 +15,7 @@
       {
         "name": "@effect/language-service",
         "includeSuggestionsInTsc": false,
+        "effectFn": ["span", "inferred-span", "suggested-span"],
         "ignoreEffectWarningsInTscExitCode": false,
         "diagnosticSeverity": {
           "unstableApiUsage": "off",
@@ -44,6 +45,10 @@
                 "processEnvInEffect": "error"
               }
             }
+          },
+          {
+            "include": ["src/domain/**/*.ts", "src/ipc/server/**/*.ts"],
+            "options": { "diagnosticSeverity": { "effectFnOpportunity": "error" } }
           }
         ]
       }

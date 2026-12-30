@@ -140,9 +140,9 @@ describe("automation Cake tools parity", () => {
               execution.signal,
             ),
           );
-          const savedId = Schema.decodeUnknownSync(Schema.Struct({ sourceId: Schema.String }))(
-            saved,
-          ).sourceId;
+          const { sourceId: savedId } = yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ sourceId: Schema.String }),
+          )(saved);
           yield* finish(f, first.sessionId);
           yield* runs.trigger(created.id);
           const second = yield* Queue.take(f.started);
@@ -367,7 +367,7 @@ describe("automation Cake tools parity", () => {
             name: "Review",
             initialPrompt: "Review the proposed change.",
           });
-          const receipt = Schema.decodeUnknownSync(
+          const receipt = yield* Schema.decodeUnknownEffect(
             Schema.Struct({
               ok: Schema.Literal(true),
               sessionId: Schema.String,
@@ -445,7 +445,7 @@ describe("automation Cake tools parity", () => {
           expect((yield* definitions.lookup(automation.id)).definition.name).toBe("Updated brief");
           yield* invoke(registry, "automations.pause", { automationId: automation.id });
           expect((yield* definitions.lookup(automation.id)).state._tag).toBe("paused");
-          const receipt = Schema.decodeUnknownSync(TriggerReceipt)(
+          const receipt = yield* Schema.decodeUnknownEffect(TriggerReceipt)(
             (yield* invoke(registry, "automations.trigger", { automationId: automation.id }))
               .details,
           );

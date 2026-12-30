@@ -420,9 +420,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
             if (internal) internalInputs.push(internal);
             if (_turnId && parseScheduledMessage(text))
               consumedInputs.set(_turnId, clock.currentTimeMillisUnsafe());
-            await Effect.runPromise(
-              Queue.offer(prompts, { sessionId, text, delivery, attachments }),
-            );
+            Queue.offerUnsafe(prompts, { sessionId, text, delivery, attachments });
             if (pauseMessage) await Effect.runPromise(Deferred.await(messageRelease));
             if (failedTurns.has(sessionId)) throw new Error("Model failed after admission");
           },
@@ -5892,7 +5890,9 @@ it.effect("independent nested creation retains its owner even when no result is 
         signal(),
       ),
     );
-    const value = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String }))(created);
+    const value = yield* Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }))(
+      created,
+    );
     yield* Queue.take(f.prompts);
     const state = yield* Context.get(f.context, SessionFamilyStorage).state();
     expect(state.sessionParents).toContainEqual({
@@ -5966,7 +5966,9 @@ it.effect(
           signal(),
         ),
       );
-      const task = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String }))(created);
+      const task = yield* Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String }))(
+        created,
+      );
       yield* Queue.take(f.prompts);
       let status: "open" | "resolved" = "open";
       const environment = yield* Layer.build(

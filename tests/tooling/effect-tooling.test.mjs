@@ -12,8 +12,8 @@ for (const [name, [command, ...args]] of Object.entries(compilers))
   test(`workspace ${name} accepts yielded Effects and rejects Effect errors and warnings`, (t) => {
     const root = mkdtempSync(resolve(".workflow-node-test-effect-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    mkdirSync(join(root, "src"));
-    const source = join(root, "src/program.ts");
+    mkdirSync(join(root, "src/domain"), { recursive: true });
+    const source = join(root, "src/domain/program.ts");
     const project = join(root, "tsconfig.json");
     writeFileSync(
       project,
@@ -23,7 +23,7 @@ for (const [name, [command, ...args]] of Object.entries(compilers))
         compilerOptions: {
           plugins: JSON.parse(readFileSync("tsconfig.json", "utf8")).compilerOptions.plugins,
         },
-        include: ["src/program.ts"],
+        include: ["src/domain/program.ts"],
       }),
     );
     const check = () => {
@@ -66,10 +66,12 @@ for (const [name, [command, ...args]] of Object.entries(compilers))
 export const env = Effect.gen(function* () { const path=process.env.PATH; return path; });
 declare const broad: Effect.Effect<number, unknown>;
 export const program = Effect.gen(function* () {yield* broad;yield* Effect.promise(()=>Effect.runPromise(Effect.void))});
+export const fetchRecord = (id: number) => Effect.gen(function* () { yield* Effect.log("fetch"); return id; });
 export const recovered = Effect.void.pipe(Effect.catch(() => Effect.void));`,
     );
     const production = check();
     for (const rule of [
+      "effectFnOpportunity",
       "processEnvInEffect",
       "runEffectInsideEffect",
       "catchUnfailableEffect",

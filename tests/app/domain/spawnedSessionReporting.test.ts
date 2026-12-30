@@ -166,7 +166,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
     if (!item) throw new Error("That message was already consumed");
     queued.delete(id);
     queue.splice(queue.indexOf(item.text), 1);
-    Effect.runSync(Deferred.fail(item.canceled, new TurnCanceledError()));
+    Deferred.doneUnsafe(item.canceled, Effect.fail(new TurnCanceledError()));
   };
   const harness = familyStorageHarness();
   const environment = Layer.mergeAll(

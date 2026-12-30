@@ -471,7 +471,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
             ),
             Effect.provideContext(services),
           ),
-          revalidate: (text, reason, repairFingerprint) => {
+          revalidate: Effect.fn("AutoMerge.revalidate")((text, reason, repairFingerprint) => {
             const cleanRebase = reason === "clean-rebase";
             const label = cleanRebase ? "Automatic clean-rebase validation" : "Automatic repair";
             const operation = cleanRebase ? "revalidation" : "repair";
@@ -578,7 +578,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
               ),
               Effect.provideContext(services),
             );
-          },
+          }),
           onLanded: announceMerged(request, request.projectPath).pipe(
             Effect.provideContext(services),
             Effect.ignore,

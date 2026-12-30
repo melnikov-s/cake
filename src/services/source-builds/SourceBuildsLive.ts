@@ -94,11 +94,10 @@ export const makeSourceBuildsLive = (options: SourceBuildsOptions) =>
         script: string,
         env: Readonly<Record<string, string | undefined>> = {},
       ) {
-        const fail = (reason: string) =>
-          Effect.gen(function* () {
-            const details = [yield* logTail, reason].filter(Boolean).join("\n");
-            return yield* new SourceBuildError({ message: failure, details });
-          });
+        const fail = Effect.fn("SourceBuilds.fail")(function* (reason: string) {
+          const details = [yield* logTail, reason].filter(Boolean).join("\n");
+          return yield* new SourceBuildError({ message: failure, details });
+        });
         const exitCode = yield* Effect.scoped(
           Effect.gen(function* () {
             const handle = yield* spawner.spawn(

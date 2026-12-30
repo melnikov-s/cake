@@ -27,6 +27,8 @@ export function timingFindings(path, source) {
   );
   if (errors.length) throw new Error(`${path}: ${errors[0].message}`);
   const lines = source.split("\n");
+  const exception = /^\s*\/\/ test-time: (?:virtual|process|measurement|watchdog) — \S.{14,}$/;
+  const exceptions = new Set();
   const seen = new Set();
   const findings = [];
   const names = new Map();
@@ -48,12 +50,10 @@ export function timingFindings(path, source) {
   const report = (node, kind) => {
     const line = source.slice(0, node.start).split("\n").length;
     // A reviewable exception applies to one line only, never to an entire suite or helper.
-    if (
-      /^\s*\/\/ test-time: (?:virtual|process|measurement|watchdog) — \S.{14,}$/.test(
-        lines[line - 2] ?? "",
-      )
-    )
+    if (exception.test(lines[line - 2] ?? "")) {
+      exceptions.add(line - 1);
       return;
+    }
     if (seen.has(line)) return;
     seen.add(line);
     findings.push({ path, line, kind, message: help[kind] });
@@ -161,7 +161,17 @@ export function timingFindings(path, source) {
     }
   }
   visit(program);
-  return findings;
+  for (const [index, line] of lines.entries()) {
+    if (exception.test(line) && !exceptions.has(index + 1))
+      findings.push({
+        path,
+        line: index + 1,
+        kind: "unused",
+        message:
+          "Remove this unused test-time exception or place it directly above the timing operation.",
+      });
+  }
+  return findings.sort((a, b) => a.line - b.line);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -63,8 +63,9 @@ it("browser menu actions and pasted image bytes reach backend staging without a 
             Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
             const read = FileReader.prototype.readAsDataURL;
             FileReader.prototype.readAsDataURL = function (file) {
-              // test-time: process — Inject slow FileReader completion to control the order of actual browser uploads.
-              setTimeout(() => read.call(this, file), 450);
+              // Let the test release the real read after checking the pending paste.
+              window.addEventListener("read-paste", () => read.call(this, file), { once: true });
+              document.documentElement.dataset.readingPaste = "true";
             };
           });
           await page.goto(url);
@@ -115,6 +116,9 @@ it("browser menu actions and pasted image bytes reach backend staging without a 
               new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
             );
           }, imageData);
+          await browserExpect(page.locator("html")).toHaveAttribute("data-reading-paste", "true");
+          expect(uploads).toEqual([]);
+          await page.evaluate(() => window.dispatchEvent(new Event("read-paste")));
           await browserExpect(
             page.getByRole("img", { name: "small.png", exact: true }),
           ).toBeVisible();

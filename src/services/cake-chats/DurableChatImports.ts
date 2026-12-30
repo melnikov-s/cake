@@ -17,7 +17,7 @@ export class DurableChatImports extends Context.Service<
       const lifetime = yield* Scope.Scope;
       const imports = new Map<string, Deferred.Deferred<void>>();
       return DurableChatImports.of({
-        once: (chatId, importChat) =>
+        once: Effect.fn("DurableChatImports.once")((chatId, importChat) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.suspend(() => {
               const known = imports.get(chatId);
@@ -32,6 +32,7 @@ export class DurableChatImports extends Context.Service<
               );
             }),
           ),
+        ),
       });
     }),
   );

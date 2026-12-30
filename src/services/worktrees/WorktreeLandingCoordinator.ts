@@ -1,3 +1,5 @@
+import type { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
+import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import { Clock, Context, Effect, FiberMap, Layer, Stream, SubscriptionRef } from "effect";
 import { makeLandingPhaseRecorder } from "../diagnostics/landing-phase-diagnostics";
 import type {
@@ -13,7 +15,12 @@ import type {
   MergeRepair,
 } from "../../contracts/worktrees/merge-manager";
 import type { SessionLandingHold } from "../../contracts/worktrees/worktree-operation-data";
-import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
+import type {
+  WorktreeLandingError,
+  WorktreeLandingOperation,
+} from "../../contracts/worktrees/worktree-landing-data";
+
+type LandingWorkerError = ManagedWorktreeError | SessionFamilyStorageError | WorktreeLandingError;
 
 /** The user merges without the complete check, onto exactly this commit of the target. */
 export interface MergeNow {
@@ -180,7 +187,7 @@ export interface QueueDecision extends Pick<
 export interface WorktreeLandingCoordinatorService {
   readonly recordQueue: (decisions: readonly QueueDecision[]) => Effect.Effect<void>;
   readonly state: SubscriptionRef.SubscriptionRef<WorktreeLandingCoordinatorState>;
-  readonly fibers: FiberMap.FiberMap<string, unknown, { readonly message: string }>;
+  readonly fibers: FiberMap.FiberMap<string, void, LandingWorkerError>;
 }
 
 /** Process-scoped transient owner for authoritative Managed Worktree landing workflows. */
@@ -209,7 +216,7 @@ export const WorktreeLandingCoordinatorLive = Layer.effect(
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
-    const fibers = yield* FiberMap.make<string, unknown, { readonly message: string }>();
+    const fibers = yield* FiberMap.make<string, void, LandingWorkerError>();
     let previous = new Map<string, QueueDecision>();
     const recordQueue = Effect.fnUntraced(function* (decisions: readonly QueueDecision[]) {
       if (!decisions.length && !previous.size) return;

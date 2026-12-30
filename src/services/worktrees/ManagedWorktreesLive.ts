@@ -531,23 +531,22 @@ export const ManagedWorktreesLive: Layer.Layer<
           ),
         );
       }),
-      awaitSetup: (worktreePath) =>
-        Effect.gen(function* () {
-          const completion = (yield* Ref.get(deferredSetups)).get(worktreePath);
-          if (!completion) return;
-          // A failed setup is reported to the starts already waiting, then forgotten so a later
-          // start can use the worktree as it is.
-          yield* Deferred.await(completion).pipe(
-            Effect.tapError(() =>
-              Ref.update(deferredSetups, (setups) => {
-                if (setups.get(worktreePath) !== completion) return setups;
-                const next = new Map(setups);
-                next.delete(worktreePath);
-                return next;
-              }),
-            ),
-          );
-        }),
+      awaitSetup: Effect.fn("ManagedWorktrees.awaitSetup")(function* (worktreePath) {
+        const completion = (yield* Ref.get(deferredSetups)).get(worktreePath);
+        if (!completion) return;
+        // A failed setup is reported to the starts already waiting, then forgotten so a later
+        // start can use the worktree as it is.
+        yield* Deferred.await(completion).pipe(
+          Effect.tapError(() =>
+            Ref.update(deferredSetups, (setups) => {
+              if (setups.get(worktreePath) !== completion) return setups;
+              const next = new Map(setups);
+              next.delete(worktreePath);
+              return next;
+            }),
+          ),
+        );
+      }),
       status: (worktreePath) =>
         mapError(
           "ManagedWorktrees.status",
@@ -580,129 +579,136 @@ export const ManagedWorktreesLive: Layer.Layer<
           }),
         ),
       ),
-      setResolveAfterLanding: (worktreePath, enabled, automaticOperationId) =>
-        mapError(
-          "ManagedWorktrees.setResolveAfterLanding",
-          Effect.gen(function* () {
-            const record = (yield* Ref.get(recordsRef)).find(
-              (entry) => resolveNormalized(entry.worktreePath) === resolveNormalized(worktreePath),
-            );
-            if (!record) return yield* internalError("Cake could not find that worktree");
-            let matched = false;
-            yield* updateRecord(record, (current) => {
-              const receipt = current.automaticLandingReceipt;
-              if (
-                automaticOperationId &&
-                (current.state !== "landed" || receipt?.operationId !== automaticOperationId)
-              )
-                return current;
-              matched = true;
-              const next = { ...current };
-              if (enabled) next.resolveAfterLanding = true;
-              else Reflect.deleteProperty(next, "resolveAfterLanding");
-              if (receipt) {
-                const changed = { ...receipt };
-                if (enabled && automaticOperationId) changed.resolutionAuthorized = true;
-                else Reflect.deleteProperty(changed, "resolutionAuthorized");
-                next.automaticLandingReceipt = changed;
-              }
-              return next;
-            });
-            if (!matched)
-              return yield* internalError("Confirmed automatic landing receipt no longer matches");
-            yield* publish(worktreePath);
-          }),
-        ),
-      land: (worktreePath, operationId, request, onProgress, authorize, whilePermitted) =>
-        mapError(
-          "ManagedWorktrees.land",
-          Effect.gen(function* () {
-            const record = (yield* Ref.get(recordsRef)).find(
-              (entry) =>
-                ["active", "landed"].includes(entry.state ?? "active") &&
-                resolveNormalized(entry.worktreePath) === resolveNormalized(worktreePath),
-            );
-            if (!record) return yield* internalError("Cake could not find that worktree");
-            return yield* Effect.acquireUseRelease(
-              acquireLanding(record, operationId, undefined, false),
-              () =>
-                Effect.gen(function* () {
-                  // Waiting entries may replay and request owner repairs without taking the
-                  // repository lock or waiting for the head's commit/conflict turn.
-                  if (
-                    (yield* landingState(record))?.state === "queued" &&
-                    !(request.strategy === "preserve" && request.expectedSourceCommit)
-                  ) {
-                    const prepared = yield* withWorktreeLock(
-                      record.worktreePath,
-                      (authorize ?? Effect.void).pipe(
-                        Effect.andThen(
-                          measureLanding(
-                            operationId,
-                            "git-preparation",
-                            landRecord(record, request, true),
+      setResolveAfterLanding: Effect.fn("ManagedWorktrees.setResolveAfterLanding")(
+        (worktreePath, enabled, automaticOperationId) =>
+          mapError(
+            "ManagedWorktrees.setResolveAfterLanding",
+            Effect.gen(function* () {
+              const record = (yield* Ref.get(recordsRef)).find(
+                (entry) =>
+                  resolveNormalized(entry.worktreePath) === resolveNormalized(worktreePath),
+              );
+              if (!record) return yield* internalError("Cake could not find that worktree");
+              let matched = false;
+              yield* updateRecord(record, (current) => {
+                const receipt = current.automaticLandingReceipt;
+                if (
+                  automaticOperationId &&
+                  (current.state !== "landed" || receipt?.operationId !== automaticOperationId)
+                )
+                  return current;
+                matched = true;
+                const next = { ...current };
+                if (enabled) next.resolveAfterLanding = true;
+                else Reflect.deleteProperty(next, "resolveAfterLanding");
+                if (receipt) {
+                  const changed = { ...receipt };
+                  if (enabled && automaticOperationId) changed.resolutionAuthorized = true;
+                  else Reflect.deleteProperty(changed, "resolutionAuthorized");
+                  next.automaticLandingReceipt = changed;
+                }
+                return next;
+              });
+              if (!matched)
+                return yield* internalError(
+                  "Confirmed automatic landing receipt no longer matches",
+                );
+              yield* publish(worktreePath);
+            }),
+          ),
+      ),
+      land: Effect.fn("ManagedWorktrees.land")(
+        (worktreePath, operationId, request, onProgress, authorize, whilePermitted) =>
+          mapError(
+            "ManagedWorktrees.land",
+            Effect.gen(function* () {
+              const record = (yield* Ref.get(recordsRef)).find(
+                (entry) =>
+                  ["active", "landed"].includes(entry.state ?? "active") &&
+                  resolveNormalized(entry.worktreePath) === resolveNormalized(worktreePath),
+              );
+              if (!record) return yield* internalError("Cake could not find that worktree");
+              return yield* Effect.acquireUseRelease(
+                acquireLanding(record, operationId, undefined, false),
+                () =>
+                  Effect.gen(function* () {
+                    // Waiting entries may replay and request owner repairs without taking the
+                    // repository lock or waiting for the head's commit/conflict turn.
+                    if (
+                      (yield* landingState(record))?.state === "queued" &&
+                      !(request.strategy === "preserve" && request.expectedSourceCommit)
+                    ) {
+                      const prepared = yield* withWorktreeLock(
+                        record.worktreePath,
+                        (authorize ?? Effect.void).pipe(
+                          Effect.andThen(
+                            measureLanding(
+                              operationId,
+                              "git-preparation",
+                              landRecord(record, request, true),
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                    if (prepared.outcome !== "ready") {
-                      yield* updateRecord(record, (current) => ({
-                        ...current,
-                        pendingLandingOperationId: operationId,
-                      }));
-                      yield* publish(worktreePath);
-                      return prepared;
+                      );
+                      if (prepared.outcome !== "ready") {
+                        yield* updateRecord(record, (current) => ({
+                          ...current,
+                          pendingLandingOperationId: operationId,
+                        }));
+                        yield* publish(worktreePath);
+                        return prepared;
+                      }
                     }
-                  }
-                  // Never hold a worktree lock while waiting for FIFO promotion.
-                  yield* acquireLanding(record, operationId, onProgress?.("queued"));
-                  yield* onProgress?.("landing") ?? Effect.void;
-                  const outcome = yield* measureLanding(
-                    operationId,
-                    "git-locks-and-execution",
-                    withWorktreeLock(
-                      record.worktreePath,
+                    // Never hold a worktree lock while waiting for FIFO promotion.
+                    yield* acquireLanding(record, operationId, onProgress?.("queued"));
+                    yield* onProgress?.("landing") ?? Effect.void;
+                    const outcome = yield* measureLanding(
+                      operationId,
+                      "git-locks-and-execution",
                       withWorktreeLock(
-                        record.parentWorktreePath ?? record.projectPath,
-                        withRepositoryLock(
-                          record.projectPath,
-                          (authorize ?? Effect.void).pipe(
-                            Effect.andThen(
-                              measureLanding(
-                                operationId,
-                                "git-execution",
-                                landRecord(
-                                  record,
-                                  request,
-                                  false,
+                        record.worktreePath,
+                        withWorktreeLock(
+                          record.parentWorktreePath ?? record.projectPath,
+                          withRepositoryLock(
+                            record.projectPath,
+                            (authorize ?? Effect.void).pipe(
+                              Effect.andThen(
+                                measureLanding(
                                   operationId,
-                                  authorize,
-                                  whilePermitted,
+                                  "git-execution",
+                                  landRecord(
+                                    record,
+                                    request,
+                                    false,
+                                    operationId,
+                                    authorize,
+                                    whilePermitted,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                  // landRecord refreshes source, checkpoint and target under the final locks.
-                  if (outcome.outcome !== "landed" && outcome.outcome !== "ready")
-                    yield* updateRecord(record, (current) => ({
-                      ...current,
-                      pendingLandingOperationId: operationId,
-                    }));
-                  yield* publish(worktreePath);
-                  if (outcome.outcome === "ready")
-                    return yield* internalError("Landing unexpectedly stopped after preparation");
-                  return outcome;
-                }),
-              // Admission lasts for one attempt, never for an owner repair turn. This
-              // finalizer also removes queued preparation pauses and interrupted attempts.
-              () => cancelLandingInternal(record, operationId, false).pipe(Effect.asVoid),
-            );
-          }),
-        ),
+                    );
+                    // landRecord refreshes source, checkpoint and target under the final locks.
+                    if (outcome.outcome !== "landed" && outcome.outcome !== "ready")
+                      yield* updateRecord(record, (current) => ({
+                        ...current,
+                        pendingLandingOperationId: operationId,
+                      }));
+                    yield* publish(worktreePath);
+                    if (outcome.outcome === "ready")
+                      return yield* internalError("Landing unexpectedly stopped after preparation");
+                    return outcome;
+                  }),
+                // Admission lasts for one attempt, never for an owner repair turn. This
+                // finalizer also removes queued preparation pauses and interrupted attempts.
+                () => cancelLandingInternal(record, operationId, false).pipe(Effect.asVoid),
+              );
+            }),
+          ),
+      ),
       cancelLanding: Effect.fn("ManagedWorktrees.cancelLanding")(
         (worktreePath, operationId, onlyIfQueued = false) =>
           mapError(
@@ -735,7 +741,7 @@ export const ManagedWorktreesLive: Layer.Layer<
             }),
           ),
       ),
-      rebase: (worktreePath) =>
+      rebase: Effect.fn("ManagedWorktrees.rebase")((worktreePath) =>
         mapError(
           "ManagedWorktrees.rebase",
           Effect.gen(function* () {
@@ -781,7 +787,8 @@ export const ManagedWorktreesLive: Layer.Layer<
             );
           }),
         ),
-      discard: (worktreePath, keepBranch, lifecycle) =>
+      ),
+      discard: Effect.fn("ManagedWorktrees.discard")((worktreePath, keepBranch, lifecycle) =>
         mapError(
           "ManagedWorktrees.discard",
           Effect.gen(function* () {
@@ -795,7 +802,8 @@ export const ManagedWorktreesLive: Layer.Layer<
             yield* publish(worktreePath);
           }),
         ),
-      inspectResolvedCleanup: (worktreePath) =>
+      ),
+      inspectResolvedCleanup: Effect.fn("ManagedWorktrees.inspectResolvedCleanup")((worktreePath) =>
         mapError(
           "ManagedWorktrees.inspectResolvedCleanup",
           Effect.gen(function* () {
@@ -805,7 +813,8 @@ export const ManagedWorktreesLive: Layer.Layer<
             return true;
           }),
         ),
-      cleanupResolved: (worktreePath, options) =>
+      ),
+      cleanupResolved: Effect.fn("ManagedWorktrees.cleanupResolved")((worktreePath, options) =>
         mapError(
           "ManagedWorktrees.cleanupResolved",
           Effect.gen(function* () {
@@ -924,6 +933,7 @@ export const ManagedWorktreesLive: Layer.Layer<
             return retired;
           }),
         ),
+      ),
       restoreResolved: (worktreePath, lifecycle) =>
         mapError(
           "ManagedWorktrees.restoreResolved",

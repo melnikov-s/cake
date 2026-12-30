@@ -584,7 +584,7 @@ export const PermanentChatsLive = Layer.effect(
           ? acquire(address, options)
           : sessions.acquire(options);
       },
-      currentOptions: (sessionId, target) =>
+      currentOptions: Effect.fn("PermanentChats.currentOptions")((sessionId, target) =>
         onChat(
           sessionId,
           (chat) =>
@@ -597,6 +597,7 @@ export const PermanentChatsLive = Layer.effect(
             sessions.currentOptions?.(sessionId, target) ??
             Effect.fail(runtimeError("currentOptions", new Error("Unavailable"))),
         ),
+      ),
       acquireCurrent: (target) =>
         onChat(
           target.sessionId,
@@ -681,7 +682,7 @@ export const PermanentChatsLive = Layer.effect(
           () => entry(target.sessionId).pipe(Effect.map((item) => item !== undefined)),
           () => sessions.hasTranscript(target),
         ),
-      inspect: (target, options) => {
+      inspect: Effect.fn("PermanentChats.inspect")((target, options) => {
         const { sessionId: address, workingDirectory, sessionDirectory } = target;
         const scope = chatScope(address);
         if (!scope) return sessions.inspect(target, options);
@@ -696,9 +697,9 @@ export const PermanentChatsLive = Layer.effect(
           })),
           Effect.mapError(chatError("inspect")),
         );
-      },
+      }),
       // The chat has no context of its own, only that of the session it runs on now.
-      contextMetadata: (target, options) => {
+      contextMetadata: Effect.fn("PermanentChats.contextMetadata")((target, options) => {
         const scope = chatScope(target.sessionId);
         if (!scope) return sessions.contextMetadata(target, options);
         return Effect.gen(function* () {
@@ -711,8 +712,8 @@ export const PermanentChatsLive = Layer.effect(
             ));
           return at && (yield* sessions.contextMetadata({ ...at, sessionId: source.sessionId }));
         }).pipe(Effect.mapError(chatError("contextMetadata")));
-      },
-      liveSessions: () =>
+      }),
+      liveSessions: Effect.fn("PermanentChats.liveSessions")(() =>
         sessions.liveSessions().pipe(
           Effect.map((items) => {
             const open = [...live.values()];
@@ -733,6 +734,7 @@ export const PermanentChatsLive = Layer.effect(
             ];
           }),
         ),
+      ),
       liveSessionChanges: () => Stream.merge(sessions.liveSessionChanges(), work.changes()),
     });
   }),

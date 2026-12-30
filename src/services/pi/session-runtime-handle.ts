@@ -980,33 +980,32 @@ export function createSessionRuntimeHandle<RetainError>(input: {
     updates,
     lifecycle,
     snapshot,
-    cancelScheduledInput: (turnId) =>
-      Effect.gen(function* () {
-        const receipt = yield* call("scheduledInputReceipt", async (runtime) =>
-          runtime.scheduledInputReceipt?.(turnId),
-        );
-        if (receipt?.status === "consumed") return;
-        yield* editQueue("cancelScheduledInput", async (runtime) => {
-          if (!runtime.cancelScheduledInput)
-            throw new Error("Target cannot withdraw scheduled input");
-          await runtime.cancelScheduledInput(turnId);
-        });
-        yield* recoveryGate
-          .withPermit(
-            Effect.gen(function* () {
-              const record = yield* recoveryStorage.get(shared.runtime.sessionId);
-              if (!record) return;
-              yield* recoveryStorage.update({
-                ...record,
-                inputs: record.inputs.filter((item) => item.turnId !== turnId),
-                canceledInputIds: [...new Set([...(record.canceledInputIds ?? []), turnId])],
-              });
-            }),
-          )
-          .pipe(sessionError("cancelScheduledInput"));
-      }),
-    scheduledInputReceipt: (turnId) =>
-      Effect.gen(function* () {
+    cancelScheduledInput: Effect.fn("CakeSessionRuntimes.cancelScheduledInput")(function* (turnId) {
+      const receipt = yield* call("scheduledInputReceipt", async (runtime) =>
+        runtime.scheduledInputReceipt?.(turnId),
+      );
+      if (receipt?.status === "consumed") return;
+      yield* editQueue("cancelScheduledInput", async (runtime) => {
+        if (!runtime.cancelScheduledInput)
+          throw new Error("Target cannot withdraw scheduled input");
+        await runtime.cancelScheduledInput(turnId);
+      });
+      yield* recoveryGate
+        .withPermit(
+          Effect.gen(function* () {
+            const record = yield* recoveryStorage.get(shared.runtime.sessionId);
+            if (!record) return;
+            yield* recoveryStorage.update({
+              ...record,
+              inputs: record.inputs.filter((item) => item.turnId !== turnId),
+              canceledInputIds: [...new Set([...(record.canceledInputIds ?? []), turnId])],
+            });
+          }),
+        )
+        .pipe(sessionError("cancelScheduledInput"));
+    }),
+    scheduledInputReceipt: Effect.fn("CakeSessionRuntimes.scheduledInputReceipt")(
+      function* (turnId) {
         const receipt = yield* call("scheduledInputReceipt", async (runtime) =>
           runtime.scheduledInputReceipt?.(turnId),
         );
@@ -1018,18 +1017,18 @@ export function createSessionRuntimeHandle<RetainError>(input: {
         if (record?.inputs.some((item) => item.turnId === turnId))
           return { status: "pending" as const };
         return undefined;
-      }),
-    inputReceipt: (turnId) =>
-      Effect.gen(function* () {
-        const record = yield* recoveryStorage
-          .get(shared.runtime.sessionId)
-          .pipe(sessionError("inputReceipt"));
-        if (record?.canceledInputIds?.includes(turnId)) return "canceled" as const;
-        const receipt = yield* nativeReceipt(turnId);
-        if (receipt) return receipt;
-        if (record?.inputs.some((item) => item.turnId === turnId)) return "pending" as const;
-        return undefined;
-      }),
+      },
+    ),
+    inputReceipt: Effect.fn("CakeSessionRuntimes.inputReceipt")(function* (turnId) {
+      const record = yield* recoveryStorage
+        .get(shared.runtime.sessionId)
+        .pipe(sessionError("inputReceipt"));
+      if (record?.canceledInputIds?.includes(turnId)) return "canceled" as const;
+      const receipt = yield* nativeReceipt(turnId);
+      if (receipt) return receipt;
+      if (record?.inputs.some((item) => item.turnId === turnId)) return "pending" as const;
+      return undefined;
+    }),
     ...(shared.runtime.hasAdmittedInput
       ? {
           hasAdmittedInput: (turnId: string) =>
@@ -1134,17 +1133,16 @@ export function createSessionRuntimeHandle<RetainError>(input: {
       editQueue("removeQueuedMessage", (runtime) => runtime.removeQueuedMessage(partId)),
     steerQueuedMessage: (partId) =>
       editQueue("steerQueuedMessage", (runtime) => runtime.steerQueuedMessage(partId)),
-    sendQueuedMessageNow: (partId) =>
-      Effect.gen(function* () {
-        // Pi validates the selection before aborting. Leave completion ownership
-        // intact on rejection (and let prompt settlement clean up post-abort failures).
-        const result = yield* execute("sendQueuedMessageNow", (runtime) =>
-          runtime.sendQueuedMessageNow(partId),
-        );
-        const claimed = yield* claimAbortedTurns(result.abortedTurnIds);
-        yield* settleAbortedTurns(claimed, undefined);
-        return result.queued;
-      }),
+    sendQueuedMessageNow: Effect.fn("CakeSessionRuntimes.sendQueuedMessageNow")(function* (partId) {
+      // Pi validates the selection before aborting. Leave completion ownership
+      // intact on rejection (and let prompt settlement clean up post-abort failures).
+      const result = yield* execute("sendQueuedMessageNow", (runtime) =>
+        runtime.sendQueuedMessageNow(partId),
+      );
+      const claimed = yield* claimAbortedTurns(result.abortedTurnIds);
+      yield* settleAbortedTurns(claimed, undefined);
+      return result.queued;
+    }),
     editMessage: (
       entryId,
       text,

@@ -274,7 +274,7 @@ export function sessionCommands<ChangeError>(
     editMessage: (...args) => send("editMessage", ...args),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
-    inspectSession: (query) => {
+    inspectSession: Effect.fn("Integrations.inspectSession")((query) => {
       if (supports("inspectSession")) return command("inspectSession", Schema.Json, [query]);
       // Every integration's queue is readable; other views need the integration's own support.
       if (query.kind === "pending")
@@ -291,7 +291,7 @@ export function sessionCommands<ChangeError>(
         Effect.map(toJsonValue),
         Effect.mapError((error) => runtimeError("contextOutline", error)),
       );
-    },
+    }),
     executeCommand: (...args) => command("executeCommand", Schema.UndefinedOr(Schema.String), args),
     setModel: (provider, modelId) =>
       !supports("setModel") && session.configure

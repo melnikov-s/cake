@@ -25,9 +25,9 @@ const configuration: ChatConfiguration = {
 const fixture = Effect.fn("ModelSwitchTest.fixture")(function* (active = false) {
   const events: string[] = [];
   const started = yield* Queue.unbounded<string>();
-  const cleanup = yield* Deferred.make<void>();
+  const cleanup = Promise.withResolvers<void>();
   const receipt = yield* Deferred.make<void>();
-  const promptRelease = yield* Deferred.make<void>();
+  const promptRelease = Promise.withResolvers<void>();
   let holdPrompt = false;
   let activeId: string | undefined;
   let running = active;
@@ -73,7 +73,7 @@ const fixture = Effect.fn("ModelSwitchTest.fixture")(function* (active = false) 
           waitForStop: async () => {
             events.push("join");
             Deferred.doneUnsafe(receipt, Effect.void);
-            if (holdCleanup) await Effect.runPromise(Deferred.await(cleanup));
+            if (holdCleanup) await cleanup.promise;
             if (fail === "join") throw new Error("cleanup failed");
             events.push("terminated");
           },
@@ -85,8 +85,8 @@ const fixture = Effect.fn("ModelSwitchTest.fixture")(function* (active = false) 
           prompt: async (text, _delivery, _attachments, _markdown, turnId) => {
             activeId = turnId;
             events.push(text);
-            await Effect.runPromise(Queue.offer(started, text));
-            if (holdPrompt) await Effect.runPromise(Deferred.await(promptRelease));
+            Queue.offerUnsafe(started, text);
+            if (holdPrompt) await promptRelease.promise;
             activeId = undefined;
           },
         };
@@ -153,7 +153,7 @@ describe("session model handoff", () => {
         expect(duplicate._tag).toBe("Failure");
         const human = yield* handle.prompt("New human input").pipe(Effect.forkChild);
         expect(f.events).not.toContain("New human input");
-        yield* Deferred.succeed(f.cleanup, undefined);
+        f.cleanup.resolve();
         const result = yield* Fiber.join(pending);
         expect(result).toMatchObject({ status: "continued", stage: "complete" });
         expect(result.turnId).toBeTypeOf("string");
@@ -203,7 +203,7 @@ describe("session model handoff", () => {
         yield* Queue.take(f.started);
         expect((yield* handle.switchModel(configuration)).status).toBe("failed");
         expect(yield* handle.currentTurnIds()).toContain(original);
-        yield* Deferred.succeed(f.promptRelease, undefined);
+        f.promptRelease.resolve();
       }).pipe(Effect.provide(f.layer));
     }),
   );

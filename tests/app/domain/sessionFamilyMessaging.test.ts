@@ -118,8 +118,8 @@ it.effect.each([
   (scenario) =>
     Effect.gen(function* () {
       const received = yield* Queue.unbounded<{ text: string; delivery: string }>();
-      const release = yield* Deferred.make<void>();
-      const queued = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
+      const queued = Promise.withResolvers<void>();
       const changes: SessionCatalogChange[] = [];
       let pending: PiPendingMessages = { items: [] };
       const pi = makeCakeSessionRuntimesLayer({
@@ -139,7 +139,7 @@ it.effect.each([
               streaming: scenario.streaming,
             }),
             pendingMessages: async () => {
-              await Effect.runPromise(Deferred.await(queued));
+              await queued.promise;
               return pending;
             },
             prompt: (text, delivery) => {
@@ -157,12 +157,9 @@ it.effect.each([
                     },
                   ],
                 };
-              Deferred.doneUnsafe(queued, Effect.void);
-              return Effect.runPromise(
-                Queue.offer(received, { text, delivery }).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                ),
-              );
+              queued.resolve();
+              Queue.offerUnsafe(received, { text, delivery });
+              return release.promise;
             },
           }),
       }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -252,7 +249,7 @@ it.effect.each([
           },
         ]);
       }).pipe(
-        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.ensuring(Effect.sync(release.resolve)),
         Effect.provide(environment(pi, changes)),
       );
     }),
@@ -283,7 +280,7 @@ it.effect.each([
             streaming: scenario.streaming,
           }),
           prompt: async (text) => {
-            await Effect.runPromise(Queue.offer(received, text));
+            Queue.offerUnsafe(received, text);
           },
         }),
     }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
@@ -399,7 +396,7 @@ it.effect.each(
           prompt: async (text, _delivery, attachments) => {
             assert.equal(options.sessionId, targetId);
             received.push({ text, attachments });
-            await Effect.runPromise(Queue.offer(admitted, undefined));
+            Queue.offerUnsafe(admitted, undefined);
           },
         }),
     }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));

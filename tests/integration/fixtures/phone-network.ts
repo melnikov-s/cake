@@ -74,7 +74,6 @@ export function phoneNetwork() {
       running = true;
       while (waiting.length && !to.destroyed) {
         const next = waiting[0]!;
-        // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
         const early = next.at - Date.now();
         // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
         if (early > 0) await new Promise((done) => setTimeout(done, early));
@@ -98,9 +97,7 @@ export function phoneNetwork() {
         to.write(piece);
         // Timers are coarse, so small pieces share one wait instead of each taking a whole one.
         if (limit) {
-          // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
           freeAt = Math.max(freeAt, Date.now()) + (piece.length / limit) * 1000;
-          // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
           const wait = freeAt - Date.now();
           // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
           if (wait > 4) await new Promise((done) => setTimeout(done, wait));
@@ -132,9 +129,7 @@ export function phoneNetwork() {
           const piece = rest.subarray(0, rate ? Math.max(1, Math.ceil(rate / 50)) : rest.length);
           rest = rest.subarray(piece.length);
           if (rate) {
-            // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
             downlinkFree = Math.max(downlinkFree, Date.now()) + (piece.length / rate) * 1000;
-            // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
             const wait = downlinkFree - Date.now();
             // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
             if (wait > 1) await new Promise((done) => setTimeout(done, wait));

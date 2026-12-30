@@ -15,16 +15,15 @@ const helperError = Effect.mapError(
 export const settingsHelperHandlers = SettingsHelperRpc.of({
   "settingsHelper.settings": () => settingsCatalog.all().pipe(helperError),
   "settingsHelper.change": ({ writes }) => settingsCatalog.change(writes).pipe(helperError),
-  "settingsHelper.ask": (input) =>
-    Effect.gen(function* () {
-      const { connectionId } = yield* RendererConnection;
-      const { agentDirectory } = yield* ProjectConfiguration;
-      return yield* settingsHelper.ask(input, {
-        connectionId,
-        runAgent: temporaryAgentRunner({ cwd: agentDirectory, agentDir: agentDirectory }),
-      });
-    }),
-  "settingsHelper.respond": ({ callId, result }) =>
+  "settingsHelper.ask": Effect.fn("Rpc.settingsHelper.ask")(function* (input) {
+    const { connectionId } = yield* RendererConnection;
+    const { agentDirectory } = yield* ProjectConfiguration;
+    return yield* settingsHelper.ask(input, {
+      connectionId,
+      runAgent: temporaryAgentRunner({ cwd: agentDirectory, agentDir: agentDirectory }),
+    });
+  }),
+  "settingsHelper.respond": Effect.fn("Rpc.settingsHelper.respond")(({ callId, result }) =>
     Effect.gen(function* () {
       const { connectionId } = yield* RendererConnection;
       yield* (yield* RendererRequestCoordinator).respondSettingsHelperCall(
@@ -33,4 +32,5 @@ export const settingsHelperHandlers = SettingsHelperRpc.of({
         result,
       );
     }).pipe(helperError),
+  ),
 });

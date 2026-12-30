@@ -38,7 +38,7 @@ const create = () =>
     associations: [{ kind: "session", sessionId: producer, title: "Worker" }],
   });
 const persistedTodos = Effect.gen(function* () {
-  return Schema.decodeUnknownSync(ProjectTodos)(
+  return yield* Schema.decodeUnknownEffect(ProjectTodos)(
     JSON.parse(JSON.stringify(yield* todos.list(scope))),
   );
 });

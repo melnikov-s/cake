@@ -4,21 +4,22 @@ import { Dictation } from "../../services/dictation/Dictation";
 import { DictationRpc } from "../protocol/DictationRpc";
 import { RendererDocumentLifetime } from "../protocol/RendererConnectionMiddleware";
 
-const withConsent = <A>(operation: Effect.Effect<A, DictationError, Dictation>) =>
-  Effect.gen(function* () {
-    const document = Option.getOrUndefined(yield* Effect.serviceOption(RendererDocumentLifetime));
-    if (!document) return yield* operation;
-    const stopped = new DictationError({ code: "stopped", message: "Dictation stopped" });
-    if (document.aborted) return yield* stopped;
-    // Navigating or crashing can lose the renderer before it sends an RPC interrupt.
-    const abandoned = Effect.callback<never, DictationError>((resume) => {
-      const abort = () => resume(Effect.fail(stopped));
-      if (document.aborted) abort();
-      else document.addEventListener("abort", abort, { once: true });
-      return Effect.sync(() => document.removeEventListener("abort", abort));
-    });
-    return yield* Effect.raceFirst(operation, abandoned);
+const withConsent = Effect.fn("Dictation.withConsent")(function* <A>(
+  operation: Effect.Effect<A, DictationError, Dictation>,
+) {
+  const document = Option.getOrUndefined(yield* Effect.serviceOption(RendererDocumentLifetime));
+  if (!document) return yield* operation;
+  const stopped = new DictationError({ code: "stopped", message: "Dictation stopped" });
+  if (document.aborted) return yield* stopped;
+  // Navigating or crashing can lose the renderer before it sends an RPC interrupt.
+  const abandoned = Effect.callback<never, DictationError>((resume) => {
+    const abort = () => resume(Effect.fail(stopped));
+    if (document.aborted) abort();
+    else document.addEventListener("abort", abort, { once: true });
+    return Effect.sync(() => document.removeEventListener("abort", abort));
   });
+  return yield* Effect.raceFirst(operation, abandoned);
+});
 
 export const dictationHandlers = DictationRpc.of({
   "dictation.listVocabulary": (input) =>
@@ -58,16 +59,14 @@ export const dictationHandlers = DictationRpc.of({
     Effect.flatMap(Dictation, (service) => service.detectSpeech(audio)),
   "dictation.endRound": ({ speakerRoundId }) =>
     Effect.flatMap(Dictation, (service) => service.endRound(speakerRoundId)),
-  "dictation.transcribe": (audio) =>
-    Effect.gen(function* () {
-      const service = yield* Dictation;
-      const document = yield* Effect.serviceOption(RendererDocumentLifetime);
-      return yield* service.transcribe(audio, Option.getOrUndefined(document));
-    }),
-  "dictation.transcribeWords": (audio) =>
-    Effect.gen(function* () {
-      const service = yield* Dictation;
-      const document = yield* Effect.serviceOption(RendererDocumentLifetime);
-      return yield* service.transcribeWords(audio, Option.getOrUndefined(document));
-    }),
+  "dictation.transcribe": Effect.fn("Rpc.dictation.transcribe")(function* (audio) {
+    const service = yield* Dictation;
+    const document = yield* Effect.serviceOption(RendererDocumentLifetime);
+    return yield* service.transcribe(audio, Option.getOrUndefined(document));
+  }),
+  "dictation.transcribeWords": Effect.fn("Rpc.dictation.transcribeWords")(function* (audio) {
+    const service = yield* Dictation;
+    const document = yield* Effect.serviceOption(RendererDocumentLifetime);
+    return yield* service.transcribeWords(audio, Option.getOrUndefined(document));
+  }),
 });

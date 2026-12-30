@@ -552,7 +552,11 @@ it.live("a restarted Cake backend settles the accepted turn from its restart jou
     expect(turnId).toBeDefined();
     yield* inBackend(
       Effect.gen(function* () {
-        const session = yield* open;
+        const committed = yield* Deferred.make<void>();
+        const session = yield* openIntegrationSession({
+          configuration,
+          onTurnSettled: () => Deferred.succeed(committed, undefined),
+        });
         const listening = yield* Deferred.make<void>();
         const settled = yield* session.handle.lifecycle.pipe(
           Stream.tap(() => Deferred.succeed(listening, undefined)),
@@ -565,11 +569,9 @@ it.live("a restarted Cake backend settles the accepted turn from its restart jou
         yield* session.replay;
         expect(yield* Fiber.join(settled)).toMatchObject({ turnId, outcome: "complete" });
         const journal = yield* RuntimeRecoveryStorage;
-        yield* Effect.promise(() =>
-          expect
-            .poll(async () => (await Effect.runPromise(journal.get(sessionId)))?.inputs)
-            .toEqual([]),
-        );
+        // The lifecycle event precedes the journal write. The settlement hook follows it.
+        yield* Deferred.await(committed);
+        expect((yield* journal.get(sessionId))?.inputs).toEqual([]);
       }),
       root,
       plugin,

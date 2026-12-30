@@ -407,11 +407,12 @@ export const makeDictationLive = (
             vocabulary: vocabularyInstalled && vocabulary ? vocabulary.entries : [],
           };
         }),
-        claim: (owner) =>
+        claim: Effect.fn("Dictation.claim")((owner) =>
           SubscriptionRef.modify(state, (previous) => {
             const claim = previous.captureClaim + 1;
             return [{ claim }, { ...previous, captureOwner: owner, captureClaim: claim }];
           }),
+        ),
         setMuted: (muted) => patch({ muted }),
         install: Effect.fn("Dictation.install")(function* () {
           yield* guarded(

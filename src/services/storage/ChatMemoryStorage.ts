@@ -1871,13 +1871,15 @@ export const makeChatMemoryStorageLive = (
         handoffRecords: effect("handoffRecords"),
         sessionTopicTitle: effect("sessionTopicTitle"),
         retiredSessionSubject: effect("retiredSessionSubject"),
-        deleteTodo: (chatId, id, erase, title, delegated, deletedAt) =>
-          Effect.flatMap(Clock.currentTimeMillis, (at) =>
-            writing(
-              effect("deleteTodo")(chatId, id, erase, title, deletedAt ?? at, delegated),
-              () => [chatId],
+        deleteTodo: Effect.fn("ChatMemoryStorage.deleteTodo")(
+          (chatId, id, erase, title, delegated, deletedAt) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) =>
+              writing(
+                effect("deleteTodo")(chatId, id, erase, title, deletedAt ?? at, delegated),
+                () => [chatId],
+              ),
             ),
-          ),
+        ),
         link: effect("link"),
         related: effect("related"),
         outline: effect("outline"),
@@ -1957,7 +1959,7 @@ export const makeChatMemoryStorageLive = (
         agentMessage: effect("agentMessage"),
         dialogueMessage: effect("dialogueMessage"),
         subjectIds: effect("subjectIds"),
-        query: (scope, request) =>
+        query: Effect.fn("ChatMemoryStorage.query")((scope, request) =>
           opened._tag === "Failure"
             ? Effect.fail(opened.failure)
             : queries.withPermits(1)(
@@ -1966,6 +1968,7 @@ export const makeChatMemoryStorageLive = (
                   rows: queryRows(scope, request.exceptTurnIds),
                 }),
               ),
+        ),
         sentMessage: effect("sentMessage"),
         agentTitle: effect("agentTitle"),
         undiscussedSubjects: effect("undiscussedSubjects"),

@@ -1941,15 +1941,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         ),
     },
   };
-  const adjust = (
+  const adjust = Effect.fn("PermanentChat.adjust")(function* (
     change: Partial<ChatConfiguration>,
     without: readonly ("integration" | "options" | "preset")[] = [],
-  ) =>
-    Effect.gen(function* () {
-      const configuration = configurationNow();
-      if (!configuration) return yield* chatError("adjust", missingCakeDefaultModel);
-      return yield* configure({ ...Struct.omit(configuration, without), ...change });
-    });
+  ) {
+    const configuration = configurationNow();
+    if (!configuration) return yield* chatError("adjust", missingCakeDefaultModel);
+    return yield* configure({ ...Struct.omit(configuration, without), ...change });
+  });
   return {
     session,
     configure,

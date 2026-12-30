@@ -1,3 +1,4 @@
+import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import { Effect, Ref } from "effect";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import { Git } from "../git/Git";
@@ -409,7 +410,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     request: WorktreeLandRequest,
     prepareOnly = false,
     operationId?: string,
-    authorize: Effect.Effect<void, { readonly message: string }> = Effect.void,
+    authorize: Effect.Effect<void, ManagedWorktreeError> = Effect.void,
     whilePermitted: LandingPermission = (transition) => transition,
   ) {
     // Queue waiters must use the checkpoint committed by the preceding landing.

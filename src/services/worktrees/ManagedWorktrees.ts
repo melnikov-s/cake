@@ -22,6 +22,9 @@ import type {
 } from "../../contracts/worktrees/worktree-contract";
 import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
 import type { CheckPart } from "./check-steps";
+import type { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
+import type { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
+import type { MergeQueueStorageError } from "../storage/MergeQueueStorage";
 import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import type { MergeCheckProcess, MergeCheckProcesses, WhenUncertain } from "./MergeCheckProcesses";
 
@@ -115,7 +118,7 @@ export interface MergeCheckCommand {
 /** What a running check reports about itself. */
 export interface MergeCheckObserver {
   /** The check only starts if this succeeds. */
-  readonly save: (process: MergeCheckProcess) => Effect.Effect<void, { readonly message: string }>;
+  readonly save: (process: MergeCheckProcess) => Effect.Effect<void, MergeQueueStorageError>;
   /** `commands` are its steps, if Cake can tell them apart, each with its own log. The first one
    * starts at once. */
   readonly started: (
@@ -144,7 +147,10 @@ export type PublishResult =
 /** What lets a batch reach the target. Both are asked for right before Git moves it. */
 export interface MergeAuthorization {
   /** Whether the sessions, their sources and their check are still the ones that passed. */
-  readonly stands: Effect.Effect<boolean, { readonly message: string }>;
+  readonly stands: Effect.Effect<
+    boolean,
+    ManagedWorktreeError | SessionFamilyStorageError | WorktreeLandingError
+  >;
   /** Keeps Auto-merge from being switched while a merge starts, moves the target and is saved. */
   readonly whileSwitchHeld: <A, E>(transition: Effect.Effect<A, E>) => Effect.Effect<A, E>;
 }

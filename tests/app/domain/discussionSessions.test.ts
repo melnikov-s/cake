@@ -1249,7 +1249,7 @@ describe("agent-owned context-fork tool boundary", () => {
               { signal: new AbortController().signal, toolCallId: "actual-fork", runtime: {} },
             ),
           );
-          const receipt = Schema.decodeUnknownSync(
+          const receipt = yield* Schema.decodeUnknownEffect(
             Schema.Struct({
               result: Schema.Struct({
                 handleId: SubagentHandleId,

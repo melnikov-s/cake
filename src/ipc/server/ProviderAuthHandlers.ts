@@ -86,12 +86,14 @@ export const providerAuthHandlers = ProviderAuthRpc.of({
   "models.login": ({ provider, authType, integration }) => login(provider, authType, integration),
   "models.logout": ({ provider, integration }) =>
     authenticateProvider(integration, provider, "logout"),
-  "sessionChats.login": ({ provider, authType, sessionId }) =>
+  "sessionChats.login": Effect.fn("Rpc.sessionChats.login")(({ provider, authType, sessionId }) =>
     Effect.gen(function* () {
       yield* login(provider, authType, yield* sessionOwner(sessionId), sessionId);
     }).pipe(asSessionError("login")),
-  "sessionChats.logout": ({ provider, sessionId }) =>
+  ),
+  "sessionChats.logout": Effect.fn("Rpc.sessionChats.logout")(({ provider, sessionId }) =>
     Effect.gen(function* () {
       yield* authenticateProvider(yield* sessionOwner(sessionId), provider, "logout");
     }).pipe(asSessionError("logout")),
+  ),
 });

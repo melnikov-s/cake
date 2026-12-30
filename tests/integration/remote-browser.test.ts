@@ -5,23 +5,24 @@ import { browserRail } from "./fixtures/browser-navigation";
 import { remoteBrowser } from "./fixtures/remote-browser";
 import { rpcFrames } from "./fixtures/rpc-frames";
 
-/** The tab's own network: how late its socket opens, and what happens to one kind of request. */
+/** Hold the first handshake independently of the page, then control individual requests. */
 function network() {
   const sent: string[] = [];
+  const connecting = Promise.withResolvers<void>();
+  const accept = Promise.withResolvers<void>();
   const control: {
-    openAfterMs: number;
     /** Never answers these requests. */
     hold?: string;
     /** Drops the connection once, instead of sending the next such request. */
     dropOn?: string;
     /** Refuses these requests. */
     refuse?: string;
-  } = { openAfterMs: 1_000 };
+  } = {};
   const frames = rpcFrames();
   const route = (page: Page) =>
     page.routeWebSocket("**/rpc", async (socket) => {
-      // test-time: process — Inject remote launch latency at the browser process boundary.
-      await new Promise((done) => setTimeout(done, control.openAfterMs));
+      connecting.resolve();
+      await accept.promise;
       const server = socket.connectToServer();
       const { fromPage } = frames.connection();
       let dropped = false;
@@ -58,7 +59,7 @@ function network() {
       });
       server.onMessage((message) => socket.send(message));
     });
-  return { control, route, sent };
+  return { control, route, sent, connecting: connecting.promise, accept: accept.resolve };
 }
 
 /** Every alert the page ever showed, including one that another render replaced. */
@@ -85,12 +86,16 @@ it.each([
     await Effect.runPromise(
       Effect.gen(function* () {
         const { open, model } = yield* remoteBrowser();
-        const { control, route, sent } = network();
+        const { control, route, sent, connecting, accept } = network();
         yield* Effect.promise(async () => {
           const page = await open(device, async (page) => {
             await page.addInitScript(alerts.record);
             await route(page);
           });
+          await connecting;
+          expect(sent).toEqual([]);
+          expect(await alerts.read(page)).toEqual([]);
+          accept();
           const composer = page.locator('[data-slot="composer-dock"] textarea').first();
           const send = async (question: string) => {
             await composer.fill(`Question ${question}`);
