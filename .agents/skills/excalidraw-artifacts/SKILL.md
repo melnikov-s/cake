@@ -428,7 +428,8 @@ Do not install this library into Cake's application/project dependencies.
 `widget.json` opts it into Cake's generic widget-template preparation. Other
 skills/libraries can use the same mechanism. In a separate desktop window, Cake's
 Talk & Draw uses the editor's live API for temporary annotations and regional exports.
-Numbers in these messages refer to marks in the attached images, not saved shapes. Renderer changes need real rendering and interaction verification;
+Numbers in these messages refer to marks in the attached images, not saved shapes.
+`element IDs` are the elements a mark encloses, crosses or touches; `nearby` ones are only close to it. Renderer changes need real rendering and interaction verification;
 ordinary new diagrams only supply JSON state. Template changes apply after skill
 preparation to newly instantiated drawings, not already accepted widgets. Existing
 widgets retain their published browser output until an explicit source revision;

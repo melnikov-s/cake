@@ -2,7 +2,16 @@ import type { CaptureRect } from "../../contracts/desktop/screen-capture-data";
 
 // Runs entirely in the opaque widget frame. The installed package belongs to the
 // drawing, not Cake. Only its public editor and regional export APIs are needed.
-type SceneElement = { id: string };
+interface SceneElement {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle?: number;
+  points?: readonly (readonly [number, number])[];
+}
 type Files = Record<string, { dataURL: string }>;
 interface Drawing {
   api: {
@@ -149,17 +158,26 @@ function connectDrawing(token: string) {
         if (data.type !== "crop" || !reply) return;
         try {
           const { rect, scale }: { rect: CaptureRect; scale: number } = data;
-          const ids: string[] = [];
           const elements = api.getSceneElements().filter((element) => {
             const [left, top, right, bottom] = library.getCommonBounds([element]);
-            const touches = (pad: number) =>
-              right >= rect.x + pad &&
-              bottom >= rect.y + pad &&
-              left <= rect.x + rect.width - pad &&
-              top <= rect.y + rect.height - pad;
-            if (touches(130) && ids.length < 64) ids.push(element.id);
-            return touches(0);
+            return (
+              right >= rect.x &&
+              bottom >= rect.y &&
+              left <= rect.x + rect.width &&
+              top <= rect.y + rect.height
+            );
           });
+          // Geometry only, so that Cake can tell what a mark is on. No text or links.
+          const outlines = elements.map(({ id, type, x, y, width, height, angle = 0, points }) => ({
+            id,
+            type,
+            x,
+            y,
+            width,
+            height,
+            angle,
+            points: points?.map(([px, py]) => [px, py]),
+          }));
           // Export a synthetic frame, never a full-scene canvas followed by a crop.
           // restore() may normalize bindings and indices; give it detached elements.
           const image = await library.exportToCanvas({
@@ -179,7 +197,7 @@ function connectDrawing(token: string) {
             }),
           });
           const bitmap = await createImageBitmap(image);
-          reply.postMessage({ bitmap, ids }, [bitmap]);
+          reply.postMessage({ bitmap, elements: outlines }, [bitmap]);
         } catch {
           reply.postMessage(null);
         } finally {

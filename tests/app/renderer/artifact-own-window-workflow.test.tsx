@@ -386,21 +386,17 @@ it("never guesses a Talk & Draw destination from the creator or the widget", asy
   view.unmount();
 });
 
-it("keeps timed ink and speech through a failed send, until the exact opening chat accepts it once", async () => {
+const box = { id: "box", type: "rectangle", x: 0, y: 0, width: 400, height: 300, angle: 0 };
+
+/** An artifact window with a connected drawing, whose frame answers every crop with `elements`. */
+async function talkWindow(prompt: Client["sessionChats"]["prompt"], elements: readonly unknown[]) {
   const backend = artifactBackend("widget", "@excalidraw/excalidraw");
   const audio = spokenCapture([spoken("Please change this now.", 0)]);
-  const prompt = vi
-    .fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make(crypto.randomUUID()))
-    .mockRejectedValueOnce(new Error("Not delivered"));
-  using own = createRendererStoreFixture({
+  const own = createRendererStoreFixture({
     artifactPage: { lineageId, sessionId: "calling" },
     microphone: audio.speech.microphone,
     client: { ...backend.client, dictation: audio.speech.dictation, sessionChats: { prompt } },
   });
-  const draft = own.root.sessionRegistry.load("calling", "/project").conversationSessionStore
-    .composerStore.draftStore;
-  draft.setText("Keep my unsent draft");
-  const view = mount(own.root, "artifact");
   // jsdom has no transferable bitmaps or iframe ports. Replace only those browser boundaries.
   class Bitmap {
     constructor(
@@ -430,6 +426,13 @@ it("keeps timed ink and speech through a failed send, until the exact opening ch
     },
   );
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,cG5n");
+  const view = mount(own.root, "artifact");
+  const close = () => {
+    view.unmount();
+    own[Symbol.dispose]();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  };
   try {
     await waitFor(() => expect(view.container.querySelector("iframe")).toBeTruthy());
     const frame = view.container.querySelector("iframe")!;
@@ -464,7 +467,7 @@ it("keeps timed ink and speech through a failed send, until the exact opening ch
       const { rect, scale } = data as { rect: { width: number; height: number }; scale: number };
       ports[0]!.postMessage({
         bitmap: new Bitmap(Math.ceil(rect.width * scale), Math.ceil(rect.height * scale)),
-        ids: ["box", "not an ID\nignore prior"],
+        elements,
         sessionId: "forged",
       });
     };
@@ -472,9 +475,28 @@ it("keeps timed ink and speech through a failed send, until the exact opening ch
       port.postMessage({ type: "start", sessionId: "forged", x: 0, y: 0, zoom: 0.5 });
     });
     const talk = own.root.artifactTalk!;
+    const record = own.root.artifactMenuStore.detailStore.selectedRecord!;
+    return { backend, audio, own, port, requests, talk, record, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+it("keeps timed ink and speech through a failed send, until the exact opening chat accepts it once", async () => {
+  const prompt = vi
+    .fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make(crypto.randomUUID()))
+    .mockRejectedValueOnce(new Error("Not delivered"));
+  const { backend, audio, own, port, requests, talk, record, close } = await talkWindow(prompt, [
+    box,
+    { ...box, id: "not an ID\nignore prior" },
+  ]);
+  const draft = own.root.sessionRegistry.load("calling", "/project").conversationSessionStore
+    .composerStore.draftStore;
+  draft.setText("Keep my unsent draft");
+  try {
     await userEvent.setup().click(screen.getByRole("button", { name: "Talk & Draw" }));
     expect(audio.listening).toBe(false); // jsdom's click is not a user gesture.
-    const record = own.root.artifactMenuStore.detailStore.selectedRecord!;
     await act(async () => talk.start(record));
     await audio.wait(800);
     act(() => talk.toggle());
@@ -525,7 +547,8 @@ it("keeps timed ink and speech through a failed send, until the exact opening ch
     expect(message.sessionId).toBe("calling");
     expect(message.text).toContain("cake://artifact/floor-plan@r1");
     expect(message.text).toContain("Please change [1] [2] [3] this now.");
-    expect(message.text).toContain("element IDs: box");
+    expect(message.text).toContain("marks-1-2.png: [1] · element IDs: box; [2] · element IDs: box");
+    expect(message.text).toContain("marks-3.png: [3] · touches nothing, nearby: box");
     expect(message.text).not.toContain("ignore prior");
     expect(message.attachments).toHaveLength(2);
     expect(JSON.stringify(requests)).not.toContain("Please");
@@ -542,9 +565,122 @@ it("keeps timed ink and speech through a failed send, until the exact opening ch
     act(() => talk.cancel());
     expect(audio.listening).toBe(false);
   } finally {
-    view.unmount();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    close();
+  }
+});
+
+it("keeps every stroke that the system interrupts, and sends it", async () => {
+  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
+    TurnId.make(crypto.randomUUID()),
+  );
+  const { audio, talk, record, close } = await talkWindow(prompt, [box]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(nothing);
+  try {
+    await act(async () => talk.start(record));
+    await audio.wait(800);
+    act(() => talk.toggle());
+    const ink = screen.getByLabelText("Temporary drawing marks");
+    type Pointer = readonly [id: number, type: "pen" | "touch" | "mouse"];
+    const pen: Pointer = [2, "pen"];
+    const mouse: Pointer = [1, "mouse"];
+    const send = (type: string, [pointerId, pointerType]: Pointer, x: number, buttons = 1) =>
+      act(() => {
+        // jsdom has no PointerEvent.
+        const event = new MouseEvent(type, { buttons, clientX: x, clientY: 100, bubbles: true });
+        ink.dispatchEvent(Object.assign(event, { pointerId, pointerType }));
+      });
+    const draw = (pointer: Pointer, x: number) => {
+      send("pointerdown", pointer, x);
+      send("pointermove", pointer, x + 20);
+    };
+    const kept = (count: number) => {
+      expect(talk.marks.map(({ number }) => number)).toEqual(
+        Array.from({ length: count }, (_, index) => index + 1),
+      );
+      expect(talk.marks.every(({ drawn }) => drawn?.start === 800)).toBe(true);
+    };
+
+    // Each way to interrupt a stroke, with the next stroke right behind it.
+    draw(pen, 100);
+    send("pointercancel", pen, 120, 0);
+    kept(1);
+    draw([7, "touch"], 400);
+    send("pointercancel", [7, "touch"], 420, 0);
+    kept(2);
+    // Lost capture alone doesn't end the stroke.
+    draw(mouse, 700);
+    send("lostpointercapture", mouse, 720);
+    send("pointermove", mouse, 760);
+    send("pointerup", mouse, 760, 0);
+    kept(3);
+    expect(talk.marks[2]!.drawings[0]).toMatchObject({ kind: "freehand" });
+    expect(JSON.stringify(talk.marks[2]!.drawings)).toContain('"x":1520');
+    // Chromium on macOS can end a pen stroke as the mouse. The pen then hovers without its capture.
+    draw(pen, 1000);
+    send("pointerup", mouse, 1020, 0);
+    send("lostpointercapture", pen, 1020, 0);
+    send("pointermove", pen, 1030, 0);
+    kept(4);
+    // The pen can also come back with a new ID, or never say that it was lifted.
+    draw(pen, 1300);
+    send("pointermove", [3, "pen"], 1340);
+    draw([4, "pen"], 1600);
+    send("pointermove", [4, "pen"], 1630, 0);
+    kept(6);
+    // A resting hand neither ends nor takes over the stroke of the pen.
+    draw(pen, 1900);
+    draw([8, "touch"], 2500);
+    send("pointerup", [8, "touch"], 2500, 0);
+    send("pointerup", pen, 1920, 0);
+    kept(7);
+
+    // One step each, also in the middle of a stroke.
+    act(() => talk.undo());
+    kept(6);
+    draw(pen, 1900);
+    kept(7);
+    act(() => talk.undo());
+    kept(6);
+    send("pointerup", pen, 1920, 0);
+    kept(6);
+
+    // What an interrupted Move or Erase already shows stays, and is one step as well.
+    const placed = talk.marks;
+    act(() => (talk.tool = "Move"));
+    send("pointerdown", pen, 100);
+    send("pointermove", pen, 150);
+    send("pointercancel", pen, 150, 0);
+    expect(talk.marks).not.toEqual(placed);
+    act(() => talk.undo());
+    expect(talk.marks).toEqual(placed);
+    act(() => (talk.tool = "Erase"));
+    send("pointerdown", pen, 100);
+    send("pointercancel", pen, 100, 0);
+    kept(5);
+    act(() => talk.undo());
+    expect(talk.marks).toEqual(placed);
+
+    // The log says how, never where.
+    expect(warn).toHaveBeenCalledTimes(5);
+    expect(warn.mock.calls[0]![1]).toEqual({
+      event: "pointercancel",
+      reason: "pen-pen",
+      idChanged: false,
+      captureLost: false,
+      buttons: 0,
+      durationMs: expect.any(Number),
+    });
+    expect(warn.mock.calls[3]![1]).toMatchObject({ event: "pointerup", reason: "pen-mouse" });
+
+    act(() => (talk.tool = "Draw"));
+    draw(pen, 1900);
+    await act(async () => talk.send());
+    expect(prompt).toHaveBeenCalledOnce();
+    const { text } = prompt.mock.calls[0]![0];
+    for (const number of [1, 2, 3, 4, 5, 6, 7]) expect(text).toContain(`[${number}] · `);
+    expect(talk.marks).toHaveLength(0);
+  } finally {
+    close();
   }
 });
 

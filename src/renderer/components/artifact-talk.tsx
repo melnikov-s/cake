@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { ArtifactRecord } from "../../contracts/artifacts/artifact-contract";
 import { captureTime } from "../../contracts/desktop/capture-text";
+import { reportInterruptedStroke } from "../diagnostics/interrupted-strokes";
 import { paintMarks } from "../screen-capture/drawing-crops";
 import type { ArtifactTalkStore } from "../stores/ArtifactTalkStore";
 import { Button } from "./ui/button";
@@ -130,10 +131,21 @@ const point = (canvas: HTMLCanvasElement, event: { clientX: number; clientY: num
   return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
 };
 
+interface Gesture {
+  pointerId: number;
+  readonly pointerType: string;
+  readonly startedAt: number;
+  idChanged: boolean;
+  captureLost: boolean;
+}
+type EndingEvent = "pointerup" | "pointercancel" | "pointermove" | "pointerdown";
+const pointerKind = (type: string) =>
+  type === "pen" || type === "touch" ? type : ("mouse" as const);
+
 /** Intercepts pen gestures above the inert frame. Only view geometry crosses into the drawing. */
 export const ArtifactInk = observer(function ArtifactInk({ talk }: { talk: ArtifactTalkStore }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const pointer = useRef<number | undefined>(undefined);
+  const gesture = useRef<Gesture | undefined>(undefined);
   const space = useRef(false);
   const { view, marks, sending } = talk;
   const [size, setSize] = useState({ width: 0, height: 0, ratio: 1 });
@@ -208,6 +220,92 @@ export const ArtifactInk = observer(function ArtifactInk({ talk }: { talk: Artif
       canvas.removeEventListener("wheel", wheel);
     };
   }, [talk]);
+  useEffect(() => {
+    const canvas = ref.current!;
+    const finish = (event: PointerEvent, type: EndingEvent) => {
+      const ended = gesture.current;
+      if (!ended) return;
+      gesture.current = undefined;
+      if (type === "pointerup") talk.move(point(canvas, event), event.timeStamp);
+      talk.end();
+      if (type === "pointerup" && !ended.idChanged && !ended.captureLost) return;
+      reportInterruptedStroke({
+        event: type,
+        reason: `${pointerKind(ended.pointerType)}-${pointerKind(event.pointerType)}`,
+        idChanged: ended.idChanged,
+        captureLost: ended.captureLost,
+        buttons: Math.min(63, Math.max(0, event.buttons)),
+        durationMs: Math.min(3_600_000, Math.max(0, Math.round(event.timeStamp - ended.startedAt))),
+      });
+    };
+    /**
+     * Chromium on macOS decides for each event whether it is a pen or the mouse, so one stroke of an
+     * Apple Pencil through Sidecar can go on, or end, as the mouse with another ID. A finger can't.
+     */
+    const belongs = (event: PointerEvent) => {
+      const active = gesture.current;
+      if (!active) return false;
+      if (event.pointerId === active.pointerId) return true;
+      if (event.pointerType === "touch" || active.pointerType === "touch") return false;
+      active.pointerId = event.pointerId;
+      active.idChanged = true;
+      capture(event.pointerId);
+      return true;
+    };
+    const capture = (pointerId: number) => {
+      try {
+        canvas.setPointerCapture(pointerId);
+      } catch {
+        // The pointer is gone already. The window still hears what follows.
+      }
+    };
+    const down = (event: PointerEvent) => {
+      if (event.target !== canvas || talk.sending || event.button > 1) return;
+      const active = gesture.current;
+      // A second finger or a resting hand. A pointer that lost its end makes room for the next.
+      if (active && !active.captureLost && !belongs(event)) return;
+      if (active) finish(event, "pointerdown");
+      event.preventDefault();
+      canvas.focus();
+      gesture.current = {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        startedAt: event.timeStamp,
+        idChanged: false,
+        captureLost: false,
+      };
+      capture(event.pointerId);
+      talk.begin(point(canvas, event), event.timeStamp, space.current || event.button === 1);
+    };
+    const move = (event: PointerEvent) => {
+      if (!belongs(event)) return;
+      // Nothing is pressed any more, so the end of the stroke was missed.
+      if (event.buttons === 0) finish(event, "pointermove");
+      else talk.move(point(canvas, event), event.timeStamp);
+    };
+    const up = (event: PointerEvent) => {
+      if (belongs(event)) finish(event, "pointerup");
+    };
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId === gesture.current?.pointerId) finish(event, "pointercancel");
+    };
+    // Capture only says where events go. The stroke goes on until something else ends it.
+    const lost = (event: PointerEvent) => {
+      if (event.pointerId === gesture.current?.pointerId) gesture.current.captureLost = true;
+    };
+    canvas.addEventListener("pointerdown", down);
+    canvas.addEventListener("lostpointercapture", lost);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", cancel, true);
+    return () => {
+      canvas.removeEventListener("pointerdown", down);
+      canvas.removeEventListener("lostpointercapture", lost);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", cancel, true);
+    };
+  }, [talk]);
   return (
     <>
       <canvas
@@ -217,38 +315,14 @@ export const ArtifactInk = observer(function ArtifactInk({ talk }: { talk: Artif
         height={Math.round(size.height * size.ratio)}
         tabIndex={-1}
         className={cn(
-          "absolute inset-0 h-full w-full touch-none outline-none",
+          // Selected text under the pen would start a drag, which cancels the stroke.
+          "absolute inset-0 h-full w-full touch-none select-none outline-none",
           talk.tool === "Pan"
             ? "cursor-grab"
             : talk.tool === "Move"
               ? "cursor-move"
               : "cursor-crosshair",
         )}
-        onPointerDown={(event) => {
-          if (sending || pointer.current !== undefined || event.button > 1) return;
-          event.preventDefault();
-          const canvas = event.currentTarget;
-          canvas.focus();
-          canvas.setPointerCapture(event.pointerId);
-          pointer.current = event.pointerId;
-          talk.begin(point(canvas, event), event.timeStamp, space.current || event.button === 1);
-        }}
-        onPointerMove={(event) => {
-          if (event.pointerId === pointer.current)
-            talk.move(point(event.currentTarget, event), event.timeStamp);
-        }}
-        onPointerUp={(event) => {
-          if (event.pointerId !== pointer.current) return;
-          pointer.current = undefined;
-          talk.move(point(event.currentTarget, event), event.timeStamp);
-          talk.end();
-        }}
-        onLostPointerCapture={(event) => {
-          if (pointer.current === event.pointerId) {
-            pointer.current = undefined;
-            talk.end(true);
-          }
-        }}
       />
       <div
         role="toolbar"

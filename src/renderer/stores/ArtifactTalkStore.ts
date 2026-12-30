@@ -111,11 +111,14 @@ export class ArtifactTalkStore extends Store<{
     return captureMarks(this.drawings, 1);
   }
   get canUndo() {
-    return this.history.length > 0;
+    return this.history.length > 0 || (!!this.drag && this.drawings !== this.drag.before);
   }
   undo() {
-    if (!this.canUndo || this.sending || this.drag) return;
-    this.drawings = this.history.at(-1)!;
+    if (this.sending) return;
+    this.end();
+    const before = this.history.at(-1);
+    if (!before) return;
+    this.drawings = before;
     this.history = this.history.slice(0, -1);
   }
   private hit(point: CapturePoint) {
@@ -128,7 +131,9 @@ export class ArtifactTalkStore extends Store<{
     }).at(-1)?.number;
   }
   begin(point: CapturePoint, timestamp: number, pan: boolean) {
-    if (this.sending || !this.record || !this.view || this.drag) return;
+    // The end of the last gesture may never have arrived. Its marks are still the user's.
+    this.end();
+    if (this.sending || !this.record || !this.view) return;
     const start = toScene(point, this.view);
     const tool = pan ? "Pan" : this.tool;
     this.drag = {
@@ -176,11 +181,14 @@ export class ArtifactTalkStore extends Store<{
       if (hit) this.drawings = this.drawings.filter((_, i) => i !== hit - 1);
     }
   }
-  end(cancel = false) {
+  /**
+   * Finishes a gesture as one step for Undo, also when the system interrupted it. What the user
+   * already sees stays: the stroke so far, a mark where it was moved to, marks that were erased.
+   */
+  end() {
     if (!this.drag) return;
     const { before } = this.drag;
-    if (cancel) this.drawings = before;
-    else if (this.drawings !== before) this.history = [...this.history, before];
+    if (this.drawings !== before) this.history = [...this.history, before];
     this.drag = undefined;
   }
   private navigate(view: DrawingView) {

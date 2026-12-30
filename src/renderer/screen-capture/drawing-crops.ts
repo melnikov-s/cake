@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import {
   captureDrawingPoints,
   type CapturePoint,
@@ -7,6 +7,7 @@ import {
 import { DEFAULT_CAPTURE_ANNOTATION_COLOR } from "../../utils/capture-annotation-colors";
 import { layoutCapture } from "./capture-layout";
 import { captureBox, type CaptureMark } from "./capture-marks";
+import { DrawingElement, markedElements } from "./marked-elements";
 import { paintCapture } from "./render-capture";
 
 export interface DrawingView extends CapturePoint {
@@ -74,7 +75,19 @@ export function drawingRegions(marks: readonly CaptureMark[]) {
     }));
 }
 
-const isElementId = Schema.is(Schema.String.check(Schema.isPattern(/^[\w.:-]{1,128}$/)));
+const decodeElement = Schema.decodeUnknownOption(DrawingElement);
+
+/** The numbers let the agent tell what was picked from what only happens to be close. */
+function describeMark(mark: CaptureMark, elements: readonly DrawingElement[]) {
+  const { picked, nearby } = markedElements(mark, elements);
+  return [
+    `[${mark.number}]`,
+    picked.length && `element IDs: ${picked.join(", ")}`,
+    nearby.length && `${picked.length ? "" : "touches nothing, "}nearby: ${nearby.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /** An isolated reply port per region. No URLs, text, destinations or actions from the widget. */
 export async function drawingCrops(port: MessagePort, marks: readonly CaptureMark[]) {
@@ -86,29 +99,35 @@ export async function drawingCrops(port: MessagePort, marks: readonly CaptureMar
   for (const { rect, marks: group, scale } of regions) {
     const width = Math.ceil(rect.width * scale);
     const height = Math.ceil(rect.height * scale);
-    const { bitmap, ids } = await new Promise<{ bitmap: ImageBitmap; ids: string[] }>(
-      (resolve, reject) => {
-        const { port1, port2 } = new MessageChannel();
-        const fail = () => {
-          port1.close();
-          reject(new Error("Could not render the drawing. Try sending again."));
-        };
-        const timer = setTimeout(fail, 15000);
-        port1.onmessage = ({ data }) => {
-          clearTimeout(timer);
-          port1.close();
-          const bitmap: unknown = data?.bitmap;
-          if (!(bitmap instanceof ImageBitmap)) return fail();
-          if (bitmap.width !== width || bitmap.height !== height) {
-            bitmap.close();
-            return fail();
-          }
-          const ids = Array.isArray(data.ids) ? data.ids.slice(0, 64).filter(isElementId) : [];
-          resolve({ bitmap, ids });
-        };
-        port.postMessage({ type: "crop", rect, scale }, [port2]);
-      },
-    );
+    const { bitmap, elements } = await new Promise<{
+      bitmap: ImageBitmap;
+      elements: DrawingElement[];
+    }>((resolve, reject) => {
+      const { port1, port2 } = new MessageChannel();
+      const fail = () => {
+        port1.close();
+        reject(new Error("Could not render the drawing. Try sending again."));
+      };
+      const timer = setTimeout(fail, 15000);
+      port1.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        port1.close();
+        const bitmap: unknown = data?.bitmap;
+        if (!(bitmap instanceof ImageBitmap)) return fail();
+        if (bitmap.width !== width || bitmap.height !== height) {
+          bitmap.close();
+          return fail();
+        }
+        const reported: unknown[] = Array.isArray(data.elements)
+          ? data.elements.slice(0, 2000)
+          : [];
+        resolve({
+          bitmap,
+          elements: reported.flatMap((element) => Option.toArray(decodeElement(element))),
+        });
+      };
+      port.postMessage({ type: "crop", rect, scale }, [port2]);
+    });
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
@@ -134,9 +153,7 @@ export async function drawingCrops(port: MessagePort, marks: readonly CaptureMar
       .join("-")
       .slice(0, 100)}.png`;
     attachments.push({ kind: "image" as const, name, mimeType: "image/png", data });
-    captions.push(
-      `${name}: ${group.map((m) => `[${m.number}]`).join(" ")}${ids.length ? ` · element IDs: ${ids.join(", ")}` : ""}`,
-    );
+    captions.push(`${name}: ${group.map((mark) => describeMark(mark, elements)).join("; ")}`);
   }
   return { attachments, captions };
 }

@@ -1390,6 +1390,28 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
       await speakToCapture(own);
       const ink = own.getByLabel("Temporary drawing marks");
       const area = (await ink.boundingBox())!;
+      // Chromium on macOS can end a pen stroke as the mouse. The pen's next hover then loses the
+      // capture, which only a real browser does. The stroke must stay.
+      const undo = own.getByRole("button", { name: "Undo mark" });
+      for (const [type, x, pointerType, buttons] of [
+        ["mousePressed", 200, "pen", 1],
+        ["mouseMoved", 300, "pen", 1],
+        ["mouseReleased", 300, "mouse", 0],
+        ["mouseMoved", 320, "pen", 0],
+        ["mouseMoved", 340, "pen", 0],
+      ] as const)
+        await pen.send("Input.dispatchMouseEvent", {
+          type,
+          x: area.x + x,
+          y: area.y + 200,
+          button: type === "mouseMoved" ? "none" : "left",
+          buttons,
+          clickCount: type === "mouseMoved" ? 0 : 1,
+          pointerType,
+        });
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect(undo).toBeDisabled();
       const at = (i: number) =>
         [
           area.x + 0.33 * (1660 + 185 * Math.cos((i * Math.PI) / 16)),
@@ -1399,7 +1421,7 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
       await own.mouse.down();
       for (let i = 1; i <= 32; i++) await own.mouse.move(...at(i));
       await own.mouse.up();
-      await expect(own.getByRole("button", { name: "Undo mark" })).toBeEnabled();
+      await expect(undo).toBeEnabled();
       await expect(own.getByRole("toolbar", { name: "Talk & Draw" })).toContainText(/0:0[1-9]/);
       await own.screenshot({
         path: join(repositoryRoot, ".visual-captures", "artifact-talk-recording.png"),
