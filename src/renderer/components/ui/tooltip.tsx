@@ -5,6 +5,9 @@ import { cn } from "@/lib/utils";
 /** Hover/focus delay before the tooltip appears; far snappier than native titles. */
 const TOOLTIP_DELAY_MS = 120;
 
+/** Hides the tooltip on screen. The pointer can rest on one button while another has the keyboard focus. */
+let hideVisible: (() => void) | undefined;
+
 export function useTooltip(enabled = true) {
   const timer = useRef<number | undefined>(undefined);
   const cleanup = useRef<(() => void) | undefined>(undefined);
@@ -38,6 +41,7 @@ export function useTooltip(enabled = true) {
     window.addEventListener("blur", hide);
     document.addEventListener("keydown", onKeyDown, true);
     cleanup.current = () => {
+      if (hideVisible === hide) hideVisible = undefined;
       observer.disconnect();
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
@@ -45,8 +49,10 @@ export function useTooltip(enabled = true) {
       document.removeEventListener("keydown", onKeyDown, true);
     };
     timer.current = window.setTimeout(() => {
-      if (target.isConnected) setAnchor(target);
-      else hide();
+      if (!target.isConnected) return hide();
+      hideVisible?.();
+      hideVisible = hide;
+      setAnchor(target);
     }, TOOLTIP_DELAY_MS);
   };
 

@@ -120,8 +120,9 @@ for (const entry of ["pane", "message"] as const) {
         const action = panel.getByRole("button", { name, exact: true });
         await action.focus();
         await expect(action).toBeFocused();
-        await expect(page.getByRole("tooltip")).toHaveCount(1);
+        // The pointer still rests on the last button, whose tooltip has to give way.
         await expect(page.getByRole("tooltip", { name, exact: true })).toBeVisible();
+        await expect(page.getByRole("tooltip")).toHaveCount(1);
       }
       await pane.getByRole("button", { name: "All messages" }).click();
       await expect(focusedRow).toHaveCount(0);

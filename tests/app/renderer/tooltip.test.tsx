@@ -58,6 +58,20 @@ it.each([false, true])(
   },
 );
 
+it("shows only the newest tooltip when the pointer rests on one button and another gets focus", () => {
+  const hovered = renderHook(() => useTooltip());
+  const focused = renderHook(() => useTooltip());
+  act(() => hovered.result.current.show(target));
+  act(() => vi.advanceTimersByTime(120));
+  act(() => focused.result.current.show(target));
+  expect(hovered.result.current.anchor).toBe(target);
+  act(() => vi.advanceTimersByTime(120));
+  expect(hovered.result.current.anchor).toBeNull();
+  expect(focused.result.current.anchor).toBe(target);
+  act(() => hovered.result.current.hide());
+  expect(focused.result.current.anchor).toBe(target);
+});
+
 it("replaces a pending target without retaining the old target's timer or observer", async () => {
   const hook = renderHook(() => useTooltip());
   const replacement = document.createElement("button");
