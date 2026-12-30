@@ -517,10 +517,19 @@ a template, and both are compiled and authorized in the same way. Cake ships non
 - `widgets.templates.list {query?, offset?, limit?}` returns names with one line about each, and
   the names of removed templates that can come back.
 - `widgets.templates.read {name, source?}` returns the instructions, a complete example call with
-  the sample data, the folder and the numbers of previous versions; `source: true` adds the program.
+  the sample data, the folder, the current version, the numbers of previous versions, and the size
+  and SHA-256 of the program; `source: true` adds the program.
 - `widgets.templates.save {name, description, instructions, language, source, sample}` compiles the
   program and renders it with the sample, in the same sandbox as a widget that an agent writes.
-  Only then does it write anything. It returns the picture. It needs a connected desktop window.
+  Only then does it write anything. It returns the picture, the version, and the size and SHA-256 of
+  the program it saved. It needs a connected desktop window.
+- `widgets.templates.save {name, expectedVersion, edits?, source?, path?, ...}` changes the current
+  version and keeps the fields that are left out. `edits` are those of `artifacts.update`, but match
+  exactly only. The version is checked before the work and again in the step that saves, so a
+  version that was saved during rendering is never overwritten.
+- `path` replaces `source` in both forms. It reads through the same import as a file in
+  `artifacts.create`, with the same limits: a workspace-relative file that resolves inside the
+  workspace. Permanent chats don't have that import, so their command has no `path`.
 - `widgets.templates.restore {name, version?}` and `widgets.templates.remove {name}`.
 
 They are granted together with `widgets.instantiate`, to Project Sessions, Project Chats and global

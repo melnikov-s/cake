@@ -118,6 +118,8 @@ copied here by hand can lack it. An incomplete folder and hidden folders are not
   folder moves to `.versions/<name>/<n>`, with the next number, and the new one takes its place. If
   that fails, the current one moves back. If Cake stops between the two moves, the template is
   missing and `widgets.templates.restore` brings it back.
+- **Version numbers** need no file: the current version has the number that it will get in
+  `.versions`. A change names the version it is based on, which is compared in the same step.
 - **Removing** is the first of these moves, so it can be undone too. **Restoring** copies a version
   back with all its files, and keeps what it replaces.
 - Reads and writes run one at a time in the backend that owns this home folder.

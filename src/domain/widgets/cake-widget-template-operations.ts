@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { createHash } from "node:crypto";
+import { Schema, Struct } from "effect";
 import { AgentListInput, agentListPage } from "../../contracts/agent/agent-list-data";
 import {
   cakeOperationImageResult,
@@ -16,9 +17,11 @@ import {
   type WidgetTemplateSource,
 } from "../../contracts/widgets/widget-template";
 import {
+  assertWidgetTemplateVersion,
   WidgetTemplateName,
   type WidgetTemplateLibrary,
 } from "../../contracts/widgets/widget-template-library";
+import { editText } from "../../services/pi/edit-text";
 import { widgetFilesFromSource } from "../../services/widgets/widget-files";
 
 /** What to do before writing a widget. */
@@ -37,7 +40,7 @@ const restoreInput = Schema.Struct({
   name: WidgetTemplateName,
   version: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 });
-const saveInput = Schema.Struct({
+const draftSchema = Schema.Struct({
   name: WidgetTemplateName,
   description: Schema.String.check(
     Schema.isMaxLength(256),
@@ -51,6 +54,46 @@ const saveInput = Schema.Struct({
   sample: jsonValueSchema.annotate({
     description: "Example of initialState. Cake renders the check and the example call with it.",
   }),
+});
+const { name: _name, ...draftContent } = draftSchema.fields;
+const pathField = {
+  path: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)).annotate({
+      description: "Workspace-relative file with the program, instead of source.",
+    }),
+  ),
+};
+const newInput = Schema.Struct({
+  ...draftSchema.fields,
+  source: Schema.optionalKey(inlineWidgetSourceSchema),
+  ...pathField,
+});
+const changeInput = Schema.Struct({
+  name: WidgetTemplateName,
+  expectedVersion: Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+    description: "The version you read or saved last. The save fails if it isn't current.",
+  }),
+  ...Struct.map(draftContent, Schema.optionalKey),
+  ...pathField,
+  edits: Schema.optionalKey(
+    Schema.NonEmptyArray(
+      Schema.Struct({
+        oldText: Schema.String.check(Schema.isMinLength(1)),
+        newText: Schema.String,
+      }),
+    ).annotate({ description: "Changes to the current program, instead of source." }),
+  ),
+});
+const saveInput = Schema.Union([newInput, changeInput]);
+const saveInputWithoutFiles = Schema.Union([
+  newInput.mapFields(Struct.omit(["path"])),
+  changeInput.mapFields(Struct.omit(["path"])),
+]);
+
+/** Identifies the exact bytes of the saved program, as `wc -c` and `shasum -a 256` do. */
+const sourceIdentity = (source: string) => ({
+  sourceBytes: Buffer.byteLength(source),
+  sourceSha256: createHash("sha256").update(source).digest("hex"),
 });
 
 /** A skill's template that can't be prepared fails; it is not replaced by Cake's. */
@@ -110,9 +153,10 @@ export function createWidgetTemplateOperations({
   templateLibrary: library,
   resolveWidgetTemplate: skills,
   renderAuthoredWidget: render,
+  importArtifactFile: importFile,
 }: Pick<
   CakeArtifactOperationOptions,
-  "templateLibrary" | "resolveWidgetTemplate" | "renderAuthoredWidget"
+  "templateLibrary" | "resolveWidgetTemplate" | "renderAuthoredWidget" | "importArtifactFile"
 >): CakeOperationDefinition[] {
   if (!library) return [];
   /** Says so when the caller would get a skill's template instead of the one it asks about. */
@@ -126,6 +170,26 @@ export function createWidgetTemplateOperations({
     return {
       notice: `This session has a skill with a widget template named ${JSON.stringify(name)}. Here, that name means the skill's template, not this one.`,
     };
+  };
+  const readTemplate = async (name: string) => {
+    const template = await library.read(name);
+    if (template) return template;
+    throw new Error(
+      `Cake has no widget template ${JSON.stringify(name)}. widgets.templates.list shows its templates.`,
+    );
+  };
+  /** The same access as artifacts.create with a file: a session without that can't name a path. */
+  const readProgram = async (name: string, path: string) => {
+    if (!importFile) throw new Error("This chat can't read a file for a template. Send source.");
+    const file = await importFile({ id: name, path, revision: 1 });
+    if (file.kind !== "file") throw new Error(`${path} is not a file`);
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        Buffer.from(file.payload.data, "base64"),
+      );
+    } catch {
+      throw new Error(`${path} is not UTF-8 text`);
+    }
   };
   const operations: CakeOperationDefinition[] = [
     {
@@ -165,21 +229,17 @@ export function createWidgetTemplateOperations({
       inputSchema: readInput,
       guidance: [
         "Then create the widget with the example call: use your own id, title, data and fallback. You don't need the source for that.",
-        "To change a template, read it with source:true and save the whole of it with widgets.templates.save.",
+        "To change a template, send its version and only the changes to widgets.templates.save. source:true returns the program, to find the text to replace.",
       ],
       examples: [
         { input: { name: "editable-board" } },
         { input: { name: "editable-board", source: true } },
       ],
       result:
-        "The instructions, a complete example call, the folder and the numbers of previous versions; with source:true also the program. A notice says when a skill's template with that name comes first in this session.",
+        "The instructions, a complete example call, the folder, the current version, the numbers of previous versions, and the size and SHA-256 of the program; with source:true also the program. A notice says when a skill's template with that name comes first in this session.",
       async execute(input) {
         const { name, source } = Schema.decodeUnknownSync(readInput)(input);
-        const template = await library.read(name);
-        if (!template)
-          throw new Error(
-            `Cake has no widget template ${JSON.stringify(name)}. widgets.templates.list shows its templates.`,
-          );
+        const template = await readTemplate(name);
         const { description, instructions, sample } = template;
         return {
           name,
@@ -200,7 +260,9 @@ export function createWidgetTemplateOperations({
                 },
               }),
           folder: template.folder,
+          version: template.version,
           previousVersions: [...template.previousVersions],
+          ...sourceIdentity(template.source),
           ...(source ? { language: template.language, source: template.source } : null),
           ...(await skillFirst(name)),
         };
@@ -245,13 +307,19 @@ export function createWidgetTemplateOperations({
     operations.push({
       command: "widgets.templates.save",
       topic: "widgets",
-      summary: "Save a widget template for every project and chat",
-      inputSchema: saveInput,
+      summary: "Save or change a widget template for every project and chat",
+      inputSchema: importFile ? saveInput : saveInputWithoutFiles,
       guidance: [
         "For a widget that will be needed again with other data. source is one complete HTML document or React module, as in widgets.present. It must read all of its data from saved state: a template with fixed content is of no use to others.",
         "Name and describe it for agents that don't know this conversation or project. instructions need the purpose, the data format and its limits. Cake adds the example call from sample.",
         "Cake compiles source and renders it with sample first. If that fails, nothing is saved. Check the returned picture.",
-        "An existing template with that name is replaced as a whole, for every project and chat, and becomes a previous version: see widgets.templates.restore. Read it before you replace it. Existing widgets change only with widgets.update-from-template.",
+        "To change a template, send expectedVersion and only what changes; the rest stays. Each oldText in edits must occur exactly once in the current program, character for character, and edits must not overlap. An empty newText deletes. If someone saved another version in between, nothing is saved: read it again.",
+        ...(importFile
+          ? [
+              "path takes the program from a file in this session's workspace, so that you don't send it as text. Not outside the workspace, also not through a link.",
+            ]
+          : []),
+        "Without expectedVersion, an existing template with that name is replaced as a whole. Either way the old one becomes a previous version for every project and chat: see widgets.templates.restore. Existing widgets change only with widgets.update-from-template.",
       ],
       examples: [
         {
@@ -265,19 +333,64 @@ export function createWidgetTemplateOperations({
             sample: { count: 3 },
           },
         },
+        {
+          input: {
+            name: "tap-counter",
+            expectedVersion: 1,
+            edits: [{ oldText: "s.value.count+1", newText: "s.value.count+2" }],
+          },
+        },
+        ...(importFile
+          ? [{ input: { name: "tap-counter", expectedVersion: 2, path: "widgets/counter.html" } }]
+          : []),
       ],
       result:
-        "The folder, a PNG of the sample and, if a template was replaced, the number of its previous version. The template can be used at once.",
+        "The saved version for the next expectedVersion, the number of the version it replaced, if any, and a PNG of the sample. sourceBytes and sourceSha256 are of the saved program, which is what you sent, byte for byte. Only a five-option prototype can differ: then reformatted is true. The template can be used at once.",
       limitations: [
         "Needs a connected Cake desktop window for the picture.",
         `Sample data can have up to ${maximumSampleBytes / 1024} KiB. A template can use only installed widget libraries.`,
       ],
-      async execute(input, { signal, runtime }) {
-        const draft = Schema.decodeUnknownSync(saveInput)(input);
+      async execute(input, { signal, runtime, toolCallId }) {
+        const request = Schema.decodeUnknownSync(saveInput)(input);
         if (!runtime.sessionId) throw new Error("The Cake session is not ready");
+        const { name, source, path } = request;
+        const change = "expectedVersion" in request ? request : undefined;
+        const edits = change?.edits;
+        const programs = [source, path, edits].filter((program) => program !== undefined).length;
+        if (programs > 1) throw new Error("Send only one of source, path and edits.");
+        if (!change && programs === 0) throw new Error("Send the program in source or path.");
+        if (change && Object.keys(change).length === 2)
+          throw new Error("Send what changes, not only name and expectedVersion.");
+
+        const current = change && (await readTemplate(name));
+        if (change) assertWidgetTemplateVersion(name, current?.version, change.expectedVersion);
+        let program = source ?? current?.source;
+        if (path !== undefined) program = await readProgram(name, path);
+        if (current && edits) {
+          // Otherwise Pi also accepts similar text, and then rewrites quotes and dashes near it.
+          const missing = edits.findIndex(({ oldText }) => !current.source.includes(oldText));
+          if (missing !== -1)
+            throw new Error(
+              `edits[${missing}].oldText is not in the program of ${JSON.stringify(name)}. It must match exactly. Nothing was saved.`,
+            );
+          program = await editText({
+            workingDirectory: current.folder,
+            path: name,
+            text: current.source,
+            edits,
+            toolCallId,
+            signal,
+          });
+        }
+        // What the request leaves out stays as it is. Fields that no draft has are dropped.
+        const draft = Schema.decodeUnknownSync(draftSchema)({
+          ...current,
+          ...request,
+          source: program,
+        });
         if (Buffer.byteLength(JSON.stringify(draft.sample)) > maximumSampleBytes)
           throw new Error(`Sample data can have up to ${maximumSampleBytes / 1024} KiB.`);
-        const { source, preview, diagnostics } = await render({
+        const rendered = await render({
           sessionId: runtime.sessionId,
           language: draft.language,
           files: widgetFilesFromSource(draft.source, draft.language),
@@ -285,16 +398,21 @@ export function createWidgetTemplateOperations({
           signal,
         });
         signal.throwIfAborted();
-        const replacedVersion = await library.save({ ...draft, source });
+        // Rendering trims the program. Keep the white space, so that a saved file has the same hash.
+        const reformatted = rendered.source !== draft.source.trim();
+        const saved = reformatted ? rendered.source : draft.source;
+        const versions = await library.save({ ...draft, source: saved }, change?.expectedVersion);
         return cakeOperationImageResult(
           {
-            name: draft.name,
+            name,
             saved: true,
-            ...(replacedVersion === undefined ? null : { replacedVersion }),
-            diagnostics: [...diagnostics],
-            ...(await skillFirst(draft.name)),
+            ...versions,
+            ...sourceIdentity(saved),
+            ...(reformatted ? { reformatted } : null),
+            diagnostics: [...rendered.diagnostics],
+            ...(await skillFirst(name)),
           },
-          [{ type: "image", ...preview }],
+          [{ type: "image", ...rendered.preview }],
         );
       },
     });

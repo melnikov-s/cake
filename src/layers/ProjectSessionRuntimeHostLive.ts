@@ -206,7 +206,8 @@ export const makeProjectSessionRuntimeHostLive = (
           templateFiles: {
             list: () => runAdapter(widgetTemplates.list()),
             read: (name) => runAdapter(widgetTemplates.read(name)),
-            save: (draft) => runAdapter(templatesChange(widgetTemplates.save(draft))),
+            save: (draft, expectedVersion) =>
+              runAdapter(templatesChange(widgetTemplates.save(draft, expectedVersion))),
             restore: (name, version) =>
               runAdapter(templatesChange(widgetTemplates.restore(name, version))),
             remove: (name) => runAdapter(templatesChange(widgetTemplates.remove(name))),

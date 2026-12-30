@@ -751,7 +751,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         list: () => withTemplates((templates) => templates.list()),
         read: (name) => withTemplates((templates) => templates.read(name)),
         load: (name) => withTemplates((templates) => templates.load(name)),
-        save: (draft) => withTemplates((templates) => templates.save(draft)),
+        save: (draft, expectedVersion) =>
+          withTemplates((templates) => templates.save(draft, expectedVersion)),
         restore: (name, version) => withTemplates((templates) => templates.restore(name, version)),
         remove: (name) => withTemplates((templates) => templates.remove(name)),
       },

@@ -66,7 +66,15 @@ Before you write a widget, check whether a template fits. Cake's own templates w
 - `widgets.templates.save {name,description,instructions,language,source,sample}`: saves one for all chats. Use it for a widget that will be needed again with other data, or when the user asks for it. The program must take all its data from saved state. Write instructions for an agent that doesn't know this chat or project. Cake compiles the program and renders it with sample; if that fails, nothing is saved. Check the returned picture.
 - `widgets.templates.restore {name,version?}` and `widgets.templates.remove {name}`.
 
-To change a template, read it with `source:true` and save it whole: a save replaces everything in its folder. The replaced version stays recoverable, the newest 20 per name, also after a removal. Widgets made from a template are separate: saving or removing one never changes them. Bring a widget up to date with [`widgets.update-from-template`](#update-a-widget-to-its-templates-current-version).
+To change a template, send only the change: `widgets.templates.save {name,expectedVersion,edits:[{oldText,newText}]}`. Add or send instead `description`, `instructions` or `sample`; what you leave out stays.
+
+- expectedVersion is the `version` from `widgets.templates.read` or your last save. If someone saved another version since then, also while Cake renders yours, nothing is saved: read it again.
+- Each oldText must occur exactly once in the current program, character for character, and edits must not overlap. An empty newText deletes. `read` with `source:true` returns the program.
+- In a Project Session, `path` takes the whole program from a workspace-relative file instead of `source`, for a new template or a change. Files outside the workspace are refused, also through a symbolic link. Project Chats and Global Chat have no `path`.
+- Changes are compiled and rendered like a new template. A failure keeps the current version.
+- save and read return `version`, `sourceBytes` and `sourceSha256`. These are of the saved program, byte for byte, so compare them with `wc -c` and `shasum -a 256` of your file. Only a five-option prototype can be saved differently from what you sent; the result then has `reformatted:true`.
+
+A save without expectedVersion replaces the template as a whole. Every save leaves only Cake's own files in its folder. The replaced version stays recoverable, the newest 20 per name, also after a removal. Widgets made from a template are separate: saving or removing one never changes them. Bring a widget up to date with [`widgets.update-from-template`](#update-a-widget-to-its-templates-current-version).
 A skill in the session whose template has the same name comes first. widgets.templates.read and save then return a notice; `reusedFrom` is `skill:<name>` or `template:<name>`.
 
 ## Prepared skill templates

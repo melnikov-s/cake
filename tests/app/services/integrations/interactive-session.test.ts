@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { ArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-lineage";
-import type { JsonValue } from "../../../../src/contracts/serialization/json-contract";
+import type { JsonObject, JsonValue } from "../../../../src/contracts/serialization/json-contract";
 import { inlineWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import * as widgetTemplateUpdates from "../../../../src/domain/widgets/widgetTemplateUpdates";
@@ -25,6 +25,7 @@ import { ArtifactStorage } from "../../../../src/services/storage/ArtifactStorag
 import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
 import { recoveryRecordFileName } from "../../../../src/services/storage/internal/recoveryRecordFiles";
 import { RenderedWidgetCapture } from "../../../../src/services/widgets/RenderedWidgetCapture";
+import { WidgetTemplates } from "../../../../src/services/widgets/WidgetTemplates";
 import { RenderedWidgetCaptureError } from "../../../../src/contracts/widgets/rendered-widget-capture-errors";
 import interactive, { pixel } from "../../../fixtures/interactive-integration";
 import {
@@ -684,6 +685,196 @@ it.effect("saves, uses, replaces, restores and removes one of Cake's own widget 
               )
             : Effect.succeed({ pngBase64: pixel, diagnostics: [] });
         }),
+    );
+  }),
+);
+
+const identityOf = (source: string) => ({
+  sourceBytes: Buffer.byteLength(source),
+  sourceSha256: createHash("sha256").update(source).digest("hex"),
+});
+it.effect("changes a widget template by its edits, and never over a newer version", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const file = join(root, "widget-templates", "seats", "widget.html");
+    const program = `<!doctype html>
+<html><body>
+<h1>Seats</h1>
+<p>“Row” – é</p>
+<p>free</p><p>free</p>
+</body></html>
+`;
+    let duringRender: Effect.Effect<unknown, unknown> = Effect.void;
+    yield* inBackend(
+      Effect.gen(function* () {
+        const { call } = yield* openSession;
+        const save = (input: JsonObject) =>
+          call("widgets.templates.save", { name: "seats", ...input });
+        const read = call("widgets.templates.read", { name: "seats", source: true });
+        const first = yield* save({
+          description: "Seats of a room",
+          instructions: "Data: {seats: number}.",
+          language: "html",
+          source: program,
+          sample: { seats: 4 },
+        });
+        // Also the last newline is saved, so the hash is that of the text that was sent.
+        expect(first.result).toMatchObject({ version: 1, ...identityOf(program) });
+        expect(first.result).not.toHaveProperty("reformatted");
+        expect(yield* Effect.promise(() => readFile(file, "utf8"))).toBe(program);
+        expect((yield* read).result).toMatchObject({ version: 1, ...identityOf(program) });
+
+        const edits = [
+          { oldText: "<h1>Seats</h1>", newText: "<h1>Chairs</h1>" },
+          { oldText: "– é", newText: "– è" },
+        ];
+        const edited = program.replace("<h1>Seats", "<h1>Chairs").replace("– é", "– è");
+        const second = yield* save({ expectedVersion: 1, edits, sample: { seats: 5 } });
+        expect(second.result).toMatchObject({
+          version: 2,
+          replacedVersion: 1,
+          ...identityOf(edited),
+        });
+        expect(second.row?.outputContent).toContainEqual(
+          expect.objectContaining({ type: "image" }),
+        );
+        const { result: current } = yield* read;
+        expect(current).toMatchObject({
+          description: "Seats of a room",
+          instructions: "Data: {seats: number}.",
+          source: edited,
+          version: 2,
+          previousVersions: [1],
+        });
+        expect(current.example.input.initialState).toEqual({ seats: 5 });
+
+        for (const [input, reason] of [
+          [{ expectedVersion: 1, edits }, "is at version 2; expected 1"],
+          [{ expectedVersion: 2, edits }, "edits[0].oldText is not in the program"],
+          // Pi's own edit would accept these quotes, and change the ones in the program.
+          [
+            { expectedVersion: 2, edits: [{ oldText: '"Row"', newText: "Row" }] },
+            "must match exactly",
+          ],
+          [
+            { expectedVersion: 2, edits: [{ oldText: "<p>free</p>", newText: "" }] },
+            "must be unique",
+          ],
+          [
+            { expectedVersion: 2, edits: [{ oldText: "Chairs", newText: "cannot start" }] },
+            "ReferenceError",
+          ],
+          [{ expectedVersion: 2 }, "Send what changes"],
+          [{ expectedVersion: 2, source: program, edits }, "Send only one of"],
+          [{ edits }, "Invalid widgets.templates.save input"],
+          [{ name: "tables", expectedVersion: 1, edits }, "no widget template"],
+        ] as const) {
+          const failed = yield* save(input);
+          expect(failed.row?.state, JSON.stringify(input)).toBe("error");
+          expect(failed.result).toContain(reason);
+          expect((yield* read).result).toEqual(current);
+        }
+
+        // Somebody else changes only the instructions while Cake renders this change.
+        const library = yield* WidgetTemplates;
+        const theirs = (yield* library.read("seats"))!;
+        duringRender = library.save({ ...theirs, sample: 1, instructions: "Theirs." });
+        const late = yield* save({
+          expectedVersion: 2,
+          edits: [{ oldText: "Chairs", newText: "Stools" }],
+        });
+        expect(late.result).toContain("is at version 3; expected 2");
+        expect((yield* read).result).toMatchObject({
+          instructions: "Theirs.",
+          source: edited,
+          version: 3,
+          previousVersions: [2, 1],
+        });
+
+        yield* call("widgets.templates.restore", { name: "seats", version: 1 });
+        expect((yield* read).result).toMatchObject({ source: program, version: 4 });
+      }),
+      root,
+      interactive,
+      (_sessionId, { token }) =>
+        Effect.gen(function* () {
+          const competing = duringRender;
+          duringRender = Effect.void;
+          yield* Effect.orDie(competing);
+          if (inlineWidgetDocument(token)?.includes("cannot start"))
+            return yield* new RenderedWidgetCaptureError({
+              kind: "widget",
+              message: "ReferenceError: board is not defined",
+            });
+          return { pngBase64: pixel, diagnostics: [] };
+        }),
+    );
+  }),
+);
+
+it.effect("saves a widget template from a workspace file, and from no other", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const outside = yield* temporaryRoot;
+    const program = `${page("From a file")}\n`;
+    yield* Effect.promise(async () => {
+      await mkdir(join(root, "widgets"));
+      await writeFile(join(root, "widgets", "seats.html"), program);
+      await writeFile(join(root, "binary.html"), Buffer.from([0xff, 0xfe, 0x00]));
+      await writeFile(join(outside, "secret.html"), page("Secret"));
+      await symlink(join(outside, "secret.html"), join(root, "link.html"));
+      await symlink(outside, join(root, "folder"));
+    });
+    const board = {
+      name: "seats",
+      description: "Seats of a room",
+      instructions: "Data: {seats: number}.",
+      language: "html",
+      sample: { seats: 4 },
+    };
+    yield* inBackend(
+      Effect.gen(function* () {
+        const { call } = yield* openSession;
+        for (const [path, reason] of [
+          [join(outside, "secret.html"), "must be relative"],
+          ["../secret.html", "traversal"],
+          ["widgets/../../secret.html", "traversal"],
+          ["link.html", "outside the authorized Working Directory"],
+          ["folder/secret.html", "outside the authorized Working Directory"],
+          ["widgets", "must identify a file"],
+          ["binary.html", "not UTF-8 text"],
+          ["missing.html", "ENOENT"],
+        ] as const) {
+          const refused = yield* call("widgets.templates.save", { ...board, path });
+          expect(refused.row?.state, path).toBe("error");
+          expect(refused.result).toContain(reason);
+          expect(refused.result).not.toContain("<h1>");
+        }
+        expect((yield* call("widgets.templates.list", {})).result.templates).toEqual([]);
+
+        const saved = yield* call("widgets.templates.save", {
+          ...board,
+          path: "widgets/seats.html",
+        });
+        expect(saved.result).toMatchObject({ version: 1, ...identityOf(program) });
+        yield* Effect.promise(() =>
+          writeFile(join(root, "widgets", "seats.html"), page("Changed file")),
+        );
+        const changed = yield* call("widgets.templates.save", {
+          name: "seats",
+          expectedVersion: 1,
+          path: "widgets/seats.html",
+        });
+        expect(changed.result).toMatchObject({
+          version: 2,
+          ...identityOf(page("Changed file")),
+        });
+        expect((yield* call("widgets.templates.read", { name: "seats" })).result).toMatchObject({
+          instructions: "Data: {seats: number}.",
+          version: 2,
+        });
+      }),
+      root,
     );
   }),
 );

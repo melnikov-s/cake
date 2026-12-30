@@ -4839,6 +4839,26 @@ const sharesTemplates = Effect.gen(function* () {
   });
   assert.equal(saved.state, "success", JSON.stringify(saved));
   assert.deepEqual(yield* Effect.promise(() => readdir(paths.widgetTemplates)), ["seats"]);
+  const program = join(paths.widgetTemplates, "seats", "widget.html");
+  const change = (expectedVersion: number, content: JsonObject) => ({
+    name: "seats",
+    expectedVersion,
+    ...content,
+  });
+  const edits = [{ oldText: "Seats</h1>", newText: "Chairs</h1>" }];
+  for (const name of ["pi", "claude"] as const) {
+    // A permanent chat has no workspace whose files it could name.
+    const file = yield* call(CAKE_CHAT_SESSION_ID, name, "widgets.templates.save", {
+      ...change(1, { path: "seats.html" }),
+    });
+    assert.equal(file.state, "error");
+    assert.match(JSON.stringify(file), /Invalid widgets\.templates\.save input/);
+  }
+  const edited = yield* call(otherChat, "pi", "widgets.templates.save", change(1, { edits }));
+  assert.equal(edited.state, "success", JSON.stringify(edited));
+  assert.match(yield* Effect.promise(() => readFile(program, "utf8")), /<h1>Chairs<\/h1>/);
+  const outdated = yield* call(chatId, "claude", "widgets.templates.save", change(1, { edits }));
+  assert.match(JSON.stringify(outdated), /is at version 2; expected 1/);
   for (const [place, id] of [
     ["same-project", chatId],
     ["other-project", otherChat],

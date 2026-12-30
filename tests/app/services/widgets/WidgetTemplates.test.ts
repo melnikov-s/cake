@@ -60,18 +60,20 @@ describe("WidgetTemplates", () => {
       language: "html",
       source: "<p>Map</p>",
       folder,
+      version: 1,
       previousVersions: [],
     });
   });
 
   it("keeps every replaced version, up to twenty, and brings one back with all its files", async () => {
     const { root, templates, draft, run } = await fixture();
-    expect(await run(templates.save(draft("one")))).toBeUndefined();
+    expect(await run(templates.save(draft("one")))).toEqual({ version: 1 });
     await writeFile(join(root, "board", "notes.md"), "Added by hand");
-    expect(await run(templates.save(draft("two")))).toBe(1);
+    expect(await run(templates.save(draft("two")))).toEqual({ version: 2, replacedVersion: 1 });
     expect(await run(templates.restore("board", 1))).toEqual({ restored: 1, replaced: 2 });
     expect(await run(templates.read("board"))).toMatchObject({
       ...draft("one"),
+      version: 3,
       previousVersions: [2, 1],
     });
     expect(await readFile(join(root, "board", "notes.md"), "utf8")).toBe("Added by hand");
@@ -104,6 +106,28 @@ describe("WidgetTemplates", () => {
       ),
     );
     expect(await run(templates.read("board"))).toMatchObject({ previousVersions: [2, 1] });
+  });
+
+  it("saves over the expected version only, also when saves compete", async () => {
+    const { templates, draft, run } = await fixture();
+    await expect(run(templates.save(draft("one"), 1))).rejects.toThrow("no current version");
+    await run(templates.save(draft("one")));
+    const results = await run(
+      Effect.all(
+        ["two", "three"].map((source) => Effect.result(templates.save(draft(source), 1))),
+        { concurrency: "unbounded" },
+      ),
+    );
+    expect(results.map(({ _tag }) => _tag)).toEqual(["Success", "Failure"]);
+    expect(await run(templates.read("board"))).toMatchObject({
+      source: "two",
+      version: 2,
+      previousVersions: [1],
+    });
+    // A removed template keeps its number, so the next one doesn't get it again.
+    await run(templates.remove("board"));
+    await expect(run(templates.save(draft("four"), 2))).rejects.toThrow("no current version");
+    expect(await run(templates.save(draft("four")))).toEqual({ version: 3 });
   });
 
   it.each(["../outside", "..", ".versions", "a/b", "a\\b", "/tmp/a", "", "Board", "a".repeat(65)])(

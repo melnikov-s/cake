@@ -13,7 +13,10 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { Effect, Layer, Schema, Semaphore } from "effect";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
-import { WidgetTemplateName } from "../../contracts/widgets/widget-template-library";
+import {
+  assertWidgetTemplateVersion,
+  WidgetTemplateName,
+} from "../../contracts/widgets/widget-template-library";
 import { skillIndex } from "../agent/runtime/agent-resources";
 import { skillInstructions } from "../agent/runtime/skill-file";
 import { readWidgetTemplateSource } from "../pi/runtime/skill-widget-templates";
@@ -64,6 +67,9 @@ export const makeWidgetTemplatesLive = (directory: string) =>
           .filter((entry) => /^[1-9]\d*$/.test(entry))
           .map(Number)
           .sort((left, right) => right - left);
+      /** The current version has the number under which it will be kept. */
+      const currentVersion = async (name: string) =>
+        existsSync(folderOf(name)) ? ((await versionsOf(name))[0] ?? 0) + 1 : undefined;
       const versionFolder = (name: string, version: number) =>
         join(versionsRoot, name, String(version));
 
@@ -163,14 +169,17 @@ export const makeWidgetTemplatesLive = (directory: string) =>
                     ),
                   }),
               folder,
+              version: (await currentVersion(name))!,
               previousVersions: await versionsOf(name),
             };
           }),
         ),
         save: Effect.fn("WidgetTemplates.save")(
-          ({ name, description, instructions, language, source, sample }) =>
-            exclusively(() =>
-              replace(name, async (folder) => {
+          ({ name, description, instructions, language, source, sample }, expectedVersion) =>
+            exclusively(async () => {
+              if (expectedVersion !== undefined)
+                assertWidgetTemplateVersion(name, await currentVersion(name), expectedVersion);
+              const replacedVersion = await replace(name, async (folder) => {
                 const files = {
                   [instructionsFile]: `---\nname: ${name}\ndescription: ${description}\n---\n\n${instructions.trim()}\n`,
                   [manifestFile]: `${JSON.stringify({ language, source: sourceFile[language] }, null, 2)}\n`,
@@ -179,8 +188,12 @@ export const makeWidgetTemplatesLive = (directory: string) =>
                 };
                 for (const [file, text] of Object.entries(files))
                   await writeFile(join(folder, file), text, { mode: 0o600 });
-              }),
-            ),
+              });
+              return {
+                version: (await currentVersion(name))!,
+                ...(replacedVersion === undefined ? null : { replacedVersion }),
+              };
+            }),
         ),
         restore: Effect.fn("WidgetTemplates.restore")((name, version) =>
           exclusively(async () => {
