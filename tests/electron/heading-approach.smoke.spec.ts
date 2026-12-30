@@ -19,7 +19,8 @@ async function place(heading: Locator, below: number) {
       const scroller = label.closest(".transcript")!;
       // The list's container: docking moves the heading in it, and pinning makes it sticky.
       const container = label.closest("[data-transcript-section-anchor-id]")!.parentElement!;
-      const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      const nextFrame = () =>
+        new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       while (container.style.position === "sticky" && scroller.scrollTop > 0) {
         scroller.scrollTop -= 100;
         await nextFrame();
@@ -52,7 +53,8 @@ function stepThroughApproach(heading: Locator, from: number) {
       .closest('[data-slot="chat"]')!
       .querySelector<HTMLElement>('[data-slot="chat-identity"]')!;
     // After the frame's own layout and resize observers, so that this reads what was painted.
-    const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const nextFrame = () =>
+      new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const problems: string[] = [];
     let frames = 0;
     let below = 0;

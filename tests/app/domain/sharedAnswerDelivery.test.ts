@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { milestones } from "../../helpers/milestones";
 import { it } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Stream } from "effect";
 import { describe, expect } from "vitest";
@@ -164,6 +165,7 @@ const backend = Effect.fn("SharedAnswerTest.backend")(function* (
   /** What each chat was woken with. */
   const wakes: Array<{ chat: string; text: string }> = [];
   const settled: string[] = [];
+  const turns = milestones();
   const hooks = { afterSettlement: (_count: number): Effect.Effect<void> => Effect.void };
   const registry = makeIntegrationRegistry(recordingChats(wakes));
   yield* registry.register(agent.integration);
@@ -173,9 +175,15 @@ const backend = Effect.fn("SharedAnswerTest.backend")(function* (
     Effect.map(SessionFamilyStorage, (storage) => ({
       ...storage,
       settleTurn: (...args: Parameters<typeof storage.settleTurn>) =>
-        storage
-          .settleTurn(...args)
-          .pipe(Effect.andThen(Effect.suspend(() => hooks.afterSettlement(settled.push(args[0]))))),
+        storage.settleTurn(...args).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              const count = settled.push(args[0]);
+              turns.changed();
+              return hooks.afterSettlement(count);
+            }),
+          ),
+        ),
     })),
   ).pipe(
     Layer.provide(makeSessionFamilyStorageLive(join(state, "session-families.json"))),
@@ -222,8 +230,7 @@ const backend = Effect.fn("SharedAnswerTest.backend")(function* (
   );
   const context = yield* Layer.build(IntegrationSessionsLive.pipe(Layer.provideMerge(base)));
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    // SAFETY: the operations under test only use services this backend builds.
-    effect.pipe(Effect.scoped, Effect.provide(context)) as Effect.Effect<A, E>;
+    effect.pipe(Effect.scoped, Effect.provide(context));
   const deliver = run(sessionFamilies.runPass());
   return {
     wakes,
@@ -275,8 +282,10 @@ const backend = Effect.fn("SharedAnswerTest.backend")(function* (
       }),
     ),
     settlements: Effect.fn("SharedAnswerTest.settlements")(function* (count: number) {
-      for (let attempt = 0; attempt < 400 && settled.length < count; attempt++)
-        yield* Effect.sleep("5 millis");
+      yield* turns.until(
+        Effect.sync(() => settled.length),
+        (n) => n >= count,
+      );
       assert.equal(settled.length, count, "settled turns");
     }),
   };
@@ -286,12 +295,12 @@ const temporaryRoot = Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
 });
 const answer = "The build fails because the lockfile is stale. I updated it and the build passes.";
-const scenario = (
+const scenario = <E>(
   name: string,
   test: (
     b: Effect.Success<ReturnType<typeof backend>>,
     agent: ReturnType<typeof scriptedWorker>,
-  ) => Effect.Effect<void, unknown>,
+  ) => Effect.Effect<void, E>,
 ) =>
   it.live(name, () =>
     Effect.gen(function* () {

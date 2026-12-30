@@ -64,6 +64,7 @@ const send = (text = typed) =>
 /** Pi's real queue projection for a streaming session, fed the exact admitted input. */
 function streamingQueue() {
   const followUp: string[] = [];
+  const queued = Promise.withResolvers<void>();
   const session = {
     model: fixtureModel,
     settingsManager: SettingsManager.inMemory(),
@@ -72,10 +73,12 @@ function streamingQueue() {
     isBashRunning: false,
     prompt: vi.fn(async (content: string) => {
       followUp.push(content);
+      queued.resolve();
     }),
     steer: vi.fn(async () => "queued" as const),
     followUp: vi.fn(async (content: string) => {
       followUp.push(content);
+      queued.resolve();
       return "queued" as const;
     }),
     abort: vi.fn(async () => undefined),
@@ -86,6 +89,7 @@ function streamingQueue() {
   } as unknown as AgentSession;
   return {
     followUp,
+    queued: queued.promise,
     controller: createCakeSessionRuntimeTurnController({
       session,
       isDisposed: () => false,
@@ -121,7 +125,7 @@ const enqueue = async (
       input.internal,
     )
     .catch(() => undefined);
-  for (let turn = 0; turn < 20 && queue.followUp.length === 0; turn++) await Promise.resolve();
+  await queue.queued;
 };
 
 // Recurrence: in a busy Project Session the user's queued message reappeared as a second,
@@ -226,7 +230,7 @@ describe("a person's queued message keeps its identity", () => {
       yield* Deferred.await(held);
 
       const sending = yield* send().pipe(Effect.forkChild);
-      for (let turn = 0; turn < 200 && f.submissions.length === 0; turn++) yield* Effect.yieldNow;
+      yield* f.submitted;
       expect(f.submissions).toHaveLength(1);
       expect(yield* Fiber.join(sending)).toBe(clientId);
       const [input] = f.submissions;
@@ -261,7 +265,7 @@ describe("a person's queued message keeps its identity", () => {
       yield* Deferred.await(held);
 
       const sending = yield* send().pipe(Effect.forkChild);
-      for (let turn = 0; turn < 200 && f.submissions.length === 0; turn++) yield* Effect.yieldNow;
+      yield* f.submitted;
       expect(f.submissions).toHaveLength(1);
       expect(yield* Fiber.join(sending)).toBe(clientId);
       // The batch delivers the digest itself, so the message must not repeat it.

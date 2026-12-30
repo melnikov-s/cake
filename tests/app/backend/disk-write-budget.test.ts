@@ -37,10 +37,7 @@ const idleBackend = Effect.fn("test.idleBackend")(function* (
   );
   /** Lets every worker that came due finish its file access before the next second. */
   const seconds = (count: number) =>
-    TestClock.adjust("1 second").pipe(
-      Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))),
-      Effect.repeat({ times: count - 1 }),
-    );
+    TestClock.adjust("1 second").pipe(Effect.repeat({ times: count - 1 }));
   /**
    * At this speed a read that takes 5 ms looks like one that takes a second, and is logged as
    * slow. Those lines are not Cake's idle work; any other line is.
@@ -93,6 +90,7 @@ it.effect(
             join(state, "noisy.json"),
             "x".repeat(20_000),
             () => undefined,
+            // test-time: virtual — TestClock advances the periodic disk sampler.
           ).pipe(Effect.ignore, Effect.repeat(Schedule.spaced("30 seconds")));
         }),
       );

@@ -119,6 +119,7 @@ test("reads aloud with pause, resume, stop and one speaker at a time", async () 
   await artifact.getByRole("button", { name: "Pause" }).click();
   await expect(status).toHaveText(/^paused 2\/4$/);
   // A suspended audio clock never finishes the sentence, so progress must not advance.
+  // test-time: measurement — Ensure playback stays paused for longer than the sentence would take to play.
   await cake.page.waitForTimeout(6_000);
   await expect(status).toHaveText(/^paused 2\/4$/);
   await expect(artifact.locator("mark")).toHaveText(

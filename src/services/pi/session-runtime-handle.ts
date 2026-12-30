@@ -1,3 +1,4 @@
+import type { RuntimeRecoveryStorageError } from "../storage/RuntimeRecoveryStorage";
 import { stat } from "node:fs/promises";
 import type { Clock, Semaphore } from "effect";
 import {
@@ -75,10 +76,10 @@ function rememberOutcome(
   }
 }
 
-export function createSessionRuntimeHandle(input: {
+export function createSessionRuntimeHandle<RetainError>(input: {
   readonly shared: SharedRuntime;
   readonly options: CakeSessionRuntimeAcquireOptions;
-  readonly retain: () => Effect.Effect<SharedRuntime, unknown, Scope.Scope>;
+  readonly retain: () => Effect.Effect<SharedRuntime, RetainError, Scope.Scope>;
   readonly layerScope: Scope.Scope;
   readonly clock: Clock.Clock;
   readonly recoveryStorage: RuntimeRecoveryStorage["Service"];
@@ -87,13 +88,13 @@ export function createSessionRuntimeHandle(input: {
     shared: SharedRuntime,
     input: RuntimeRecoveryInput,
     paused?: boolean,
-  ) => Effect.Effect<void, unknown>;
+  ) => Effect.Effect<void, SessionRuntimeError | RuntimeRecoveryStorageError>;
   readonly removeRecoveryInput: (
     sessionId: string,
     turnId: string,
     outcome: "complete" | "failed" | "aborted",
     withdrawal?: "consumed" | "draft",
-  ) => Effect.Effect<void, unknown>;
+  ) => Effect.Effect<void, RuntimeRecoveryStorageError>;
   readonly changelog: CakeSessionRuntimesAdapter["changelog"];
 }): CakeSessionHandle {
   const {

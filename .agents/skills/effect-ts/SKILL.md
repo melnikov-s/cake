@@ -117,7 +117,6 @@ then read every branch matching the task:
 - Keyed lookup cache and concurrent deduplication: `Cache` or `ScopedCache`.
 - Dynamic keyed resources: the installed Effect keyed-resource primitive
   appropriate to the ownership contract; do not scatter mutable Maps of Fibers.
-- Time-sensitive test: `TestClock`, not real sleeping.
 - Concurrent test coordination: `Deferred`, `Queue`, `Latch`, `Ref`, or an
   explicit test hook.
 

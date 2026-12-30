@@ -56,6 +56,7 @@ test("Project Chat's first transcript has its own history, including cross-proje
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1400, height: 900 });
     await expect(page.getByRole("button", { name: "Open Cake Chat", exact: true })).toBeVisible();
+    // test-time: measurement — Measure startup and first render across Electron processes.
     const startupMs = Date.now() - launchStarted;
     await test.info().attach("startup-timing", {
       body: JSON.stringify({ startupMs }),
@@ -84,6 +85,7 @@ test("Project Chat's first transcript has its own history, including cross-proje
           if (transcript)
             samples.push({
               text: transcript.textContent ?? "",
+              // test-time: measurement — Measure startup and first render across Electron processes.
               elapsedMs: performance.now() - started,
             });
         });

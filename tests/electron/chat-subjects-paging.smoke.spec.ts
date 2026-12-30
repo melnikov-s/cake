@@ -53,6 +53,7 @@ test("a subject's older messages load while scrolling up, without moving the tex
     const scroller = heading.locator('xpath=ancestor::*[contains(@class, "overflow-auto")]');
     // The newest page starts on screen, so one more loads above it, and no further ones.
     await expect(messages).toHaveCount(60);
+    // test-time: measurement — Observe a quiet window after paging to catch an unintended second fetch.
     await page.waitForTimeout(500);
     await expect(messages).toHaveCount(60);
     await expect(messages.nth(30)).toBeInViewport();
@@ -68,11 +69,12 @@ test("a subject's older messages load while scrolling up, without moving the tex
         element.scrollTop = 0;
         const y = row.getBoundingClientRect().y;
         for (let frame = 0; frame < 300 && count() === before; frame++)
-          await new Promise((next) => requestAnimationFrame(() => setTimeout(next)));
+          await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
         return row.getBoundingClientRect().y - y;
       });
       expect(Math.abs(moved)).toBeLessThanOrEqual(1);
       await expect(messages).toHaveCount(loaded);
+      // test-time: measurement — Observe a quiet window after paging to catch an unintended second fetch.
       await page.waitForTimeout(200);
       await expect(messages).toHaveCount(loaded);
     }

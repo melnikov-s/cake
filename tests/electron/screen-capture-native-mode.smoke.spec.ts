@@ -97,6 +97,7 @@ test("@foreground screenshot capture preserves macOS foreground process mode", a
     await expect.poll(regularAppMode).toBe(true);
     // Electron ignores DockHide for one second after DockShow. Let that native guard
     // expire so the old capture code cannot accidentally pass this regression.
+    // test-time: measurement — Expire native user activation before clicking, to rule out stale capture permission.
     await delay(1100);
     await composer.click();
     await page.keyboard.type("Retain this draft");

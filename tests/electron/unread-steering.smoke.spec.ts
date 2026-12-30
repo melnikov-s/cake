@@ -131,6 +131,7 @@ test("a steering message that Stop came before waits, and goes to Claude with th
     await stop.click();
     await expect(stop).toHaveCount(0);
     // Longer than a turn needs to begin by itself.
+    // test-time: measurement — Detect an unintended automatic turn across a full idle interval.
     await page.waitForTimeout(1_000);
     await expect(stop).toHaveCount(0);
     await expect(steering).toContainText("Skip the slow tests");

@@ -1,3 +1,4 @@
+import type { PiAgentResourcesError } from "../../services/pi/agent-resource-data";
 import {
   Cause,
   Clock,
@@ -60,7 +61,6 @@ import {
 } from "../../contracts/model-presets/cake-model-selection";
 import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
 import type {
-  InputReceipt,
   IntegrationEvent,
   IntegrationInput,
   IntegrationSession,
@@ -190,11 +190,11 @@ export interface PermanentChatOptions {
     configuration: ChatConfiguration,
     /** Turns whose messages the session is about to get, so they are not earlier ones. */
     unfinishedTurnIds: readonly string[],
-  ) => Effect.Effect<string, unknown>;
+  ) => Effect.Effect<string, Cause.UnknownError | ChatMemoryError>;
   /** The parts of that text that can change while the session lives. */
-  readonly guidance: Effect.Effect<ChatGuidance, unknown>;
+  readonly guidance: Effect.Effect<ChatGuidance, Cause.UnknownError>;
   /** The user's prompts and skills, which the chat offers before it has a session. */
-  readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], unknown>;
+  readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], PiAgentResourcesError>;
   /** The name and text of a SKILL.md, or undefined if it cannot be read. */
   readonly readSkill: (
     path: string,
@@ -385,7 +385,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const memory = yield* ChatMemoryStorage;
   const lifetime = yield* Scope.Scope;
   const context = yield* Effect.context<Services>();
-  const promise = <A>(effect: Effect.Effect<A, unknown, Services>, signal?: AbortSignal) =>
+  const promise = <A, E>(effect: Effect.Effect<A, E, Services>, signal?: AbortSignal) =>
     Effect.runPromiseWith(context)(effect.pipe(Effect.mapError(error)), { signal });
   const spawn = yield* FiberSet.makeRuntime<Services>();
   /** One change of session or start of a turn at a time. */
@@ -706,22 +706,22 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       settledIds.add(messageId);
     }
   });
-  const saveSteps = (owner: Current) =>
-    Effect.gen(function* () {
+  const saveSteps = Effect.fn("PermanentChat.saveSteps")(
+    function* (owner: Current) {
       const waiting = unsaved;
       if (waiting === undefined || current !== owner || running.size === 0) return;
       const { parts } = yield* owner.handle.snapshot();
       yield* saveMessages(owner, parts);
       if (unsaved === waiting && parts.some((part) => finished(part) === waiting && hasId(part)))
         unsaved = undefined;
-    }).pipe(
-      saving.withPermit,
-      Effect.catch((cause) => Effect.logError("Could not save what a permanent chat said", cause)),
-    );
+    },
+    saving.withPermit,
+    Effect.catch((cause) => Effect.logError("Could not save what a permanent chat said", cause)),
+  );
 
   /** A skill that is run becomes active, whoever runs it. */
-  const activate = (owner: Current, skill: Parameters<ChatSourceRuntime["skillLoaded"]>[0]) =>
-    Effect.gen(function* () {
+  const activate = Effect.fn("PermanentChat.activateSkill")(
+    function* (owner: Current, skill: Parameters<ChatSourceRuntime["skillLoaded"]>[0]) {
       const file = skill.path === undefined ? undefined : yield* readSkill(skill.path);
       const name = skill.name ?? file?.name;
       const text = file?.text ?? skill.text;
@@ -730,7 +730,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       yield* memory.changeEphemeralInstructions(memoryScope, (items) =>
         ephemeral.withSkill(items, { name, text, by: skill.by }, owner.source.sessionId, at),
       );
-    }).pipe(Effect.catch((cause) => Effect.logError("Could not keep a skill active", cause)));
+    },
+    Effect.catch((cause) => Effect.logError("Could not keep a skill active", cause)),
+  );
   const noteSkill = (owner: Current, part: UiPart) => {
     // Without a turn it can only report skills that ran before it was opened.
     if (owner.givenTurns.size === 0 || owner.skillRows.has(part.id)) return;
@@ -1780,9 +1782,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (!item) throw new Error("That message is no longer queued");
     return item;
   };
-  const receipt = Effect.fn("PermanentChat.receipt")(function* (
-    turnId: string,
-  ): Effect.fn.Return<InputReceipt | undefined, unknown> {
+  const receipt = Effect.fn("PermanentChat.receipt")(function* (turnId: string) {
     if (withdrawn.has(turnId)) return "canceled";
     if (queue.some((item) => item.turnId === turnId)) return "pending";
     // It goes back to the queue if its session can't start.

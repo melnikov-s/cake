@@ -119,6 +119,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     await page.getByRole("button", { name: "Browser", exact: true }).click();
     const address = page.getByLabel("Browser address");
     await address.fill(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+    // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
     await delay(5_000);
     const harness = await openRpcHarness(app, "process-use");
     const before = await resourceUse(harness);
@@ -154,6 +155,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     }, heavyWork(300));
 
     // Three periodic checks with nothing but hosted load.
+    // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
     await delay(3.5 * checkSeconds * 1_000);
     const hosted = await resourceUse(harness);
     const hostedPage = await app.evaluate(({ app: electronApp, webContents }) => {
@@ -186,8 +188,10 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
 
     // Cake's own code: a loop in the main process and a leak in the window.
     await app.evaluate(() => {
+      // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
       setInterval(function plantedBusyLoop() {
         const end = Date.now() + 200;
+        // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
         while (Date.now() < end);
       }, 400);
     });
@@ -198,6 +202,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
         for (let index = 0; index < count; index++) kept.push(new Array(131_072).fill(index + 0.5));
       };
       plantedLeak(700);
+      // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
       setInterval(() => plantedLeak(1), 500);
     });
     const memoryAlert = page.getByText("Cake is using a lot of memory", { exact: true });
@@ -224,6 +229,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     expect(own.incidents.map(({ resource }) => resource).sort()).toEqual(["cpu", "memory"]);
 
     // More periodic checks repeat neither the alerts nor the records.
+    // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
     await delay(2.5 * checkSeconds * 1_000);
     expect((await resourceUse(harness)).incidents).toHaveLength(2);
     expect(await app.evaluate(() => Reflect.get(globalThis, "shownNotifications"))).toEqual([
@@ -242,6 +248,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     const composer = page.getByRole("combobox", { name: "Message", exact: true });
     await expect(composer).toHaveValue(/plantedBusyLoop/, { timeout: 20_000 });
     await page.screenshot({ path: testInfo.outputPath("draft.png") });
+    // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
     await delay(2_000);
     expect(model.assistantRequests).toEqual([]);
     await openResourceUse(page);

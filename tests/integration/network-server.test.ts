@@ -88,6 +88,7 @@ it("opt_in_node_host_serves_two_real_rpc_clients_without_electron_or_provider_tr
     child.once("error", reject);
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
+  // test-time: watchdog — Kill the network server if it stops responding.
   const watchdog = setTimeout(() => child.kill("SIGKILL"), 30_000);
   try {
     const url = await new Promise<string>((resolve, reject) => {

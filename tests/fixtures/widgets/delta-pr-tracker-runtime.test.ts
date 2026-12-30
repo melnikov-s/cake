@@ -979,6 +979,7 @@ describe("Delta PRs runtime grouping", () => {
         if (group === "ready_to_merge") {
           // An unanswered /merge keeps the button hidden for a while: no duplicate post.
           expect(Date.parse(row(state, 30).mergeRequestPendingUntil ?? "")).toBeGreaterThan(
+            // test-time: process — Compare the hold expiry saved by the independently executed widget with the host clock.
             Date.now(),
           );
           await expect(runtime.mergePr(30)).rejects.toThrow(/waiting for Merge Garden's reply/);

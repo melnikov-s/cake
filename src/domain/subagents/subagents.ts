@@ -167,7 +167,7 @@ export const wait = Effect.fn("Subagents.wait")(function* (
   const handle = yield* requireHandle(parentSessionId, rawHandleId);
   yield* refuseJob(handle, "wait");
   const coordinator = yield* SubagentCoordinator;
-  const registered = yield* SubscriptionRef.modify(coordinator.state, (state) => {
+  const register = SubscriptionRef.modify(coordinator.state, (state) => {
     const current = state.handles.get(handle.handleId);
     if (!current || current.result || current.completionDisposition !== "pending")
       return [false, state] as const;
@@ -195,8 +195,12 @@ export const wait = Effect.fn("Subagents.wait")(function* (
         Effect.forkChild,
       )
     : undefined;
-  const completed = yield* Deferred.await(handle.completion).pipe(
-    Effect.onExit((exit) =>
+  // Registration is observable immediately. Cancellation must not land between
+  // incrementing the waiter count and installing its cleanup.
+  const completed = yield* Effect.acquireUseRelease(
+    register,
+    () => Deferred.await(handle.completion),
+    (registered, exit) =>
       registered
         ? SubscriptionRef.modify(coordinator.state, (state) => {
             const current = state.handles.get(handle.handleId);
@@ -219,7 +223,6 @@ export const wait = Effect.fn("Subagents.wait")(function* (
             Effect.flatMap((notify) => (notify ? deliverCompletion(handle.handleId) : Effect.void)),
           )
         : Effect.void,
-    ),
   );
   if (observer) yield* Fiber.interrupt(observer);
   return jsonValue(parentResult(handle, completed));

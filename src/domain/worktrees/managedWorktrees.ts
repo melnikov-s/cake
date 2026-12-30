@@ -443,22 +443,13 @@ export const discardResolvedForProject = Effect.fn("ManagedWorktrees.discardReso
       if (!outcome.success) continue;
       discardedWorkingDirectories.push(workingDirectory);
       for (const entry of entries.values()) {
-        yield* catalogs
-          .publish({
-            _tag: "ProjectSessionChanged",
-            sessionId: entry.sessionId,
-            projectPath,
-            workingDirectory,
-            resolved: true,
-          })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning(
-                "Worktree retired, but Cake could not publish the session update",
-                cause,
-              ),
-            ),
-          );
+        yield* catalogs.publish({
+          _tag: "ProjectSessionChanged",
+          sessionId: entry.sessionId,
+          projectPath,
+          workingDirectory,
+          resolved: true,
+        });
       }
     }
     return { projectPath, discardedWorkingDirectories, failures };

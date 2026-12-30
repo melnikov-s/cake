@@ -346,7 +346,7 @@ it.effect("asks for audio it does not have, and refuses what is not a recording"
     expect(
       yield* service.append({ id: FIRST, offset: 300, packets: encoded(0, 10) }),
     ).toMatchObject({ received: 0 });
-    const code = (effect: Effect.Effect<unknown, RecordedDictationError>) =>
+    const code = <A>(effect: Effect.Effect<A, RecordedDictationError>) =>
       effect.pipe(
         Effect.flip,
         Effect.map((error) => error.code),

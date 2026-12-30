@@ -135,6 +135,7 @@ test("remote Electron uses the full shell and only the server owns agent state",
     output += chunk.toString();
   });
   const serverExit = new Promise<void>((resolve) => server.once("exit", () => resolve()));
+  // test-time: watchdog — Terminate the desktop server if the browser hangs.
   const timeout = setTimeout(() => server.kill("SIGKILL"), 85_000);
   try {
     const url = await new Promise<string>((resolve, reject) => {

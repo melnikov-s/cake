@@ -277,6 +277,7 @@ for (const media of ["diagram", "image", "combined"] as const) {
           await page.mouse.wheel(0, direction * 180);
           // Allow the native wheel and following painted frame to settle before
           // the next step; the probe still checks every intermediate frame.
+          // test-time: measurement — Pace wheel input while the probe checks every intervening frame.
           await page.waitForTimeout(60);
           reachedEnd = await transcript.evaluate(
             (element, direction) =>

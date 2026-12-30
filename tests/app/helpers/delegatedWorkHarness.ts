@@ -314,16 +314,16 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
   yield* run(sessionFamilies.runWorker).pipe(Effect.forkScoped);
   yield* run(delegatedStalls.runWorker).pipe(Effect.forkScoped);
 
-  /** Lets time pass for the workers, and real promises settle in between. */
+  /** Let workers start delivery, then wait for its disk reads before advancing time. */
   const pass = Effect.fn("DelegatedWork.pass")(function* (seconds: number) {
     for (let second = 0; second < seconds; second++) {
-      yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+      yield* TestClock.adjust(0);
       // Batch admission checks the transcript on disk. Don't let virtual time expire
       // the delivery while that real I/O is still in flight.
       yield* storage.withNoticeDelivery(chatId, "test.settle-delivery", Effect.void);
       yield* TestClock.adjust("1 second");
     }
-    yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+    yield* TestClock.adjust(0);
   });
   const answer = Effect.fn("DelegatedWork.answer")(function* (sessionId: string, text: string) {
     const end = running.get(sessionId);

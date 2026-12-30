@@ -4,12 +4,7 @@ import {
   type ManagedWorktreeCatalogUpdate,
   type WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
-import {
-  worktreeStatusSchema,
-  type WorktreeHeadState,
-  type WorktreeRebaseOutcome,
-  type WorktreeStatus,
-} from "../../contracts/worktrees/worktree-contract";
+import { worktreeStatusSchema } from "../../contracts/worktrees/worktree-contract";
 import { Git } from "../git/Git";
 import { WorktreeStorage, type WorktreeStorageError } from "../storage/WorktreeStorage";
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
@@ -265,7 +260,7 @@ export const ManagedWorktreesLive: Layer.Layer<
     });
     const statusInternal = Effect.fn("ManagedWorktrees.statusInternal")(function* (
       worktreePath: string,
-    ): Effect.fn.Return<WorktreeStatus | undefined, unknown> {
+    ) {
       const normalized = resolveNormalized(worktreePath);
       let record = (yield* Ref.get(recordsRef)).find(
         (entry) => resolveNormalized(entry.worktreePath) === normalized,
@@ -342,7 +337,7 @@ export const ManagedWorktreesLive: Layer.Layer<
 
     const headStateInternal = Effect.fn("ManagedWorktrees.headStateInternal")(function* (
       worktreePath: string,
-    ): Effect.fn.Return<WorktreeHeadState | undefined, unknown> {
+    ) {
       const normalized = resolveNormalized(worktreePath);
       const record = (yield* Ref.get(recordsRef)).find(
         (entry) =>
@@ -743,7 +738,7 @@ export const ManagedWorktreesLive: Layer.Layer<
       rebase: (worktreePath) =>
         mapError(
           "ManagedWorktrees.rebase",
-          Effect.gen(function* (): Effect.fn.Return<WorktreeRebaseOutcome, unknown, never> {
+          Effect.gen(function* () {
             const record = (yield* Ref.get(recordsRef)).find(
               (entry) =>
                 ["active", "landed"].includes(entry.state ?? "active") &&

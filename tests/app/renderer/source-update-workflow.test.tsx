@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { unusedUpdateServices } from "../../helpers/unusedAgentServices";
 import { act, cleanup, screen, within } from "@testing-library/react";
 import { Effect, Stream } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
@@ -35,9 +36,9 @@ function openApp(options?: Parameters<typeof renderAppShellNavigation>[1]) {
 
 it("shows nothing in a Cake that can't update itself", async () => {
   const [update] = await Effect.runPromise(
-    Effect.flatMap(observe(1), (updates) =>
-      updates.pipe(Stream.take(1), Stream.runCollect),
-    ) as Effect.Effect<Array<typeof noSourceUpdate>>,
+    Effect.flatMap(observe(1), (updates) => updates.pipe(Stream.take(1), Stream.runCollect)).pipe(
+      Effect.provide(unusedUpdateServices),
+    ),
   );
   expect(update).toEqual(noSourceUpdate);
   const { show } = openApp();

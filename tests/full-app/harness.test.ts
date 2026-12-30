@@ -22,6 +22,7 @@ afterAll(async () => {
   expect(document.body.childElementCount).toBe(0);
   // vi.waitFor's interval and timeout are themselves active resources on every retry.
   const deadline = Date.now() + 5_000;
+  // test-time: process — Check Node handle disposal; interval-based assertions themselves keep handles alive.
   while (Date.now() < deadline && !isDeepStrictEqual(open(), openBefore)) await delay(50);
   expect(open()).toEqual(openBefore);
 });

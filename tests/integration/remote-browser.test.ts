@@ -20,6 +20,7 @@ function network() {
   const frames = rpcFrames();
   const route = (page: Page) =>
     page.routeWebSocket("**/rpc", async (socket) => {
+      // test-time: process — Inject remote launch latency at the browser process boundary.
       await new Promise((done) => setTimeout(done, control.openAfterMs));
       const server = socket.connectToServer();
       const { fromPage } = frames.connection();

@@ -72,6 +72,7 @@ app.whenReady().then(async () => {
     await hover();
     await page.keyboard.press("Escape");
     await expect(tooltip).toHaveCount(0);
+    // test-time: measurement — Check that no tooltip reopens after its hover delay has elapsed.
     await page.waitForTimeout(180);
     await expect(tooltip).toHaveCount(0);
 
@@ -102,6 +103,7 @@ app.whenReady().then(async () => {
     await page.mouse.move(850, 550);
     await trigger.hover();
     await page.keyboard.press("Escape");
+    // test-time: measurement — Check that no tooltip reopens after its hover delay has elapsed.
     await page.waitForTimeout(180);
     await expect(tooltip).toHaveCount(0);
 
@@ -116,6 +118,7 @@ app.whenReady().then(async () => {
     // The hook owner survives removal of its anchor; DOM removal emits no mouseleave.
     await page.getByTestId("remove").evaluate((element) => element.click());
     await expect(tooltip).toHaveCount(0);
+    // test-time: measurement — Check that no tooltip reopens after its hover delay has elapsed.
     await page.waitForTimeout(180);
     await expect(tooltip).toHaveCount(0);
   } finally {

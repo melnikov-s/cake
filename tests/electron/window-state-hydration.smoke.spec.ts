@@ -189,6 +189,7 @@ for (const failure of ["malformed JSON", "unsupported version", "invalid snapsho
       await composer.fill("New input after failed hydration");
       await expect(composer).toHaveValue("New input after failed hydration");
       // Exercise the ordinary debounced save, then the native shutdown flush separately.
+      // test-time: measurement — Prove the real debounced save does not overwrite the file before shutdown flush.
       await page.waitForTimeout(2_500);
       expect(await readFile(f.document, "utf8")).toBe(original);
       await application.close();

@@ -528,6 +528,7 @@ test("compares session switching in isolated baseline and patched Electron appli
           .toBe(true);
         // Deliberate sampling interval: include the 180ms persistence debounce and
         // its delayed work before the next input. This is not test synchronization.
+        // test-time: measurement — The benchmark specifies a user dwell period between measured inputs.
         await page.waitForTimeout(600);
       }
       const trace = await finishTrace(cdp);

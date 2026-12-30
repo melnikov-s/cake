@@ -13,7 +13,12 @@ import { newSpanId, resumeAction, startRequest } from "../diagnostics/user-actio
 import { makeClientCapabilities } from "./ClientCapabilities";
 import { makeCommandGroup } from "./command-group";
 import { isConnectionLoss, overConnection, ConnectionLostError } from "./command-connection";
-import { makeMessageSenders, type MessageInputs, type MessageResults } from "./message-senders";
+import {
+  makeMessageSenders,
+  type MessageInputs,
+  type MessageResults,
+  type MessageFailure,
+} from "./message-senders";
 import type { MessageOperation, OutboxStorage } from "../persistence/outbox-storage";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import {
@@ -357,7 +362,7 @@ export function makeClient(
           // SAFETY: `sender` below pairs each operation with its own input.
           const send = senders[operation] as (
             input: OutgoingMessage["input"],
-          ) => Effect.Effect<MessageAnswer, unknown, CakeIpcClient>;
+          ) => Effect.Effect<MessageAnswer, MessageFailure, CakeIpcClient>;
           return repeatable(operation, send({ ...input, clientId: id }));
         },
         check: (sessionId, messageId) =>

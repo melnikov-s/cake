@@ -1,10 +1,7 @@
 import { Effect, Ref } from "effect";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import { Git } from "../git/Git";
-import type {
-  WorktreeLandOutcome,
-  WorktreeLandRequest,
-} from "../../contracts/worktrees/worktree-contract";
+import type { WorktreeLandRequest } from "../../contracts/worktrees/worktree-contract";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type { LandingPermission, ManagedWorktrees } from "./ManagedWorktrees";
 import {
@@ -308,7 +305,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     message: string | undefined,
     prepareOnly: boolean,
     whilePermitted: LandingPermission,
-  ): Effect.fn.Return<WorktreeLandOutcome | { readonly outcome: "ready" }, unknown, never> {
+  ) {
     const normalized = resolveNormalized(record.worktreePath);
     const targetPath = record.parentWorktreePath ?? record.projectPath;
     if (message) {
@@ -330,18 +327,21 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       if (yield* revParseExists(record.worktreePath, "MERGE_HEAD")) {
         yield* Ref.update(awaitingSquashProposals, (items) => new Set(items).add(normalized));
         return {
-          outcome: "resolving",
+          outcome: "resolving" as const,
           files: conflicts ?? (yield* unmergedFiles(record.worktreePath)),
         };
       }
     }
-    if (prepareOnly && (yield* hasFreshProposal(record))) return { outcome: "ready" };
+    if (prepareOnly && (yield* hasFreshProposal(record))) return { outcome: "ready" as const };
     const requested = prepareOnly ? undefined : yield* consumeProposal(record, targetPath);
     if (!requested) {
       yield* Ref.update(awaitingSquashProposals, (items) => new Set(items).add(normalized));
-      return { outcome: "proposal" };
+      return { outcome: "proposal" as const };
     }
-    return { outcome: "landed", commit: yield* whilePermitted(squashMerge(record, requested)) };
+    return {
+      outcome: "landed" as const,
+      commit: yield* whilePermitted(squashMerge(record, requested)),
+    };
   });
   const resolvingOutcome = Effect.fn("ManagedWorktrees.resolvingOutcome")(function* (
     record: WorktreeRecord,
@@ -409,9 +409,9 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     request: WorktreeLandRequest,
     prepareOnly = false,
     operationId?: string,
-    authorize: Effect.Effect<void, unknown> = Effect.void,
+    authorize: Effect.Effect<void, { readonly message: string }> = Effect.void,
     whilePermitted: LandingPermission = (transition) => transition,
-  ): Effect.fn.Return<WorktreeLandOutcome | { readonly outcome: "ready" }, unknown, never> {
+  ) {
     // Queue waiters must use the checkpoint committed by the preceding landing.
     const current = (yield* Ref.get(recordsRef)).find(
       (entry) => entry.worktreePath === record.worktreePath,
@@ -500,27 +500,29 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         ? { operationId, sessionId: request.automaticSessionId, commit: expected }
         : undefined;
     if ((yield* newCommitCount(record, sourceCommit)) === 0) {
-      if (prepareOnly) return { outcome: "ready" };
+      if (prepareOnly) return { outcome: "ready" as const };
       const target = (yield* git(targetPath, "rev-parse", "HEAD")).trim();
       const priorTarget = record.landedTargetCommit ?? record.automaticLandingReceipt?.commit;
       if (!(yield* isAncestor(targetPath, priorTarget ?? sourceCommit, target))) {
         // A real nested landing can survive a target rebase, including owner
         // conflict repairs. A manual no-op stays a no-op; it must not mint a
         // new receipt for history Cake did not land on this target.
-        if (!expected && record.state === "landed") return { outcome: "landed" };
+        if (!expected && record.state === "landed") return { outcome: "landed" as const };
         return yield* internalError(
           "Cake could not confirm the previous landing on the current target.",
         );
       }
       yield* closeRecord(record, "landed", { source: sourceCommit, target, automaticReceipt });
-      return expected ? { outcome: "landed", commit: expected } : { outcome: "landed" };
+      return expected
+        ? { outcome: "landed" as const, commit: expected }
+        : { outcome: "landed" as const };
     }
     if (request.strategy === "squash") {
       if (record.landedSourceCommit) {
         const conflicts = yield* rebaseOntoTarget(record);
         if (conflicts) {
           yield* rememberPendingLanding(record, "squash");
-          return { outcome: "resolving", files: conflicts };
+          return { outcome: "resolving" as const, files: conflicts };
         }
       }
       const outcome = yield* landSquash(record, request.message, prepareOnly, whilePermitted);
@@ -540,7 +542,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       // Auto-merge hands this back to the owner. Everyone else gets it as the error.
       if (conflicts instanceof MergeCommitChangesError)
         return {
-          outcome: "merge-commit-changes",
+          outcome: "merge-commit-changes" as const,
           message: conflicts.message,
           repairFingerprint: JSON.stringify([
             request.expectedSourceCommit,
@@ -557,7 +559,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
           // Hand back to the owner before touching the target; the old readiness must
           // never authorize these commits.
           yield* rememberPendingLanding(record, "preserve");
-          return { outcome: "revalidation-required", commit: rebasedHead };
+          return { outcome: "revalidation-required" as const, commit: rebasedHead };
         }
         // Readiness can be withdrawn, or a commit added, while Git rebased.
         yield* authorize;
@@ -569,7 +571,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
           rebasedCommit: rebasedHead,
         });
       }
-      if (prepareOnly) return { outcome: "ready" };
+      if (prepareOnly) return { outcome: "ready" as const };
       const stats = yield* statsBeforeMerge(record, rebasedHead);
       const merge = yield* whilePermitted(
         Effect.gen(function* () {
@@ -588,7 +590,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
           return result;
         }).pipe(Effect.uninterruptible),
       );
-      if (merge._tag === "Success") return { outcome: "landed", commit: rebasedHead };
+      if (merge._tag === "Success") return { outcome: "landed" as const, commit: rebasedHead };
       lastError = messageOf(merge.failure);
     }
     return yield* internalError(`Cake could not fast-forward the landing target: ${lastError}`);

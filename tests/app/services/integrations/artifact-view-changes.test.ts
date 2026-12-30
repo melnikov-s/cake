@@ -1,3 +1,4 @@
+import { TestClock } from "effect/testing";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Scope } from "effect";
 import { expect } from "vitest";
@@ -80,7 +81,7 @@ const open = Effect.fn("Test.open")(function* (
       markdown: false,
       internal: { _tag: "UserWithReminders", text, userText: "Look at this", notices: [] },
     });
-    yield* Effect.sleep(20);
+    yield* TestClock.adjust(0);
     return { turnId, heard: namedWindows(received.at(-1)!.text) };
   });
   const heard = (...input: Parameters<typeof send>) =>
@@ -90,13 +91,13 @@ const open = Effect.fn("Test.open")(function* (
       type: "part-updated",
       part: { kind: "compaction", id: crypto.randomUUID(), summary: "Summary", tokensBefore: 1 },
     });
-    return Effect.sleep(20);
+    return TestClock.adjust(0);
   });
   return { handle, received, send, heard, compact };
 });
 const first = ["cake://artifact/plan@r1"];
 
-it.live.each(["claude", "codex", "custom"])(
+it.effect.each(["claude", "codex", "custom"])(
   "tells %s about open windows only when they changed, and again after compaction",
   (integrationId) =>
     Effect.gen(function* () {
@@ -123,13 +124,13 @@ it.live.each(["claude", "codex", "custom"])(
     }).pipe(Effect.scoped),
 );
 
-it.live("says it again when the message was withdrawn, edited or overtaken", () =>
+it.effect("says it again when the message was withdrawn, edited or overtaken", () =>
   Effect.gen(function* () {
     const { handle, send, heard } = yield* open("custom");
     const withdrawn = yield* send([1], "follow-up");
     expect(withdrawn.heard).toEqual(first);
     yield* handle.removeQueuedMessage(withdrawn.turnId);
-    yield* Effect.sleep(20);
+    yield* TestClock.adjust(0);
     const edited = yield* send([1], "follow-up");
     expect(edited.heard).toEqual(first);
     yield* handle.updateQueuedMessage(edited.turnId, "Better");
@@ -140,7 +141,7 @@ it.live("says it again when the message was withdrawn, edited or overtaken", () 
   }).pipe(Effect.scoped),
 );
 
-it.live("tells the agent of a reopened session once what is open", () =>
+it.effect("tells the agent of a reopened session once what is open", () =>
   Effect.gen(function* () {
     const { heard } = yield* open("custom", { messageCount: 4 });
     expect(yield* heard([])).toEqual([]);

@@ -14,8 +14,8 @@ type MethodOf<Operation extends MessageOperation> =
       : never
     : never;
 type CallOf<Operation extends MessageOperation> =
-  MethodOf<Operation> extends (input: infer Input) => Effect.Effect<infer Result, infer _Failure>
-    ? { input: Input; result: Result }
+  MethodOf<Operation> extends (input: infer Input) => Effect.Effect<infer Result, infer Failure>
+    ? { input: Input; result: Result; failure: Failure }
     : never;
 export type MessageInputs = {
   [Operation in MessageOperation]: CallOf<Operation>["input"];
@@ -24,10 +24,22 @@ export type MessageResults = {
   [Operation in MessageOperation]: CallOf<Operation>["result"];
 };
 
+type Upload = CakeIpcClientService["attachmentUploads"];
+type UploadFailure = Effect.Error<
+  ReturnType<
+    Upload["open" | "chunk" | "finish"] | CakeIpcClientService["filesystem"]["read-selected-file"]
+  >
+>;
+export type MessageFailure = CallOf<MessageOperation>["failure"] | UploadFailure;
+
 type MessageSenders = {
   readonly [Operation in MessageOperation]: (
     input: MessageInputs[Operation],
-  ) => Effect.Effect<MessageResults[Operation], unknown, CakeIpcClient>;
+  ) => Effect.Effect<
+    MessageResults[Operation],
+    CallOf<Operation>["failure"] | UploadFailure,
+    CakeIpcClient
+  >;
 };
 
 /** How each kind of message is sent once. A file chosen on this device is uploaded first. */
@@ -39,11 +51,15 @@ export const makeMessageSenders = (
     client: CakeIpcClientService,
     attachments: ReadonlyArray<Attachment> | undefined,
     send: (attachments: ReadonlyArray<Attachment>) => Effect.Effect<Success, Failure>,
-  ) => Effect.Effect<Success, unknown>,
+  ) => Effect.Effect<Success, Failure | UploadFailure>,
 ): MessageSenders => {
   const sender =
-    <Input extends { readonly attachments?: ReadonlyArray<Attachment> | undefined }, Success>(
-      send: (client: CakeIpcClientService, input: Input) => Effect.Effect<Success, unknown>,
+    <
+      Input extends { readonly attachments?: ReadonlyArray<Attachment> | undefined },
+      Success,
+      Failure,
+    >(
+      send: (client: CakeIpcClientService, input: Input) => Effect.Effect<Success, Failure>,
     ) =>
     (input: Input) =>
       withClient((client) =>

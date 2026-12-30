@@ -142,7 +142,7 @@ it("does not send a message later that was cancelled while its session was loadi
   await act(() => deliveryStore.takeBack(deliveryStore.activeOperations[0]!));
   expect(draftStore.text).toBe("cancelled words");
   fixture.publish({ streaming: false });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(page.sent).toEqual([]);
   expect(page.outbox.waiting).toBe(0);
 });
@@ -215,7 +215,7 @@ function slowWorktree() {
     );
   return { create, finish };
 }
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+const settle = () => act(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 it("does not send a first message that was cancelled while its worktree was created", async () => {
   const page = openPage();

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect, Queue, Stream, SubscriptionRef } from "effect";
+import { Effect, Fiber, Queue, Stream, SubscriptionRef } from "effect";
 import { expect } from "vitest";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -46,7 +46,7 @@ const work = Effect.fn("Test.work")(function* (options: CakeSessionRuntimeAcquir
 
 /** Starts a subagent, and returns it once its own turn runs. */
 const delegate = Effect.fn("Test.delegate")(function* (
-  { turns, reportsOnly }: Harness,
+  { turns, reportsOnly, turnChanged }: Harness,
   parent: CakeSessionRuntimeAcquireOptions,
   input: Partial<SubagentTaskInput> = {},
 ) {
@@ -59,7 +59,7 @@ const delegate = Effect.fn("Test.delegate")(function* (
   const { state } = yield* SubagentCoordinator;
   const sessionId = (yield* SubscriptionRef.get(state)).handles.get(handleId)!.recovery
     .privateSessionId;
-  while (!turns.has(sessionId)) yield* Effect.sleep("1 millis");
+  while (!turns.has(sessionId)) yield* turnChanged;
   return { handleId, sessionId, parentSessionId };
 });
 
@@ -103,11 +103,16 @@ it.live.each(Object.entries(workers))(
       yield* Effect.gen(function* () {
         const { shows } = yield* followRunningWork();
         yield* shows();
-        yield* work(parent);
+        const handle = yield* work(parent);
         const worker = yield* delegate(harness, parent, input);
+        const ended = yield* handle.lifecycle.pipe(
+          Stream.filter((event) => event._tag === "TurnSettled"),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
         harness.turns.get(worker.parentSessionId)?.resolve();
         // The parent is idle now, and still counts as a session with work.
-        while (harness.turns.has(worker.parentSessionId)) yield* Effect.sleep("1 millis");
+        yield* Fiber.join(ended);
         const live = yield* (yield* CakeSessionRuntimes).liveSessions();
         expect(live.find(({ sessionId }) => sessionId === worker.parentSessionId)?.working).toBe(
           false,
@@ -134,7 +139,7 @@ it.live("shows a subagent of a subagent, up to the chat that owns them", () =>
         sessionOptions("DiscussionSession", outer.sessionId, "/home"),
       );
       harness.turns.get(outer.sessionId)?.resolve();
-      while (harness.turns.has(outer.sessionId)) yield* Effect.sleep("1 millis");
+      while (harness.turns.has(outer.sessionId)) yield* harness.turnChanged;
       const late = yield* followRunningWork();
       expect(yield* late.shows("/cake")).toEqual(
         [inner.sessionId, outer.sessionId, projectChat].sort(),
@@ -188,7 +193,7 @@ it.live("shows a finished subagent again while it answers a follow-up", () =>
         true,
       );
       yield* shows("/cake");
-      while (!harness.turns.has(worker.sessionId)) yield* Effect.sleep("1 millis");
+      while (!harness.turns.has(worker.sessionId)) yield* harness.turnChanged;
       harness.turns.get(worker.sessionId)?.resolve();
       yield* shows();
     }).pipe(Effect.provide(harness.layer));
@@ -304,16 +309,14 @@ it.live("sends nothing for the progress of work that is already shown", () =>
       yield* shows();
       const worker = yield* delegate(harness, chat);
       yield* shows("/cake");
-      yield* Effect.sleep("20 millis");
       const before = yield* unread;
       const { state } = yield* SubagentCoordinator;
       for (let revision = 0; revision < 50; revision += 1) {
         yield* SubscriptionRef.update(state, (current) => ({ ...current, revision }));
-        yield* Effect.yieldNow;
       }
-      yield* Effect.sleep("20 millis");
       expect(yield* unread).toBe(before);
       harness.turns.get(worker.sessionId)?.resolve();
+      // The very next update must be the end of the turn, not progress.
       yield* shows();
     }).pipe(Effect.provide(harness.layer));
   }),
@@ -328,13 +331,14 @@ it.live("shows work again after a restart, and nothing that ended before it", ()
       const { shows } = yield* followRunningWork();
       yield* shows("/cake");
       first.turns.get(finished.sessionId)?.resolve();
-      const { storage } = yield* SubagentCoordinator;
-      let records: readonly SubagentRecord[] = [];
-      do {
-        yield* Effect.sleep("1 millis");
-        records = yield* storage.list();
-      } while (records.every(({ completionDisposition }) => completionDisposition !== "notified"));
-      return records;
+      const { storage, state } = yield* SubagentCoordinator;
+      yield* SubscriptionRef.changes(state).pipe(
+        Stream.filter(({ handles }) =>
+          [...handles.values()].some((handle) => handle.completionDisposition === "notified"),
+        ),
+        Stream.runHead,
+      );
+      return yield* storage.list();
     }).pipe(Effect.provide(first.layer), Effect.scoped);
     expect(saved.filter(({ status }) => status === "complete")).toHaveLength(1);
 
@@ -346,7 +350,7 @@ it.live("shows work again after a restart, and nothing that ended before it", ()
       for (const record of saved) yield* subagents.restore(record, subagentParent(chat), true);
       const running = saved.find(({ status }) => status !== "complete")!.privateSessionId;
       expect(yield* shows("/cake")).toEqual([running, projectChat].sort());
-      while (!second.turns.has(running)) yield* Effect.sleep("1 millis");
+      while (!second.turns.has(running)) yield* second.turnChanged;
       second.turns.get(running)?.resolve();
       expect(yield* shows()).toEqual([]);
     }).pipe(Effect.provide(second.layer));

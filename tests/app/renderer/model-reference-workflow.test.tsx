@@ -88,12 +88,12 @@ describe("inline model reference workflow", () => {
     expect(document.activeElement).not.toBe(input());
     // Chromium's right-click word selection focuses the editable after the event handler.
     input().focus();
-    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    await act(() => new Promise<void>((resolve) => setImmediate(resolve)));
     expect(document.activeElement).not.toBe(input());
     await act(async () => close(undefined));
     // Once the menu settles the composer is the user's again.
     input().focus();
-    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    await act(() => new Promise<void>((resolve) => setImmediate(resolve)));
     expect(document.activeElement).toBe(input());
   });
 

@@ -108,6 +108,7 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
       output += chunk.toString();
     });
     const exited = new Promise<void>((done) => backend.once("exit", () => done()));
+    // test-time: watchdog — Kill the editor backend if the browser hangs.
     const watchdog = setTimeout(() => backend.kill("SIGKILL"), 110_000);
     try {
       const origin = await new Promise<string>((done, fail) => {

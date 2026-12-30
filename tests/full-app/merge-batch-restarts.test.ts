@@ -37,6 +37,9 @@ it.each(["while the batch waits", "during the check", "before main moves", "afte
       project.hold();
       project.advance(10);
       await project.checkStarted(1);
+      // The shell records the start before it reads the hold. Wait for both live PIDs so
+      // the snapshot really captures a running check, not just its launch.
+      await eventually(() => expect(project.processes().filter(alive)).toHaveLength(2));
       project.snapshot();
       await project.release();
       // Restore the mid-check snapshot only once the original check is done reading its checkout.
@@ -49,6 +52,9 @@ it.each(["while the batch waits", "during the check", "before main moves", "afte
       project.advance(10);
       await copied();
     }
+    // The captured disk, not the live checkout, defines the crash instant. Never replace
+    // the checkout under the original check, Git hooks, or the final publication.
+    if (moment !== "while the batch waits") await project.resolved("Alpha");
     const moved = moment === "after main moved";
     let checksBefore = 0;
     await project.crash(() => {
@@ -64,9 +70,11 @@ it.each(["while the batch waits", "during the check", "before main moves", "afte
     expect(project.passed()).toContain(project.tip());
     expect(git(project.main, "status", "--porcelain")).toBe("");
     // Only the session still working at the crash needs recovery, never the queued one.
-    expect(project.received).toEqual([
-      { session: "Worker", text: expect.stringContaining("Cake interrupted this task") },
-    ]);
+    await eventually(() =>
+      expect(project.received).toEqual([
+        { session: "Worker", text: expect.stringContaining("Cake interrupted this task") },
+      ]),
+    );
     if (moved) expect(project.checks()).toHaveLength(checksBefore);
   },
   limit,

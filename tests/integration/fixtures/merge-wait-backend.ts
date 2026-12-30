@@ -16,6 +16,8 @@ import type { JsonObject } from "../../../src/contracts/serialization/json-contr
 import * as agentControl from "../../../src/domain/application/agentControl";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
+import { runPass as deliver } from "../../../src/domain/session-families/sessionFamilies";
+import { runPass as land } from "../../../src/domain/worktrees/autoMerge";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import { observeOperations } from "../../../src/domain/worktrees/worktreeLandings";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
@@ -117,13 +119,14 @@ await writeFile(
 
 const until = <A, E, R>(what: string, read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
   read.pipe(
+    // test-time: process — Read Git and session state after a separate merge worker changes it.
     Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
     Effect.timeout("30 seconds"),
     Effect.tapError(() => Effect.sync(() => console.error(heard.slice(-8)))),
     Effect.catch((error) => Effect.die(new Error(`${what}: ${String(error)}`, { cause: error }))),
   );
 /** Several passes of the workers that deliver, land and ask for attention. */
-const settle = Effect.sleep("4 seconds");
+const settle = deliver().pipe(Effect.andThen(land()), Effect.repeat({ times: 3 }));
 const invoke = (command: string, input: JsonObject) =>
   agentControl.invoke(command, input, chat).pipe(Effect.map((result) => JSON.stringify(result)));
 
@@ -220,7 +223,14 @@ const wokenBy = Effect.fn("Test.wokenBy")(function* (session: Session, say: stri
   assert.deepEqual(more, []);
   assert.ok(wake.includes(`"end":"${end}"`), wake);
   assert.equal(yield* waitOf(session), undefined);
-  assert.deepEqual(yield* scheduledMessages.list(session.sessionId), []);
+  assert.deepEqual(
+    yield* until(
+      "the delivered wake is retired",
+      scheduledMessages.list(session.sessionId),
+      (items) => items.length === 0,
+    ),
+    [],
+  );
 });
 const reportsFrom = ({ sessionId }: Session, text: string, report: string) =>
   text.includes(`[Agent ${sessionReference(sessionId)} · `) && text.includes(report);

@@ -20,9 +20,9 @@ export type ExecuteRendererEffect = <Success, Failure>(
 ) => Promise<Success>;
 
 /** Runs one independently cancellable, retrying renderer RPC Stream. */
-export const observeStream = <Value>(
+export const observeStream = <Value, Failure>(
   execute: ExecuteRendererEffect,
-  source: (client: CakeIpcClientService) => Stream.Stream<Value, unknown>,
+  source: (client: CakeIpcClientService) => Stream.Stream<Value, Failure>,
   consume: (value: Value) => void,
   options: StreamOptions,
 ) => {
@@ -36,7 +36,7 @@ export const observeStream = <Value>(
     options.reportFailure(error);
   };
   const schedule = retrySchedule.pipe(
-    Schedule.setInputType<unknown>(),
+    Schedule.setInputType<Failure>(),
     Schedule.while(({ input }) => (options.classifyFailure?.(input) ?? "retry") === "retry"),
   );
   const attempt = Effect.suspend(() => {

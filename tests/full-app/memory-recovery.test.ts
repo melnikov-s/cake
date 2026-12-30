@@ -1,6 +1,6 @@
 import { appendFile, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { fixtureAnswer } from "../fixtures/pi-model";
 import {
   askProjectChat,
@@ -18,23 +18,23 @@ import { type RunningCake, startCake } from "./harness/start-cake";
 // Wait for affirmative evidence, not just a running app or a completed tool call.
 async function health(cake: RunningCake, sessionId: string, states = ["verified"]) {
   let turn = await askProjectChat(cake);
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    turn = await run(cake, turn, "memory.health", { sessionId });
-    const result = received(turn);
-    expect(result).toMatch(/^\s*\{/);
-    const report = JSON.parse(result) as {
-      status: string;
-      checkpoint: string;
-      fingerprint: string;
-    };
-    if (states.includes(report.status) || Date.now() >= deadline) {
+  const healthy = await vi.waitFor(
+    async () => {
+      turn = await run(cake, turn, "memory.health", { sessionId });
+      const result = received(turn);
+      expect(result).toMatch(/^\s*\{/);
+      const report = JSON.parse(result) as {
+        status: string;
+        checkpoint: string;
+        fingerprint: string;
+      };
       expect(states, result).toContain(report.status);
-      await finish(turn);
       return report;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+    },
+    { timeout: 5000 },
+  );
+  await finish(turn);
+  return healthy;
 }
 
 it("backfills never-opened resolved history without importing hidden context, tool results or system notices", async () => {

@@ -285,7 +285,7 @@ describe("SessionCatalogChanges", () => {
       { discard: true },
     ).pipe(Effect.forkChild);
     // A publish that waits on a subscriber never completes; one that cannot finishes promptly.
-    for (let turn = 0; turn < 10_000 && !publishing.pollUnsafe(); turn++) yield* Effect.yieldNow;
+    yield* Fiber.join(publishing);
     assert.ok(
       publishing.pollUnsafe(),
       `publish ${published + 1} of ${count} waited for a subscriber that stopped reading`,

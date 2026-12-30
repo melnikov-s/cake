@@ -17,8 +17,35 @@
         "includeSuggestionsInTsc": false,
         "ignoreEffectWarningsInTscExitCode": false,
         "diagnosticSeverity": {
-          "unstableApiUsage": "off"
-        }
+          "unstableApiUsage": "off",
+          "leakingRequirements": "error",
+          "errorPayloadShadowsName": "error",
+          "promiseRaceInEffect": "error",
+          "globalRandomInEffect": "error",
+          "emptySchemaStructInTool": "error",
+          "effectMapFlatten": "error",
+          "effectSleepZeroToYieldNow": "error",
+          "flatMapIdentityToFlatten": "error",
+          "multipleCatchTag": "error",
+          "runOfExitToRunExit": "error",
+          "unsafeEffectTypeAssertion": "error",
+          "catchUnfailableEffect": "error",
+          "anyUnknownInErrorContext": "error"
+        },
+        "overrides": [
+          {
+            "include": ["src/**/*.ts", "src/**/*.tsx"],
+            "options": {
+              "diagnosticSeverity": {
+                "runEffectInsideEffect": "error",
+                "promiseAllInEffect": "error",
+                "schemaSyncInEffect": "error",
+                "tryCatchInEffectGen": "error",
+                "processEnvInEffect": "error"
+              }
+            }
+          }
+        ]
       }
     ],
     "paths": {

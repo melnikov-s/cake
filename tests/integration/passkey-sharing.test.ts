@@ -337,6 +337,7 @@ it.live("a code dies with sharing, and works at no time after it expired", () =>
     const { sharing } = yield* f.start();
     yield* sharing.configure(f.input);
     const code = yield* codeOf(sharing);
+    // test-time: process — Check a live server's setup code is still valid when received over the network.
     expect((yield* passkeysOf(sharing)).setupExpires).toBeGreaterThan(Date.now());
     yield* sharing.configure({ ...f.input, enabled: false });
     expect((yield* passkeysOf(sharing)).setupExpires).toBeUndefined();
@@ -410,12 +411,10 @@ it.live("never writes the setup code or a session to the log or the disk", () =>
     yield* Effect.promise(() =>
       vi.waitFor(async () => expect(await readFile(history, "utf8")).toContain("iPhone")),
     );
-    const files = yield* Effect.promise(() =>
-      Promise.all(
-        [passkeyFile, "remote-access-sign-ins.json", "desktop-sharing.json"].map((name) =>
-          readFile(join(f.userData, name), "utf8"),
-        ),
-      ),
+    const files = yield* Effect.forEach(
+      [passkeyFile, "remote-access-sign-ins.json", "desktop-sharing.json"],
+      (name) => Effect.promise(() => readFile(join(f.userData, name), "utf8")),
+      { concurrency: 3 },
     );
     yield* Effect.promise(() =>
       vi.waitFor(() => expect(logged.join()).toContain("Browser connected")),

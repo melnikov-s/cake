@@ -31,6 +31,7 @@ import {
   Deferred,
   Effect,
   Fiber,
+  FiberMap,
   Layer,
   Option,
   Queue,
@@ -216,6 +217,7 @@ interface Fixture {
   readonly maximumActive: Ref.Ref<number>;
   readonly completionRecipients: Ref.Ref<readonly string[]>;
   readonly completions: Ref.Ref<ReadonlyArray<unknown>>;
+  readonly changed: Queue.Queue<void>;
   readonly reports: Queue.Queue<unknown>;
   readonly parentMessages: Ref.Ref<ReadonlyArray<string>>;
   readonly parentOrigins: Ref.Ref<ReadonlyArray<InternalInput | undefined>>;
@@ -242,6 +244,8 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   /** The worker's whole transcript, which the test writes as its turns go. */
   transcript?: UiPart[],
 ): Effect.fn.Return<Fixture> {
+  const run = Effect.runPromiseWith(yield* Effect.context());
+  const changed = yield* Queue.unbounded<void>();
   const persisted = savedTranscripts;
   const childStarted = yield* Queue.unbounded<string>();
   const childTurns = yield* Queue.unbounded<{
@@ -372,17 +376,19 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
           const result = Object.fromEntries(
             Object.entries(internal.details as object).filter(([key]) => key !== "completionId"),
           );
-          await Effect.runPromise(Ref.update(completionRecipients, (ids) => [...ids, sessionId]));
-          await Effect.runPromise(Ref.update(completions, (values) => [...values, result]));
-          await Effect.runPromise(Queue.offer(reports, result));
+          await run(Ref.update(completionRecipients, (ids) => [...ids, sessionId]));
+          await run(Ref.update(completions, (values) => [...values, result]));
+          await run(Queue.offer(changed, undefined));
+          await run(Queue.offer(reports, result));
           return;
         }
         if (isParent) {
-          await Effect.runPromise(Ref.update(parentOrigins, (values) => [...values, internal]));
-          await Effect.runPromise(Ref.update(parentMessages, (values) => [...values, text]));
+          await run(Ref.update(parentOrigins, (values) => [...values, internal]));
+          await run(Ref.update(parentMessages, (values) => [...values, text]));
+          await run(Queue.offer(changed, undefined));
           return;
         }
-        await Effect.runPromise(
+        await run(
           Ref.update(childPrompts, (values) => [
             ...values,
             { sessionId, text, delivery, markdown, ...(internal ? { internal } : {}) },
@@ -390,20 +396,19 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
         );
         if (turnId) activeTurnIds = [...activeTurnIds, turnId];
         const gate = Deferred.makeUnsafe<void>();
-        await Effect.runPromise(
-          Ref.update(childGates, (values) => new Map(values).set(sessionId, gate)),
-        );
-        const now = await Effect.runPromise(Ref.updateAndGet(active, (count) => count + 1));
-        await Effect.runPromise(Ref.update(maximumActive, (maximum) => Math.max(maximum, now)));
+        await run(Ref.update(childGates, (values) => new Map(values).set(sessionId, gate)));
+        const now = await run(Ref.updateAndGet(active, (count) => count + 1));
+        await run(Ref.update(maximumActive, (maximum) => Math.max(maximum, now)));
         streaming = true;
-        await Effect.runPromise(Queue.offer(childStarted, sessionId));
-        await Effect.runPromise(Queue.offer(childTurns, { sessionId, turnId, text, gate }));
-        await Effect.runPromise(Deferred.await(gate));
+        await run(Queue.offer(childStarted, sessionId));
+        await run(Queue.offer(childTurns, { sessionId, turnId, text, gate }));
+        await run(Deferred.await(gate));
         activeTurnIds = turnId ? activeTurnIds.filter((id) => id !== turnId) : activeTurnIds;
         streaming = false;
         answered = true;
         if (turnId && childTurnResult) options.onTurnResult?.(turnId, childTurnResult);
-        await Effect.runPromise(Ref.update(active, (count) => count - 1));
+        await run(Ref.update(active, (count) => count - 1));
+        await run(Queue.offer(changed, undefined));
         options.onEvent({ type: "streaming", sessionId, streaming: false });
       },
       setUserMessageMarkdown: async () => undefined,
@@ -417,8 +422,8 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
       abort: async () => {
         if (!isParent)
           options.onEvent({ type: "part-removed", sessionId, partId: "partial-answer" });
-        const gate = (await Effect.runPromise(Ref.get(childGates))).get(sessionId);
-        if (gate) await Effect.runPromise(Deferred.succeed(gate, undefined));
+        const gate = (await run(Ref.get(childGates))).get(sessionId);
+        if (gate) await run(Deferred.succeed(gate, undefined));
       },
       setModel: async () => undefined,
       setThinkingLevel: async () => undefined,
@@ -534,6 +539,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
     completions,
     completionRecipients,
     reports,
+    changed,
     parentMessages,
     parentOrigins,
     childPrompts,
@@ -1037,11 +1043,13 @@ describe("subagent exact message references", () => {
             mimeType: "image/png",
           });
           yield* Deferred.succeed(assignment.gate, undefined);
-          while (
-            (yield* SubscriptionRef.get(coordinator.state)).handles.get(intended.handleId)?.recovery
-              .pendingInputs.length !== 1
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(intended.handleId)?.recovery.pendingInputs.length !== 1),
+            ),
+            Stream.runHead,
+          );
           assert.equal((yield* Ref.get(fixture.completions)).length, 0);
           assert.ok(
             !(yield* (yield* SessionFamilyStorage).state()).deferredReferences?.some(
@@ -1049,11 +1057,13 @@ describe("subagent exact message references", () => {
             ),
           );
           yield* Deferred.succeed(evidence.gate, undefined);
-          while (
-            (yield* SubscriptionRef.get(coordinator.state)).handles.get(intended.handleId)
-              ?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(intended.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           assert.equal(
             (yield* Ref.get(fixture.completions)).length,
             continuation === "resume" ? 1 : 0,
@@ -1703,12 +1713,18 @@ describe("agent-owned context forks", () => {
                 );
                 assert.ok(initialInput.internal.text.includes("Assignment guidance"));
                 yield* completeChild(fixture, child);
-                while (
-                  (yield* coordinator.storage.get(started.handleId))?.status !== "complete" ||
-                  (yield* coordinator.storage.get(started.handleId))?.completionDisposition !==
-                    (resultDelivery === "ignore" ? "waited" : "notified")
-                )
-                  yield* Effect.yieldNow;
+                yield* SubscriptionRef.changes(coordinator.state).pipe(
+                  Stream.filter(
+                    (state) =>
+                      !(
+                        state.handles.get(started.handleId)?.status !== "complete" ||
+                        state.handles.get(started.handleId)?.completionDisposition !==
+                          (resultDelivery === "ignore" ? "waited" : "notified")
+                      ),
+                  ),
+                  Stream.runHead,
+                );
+                yield* FiberMap.awaitEmpty(coordinator.fibers);
                 const saved = yield* coordinator.storage.get(started.handleId);
                 assert.ok(saved);
                 assert.equal(saved.status, "complete");
@@ -1949,10 +1965,13 @@ describe("Cake Chat project investigators", () => {
           assert.equal(running.privateSessionId, worker.sessionId);
           assert.equal(running.continuation, "resume");
           yield* Deferred.succeed(worker.gate, undefined);
-          while (
-            (yield* coordinator.storage.get(running.handleId))?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(running.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           assert.equal((yield* coordinator.storage.get(running.handleId))?.status, "complete");
           const [report, ...others] = yield* Ref.get(fixture.completions);
           assert.deepEqual(others, []);
@@ -2597,11 +2616,13 @@ describe("Subagents", () => {
           assert.equal(result.status, "complete");
           assert.equal(subagentData.SubagentResult.make(result).parts.length, 1);
           const coordinator = yield* SubagentCoordinator;
-          while (
-            (yield* SubscriptionRef.get(coordinator.state)).handles.get(started.handleId)
-              ?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(started.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           const saved = (yield* coordinator.storage.list())[0];
           assert.ok(saved);
           assert.equal(saved.continuation, "resume");
@@ -2626,10 +2647,13 @@ describe("Subagents", () => {
             true,
           );
           const coordinator = yield* SubagentCoordinator;
-          while (
-            (yield* coordinator.storage.get(record.handleId))?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(record.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           assert.equal((yield* Ref.get(recovered.completions)).length, 1);
           assert.equal(
             (yield* coordinator.storage.get(record.handleId))?.completionId,
@@ -2656,10 +2680,13 @@ describe("Subagents", () => {
             cakeChatParent(fixture),
           );
           const coordinator = yield* SubagentCoordinator;
-          while (
-            (yield* coordinator.storage.get(receipt.handleId))?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(receipt.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           if (continuation === "resume") {
             const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
               yield* Queue.take(fixture.reports),
@@ -2696,11 +2723,13 @@ describe("Subagents", () => {
           const childId = yield* Queue.take(fixture.childStarted);
           yield* completeChild(fixture, childId);
           const coordinator = yield* SubagentCoordinator;
-          while (
-            (yield* SubscriptionRef.get(coordinator.state)).handles.get(started.handleId)
-              ?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(started.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           assert.deepEqual(yield* Ref.get(fixture.completions), []);
           assert.deepEqual(yield* Ref.get(fixture.parentMessages), []);
           const storage = yield* SessionFamilyStorage;
@@ -2750,7 +2779,8 @@ describe("Subagents", () => {
             .pipe(
               Effect.provide(fakeTaskInputStorage({ isRecipient: () => Effect.succeed(false) })),
             );
-          while (!(yield* Ref.get(fixture.parentMessages)).length) yield* Effect.yieldNow;
+          while (!(yield* Ref.get(fixture.parentMessages)).length)
+            yield* Queue.take(fixture.changed);
           const delivered = (yield* Ref.get(fixture.parentMessages))[0];
           assert.ok(delivered);
           assert.equal(splitContextReminders(delivered).text, "What does the s: prefix mean?");
@@ -2990,11 +3020,10 @@ describe("Subagents", () => {
         const first = yield* subagents.wait("parent", receipt.handleId).pipe(Effect.forkChild);
         const second = yield* subagents.wait("parent", receipt.handleId).pipe(Effect.forkChild);
         const coordinator = yield* SubagentCoordinator;
-        while (
-          (yield* SubscriptionRef.get(coordinator.state)).handles.get(receipt.handleId)?.waiters !==
-          2
-        )
-          yield* Effect.yieldNow;
+        yield* SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.filter((state) => !(state.handles.get(receipt.handleId)?.waiters !== 2)),
+          Stream.runHead,
+        );
         yield* completeChild(fixture, childSessionId);
         assert.deepEqual(yield* Fiber.join(first), yield* Fiber.join(second));
         assert.equal(yield* Ref.get(fixture.constructions), 1);
@@ -3015,14 +3044,18 @@ describe("Subagents", () => {
         const childSessionId = yield* Queue.take(fixture.childStarted);
         const waiter = yield* subagents.wait("parent", receipt.handleId).pipe(Effect.forkChild);
         const coordinator = yield* SubagentCoordinator;
-        while (
-          (yield* SubscriptionRef.get(coordinator.state)).handles.get(receipt.handleId)?.waiters !==
-          1
-        )
-          yield* Effect.yieldNow;
+        yield* SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.filter((state) => !(state.handles.get(receipt.handleId)?.waiters !== 1)),
+          Stream.runHead,
+        );
         yield* Fiber.interrupt(waiter);
+        yield* SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.filter((state) => state.handles.get(receipt.handleId)?.waiters === 0),
+          Stream.runHead,
+        );
         yield* completeChild(fixture, childSessionId);
-        while ((yield* Ref.get(fixture.completions)).length === 0) yield* Effect.yieldNow;
+        while ((yield* Ref.get(fixture.completions)).length === 0)
+          yield* Queue.take(fixture.changed);
         assert.equal((yield* Ref.get(fixture.completions)).length, 1);
       });
       yield* program.pipe(Effect.provide(fixture.layer));
@@ -3039,7 +3072,8 @@ describe("Subagents", () => {
         );
         const childSessionId = yield* Queue.take(fixture.childStarted);
         yield* completeChild(fixture, childSessionId);
-        while ((yield* Ref.get(fixture.completions)).length === 0) yield* Effect.yieldNow;
+        while ((yield* Ref.get(fixture.completions)).length === 0)
+          yield* Queue.take(fixture.changed);
         assert.equal((yield* Ref.get(fixture.completions)).length, 1);
       });
       yield* program.pipe(Effect.provide(fixture.layer));
@@ -3741,7 +3775,8 @@ describe("Subagents", () => {
           tool.execute("message-call", { text } as never, undefined, undefined, {} as never),
         );
 
-        while ((yield* Ref.get(fixture.parentMessages)).length === 0) yield* Effect.yieldNow;
+        while ((yield* Ref.get(fixture.parentMessages)).length === 0)
+          yield* Queue.take(fixture.changed);
         const messages = yield* Ref.get(fixture.parentMessages);
         assert.equal(messages.length, 1);
         assert.match(messages[0] ?? "", /Message from subagent/);
@@ -3762,7 +3797,8 @@ describe("Subagents", () => {
             {} as never,
           ),
         );
-        while ((yield* Ref.get(fixture.parentMessages)).length === 1) yield* Effect.yieldNow;
+        while ((yield* Ref.get(fixture.parentMessages)).length === 1)
+          yield* Queue.take(fixture.changed);
         assert.match((yield* Ref.get(fixture.parentMessages))[1] ?? "", /blocked until it gets/);
         const blocked = (yield* Ref.get(fixture.parentOrigins))[1];
         assert.equal(blocked?._tag === "AgentUpdate" && blocked.update.source.blocked, true);
@@ -3889,7 +3925,7 @@ describe("Subagents", () => {
           assert.match(conflict.message, /already has active work/);
           yield* Deferred.succeed(firstGate, undefined);
           // A barrier after the first runtime settles: its prompt finalizer drops the active count.
-          while ((yield* Ref.get(fixture.active)) > 1) yield* Effect.yieldNow;
+          while ((yield* Ref.get(fixture.active)) > 1) yield* Queue.take(fixture.changed);
           assert.equal((yield* Ref.get(fixture.completions)).length, 0);
           yield* completeChild(fixture, child);
           yield* Queue.take(fixture.reports);
@@ -4064,11 +4100,13 @@ describe("Subagents", () => {
           const last = yield* Queue.take(fixture.childTurns);
           assert.equal(last.text, "Just after settlement");
           yield* Deferred.succeed(last.gate, undefined);
-          while (
-            (yield* SubscriptionRef.get(coordinator.state)).handles.get(started.handleId)
-              ?.completionDisposition !== "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(started.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           // Initial, combined assignment/update, and post-settlement follow-up each report once.
           assert.equal((yield* Ref.get(fixture.completions)).length, 3);
           assert.equal(yield* Ref.get(fixture.constructions), 1);
@@ -4136,7 +4174,8 @@ describe("Subagents", () => {
         );
         const childId = yield* Queue.take(fixture.childStarted);
         yield* completeChild(fixture, childId);
-        while ((yield* Ref.get(fixture.completions)).length === 0) yield* Effect.yieldNow;
+        while ((yield* Ref.get(fixture.completions)).length === 0)
+          yield* Queue.take(fixture.changed);
 
         const nextTurn = yield* subagentInputs
           .prompt("parent", receipt.handleId, "Continue", "prompt")
@@ -4222,11 +4261,10 @@ describe("Subagents", () => {
           },
         });
         const coordinator = yield* SubagentCoordinator;
-        while (
-          (yield* SubscriptionRef.get(coordinator.state)).handles.get(receipt.handleId)?.parts
-            .length !== 1
-        )
-          yield* Effect.yieldNow;
+        yield* SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.filter((state) => !(state.handles.get(receipt.handleId)?.parts.length !== 1)),
+          Stream.runHead,
+        );
 
         yield* subagentLifetime.abort("parent", receipt.handleId);
         yield* subagents.wait("parent", receipt.handleId);
@@ -4328,7 +4366,8 @@ describe("Subagents", () => {
         );
         const childId = yield* Queue.take(fixture.childStarted);
         yield* completeChild(fixture, childId);
-        while ((yield* Ref.get(fixture.completions)).length === 0) yield* Effect.yieldNow;
+        while ((yield* Ref.get(fixture.completions)).length === 0)
+          yield* Queue.take(fixture.changed);
         yield* subagentLifetime.abortParentChildren("parent");
         const coordinator = yield* SubagentCoordinator;
         assert.equal(
@@ -4637,8 +4676,10 @@ const notified = Effect.fn("SubagentsTest.notified")(function* (
   handleId: subagentData.SubagentHandleId,
 ) {
   const coordinator = yield* SubagentCoordinator;
-  while ((yield* coordinator.storage.get(handleId))?.completionDisposition !== "notified")
-    yield* Effect.yieldNow;
+  yield* SubscriptionRef.changes(coordinator.state).pipe(
+    Stream.filter((state) => !(state.handles.get(handleId)?.completionDisposition !== "notified")),
+    Stream.runHead,
+  );
 });
 
 /** A worker whose first turn runs, with one follow-up already waiting. */
@@ -4681,11 +4722,12 @@ const runWithFollowUp = Effect.fn("SubagentsTest.runWithFollowUp")(function* (
       transcript.push(answerRow("first", first, names(task.turnId)));
       yield* Deferred.succeed(task.gate, undefined);
       const coordinator = yield* SubagentCoordinator;
-      while (
-        (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId)?.recovery
-          .pendingInputs.length !== 1
-      )
-        yield* Effect.yieldNow;
+      yield* SubscriptionRef.changes(coordinator.state).pipe(
+        Stream.filter(
+          (state) => !(state.handles.get(handleId)?.recovery.pendingInputs.length !== 1),
+        ),
+        Stream.runHead,
+      );
       transcript.push(inputRow(followUp.turnId), toolRow("read-2"));
     }),
     answerFollowUp: Effect.suspend(() => {

@@ -1,3 +1,6 @@
+import { observedSnapshot } from "../../../helpers/observed-snapshot";
+import { milestones } from "../../../helpers/milestones";
+import { processState as until } from "../../helpers/process-state";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -50,6 +53,7 @@ const delegated = <A, E, R>(
     );
   });
 const open = Effect.gen(function* () {
+  const settlement = milestones();
   const settled: { turnId: string; outcome: string; followed: boolean; text?: string }[] = [];
   const lost: string[] = [];
   /** Turns whose end can't be saved. */
@@ -61,6 +65,7 @@ const open = Effect.gen(function* () {
     onTurnSettled: ({ turnId, outcome, followed = false, result }) =>
       Effect.suspend(() => {
         settled.push({ turnId, outcome, followed, ...(result ? { text: result.text } : null) });
+        settlement.changed();
         return unsaved.has(turnId)
           ? Effect.fail(new SessionRuntimeError({ operation: "settle", message: "Disk full" }))
           : Effect.void;
@@ -71,48 +76,36 @@ const open = Effect.gen(function* () {
   const leave = Effect.fn("Test.leave")(function* (text: string, says: string) {
     const turnId = yield* handle.prompt(text);
     yield* shows(says);
-    yield* until(handle.snapshot(), ({ streaming }) => !streaming);
+    yield* observedSnapshot(handle, ({ streaming }) => !streaming);
     return turnId;
   });
   const shows = (text: string) =>
-    until(handle.snapshot(), ({ parts }) => JSON.stringify(parts).includes(text));
+    observedSnapshot(handle, ({ parts }) => JSON.stringify(parts).includes(text));
   const waits = Effect.gen(function* () {
-    yield* Effect.sleep("300 millis");
+    yield* handle.snapshot();
     expect(settled).toEqual([]);
   });
-  return { ...session, settled, lost, unsaved, leave, shows, waits };
+  const ends = (count: number) =>
+    settlement.until(
+      Effect.sync(() => settled.length),
+      (length) => length >= count,
+    );
+  return { ...session, settled, lost, unsaved, leave, shows, waits, ends };
 });
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.sleep("10 millis");
-  }
-  return yield* Effect.die(new Error("Timed out waiting for the session"));
-});
-const ends = (settled: readonly unknown[], count: number) =>
-  until(
-    Effect.sync(() => settled.length),
-    (length) => length >= count,
-  );
 
 const leaving = ["Leave the tests running", "when the tests finish"] as const;
 
 it.live(
   "is only stopped, and loses nothing, if Claude Code ignores a Stop in the turn that continues it",
   () =>
-    delegated(({ fake, handle, leave, settled, lost, shows }) =>
+    delegated(({ fake, handle, leave, settled, ends, lost, shows }) =>
       Effect.gen(function* () {
         const turnId = yield* leave(...leaving);
         fake.signal("tests", "completed");
-        yield* until(handle.snapshot(), ({ streaming }) => streaming);
+        yield* observedSnapshot(handle, ({ streaming }) => streaming);
         fake.set({ onInterrupt: "hangs" });
         yield* handle.abort({ by: "user" });
-        yield* ends(settled, 1);
-        yield* Effect.sleep("300 millis");
+        yield* ends(1);
         expect(settled).toMatchObject([{ turnId, outcome: "aborted" }]);
         expect(lost).toEqual([]);
         expect(JSON.stringify((yield* handle.snapshot()).parts)).not.toContain("is lost");
@@ -125,7 +118,7 @@ it.live(
 );
 
 it.live("tells that the plan's limit ended the turn that Claude took by itself", () =>
-  delegated(({ fake, leave, settled }) =>
+  delegated(({ fake, leave, settled, ends }) =>
     Effect.gen(function* () {
       const limits = yield* PlanLimits;
       const turnId = yield* leave(...leaving);
@@ -133,7 +126,7 @@ it.live("tells that the plan's limit ended the turn that Claude took by itself",
       fake.set({ planLimit: { resetsAt: reset } });
       fake.signal("tests", "completed");
       fake.signal("tests-answer", "now");
-      yield* ends(settled, 1);
+      yield* ends(1);
       expect(settled).toMatchObject([{ turnId, outcome: "failed" }]);
       expect(limits.sessionRefusal(sessionId)).toMatchObject({
         planId: "cake.claude",
@@ -144,7 +137,7 @@ it.live("tells that the plan's limit ended the turn that Claude took by itself",
 );
 
 it.live("ends every task that waited, also if the end of one can't be saved", () =>
-  delegated(({ fake, handle, leave, settled, unsaved, waits }) =>
+  delegated(({ fake, handle, leave, settled, ends, unsaved, waits }) =>
     Effect.gen(function* () {
       const first = yield* leave(...leaving);
       const second = yield* leave("Hello", "Echo: Hello");
@@ -153,7 +146,7 @@ it.live("ends every task that waited, also if the end of one can't be saved", ()
       unsaved.add(first);
       fake.signal("tests", "completed");
       fake.signal("tests-answer", "now");
-      yield* ends(settled, 3);
+      yield* ends(3);
       expect(settled.map(({ turnId }) => turnId)).toEqual([first, second, third]);
       yield* until(handle.currentTurnIds(), (ids) => ids.length === 0);
     }),
@@ -164,7 +157,7 @@ it.live.each([
   { text: "/clear", followed: false },
   { text: "Hello", followed: true },
 ])("counts a message as following a waiting task only once it is accepted: $text", (sent) =>
-  delegated(({ fake, handle, leave, settled, waits }) =>
+  delegated(({ fake, handle, leave, settled, ends, waits }) =>
     Effect.gen(function* () {
       const turnId = yield* leave(...leaving);
       const exit = yield* Effect.exit(handle.prompt(sent.text));
@@ -172,7 +165,7 @@ it.live.each([
       yield* waits;
       fake.signal("tests", "completed");
       fake.signal("tests-answer", "now");
-      yield* ends(settled, 1);
+      yield* ends(1);
       expect(settled[0]).toMatchObject({ turnId, outcome: "complete", followed: sent.followed });
     }),
   ),
@@ -183,16 +176,16 @@ const silent: FakeClaudeState = { silentAboutState: true };
 
 it.live("waits for the turn about a report that came too late for Claude's last words", () =>
   delegated(
-    ({ fake, handle, settled, shows, waits }) =>
+    ({ fake, handle, settled, ends, shows, waits }) =>
       Effect.gen(function* () {
         const turnId = yield* handle.prompt("Leave the tests running, and say so too late");
         fake.signal("tests", "completed");
         yield* shows("when the tests finish");
-        yield* until(handle.snapshot(), ({ streaming }) => !streaming);
+        yield* observedSnapshot(handle, ({ streaming }) => !streaming);
         yield* waits;
         fake.signal("tests-begin", "now");
         fake.signal("tests-answer", "now");
-        yield* ends(settled, 1);
+        yield* ends(1);
         expect(settled).toMatchObject([
           { turnId, outcome: "complete", text: "Read the report of the tests." },
         ]);
@@ -203,12 +196,12 @@ it.live("waits for the turn about a report that came too late for Claude's last 
 
 it.live("ends with the turn that heard from the background, if that was in time", () =>
   delegated(
-    ({ handle, settled }) =>
+    ({ handle, settled, ends }) =>
       Effect.gen(function* () {
         const turnId = yield* handle.prompt(
           "Leave the tests running, and hear from them in this turn",
         );
-        yield* ends(settled, 1);
+        yield* ends(1);
         expect(settled).toMatchObject([{ turnId, outcome: "complete", text: "The tests passed." }]);
       }),
     silent,
@@ -219,7 +212,7 @@ it.live.each(["completed", "limit"])(
   "never ends well before the turn about its second report: %s",
   (how) =>
     delegated(
-      ({ fake, leave, settled, shows, waits }) =>
+      ({ fake, leave, settled, ends, shows, waits }) =>
         Effect.gen(function* () {
           const turnId = yield* leave("Leave two test runs", "Two test runs are going");
           fake.signal("both", how);
@@ -229,13 +222,13 @@ it.live.each(["completed", "limit"])(
           yield* shows("Read the report of the unit.");
           if (how === "limit") {
             // Nothing tells whether a turn follows that one.
-            yield* ends(settled, 1);
+            yield* ends(1);
             return expect(settled).toMatchObject([{ turnId, outcome: "failed" }]);
           }
           yield* waits;
           fake.signal("browser-begin", "now");
           fake.signal("browser-answer", "now");
-          yield* ends(settled, 1);
+          yield* ends(1);
           expect(settled).toMatchObject([
             { turnId, outcome: "complete", text: "Read the report of the browser." },
           ]);

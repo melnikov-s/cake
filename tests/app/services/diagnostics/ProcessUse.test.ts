@@ -75,12 +75,12 @@ const profile = Effect.fnUntraced(function* (state: Partial<ApplicationStateValu
     ...noHostProcesses,
   };
   const totals = new Map<string, number>();
-  const run = <A>(
+  const run = <A, E = never>(
     minutes: number,
     use: (minute: number) => Use,
     then: () => Effect.Effect<
       A,
-      unknown,
+      E,
       Effect.Services<ReturnType<typeof readResourceUse | typeof readResourceIncident>>
     > = () => Effect.succeed(undefined as A),
   ) => {
@@ -403,7 +403,9 @@ test.runIf(measurable)("reads real memory and CPU time for the named processes o
       return { from, to, own, awakeMs: usage.awakeMs };
     };
     const first = await readBetweenReports();
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // Compare over a full sample window, using the process reports themselves.
+    const sampleUntil = report.at + 1_000;
+    while (report.at < sampleUntil) await once(reports, "line");
     const second = await readBetweenReports();
     const [before, after] = [first.own, second.own];
     const elapsed = second.awakeMs - first.awakeMs;
@@ -444,7 +446,8 @@ test.runIf(measurable)(
       expect(await parts()).toEqual([MAIN_PROCESS, "Dictation"]);
       used();
       expect(nativeHelpersUsedSince(before)).toBe(true);
-      expect(nativeHelpersUsedSince(Date.now() + 1)).toBe(false);
+      const future = Date.now() + 1;
+      expect(nativeHelpersUsedSince(future)).toBe(false);
     } finally {
       child.kill("SIGKILL");
       await once(child, "exit");

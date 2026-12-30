@@ -33,6 +33,10 @@ const Manifest = Schema.Struct({
   documentDigest: WidgetBrowserOutput.fields.digest,
   assets: Schema.Array(AssetMetadata).check(Schema.isMaxLength(10_000)),
 });
+// These synchronous codecs run inside the filesystem adapter's typed tryPromise.
+const decodeOutput = Schema.decodeUnknownSync(WidgetBrowserOutput);
+const decodeManifest = Schema.decodeUnknownSync(Manifest);
+const parseManifest = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest));
 const error = (operation: string, cause: unknown) =>
   new InlineWidgetError({
     operation,
@@ -55,7 +59,7 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
               maxBuildBytes
             )
               throw new Error("Widget browser output exceeds 96 MiB");
-            const manifest = Schema.decodeUnknownSync(Manifest)({
+            const manifest = decodeManifest({
               version: 1,
               documentDigest: sha256(document),
               assets: assets.map(({ path, contentType, data }) => ({
@@ -97,12 +101,12 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
       open: Effect.fn("WidgetBrowserOutputs.open")((browser: WidgetBrowserOutput) =>
         Effect.tryPromise({
           try: async () => {
-            const { digest } = Schema.decodeUnknownSync(WidgetBrowserOutput)(browser);
+            const { digest } = decodeOutput(browser);
             const directory = join(root, digest);
             const serialized = await readFile(join(directory, "manifest.json"), "utf8");
             if (sha256(serialized) !== digest)
               throw new Error("Widget browser output manifest failed integrity verification");
-            const manifest = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest))(serialized);
+            const manifest = parseManifest(serialized);
             const document = await readFile(join(directory, "document.html"));
             if (sha256(document) !== manifest.documentDigest)
               throw new Error("Widget browser document failed integrity verification");

@@ -28,7 +28,8 @@ const promptDefaults = {
 };
 const disconnected = () =>
   new ClientError("transport", "test", "Disconnected. No command was sent.", "test");
-const settle = () => act(async () => void (await new Promise((done) => setTimeout(done))));
+const settle = () =>
+  act(async () => void (await new Promise<void>((resolve) => setImmediate(resolve))));
 afterEach(cleanup);
 
 /** The browser page, whose socket opens only after its Stores have mounted. */

@@ -16,6 +16,7 @@ function launchSecondInstance(env: NodeJS.ProcessEnv) {
       env,
       stdio: "ignore",
     });
+    // test-time: watchdog — Kill the second Electron instance if it fails to exit.
     const timeout = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error("The second Cake instance did not exit"));

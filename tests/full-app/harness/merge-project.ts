@@ -47,6 +47,7 @@ export const alive = (pid: number) => {
 function startClock() {
   let last = performance.now();
   // Vitest's own `shouldAdvanceTime` falls behind on a busy computer, and then every wait grows.
+  // test-time: process — Pace virtual timers alongside real Git subprocesses during a simulated restart.
   const pace = setInterval(() => {
     const now = performance.now();
     vi.advanceTimersByTime(now - last);

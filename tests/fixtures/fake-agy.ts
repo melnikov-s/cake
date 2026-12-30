@@ -6,8 +6,9 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  watch,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export interface FakeAgyState {
@@ -126,6 +127,15 @@ let activeMcpServers: { name: string; url: string; headers?: { name: string; val
   [];
 let nextRpcId = 1000;
 let canceled = false;
+let changed = Promise.withResolvers<void>();
+function wake() {
+  changed.resolve();
+  changed = Promise.withResolvers<void>();
+}
+if (stateFile)
+  watch(dirname(stateFile), { persistent: false }, (_, file) => {
+    if (!file || file === basename(stateFile)) wake();
+  });
 let inFlight = false;
 const readPrompts = new Set<number>();
 /** Prompts that steer the running turn, until it ends. */
@@ -217,6 +227,7 @@ function readSteering(sessionId: string) {
     const { savesSteering } = readState();
     const save = () => writeTranscriptStep(sessionId, { type: "USER_INPUT", content: prompt.text });
     if (savesSteering === undefined) save();
+    // test-time: process — Model independent persistence of a late steering receipt in the CLI.
     else if (savesSteering !== "on-arrival") setTimeout(save, savesSteering).unref();
     record({ event: "read-steering", knows: known(sessionId) });
   }
@@ -238,6 +249,7 @@ function endSteering(sessionId: string, stopReason: string) {
     }
   };
   if (answersLate === undefined) answer();
+  // test-time: process — This fixture explicitly simulates a reply arriving after the turn ends.
   else setTimeout(answer, answersLate);
 }
 
@@ -323,8 +335,12 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
 
   if (isSteer) {
     const answered = readState().acknowledgesSteering === true;
-    if (answered) send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    if (answered) {
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      record({ event: "acknowledged" });
+    }
     steering.push({ id, text: rawText, answered });
+    wake();
     if (readState().savesSteering === "on-arrival")
       writeTranscriptStep(sessionId, { type: "USER_INPUT", content: rawText });
     return;
@@ -347,11 +363,11 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
         rawInput: { CommandLine: "pnpm test" },
       });
       while (true) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
         const { readsSteering, finishes, onCancel } = readState();
         if (readsSteering || finishes || (canceled && onCancel === "reads"))
           readSteering(sessionId);
         if (finishes || (canceled && onCancel !== "hangs")) break;
+        await changed.promise;
       }
       const stopReason = canceled ? "cancelled" : "end_turn";
       if (!canceled) replyWith(sessionId, `Read: ${known(sessionId).join(" | ")}`);
@@ -376,7 +392,7 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
           saidAll = true;
         }
         if (finishes) break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await changed.promise;
       }
       writeTranscriptStep(sessionId, {
         type: "PLANNER_RESPONSE",
@@ -830,7 +846,9 @@ process.stdin.on("data", (chunk: string) => {
       void handlePrompt(id, params);
     } else if (method === "session/cancel") {
       record({ event: "cancel", params });
+      record({ event: "cancel" });
       canceled = true;
+      wake();
     } else if (method === "session/delete" && id !== undefined) {
       const target = String(params.sessionId ?? "");
       record({ event: "session/delete", sessionId: target });

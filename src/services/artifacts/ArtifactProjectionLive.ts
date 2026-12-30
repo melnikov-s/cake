@@ -157,9 +157,10 @@ const projectionError = (operation: string, cause: unknown) =>
     message: cause instanceof Error ? cause.message : String(cause),
   });
 
+const safeSegment = (value: string) =>
+  segmentPattern.test(value) && value !== "." && value !== "..";
 const requireSafeSegment = (label: string, value: string) => {
-  if (!segmentPattern.test(value) || value === "." || value === "..")
-    throw new Error(`Unsafe ${label}`);
+  if (!safeSegment(value)) throw new Error(`Unsafe ${label}`);
   return value;
 };
 
@@ -587,11 +588,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
             let sessionsRemoved = 0;
             let lineagesRemoved = 0;
             for (const sessionName of sessionNames) {
-              try {
-                requireSafeSegment("session ID", sessionName);
-              } catch {
-                continue;
-              }
+              if (!safeSegment(sessionName)) continue;
               const sessionRoot = path.join(sessionsRoot, sessionName);
               const retainedLineages = retainedBySession.get(sessionName);
               const sessionType = yield* guard.validate(sessionRoot, "any");
@@ -605,11 +602,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
                 .pipe(Effect.mapError((cause) => projectionError("cleanup", cause)));
               yield* guard.validate(sessionRoot, "directory-or-missing");
               for (const lineageName of lineageNames) {
-                try {
-                  requireSafeSegment("lineage ID", lineageName);
-                } catch {
-                  continue;
-                }
+                if (!safeSegment(lineageName)) continue;
                 if (retainedLineages.has(lineageName)) continue;
                 yield* guard.removeTree(path.join(sessionRoot, lineageName));
                 lineagesRemoved += 1;

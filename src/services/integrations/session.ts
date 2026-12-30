@@ -64,7 +64,7 @@ import {
   type RuntimeRecoveryStorage,
   savedTurnOutcome,
 } from "../storage/RuntimeRecoveryStorage";
-import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
+import type { SessionBindingStorage, SessionBindingError } from "../storage/SessionBindingStorage";
 import { inputCardId } from "../../contracts/conversations/session-card";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
 import {
@@ -196,7 +196,7 @@ interface OpenContext {
   readonly disconnect?: Effect.Effect<void>;
   /** Called when `working` changes. */
   readonly onWorkChanged?: () => void;
-  readonly retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>;
+  readonly retain?: () => Effect.Effect<unknown, SessionRuntimeError, Scope.Scope>;
   /** Restart journal. Project Sessions of owners that implement recover save full inputs here. */
   readonly recovery?: RuntimeRecoveryStorage["Service"];
   /** Questions, visuals and widgets Cake published for this session's tool calls. */
@@ -637,8 +637,15 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   );
   const activity = options.onTurnActivityChanged ?? Effect.void;
   let { nativeRef } = binding;
+  // The SDK retains this callback beyond open(). Keep the calling operation's trace,
+  // but cancel outstanding and late saves when the owning session closes.
+  const nativeRefOwner = new AbortController();
+  yield* Effect.addFinalizer(() => Effect.sync(() => nativeRefOwner.abort()));
   const replaceNativeRef = async (next: string) => {
-    await callback(storage.replaceNativeRef(sessionId, { from: nativeRef, to: next }));
+    nativeRefOwner.signal.throwIfAborted();
+    await callback(storage.replaceNativeRef(sessionId, { from: nativeRef, to: next }), {
+      signal: nativeRefOwner.signal,
+    });
     nativeRef = next;
   };
   let dispatch: (event: IntegrationObservation) => void = receive;
@@ -695,6 +702,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     (value) =>
       Effect.gen(function* () {
         closed = true;
+        nativeRefOwner.abort();
         yield* Queue.shutdown(events);
         yield* PubSub.shutdown(updates);
         yield* PubSub.shutdown(lifecycle);
@@ -863,7 +871,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     editJournal(journal, (previous) =>
       previous?.inputs.length ? withState(previous, paused ? "stopped" : "active") : undefined,
     );
-  const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
+  const journalSafely = <E>(effect: Effect.Effect<void, E>, message: string) =>
     effect.pipe(
       Effect.catch((error) => Effect.logError(message, { ...identity(), error: safeError(error) })),
     );
@@ -1013,7 +1021,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       AcceptedTurn,
       "workLost"
     >,
-  ): Effect.fn.Return<void, unknown> {
+  ): Effect.fn.Return<
+    void,
+    | SessionRuntimeError
+    | SessionBindingError
+    | Effect.Error<ReturnType<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>>
+  > {
     switch (event.type) {
       case "background-over":
       // The turns that this one continued know how it ended.
@@ -2108,9 +2121,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         message: `Session ${sessionId}: work is still active. Wait for it to finish before resolving.`,
       });
   });
-  const withdrawForResolution = Effect.fn("Integrations.withdrawForResolution")(function* <E>(
-    reconcileCanceled?: ResolutionReconciliation<E>["canceled"],
-  ) {
+  const withdrawForResolution = Effect.fn("Integrations.withdrawForResolution")(function* <
+    E = never,
+  >(reconcileCanceled?: ResolutionReconciliation<E>["canceled"]) {
     const queue = session.queue;
     yield* assertIdleForResolution();
     resolved = true;

@@ -117,6 +117,7 @@ export async function startDelegation(
   );
   const until = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
     read.pipe(
+      // test-time: process — Wait for real Git, the fake CLI log or committed backend state; no shared notification.
       Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
       Effect.timeout("40 seconds"),
       Effect.tapError(() =>

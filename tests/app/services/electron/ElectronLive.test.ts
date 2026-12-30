@@ -3,6 +3,7 @@ import {
   ClientConnectionsLive,
 } from "../../../../src/services/clients/ClientConnections";
 import { EventEmitter } from "node:events";
+import { ConfigProvider } from "effect";
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import type { Menu, MenuItemConstructorOptions, PopupOptions } from "electron";
@@ -506,6 +507,12 @@ describe("ElectronLive client state", () => {
           Reflect.apply(item.click, undefined, []);
           callback?.();
         });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.useRealTimers();
+          }),
+        );
         // Chromium's native event wins the race with the renderer's composer request.
         owner.webContents.emit(
           "context-menu",
@@ -529,7 +536,7 @@ describe("ElectronLive client state", () => {
         ).toEqual({ action: "insert-model" });
         expect(native.popup).toHaveBeenCalledOnce();
         // The held native event is consumed; the generic edit menu never follows.
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 200)));
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(200));
         expect(native.popup).toHaveBeenCalledOnce();
       }),
   );
@@ -880,11 +887,14 @@ describe("ElectronLive client state", () => {
     { mode: "ordinary", smoke: undefined, activations: ["restore", "focus"] },
   ])("$mode second launches obey native activation policy", ({ smoke, activations }) =>
     Effect.gen(function* () {
-      vi.stubEnv("CAKE_ELECTRON_SMOKE", smoke);
       native.destroyed = false;
       native.windowShows = [];
       native.activations = [];
-      const context = yield* Layer.build(live);
+      const context = yield* Layer.build(live).pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ CAKE_ELECTRON_SMOKE: smoke })),
+        ),
+      );
       const electron = Context.get(context, Electron);
       yield* electron.start({
         flushWindowState: () => Effect.void,
@@ -1149,9 +1159,13 @@ describe("ElectronLive client state", () => {
   it.effect("the application menu shows the chosen Cake Chat shortcut", () =>
     Effect.gen(function* () {
       // A smoke process never registers system-wide shortcuts.
-      vi.stubEnv("CAKE_ELECTRON_SMOKE", "1");
+
       native.destroyed = false;
-      const context = yield* Layer.build(live);
+      const context = yield* Layer.build(live).pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ CAKE_ELECTRON_SMOKE: "1" })),
+        ),
+      );
       const electron = Context.get(context, Electron);
       yield* electron.start(windowLifecycle);
       Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");

@@ -45,6 +45,11 @@ const model = {
  */
 export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] = []) => {
   /** The running turn of each session. */
+  let nextChange = Promise.withResolvers<void>();
+  const changed = () => {
+    nextChange.resolve();
+    nextChange = Promise.withResolvers<void>();
+  };
   const turns = new Map<string, PromiseWithResolvers<void>>();
   const reportsOnly = new Set<string>();
   /** Sessions that accept a message and do not start on it. */
@@ -121,9 +126,11 @@ export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] =
             if (reportsOnly.has(sessionId) && text !== "work") return;
             const turn = Promise.withResolvers<void>();
             turns.set(sessionId, turn);
+            changed();
             stream(true);
             await turn.promise.finally(() => {
               turns.delete(sessionId);
+              changed();
               stream(false);
             });
           },
@@ -132,7 +139,14 @@ export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] =
       },
     }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
   );
-  return { layer, turns, reportsOnly, held, progress };
+  return {
+    layer,
+    turns,
+    turnChanged: Effect.promise(() => nextChange.promise),
+    reportsOnly,
+    held,
+    progress,
+  };
 };
 
 const chatControl = { tools: [], invoke: async () => ({}) };

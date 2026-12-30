@@ -103,6 +103,7 @@ export async function speakToCapture(page: Page) {
   await page.evaluate(() => {
     // SAFETY: installCaptureMicrophone put the page's own worklet node there.
     const processor = Reflect.get(globalThis, "captureDictationProcessor") as AudioWorkletNode;
+    // test-time: process — Supply a continuous microphone waveform to the actual audio worklet.
     setInterval(() => {
       const level = 0.05 + 0.05 * Math.abs(Math.sin(performance.now() / 170));
       processor.port.dispatchEvent(

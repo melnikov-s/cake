@@ -1,3 +1,4 @@
+import { observedSnapshot } from "../../helpers/observed-snapshot";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -110,15 +111,14 @@ const waitForAnswer = Effect.fn("fixture.waitForAnswer")(function* (
   text: string,
   streaming = false,
 ) {
-  return yield* handle.snapshot().pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced("50 millis"),
-      until: (snapshot) =>
-        snapshot.streaming === streaming &&
-        snapshot.parts.some(
-          (part) => part.kind === "text" && part.role === "assistant" && part.text === text,
-        ),
-    }),
+  return yield* observedSnapshot(
+    handle,
+    (snapshot) =>
+      snapshot.streaming === streaming &&
+      snapshot.parts.some(
+        (part) => part.kind === "text" && part.role === "assistant" && part.text === text,
+      ),
+  ).pipe(
     Effect.timeout("15 seconds"),
     Effect.tapError(() =>
       handle.snapshot().pipe(
@@ -132,11 +132,11 @@ const waitForAnswer = Effect.fn("fixture.waitForAnswer")(function* (
 });
 const waitForDelivery = Effect.gen(function* () {
   const families = yield* SessionFamilyStorage;
-  yield* families.state().pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced("50 millis"),
-      until: (state) => state.turns.length === 0,
-    }),
+  yield* families.changes().pipe(
+    Stream.mapEffect(() => families.state()),
+    Stream.filter((state) => state.turns.length === 0),
+    Stream.runHead,
+    Effect.flatMap(Effect.fromOption),
     Effect.timeout("10 seconds"),
   );
 });
@@ -146,6 +146,7 @@ const waitForSettlement = Effect.gen(function* () {
   const bindings = yield* SessionBindingStorage;
   yield* bindings.get(sessionId).pipe(
     Effect.repeat({
+      // test-time: process — Observe the saved binding, not the earlier in-memory answer, before killing Cake.
       schedule: Schedule.spaced("50 millis"),
       until: (binding) => binding !== undefined && !binding.pendingTurns?.length,
     }),
@@ -426,6 +427,7 @@ try {
         assert.match(body, /sessions.handoffs/);
         yield* sessions.currentStatus({ ...location, sessionId: current }).pipe(
           Effect.repeat({
+            // test-time: process — Wait for a session owned by another backend to finish writing.
             schedule: Schedule.spaced("50 millis"),
             until: (s) => !s?.streaming && !s?.writing && !s?.pending,
           }),
@@ -462,6 +464,7 @@ try {
             })
             .pipe(
               Effect.repeat({
+                // test-time: process — Observe the transcript on disk after the external worker finishes.
                 schedule: Schedule.spaced("50 millis"),
                 until: (p) => p.messages.some((m) => m.text === "Dialogue intact"),
               }),
@@ -517,6 +520,7 @@ async function checkRestart() {
         const sinceRestart = Effect.promise(calls).pipe(Effect.map((log) => log.slice(before)));
         const recovered = yield* sinceRestart.pipe(
           Effect.repeat({
+            // test-time: process — Count distinct calls in the restarted integration's external log.
             schedule: Schedule.spaced("50 millis"),
             until: (log) => new Set(log.map((call) => call.nativeRef)).size >= 129,
           }),

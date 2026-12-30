@@ -51,9 +51,11 @@ const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 
 async function eventually(probe, message) {
   const deadline = Date.now() + 12_000;
+  // test-time: watchdog — Bound observation of the validation queue in another process.
   while (Date.now() < deadline) {
     const value = probe();
     if (value) return value;
+    // test-time: process — Recheck externally written job markers without spinning.
     await delay(25);
   }
   assert.fail(message);
@@ -482,6 +484,7 @@ test(
     f.release("typecheck");
     await success(typecheck);
     await f.started("waiting-typecheck");
+    // test-time: measurement — Check a queued light job cannot cut ahead of a running typecheck.
     await delay(1_000);
     f.absent("knip");
     f.release("format");
@@ -523,6 +526,7 @@ test(
     const order = Object.keys(jobs);
     for (const [index, name] of order.entries()) {
       await f.started(name);
+      // test-time: measurement — Catch jobs starting out of order across the process scheduler's wake cycle.
       await delay(1_000);
       for (const later of order.slice(index + 1)) f.absent(later);
       assert.equal(sideQueueState("typecheck", f.path).running, 1);
@@ -690,6 +694,7 @@ test(
     await f.started("elsewhere");
     f.release("reader");
     await reader.exit;
+    // test-time: measurement — Check the writer cannot run while the second reader still holds its lease.
     await delay(600);
     f.absent("writer");
     f.release("reader-2");
@@ -809,6 +814,7 @@ test(
     assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 2 });
 
     finish(olderTests);
+    // test-time: measurement — Check pending tests do not jump the queue during the older job's handoff.
     await delay(1_000);
     f.absent("tests");
     admit(olderTypecheck);
@@ -858,6 +864,7 @@ test(
       () => /position 1 \(3\/3 running, one for a merge check\)/.test(sessions.d.stderr()),
       `The wait was not explained: ${sessions.d.stderr()}`,
     );
+    // test-time: measurement — Observe process admission through a lane handoff while the next job is blocked.
     await delay(1_000);
     f.absent("d");
     f.release("b");
@@ -869,6 +876,7 @@ test(
       () => sideQueueState("merge", f.path).running === 0,
       `The first step never ended: ${check.output()}`,
     );
+    // test-time: measurement — Check that the next process stays queued while another job has priority.
     await delay(1_000);
     f.absent("e");
     assert.deepEqual(mergeCheckState(f.path), { holdsPlace: true });
@@ -1002,6 +1010,7 @@ test(
     await f.started("tests");
     f.release("old-1");
     await success(sessions["old-1"]);
+    // test-time: measurement — Catch a blocked fourth session starting as the oldest process exits.
     await delay(1_500);
     f.absent("old-4");
     f.release("old-2");

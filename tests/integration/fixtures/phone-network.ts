@@ -6,6 +6,7 @@ interface PhoneConnection {
   closedAt?: number;
   bytesDown: number;
   bytesUp: number;
+  receivedFromPhone: number;
   cut(): void;
 }
 
@@ -15,14 +16,43 @@ interface PhoneConnection {
  */
 export function phoneNetwork() {
   const connections: PhoneConnection[] = [];
+  // Keep blocked bytes in order and wake the transfer on reconnect or close.
+  const gate = () => {
+    let blocked: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+    return {
+      get silent() {
+        return blocked !== undefined;
+      },
+      set silent(value: boolean) {
+        if (value) blocked ??= Promise.withResolvers<void>();
+        else {
+          blocked?.resolve();
+          blocked = undefined;
+        }
+      },
+      resumed: () => blocked?.promise,
+    };
+  };
+  const down = gate(),
+    up = gate();
   const conditions = {
     /** Undefined means unlimited. */
     downBytesPerSecond: undefined as number | undefined,
     upBytesPerSecond: undefined as number | undefined,
     delayMs: 0,
     /** Nothing arrives in this direction any more, but no side learns that. */
-    silentDown: false,
-    silentUp: false,
+    get silentDown() {
+      return down.silent;
+    },
+    set silentDown(value: boolean) {
+      down.silent = value;
+    },
+    get silentUp() {
+      return up.silent;
+    },
+    set silentUp(value: boolean) {
+      up.silent = value;
+    },
     /** New connections are refused. */
     offline: false,
   };
@@ -33,7 +63,7 @@ export function phoneNetwork() {
     from: Duplex,
     to: Duplex,
     rate: () => number | undefined,
-    silent: () => boolean,
+    resumed: () => Promise<void> | undefined,
     count: (bytes: number) => void,
   ) => {
     const waiting: { data: Buffer; at: number }[] = [];
@@ -44,10 +74,19 @@ export function phoneNetwork() {
       running = true;
       while (waiting.length && !to.destroyed) {
         const next = waiting[0]!;
+        // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
         const early = next.at - Date.now();
+        // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
         if (early > 0) await new Promise((done) => setTimeout(done, early));
-        if (silent()) {
-          await new Promise((done) => setTimeout(done, 20));
+        const blocked = resumed();
+        if (blocked) {
+          const closed = Promise.withResolvers<void>();
+          to.once("close", closed.resolve);
+          try {
+            await Promise.race([blocked, closed.promise]);
+          } finally {
+            to.off("close", closed.resolve);
+          }
           continue;
         }
         const limit = rate();
@@ -59,8 +98,11 @@ export function phoneNetwork() {
         to.write(piece);
         // Timers are coarse, so small pieces share one wait instead of each taking a whole one.
         if (limit) {
+          // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
           freeAt = Math.max(freeAt, Date.now()) + (piece.length / limit) * 1000;
+          // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
           const wait = freeAt - Date.now();
+          // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
           if (wait > 4) await new Promise((done) => setTimeout(done, wait));
         }
       }
@@ -80,6 +122,7 @@ export function phoneNetwork() {
     connections,
     /** Carries a page's file. `silentDown` and `offline` only concern WebSockets. */
     download: async (from: Readable, to: Writable) => {
+      // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
       await new Promise((done) => setTimeout(done, conditions.delayMs * 2));
       for await (const chunk of from) {
         // SAFETY: a response without an encoding yields Buffers.
@@ -89,8 +132,11 @@ export function phoneNetwork() {
           const piece = rest.subarray(0, rate ? Math.max(1, Math.ceil(rate / 50)) : rest.length);
           rest = rest.subarray(piece.length);
           if (rate) {
+            // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
             downlinkFree = Math.max(downlinkFree, Date.now()) + (piece.length / rate) * 1000;
+            // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
             const wait = downlinkFree - Date.now();
+            // test-time: process — This network simulator paces real WebKit traffic to model latency and bandwidth.
             if (wait > 1) await new Promise((done) => setTimeout(done, wait));
           }
           to.write(piece);
@@ -108,6 +154,7 @@ export function phoneNetwork() {
         openedAt: Date.now(),
         bytesDown: 0,
         bytesUp: 0,
+        receivedFromPhone: 0,
         cut: () => {
           connection.closedAt ??= Date.now();
           phone.destroy();
@@ -115,19 +162,22 @@ export function phoneNetwork() {
         },
       };
       connections.push(connection);
+      phone.on("data", (data: Buffer) => {
+        connection.receivedFromPhone += data.length;
+      });
       phone.on("close", () => (connection.closedAt ??= Date.now()));
       carry(
         phone,
         cake,
         () => conditions.upBytesPerSecond,
-        () => conditions.silentUp,
+        up.resumed,
         (bytes) => (connection.bytesUp += bytes),
       );
       carry(
         cake,
         phone,
         () => conditions.downBytesPerSecond,
-        () => conditions.silentDown,
+        down.resumed,
         (bytes) => (connection.bytesDown += bytes),
       );
     },

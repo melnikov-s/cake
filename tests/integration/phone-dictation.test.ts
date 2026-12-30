@@ -31,6 +31,7 @@ const { defaultBrowserType: _safari, ...tablet } = devices["iPad Pro 11 landscap
 /** A directory with @excalidraw/excalidraw@0.18.1 installed, as Cake's widget-packages has it. */
 const widgetPackages = process.env.CAKE_TEST_WIDGET_PACKAGES;
 const shots = ".visual-captures/phone-dictation";
+// test-time: measurement — Model audio duration and network dropouts against WebKit's real capture clock.
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const composerOf = (page: Page) => page.locator('[data-slot="composer-dock"] textarea').first();
@@ -295,7 +296,10 @@ describe("dictation on a phone", () => {
           network.conditions.offline = true;
           network.cut();
           await browserExpect(page.getByText(/^Not connected\. Still recording/)).toBeVisible();
-          await pause(3_000);
+          const disconnectedAt = await recordedSeconds(page);
+          await browserExpect
+            .poll(() => recordedSeconds(page), { timeout: 10_000 })
+            .toBeGreaterThanOrEqual(disconnectedAt + 3);
           const before = await recordedSeconds(page);
           await button(page, "Add text to message").tap();
           await browserExpect(page.getByText("Waiting for the connection…")).toBeVisible();
@@ -568,6 +572,7 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
           await page.evaluate(() => (document.documentElement.dataset.testSilent = "true"));
           await button(page, "Dictate").tap();
           await browserExpect(barOf(page)).toHaveAttribute("data-phase", "starting");
+          // test-time: measurement — Verify the stuck WebKit microphone stays in startup until its actual deadline.
           await pause(4_600);
           await browserExpect(barOf(page)).toHaveAttribute("data-phase", "starting", {
             timeout: 1,
@@ -661,6 +666,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
           const sizeOf = () => network.connections.reduce((sum, { bytesUp }) => sum + bytesUp, 0);
           // Bytes of an idle page, to tell them from the recording's.
           const idleFrom = sizeOf();
+          // test-time: measurement — Sample five seconds of idle WebKit traffic to subtract from the capture.
           await pause(5_000);
           const idlePerSecond = (sizeOf() - idleFrom) / 5;
 
@@ -688,6 +694,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
                     final: offset + 51_200 >= pcm.length,
                   }),
                 );
+                // test-time: measurement — Pace traffic during a real speech capture throughput measurement.
                 yield* Effect.sleep("800 millis");
               }
               const state = yield* dictation.value.observeState().pipe(Stream.runHead);
@@ -700,7 +707,9 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
           const pressedAt = Date.now();
           await button(page, "Transcribe and send").tap();
           await browserExpect(sent.last()).toBeVisible({ timeout: 60_000 });
+          // test-time: measurement — Measure end-to-end WebKit transcription latency after Done.
           const textMs = Date.now() - pressedAt;
+          // test-time: measurement — Prorate idle traffic over the measured recording interval.
           const bytes = sizeOf() - from - idlePerSecond * ((pressedAt - startedAt) / 1000);
           const heard = await sent.last().innerText();
           const errorRate = wordErrorRate(speech.text, heard.replace(/^You\n+/, ""));
@@ -864,6 +873,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
           await browserExpect(composerOf(page)).not.toHaveValue("");
           const heard = await composerOf(page).inputValue();
           console.log(
+            // test-time: measurement — Report native speech recognition wall time in the WebKit benchmark.
             JSON.stringify({ engine: "webkit", textAfterDoneMs: Date.now() - pressedAt, heard }),
           );
           expect(wordErrorRate(speech.text, heard)).toBeLessThan(0.08);

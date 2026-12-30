@@ -1,6 +1,7 @@
+import { milestones } from "../../../helpers/milestones";
 import { it } from "@effect/vitest";
 import { Effect, Fiber, Stream } from "effect";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import type {
   CakeIntegration,
@@ -54,7 +55,9 @@ function makeMinimalCustomIntegration({ namesTurns = true } = {}) {
     ...(namesTurns ? { activeTurnIds: [...active.keys()] } : null),
   });
 
+  const changes = milestones();
   const publish = () => {
+    changes.changed();
     emitCurrent?.({ type: "snapshot", snapshot: snapshot() });
   };
 
@@ -146,6 +149,7 @@ function makeMinimalCustomIntegration({ namesTurns = true } = {}) {
 
   return {
     integration,
+    changes,
     submitted,
     framedInputs,
     active,
@@ -156,18 +160,6 @@ function makeMinimalCustomIntegration({ namesTurns = true } = {}) {
     },
   };
 }
-
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-  return yield* Effect.die(new Error("Timed out waiting for host queue state"));
-});
 
 it.live(
   "gives queue-less integrations declaring capabilities.queue full queue edit, move, remove, pause, sendNow, steer, and host.input framing",
@@ -195,6 +187,7 @@ it.live(
             Stream.runForEach((event) =>
               Effect.sync(() => {
                 if (event._tag === "TurnSettled") {
+                  harness.changes.changed();
                   settled.push({
                     turnId: event.turnId,
                     outcome: event.outcome,
@@ -231,7 +224,7 @@ it.live(
           expect(yield* handle.inputReceipt!(t4)).toBe("canceled");
           expect(yield* handle.inputReceipt!(t3)).toBe("pending");
           expect(yield* handle.inputReceipt!(t1)).toBe("consumed");
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) => list.some((s) => s.turnId === t4 && s.outcome === "aborted"),
           );
@@ -247,7 +240,7 @@ it.live(
           expect((yield* handle.snapshot()).queuePaused).toBe(true);
           harness.active.get(t1)?.finish("Done 1");
           harness.active.get(t3)?.finish("Done 3");
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) =>
               list.some((s) => s.turnId === t1 && s.outcome === "complete") &&
@@ -261,7 +254,7 @@ it.live(
           expect(harness.active.has(t5)).toBe(true);
           expect((yield* handle.snapshot()).queuePaused).toBe(true);
           harness.active.get(t5)?.finish("Done 5");
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) => list.some((s) => s.turnId === t5 && s.outcome === "complete"),
           );
@@ -270,7 +263,7 @@ it.live(
 
           // Resume queue drains t2 automatically.
           yield* handle.setQueuePaused(false);
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => harness.active.has(t2)),
             Boolean,
           );
@@ -279,16 +272,16 @@ it.live(
           // Queue t6 while t2 is running, then sendQueuedMessageNow interrupts t2 and runs t6 immediately.
           const t6 = yield* handle.followUp("Jump ahead");
           yield* handle.sendQueuedMessageNow(t6);
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => harness.active.has(t6)),
             Boolean,
           );
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) => list.some((s) => s.turnId === t2 && s.outcome === "aborted"),
           );
           harness.active.get(t6)?.finish("Done 6");
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) => list.some((s) => s.turnId === t6 && s.outcome === "complete"),
           );
@@ -314,6 +307,7 @@ it.live(
             Stream.runForEach((event) =>
               Effect.sync(() => {
                 if (event._tag === "TurnSettled") {
+                  harness.changes.changed();
                   settled.push({
                     turnId: event.turnId,
                     outcome: event.outcome,
@@ -329,7 +323,7 @@ it.live(
           const t1 = yield* handle.prompt("Work");
           const t2 = yield* handle.followUp("Waiting human");
           yield* handle.abort({ by: "user" });
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) => list.some((s) => s.turnId === t1 && s.outcome === "aborted"),
           );
@@ -339,7 +333,12 @@ it.live(
           // Advance failure on human message keeps it queued and paused.
           harness.setFailNextSubmit("Backend offline");
           yield* handle.setQueuePaused(false);
-          yield* until(handle.snapshot(), (snap) => snap.queuePaused === true);
+          yield* handle.updates.pipe(
+            Stream.filterEffect(() =>
+              handle.snapshot().pipe(Effect.map((snap) => snap.queuePaused === true)),
+            ),
+            Stream.runHead,
+          );
           expect((yield* handle.listQueuedMessages()).followUp).toEqual(["Waiting human"]);
           expect(
             (yield* handle.snapshot()).diagnostics.some((d) => d.includes("Backend offline")),
@@ -360,7 +359,7 @@ it.live(
           const tCross = yield* handle.followUp(crossPayload);
           harness.setFailNextSubmit("Temporary outage");
           harness.active.get(t3)?.finish("Done 3");
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled),
             (list) => list.some((s) => s.turnId === tCross && s.outcome === "failed"),
           );
@@ -413,8 +412,10 @@ it.live("recovers queued and consumed turns across a Cake restart using the host
         yield* session.handle.lifecycle.pipe(
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              if (event._tag === "TurnSettled")
+              if (event._tag === "TurnSettled") {
                 settled.push({ turnId: event.turnId, outcome: event.outcome });
+                harness.changes.changed();
+              }
             }),
           ),
           // Reconnect can publish the recovered settlement as soon as this fiber
@@ -424,16 +425,16 @@ it.live("recovers queued and consumed turns across a Cake restart using the host
 
         yield* session.replay;
         // t1 was already answered in the native snapshot, so host queue settles it and advances to t2!
-        yield* until(
+        yield* harness.changes.until(
           Effect.sync(() => settled),
           (list) => list.some((s) => s.turnId === t1Id && s.outcome === "complete"),
         );
-        yield* until(
+        yield* harness.changes.until(
           Effect.sync(() => harness.active.has(t2Id)),
           Boolean,
         );
         harness.active.get(t2Id)?.finish("Recovered t2");
-        yield* until(
+        yield* harness.changes.until(
           Effect.sync(() => settled),
           (list) => list.some((s) => s.turnId === t2Id && s.outcome === "complete"),
         );
@@ -472,13 +473,13 @@ it.live.each([
             configuration,
             onTurnSettled: ({ turnId, outcome, result }) =>
               Effect.sync(() => {
+                harness.changes.changed();
                 settled.push(`${turnId === running ? "running" : "waiting"} ${outcome}`);
                 if (outcome === "complete") expect(result?.text).toMatch(/^Reply: /);
               }),
           });
           const { handle, replay } = session;
           yield* replay;
-          yield* Effect.sleep("100 millis");
           expect(settled).toEqual([]);
           expect(harness.submitted.map(({ turnId }) => turnId)).toEqual([running]);
           expect(yield* handle.snapshot()).toMatchObject({
@@ -488,22 +489,21 @@ it.live.each([
           expect((yield* handle.listQueuedMessages()).followUp).toEqual(["Then this"]);
 
           harness.active.get(running)?.finish();
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled.length),
             (count) => count === 1,
           );
           expect(settled).toEqual(["running complete"]);
           if (paused) {
-            yield* Effect.sleep("100 millis");
             expect(harness.active.size).toBe(0);
             yield* handle.setQueuePaused(false);
           }
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => harness.active.has(waiting)),
             Boolean,
           );
           harness.active.get(waiting)?.finish();
-          yield* until(
+          yield* harness.changes.until(
             Effect.sync(() => settled.length),
             (count) => count === 2,
           );
@@ -535,14 +535,17 @@ it.live("fails a turn that the agent no longer works on after a Cake restart, an
         const session = yield* openIntegrationSession({
           configuration,
           onTurnSettled: ({ turnId, outcome, message }) =>
-            Effect.sync(() => void (outcome === "failed" && failures.set(turnId, message))),
+            Effect.sync(() => {
+              if (outcome === "failed") failures.set(turnId, message);
+              harness.changes.changed();
+            }),
         });
         yield* session.replay;
-        yield* until(
+        yield* harness.changes.until(
           Effect.sync(() => harness.active.has(waiting)),
           Boolean,
         );
-        yield* until(
+        yield* harness.changes.until(
           Effect.sync(() => failures.size),
           (count) => count === 1,
         );
@@ -559,13 +562,14 @@ it.live("fails a turn that the agent no longer works on after a Cake restart, an
 it.live("keeps a turn whose send was canceled when the agent already had the message", () =>
   Effect.gen(function* () {
     const root = yield* temporaryRoot;
-    const { integration, active } = makeMinimalCustomIntegration();
+    const harness = makeMinimalCustomIntegration();
+    const { integration, active } = harness;
     const signals: (AbortSignal | undefined)[] = [];
     yield* inBackend(
       Effect.gen(function* () {
         const { handle } = yield* openSession;
         const sending = yield* handle.prompt("Already out").pipe(Effect.forkChild);
-        yield* until(
+        yield* harness.changes.until(
           Effect.sync(() => active.size),
           (size) => size === 1,
         );
@@ -573,8 +577,18 @@ it.live("keeps a turn whose send was canceled when the agent already had the mes
         expect(signals[0]?.aborted).toBe(true);
         const [turnId = ""] = active.keys();
         expect(yield* handle.currentTurnIds()).toEqual([turnId]);
+        const ended = yield* handle.lifecycle.pipe(
+          Stream.filter((event) => event._tag === "TurnSettled" && event.turnId === turnId),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
         active.get(turnId)?.finish("Done");
-        yield* until(handle.currentTurnIds(), (ids) => ids.length === 0);
+        yield* Fiber.join(ended);
+        // TurnSettled precedes the settlement hooks. The host drops the ID after they finish.
+        const run = Effect.runPromiseWith(yield* Effect.context());
+        yield* Effect.promise(() =>
+          vi.waitFor(async () => expect(await run(handle.currentTurnIds())).toEqual([])),
+        );
       }),
       root,
       {
@@ -586,7 +600,10 @@ it.live("keeps a turn whose send was canceled when the agent already had the mes
             async submit(input, signal) {
               signals.push(signal);
               await session.submit(input);
-              await new Promise((resolve) => setTimeout(resolve, 100));
+              await new Promise<void>((resolve) => {
+                if (signal?.aborted) resolve();
+                else signal?.addEventListener("abort", () => resolve(), { once: true });
+              });
             },
           };
         },

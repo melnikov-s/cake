@@ -104,8 +104,13 @@ it.live("counts the commits after the running build, and only on its branch", ()
 it.live("tells about a new commit when it is made", () =>
   withBuilds((service) =>
     Effect.gen(function* () {
+      // Stream subscription first resolves the Git directory asynchronously. The real Node
+      // watcher, not the fork of the reader, marks the point at which a commit is observable.
+      const watches = () =>
+        process.getActiveResourcesInfo().filter((kind) => kind === "FSEventWrap").length;
+      const before = watches();
       const change = yield* service.checkoutChanges().pipe(Stream.runHead, Effect.forkChild);
-      yield* Effect.sleep("200 millis");
+      yield* Effect.promise(() => vi.waitFor(() => expect(watches()).toBeGreaterThan(before)));
       commit("a");
       expect((yield* Fiber.join(change).pipe(Effect.timeout("5 seconds")))._tag).toBe("Some");
     }),

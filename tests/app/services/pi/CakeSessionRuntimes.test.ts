@@ -128,7 +128,7 @@ describe("CakeSessionRuntimes", () => {
           },
         })
         .pipe(Effect.forkScoped);
-      for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+      yield* TestClock.adjust(0);
       assert.deepEqual(starts, [undefined]);
       yield* Deferred.succeed(release, undefined);
       assert.equal((yield* Fiber.join(saved))._tag, "Failure");

@@ -37,6 +37,7 @@ it("compiled standalone host serves the shared browser shell independently of cw
     child.once("error", reject);
     child.once("exit", resolve);
   });
+  // test-time: watchdog — Kill the child backend if it fails to exit.
   const timeout = setTimeout(() => child.kill("SIGKILL"), 30_000);
   try {
     const url = await new Promise<string>((resolve, reject) => {

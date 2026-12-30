@@ -205,6 +205,7 @@ test("remote Electron loads backend widgets and companion actions, then Pi revie
   server.stderr.on("data", (chunk: Buffer) => {
     output += chunk.toString();
   });
+  // test-time: watchdog — Terminate the remote widget server on timeout.
   const timeout = setTimeout(() => server.kill("SIGKILL"), 65_000);
   // Compiled document capabilities belong to this RPC connection, including during native capture.
   const widgetScope = await Effect.runPromise(Scope.make());

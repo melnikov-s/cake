@@ -22,9 +22,7 @@ const project = "/project";
 const chatId = projectChatSessionId(project);
 const scope = { chatId };
 
-const withChat = <A, E>(
-  use: Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>,
-): Effect.Effect<A, unknown> =>
+const withChat = <A, E>(use: Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>) =>
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "cake-chat-memory-domain-"))),

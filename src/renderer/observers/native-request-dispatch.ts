@@ -14,9 +14,9 @@ export const createNativeRequestDispatch = (
   const controller = new AbortController();
   const accepted = new Set<string>();
   return {
-    dispatch(
+    dispatch<Failure>(
       requestId: string,
-      response: Effect.Effect<void, unknown, CakeIpcClient>,
+      response: Effect.Effect<void, Failure, CakeIpcClient>,
       context: string,
     ) {
       if (controller.signal.aborted || accepted.has(requestId)) return;

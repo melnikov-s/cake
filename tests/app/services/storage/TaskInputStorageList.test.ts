@@ -31,15 +31,16 @@ const fixture = <A, E>(work: (root: string) => Effect.Effect<A, E, TaskInputStor
     (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
   );
 const seed = (root: string, count: number) =>
-  Effect.promise(() =>
-    Promise.all(
-      Array.from({ length: count }, (_, index) =>
+  Effect.forEach(
+    Array.from({ length: count }, (_, index) => index),
+    (index) =>
+      Effect.promise(() =>
         writeFile(
           join(root, "task-inputs", "inputs", `${reference(index).id}.json`),
           JSON.stringify({ ownerSessionId: owner, reference: reference(index) }),
         ),
       ),
-    ),
+    { concurrency: 8, discard: true },
   );
 const resetReads = () => {
   vi.mocked(readFile).mockClear();

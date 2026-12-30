@@ -82,7 +82,7 @@ describe("attention admission that never answers", () => {
           "prompt",
         )
         .pipe(Effect.scoped, Effect.forkChild);
-      for (let turn = 0; turn < 200 && f.submissions.length === 0; turn++) yield* Effect.yieldNow;
+      yield* f.submitted;
       expect(f.submissions.map((input) => input.text)).toEqual([
         expect.stringContaining("Unrelated question"),
       ]);

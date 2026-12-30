@@ -256,7 +256,9 @@ for (const mode of [
             let y = row.getBoundingClientRect().y;
             for (let frame = 0; frame < 300; frame++) {
               // What the frame painted, after its layout corrections.
-              await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+              await new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)),
+              );
               const next = row.getBoundingClientRect().y;
               if (count() > before) return next - y;
               y = next;
@@ -264,6 +266,7 @@ for (const mode of [
             return undefined;
           });
           expect(Math.abs(moved!)).toBeLessThanOrEqual(1);
+          // test-time: measurement — Detect a second automatic range load after the first page arrives.
           await page.waitForTimeout(300);
           await expect(ranges).toHaveCount(loaded);
         }

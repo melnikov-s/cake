@@ -23,6 +23,7 @@ const chats = [
 
 /** Real Pi runtime handles and catalog, with a fake Pi that records each run it starts. */
 function deliveryFixture() {
+  const bothStarted = Promise.withResolvers<void>();
   const started: string[] = [];
   const runtimes = makeCakeSessionRuntimesLayer({
     sessionIds: () => Stream.empty,
@@ -41,6 +42,7 @@ function deliveryFixture() {
           snapshot: async () => ({ ...(await runtime.snapshot()), sessionId }),
           prompt: async (text) => {
             started.push(`${sessionId}: ${text}`);
+            if (started.length === 2) bothStarted.resolve();
           },
         };
       }),
@@ -100,12 +102,10 @@ function deliveryFixture() {
           Effect.forkChild,
         ),
     );
-    // Let both sends finish if they can, then pass the deadline a stuck admission would hit.
-    for (let turn = 0; turn < 10_000 && sends.some((send) => !send.pollUnsafe()); turn++)
-      yield* Effect.yieldNow;
-    yield* TestClock.adjust(DELIVERY_RUNTIME_TIMEOUT);
+    // The caller must get its receipt even with a permanently stalled subscriber.
     const results = yield* Effect.forEach(sends, Fiber.join);
-    for (let turn = 0; turn < 200 && started.length < 2; turn++) yield* Effect.yieldNow;
+    yield* Effect.promise(() => bothStarted.promise);
+    yield* TestClock.adjust(DELIVERY_RUNTIME_TIMEOUT);
     return results;
   });
   return { layer, started, open, sendToBoth };

@@ -513,7 +513,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
           document.dispatchEvent(new Event("visibilitychange"));
         });
         network.cut();
-        await page.waitForTimeout(300);
+
         await page.evaluate(() => {
           Object.defineProperty(document, "visibilityState", {
             value: "visible",
@@ -551,7 +551,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         const opening = next.goto(address);
         const label = (text: string) => next.getByText(text, { exact: true }).first();
         await browserExpect(label("Loading Cake")).toBeVisible();
-        await next.waitForTimeout(400);
+
         await shot(next, `${name}-first-paint`);
         await opening;
         await browserExpect(label("Connecting")).toBeVisible();
@@ -651,6 +651,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         await browserExpect(next.locator(".transcript").getByText(text).last()).toBeVisible({
           timeout: 60_000,
         });
+        // test-time: measurement — Include post-render WebKit socket bytes in the three-second transfer sample.
         await next.waitForTimeout(3000);
         results.push({
           visit,

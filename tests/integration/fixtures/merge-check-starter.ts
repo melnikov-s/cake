@@ -6,6 +6,7 @@ import { makeMergeCheckProcessesLive } from "../../../src/services/worktrees/Mer
 /** A process that starts one check and prints what it saves. Then it ends, or waits to be killed. */
 const [, , how, directory = "", script = ""] = process.argv;
 // The check does not keep this process running.
+// test-time: process — The disposable starter stays alive until Cake stops it.
 if (how !== "exits") setInterval(() => {}, 60_000);
 
 await Effect.runPromise(

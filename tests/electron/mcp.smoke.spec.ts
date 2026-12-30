@@ -102,6 +102,7 @@ export default (pi) => {
     const backendExit = backend
       ? new Promise<void>((resolve) => backend.once("exit", () => resolve()))
       : Promise.resolve();
+    // test-time: watchdog — Terminate the external MCP backend if the test hangs.
     const backendTimeout = backend ? setTimeout(() => backend.kill("SIGKILL"), 115_000) : undefined;
     if (backend) {
       let output = "";

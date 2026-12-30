@@ -45,7 +45,7 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
     handleExtensionCompanionScheme();
   },
   initializeDeveloperTools,
-}: MainApplicationOptions): Effect.fn.Return<void, unknown, Electron | RendererRequestCoordinator> {
+}: MainApplicationOptions) {
   yield* Effect.annotateCurrentSpan({
     "cake.application": "main",
     "cake.process": "electron-main",

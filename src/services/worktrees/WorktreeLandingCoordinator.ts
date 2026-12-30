@@ -180,7 +180,7 @@ export interface QueueDecision extends Pick<
 export interface WorktreeLandingCoordinatorService {
   readonly recordQueue: (decisions: readonly QueueDecision[]) => Effect.Effect<void>;
   readonly state: SubscriptionRef.SubscriptionRef<WorktreeLandingCoordinatorState>;
-  readonly fibers: FiberMap.FiberMap<string>;
+  readonly fibers: FiberMap.FiberMap<string, unknown, { readonly message: string }>;
 }
 
 /** Process-scoped transient owner for authoritative Managed Worktree landing workflows. */
@@ -209,7 +209,7 @@ export const WorktreeLandingCoordinatorLive = Layer.effect(
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
-    const fibers = yield* FiberMap.make<string>();
+    const fibers = yield* FiberMap.make<string, unknown, { readonly message: string }>();
     let previous = new Map<string, QueueDecision>();
     const recordQueue = Effect.fnUntraced(function* (decisions: readonly QueueDecision[]) {
       if (!decisions.length && !previous.size) return;

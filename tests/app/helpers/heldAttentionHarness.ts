@@ -59,6 +59,7 @@ export function heldAttentionHarness(
   options: { initialTodos?: ProjectTodos; files?: Map<string, string> } = {},
 ) {
   const storage = familyStorageHarness(options.files);
+  const submitted = Promise.withResolvers<void>();
   const submissions: Parameters<CakeSessionHandle["submit"]>[0][] = [];
   const acquired: string[] = [];
   const receipts = new Map<string, "pending" | "consumed" | "canceled">();
@@ -79,6 +80,7 @@ export function heldAttentionHarness(
       Effect.sync(() => {
         const turnId = crypto.randomUUID();
         submissions.push({ turnId, delivery: "prompt", text, attachments: [], markdown: false });
+        submitted.resolve();
         receipts.set(turnId, "pending");
         return turnId;
       }),
@@ -117,6 +119,7 @@ export function heldAttentionHarness(
           });
         if (!receipts.has(input.turnId)) {
           submissions.push(input);
+          submitted.resolve();
           receipts.set(input.turnId, state.cancelOnSubmit ? "canceled" : "pending");
         }
         state.afterSubmit?.();
@@ -166,6 +169,7 @@ export function heldAttentionHarness(
     storage,
     state,
     submissions,
+    submitted: Effect.promise(() => submitted.promise),
     receipts,
     acquired,
   };

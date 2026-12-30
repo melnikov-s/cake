@@ -90,7 +90,7 @@ it("counts an update as accepted only once the launcher says so", async () => {
   const started = update.started().then(accepted);
   expect(process.send).toHaveBeenCalledWith({ type: "cake:started" });
   process.emit("message", { type: "something else" });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await Promise.resolve();
   expect(accepted).not.toHaveBeenCalled();
   process.emit("message", { type: "cake:accepted" });
   await started;

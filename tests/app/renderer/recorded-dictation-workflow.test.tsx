@@ -35,8 +35,7 @@ const refused = (code: RecordedDictationError["code"], message: string) =>
   new ClientError("rejected", "test", message, "test", {
     cause: new RecordedDictationError({ code, message }),
   });
-const settle = (ms = 0) =>
-  act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
+const settle = () => act(async () => {});
 
 /** The Mac, as the real service behaves: it keeps packets in order and skips what it has. */
 function fakeMac(connection: ConnectionStore) {
@@ -396,8 +395,7 @@ it("keeps a recording with the chat it started in", async () => {
   // The microphone still belongs to the first chat, and more speech goes there.
   await phone.recorder.speak(30);
   await phone.tap("Go to the chat you are dictating in");
-  await settle(50);
-  expect(phone.root.appShellStore.activeConversation?.sessionId).toBe(FIRST);
+  await waitFor(() => expect(phone.root.appShellStore.activeConversation?.sessionId).toBe(FIRST));
 
   phone.show(FIRST);
   await phone.tap(SEND);
@@ -427,8 +425,7 @@ it("keeps recording without a connection and sends the missing part after it", a
   // Cake restarted in the meantime and forgot the first part.
   phone.mac.recordings.clear();
   await phone.connect(true);
-  await settle(400);
-  expect(message().value).toBe("hello from the phone");
+  await waitFor(() => expect(message().value).toBe("hello from the phone"));
   expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(400);
   expect(phone.mac.reports[0]!.reconnects).toBeGreaterThan(0);
 });
@@ -446,8 +443,7 @@ it("asks again when the connection is lost while the Mac transcribes", async () 
   await settle();
   expect(phone.prompt).not.toHaveBeenCalled();
   await phone.connect(true);
-  await settle(400);
-  expect(phone.prompt).toHaveBeenCalledOnce();
+  await waitFor(() => expect(phone.prompt).toHaveBeenCalledOnce());
 });
 
 it("says that the model loads only when the Mac says so, and delivers the text afterwards", async () => {

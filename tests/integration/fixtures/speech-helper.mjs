@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 const answer = (reply) => process.stdout.write(`${JSON.stringify(reply)}\n`);
 let utterance;
 let packets = 0;
+// test-time: process — Simulate the native helper loading a model before reporting ready.
 setTimeout(() => answer({ ready: true }), Number(process.env.CAKE_TEST_MODEL_LOAD_MS ?? 0));
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { utteranceId, opus = "", wordTimes } = JSON.parse(line);

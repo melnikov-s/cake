@@ -252,7 +252,7 @@ test("Quake terminal runs a shell and retains tabs when a Project Session is res
     await page.keyboard.type("sleep 60");
     await page.keyboard.press("Enter");
     await expect(panel.locator(".xterm-rows:visible")).toContainText("sleep 60");
-    await page.waitForTimeout(250);
+
     await toggleTerminalViaMenu();
     await expect(panel).toHaveAttribute("aria-hidden", "true");
     await showSessions(page);

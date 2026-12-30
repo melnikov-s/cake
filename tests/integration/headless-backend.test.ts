@@ -71,6 +71,7 @@ it("headless_boot_has_no_electron_runtime_dependency", async () => {
     let stdout = "";
     let stderr = "";
     let ready = false;
+    // test-time: watchdog — Kill the headless backend on a hung request.
     const watchdog = setTimeout(() => child.kill("SIGKILL"), 30_000);
     try {
       child.stdout.on("data", (data: Buffer) => {

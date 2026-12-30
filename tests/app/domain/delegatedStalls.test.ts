@@ -363,90 +363,91 @@ describe("delegated sessions without a next step", () => {
         ),
       ),
     );
-  const nextSteps: Record<string, (cake: Cake, worker: string) => Effect.Effect<unknown, unknown>> =
-    {
-      "a command runs in the background": (cake, worker) =>
-        Effect.sync(() => cake.background.add(worker)),
-      "a turn runs": (cake, worker) => Effect.sync(() => cake.running.set(worker, () => undefined)),
-      "it asked the user a question": (cake, worker) =>
-        Effect.sync(() => cake.questions.add(worker)),
-      "Cake will land its declared work": (cake, worker) =>
-        cake.run(
-          Effect.gen(function* () {
-            const landing = yield* WorktreeLandingCoordinator;
-            const state = yield* SubscriptionRef.updateAndGet(landing.state, (state) => ({
-              ...state,
-              autoMergeProjects: [
-                { projectPath: project, enabled: true, epoch: "epoch", status: "enabled" },
+  const nextSteps: Record<
+    string,
+    (cake: Cake, worker: string) => Effect.Effect<unknown, { readonly _tag: string }>
+  > = {
+    "a command runs in the background": (cake, worker) =>
+      Effect.sync(() => cake.background.add(worker)),
+    "a turn runs": (cake, worker) => Effect.sync(() => cake.running.set(worker, () => undefined)),
+    "it asked the user a question": (cake, worker) => Effect.sync(() => cake.questions.add(worker)),
+    "Cake will land its declared work": (cake, worker) =>
+      cake.run(
+        Effect.gen(function* () {
+          const landing = yield* WorktreeLandingCoordinator;
+          const state = yield* SubscriptionRef.updateAndGet(landing.state, (state) => ({
+            ...state,
+            autoMergeProjects: [
+              { projectPath: project, enabled: true, epoch: "epoch", status: "enabled" },
+            ],
+          }));
+          yield* cake.storage.recordAutoMerge({
+            id: "declaration",
+            sessionId: worker,
+            projectPath: project,
+            // Where the worker was started. Cake lands nothing from elsewhere.
+            workspacePath: project,
+            epoch: "epoch",
+            commit: "a".repeat(40),
+            runId: state.autoMergeRunId ?? "",
+            state: "ready",
+            readyToMerge: true,
+            message: "Waiting for the session to become idle",
+          });
+        }),
+      ),
+    "a landing is in progress": (cake, worker) =>
+      cake.run(
+        Effect.gen(function* () {
+          const landing = yield* WorktreeLandingCoordinator;
+          yield* SubscriptionRef.update(landing.state, (state) => ({
+            ...state,
+            operations: new Map([
+              [
+                "/tree",
+                {
+                  operationId: "landing",
+                  workspacePath: "/tree",
+                  sessionId: worker,
+                  kind: "landing" as const,
+                  phase: "rebasing" as const,
+                  allowDirtyTarget: false,
+                },
               ],
-            }));
-            yield* cake.storage.recordAutoMerge({
-              id: "declaration",
-              sessionId: worker,
-              projectPath: project,
-              // Where the worker was started. Cake lands nothing from elsewhere.
-              workspacePath: project,
-              epoch: "epoch",
-              commit: "a".repeat(40),
-              runId: state.autoMergeRunId ?? "",
-              state: "ready",
-              readyToMerge: true,
-              message: "Waiting for the session to become idle",
-            });
-          }),
-        ),
-      "a landing is in progress": (cake, worker) =>
-        cake.run(
-          Effect.gen(function* () {
-            const landing = yield* WorktreeLandingCoordinator;
-            yield* SubscriptionRef.update(landing.state, (state) => ({
-              ...state,
-              operations: new Map([
-                [
-                  "/tree",
-                  {
-                    operationId: "landing",
-                    workspacePath: "/tree",
-                    sessionId: worker,
-                    kind: "landing" as const,
-                    phase: "rebasing" as const,
-                    allowDirtyTarget: false,
-                  },
-                ],
-              ]),
-            }));
-          }),
-        ),
-      "a reply is owed": (cake, worker) =>
-        cake.storage.recordTurn({
-          sessionId: worker,
-          senderSessionId: chatId,
-          turnId: "follow-up",
-          requestMessageId: "follow-up",
-          threadId: "follow-up",
-          reported: false,
-          resultDelivery: "reply",
+            ]),
+          }));
         }),
-      "a message to it is scheduled": (cake, worker) =>
-        schedule(cake, { targetSessionId: worker, text: "Continue." }),
-      "a message to the owner about it is scheduled": (cake, worker) =>
-        schedule(cake, { targetSessionId: chatId, text: `Check session ${shortId(worker)}.` }),
-      "a scheduled message waits for it": (cake, worker) =>
-        schedule(cake, {
-          targetSessionId: chatId,
-          text: "Review the result.",
-          trigger: {
-            condition: { _tag: "SessionFinished", session: { sessionId: worker, title: "Worker" } },
-            state: {},
-          },
-        }),
-      "its to-do is snoozed": (cake, worker) =>
-        cake.setTodo(worker, { snoozedUntil: "1970-01-02T00:00:00.000Z" }),
-      "its to-do is in Needs attention": (cake, worker) =>
-        cake.setTodo(worker, { needsAttention: true, attentionReason: "Choose the format." }),
-      "its to-do is done": (cake, worker) => cake.setTodo(worker, { state: "done" }),
-      "it was resolved": (cake, worker) => cake.resolve(worker),
-    };
+      ),
+    "a reply is owed": (cake, worker) =>
+      cake.storage.recordTurn({
+        sessionId: worker,
+        senderSessionId: chatId,
+        turnId: "follow-up",
+        requestMessageId: "follow-up",
+        threadId: "follow-up",
+        reported: false,
+        resultDelivery: "reply",
+      }),
+    "a message to it is scheduled": (cake, worker) =>
+      schedule(cake, { targetSessionId: worker, text: "Continue." }),
+    "a message to the owner about it is scheduled": (cake, worker) =>
+      schedule(cake, { targetSessionId: chatId, text: `Check session ${shortId(worker)}.` }),
+    "a scheduled message waits for it": (cake, worker) =>
+      schedule(cake, {
+        targetSessionId: chatId,
+        text: "Review the result.",
+        trigger: {
+          condition: { _tag: "SessionFinished", session: { sessionId: worker, title: "Worker" } },
+          state: {},
+        },
+      }),
+    "its to-do is snoozed": (cake, worker) =>
+      cake.setTodo(worker, { snoozedUntil: "1970-01-02T00:00:00.000Z" }),
+    "its to-do is in Needs attention": (cake, worker) =>
+      cake.setTodo(worker, { needsAttention: true, attentionReason: "Choose the format." }),
+    "its to-do is done": (cake, worker) => cake.setTodo(worker, { state: "done" }),
+    "it was resolved": (cake, worker) => cake.resolve(worker),
+  };
   it.effect.each(Object.keys(nextSteps))("wakes nobody when %s", (name) =>
     Effect.gen(function* () {
       const cake = yield* start(makeDisk());
@@ -549,6 +550,7 @@ describe("delegated sessions without a next step", () => {
     yield* cake
       .run(
         mergeQueue.runPass().pipe(
+          // test-time: virtual — TestClock drives the repeated worker pass.
           Effect.repeat(Schedule.spaced("1 second")),
           Effect.provide([
             fakeManagedWorktrees({

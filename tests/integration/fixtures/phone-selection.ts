@@ -18,7 +18,7 @@ export async function select(page: Page, text: string, press?: "touch") {
           if (press) pointer("pointerdown");
           getSelection()!.setBaseAndExtent(node, start, node, start + text.length);
           if (press) pointer("pointercancel");
-          await new Promise((done) => setTimeout(done, 50));
+          await new Promise<void>((done) => requestAnimationFrame(() => done()));
           return;
         }
       }

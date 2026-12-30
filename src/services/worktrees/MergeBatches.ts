@@ -6,13 +6,11 @@ import type {
 import { Git } from "../git/Git";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type {
-  BranchReplay,
   MergeAuthorization,
   MergeCheckCommand,
   MergeCheckObserver,
   MergeCheckResult,
   ManagedWorktreesService,
-  PublishResult,
 } from "./ManagedWorktrees";
 import { checkStepsOf, type CheckPart } from "./check-steps";
 import { checkFailureIn } from "./check-failure";
@@ -175,7 +173,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     batchPath: string,
     source: { readonly worktreePath: string; readonly commit: string },
     onto: string,
-  ): Effect.fn.Return<BranchReplay, unknown> {
+  ) {
     const cwd = cwdOf(yield* find(batchPath));
     const record = yield* withLandingCheckpoint(yield* find(source.worktreePath));
     const base = record.landedSourceCommit ?? onto;
@@ -312,7 +310,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     check: MergeCheckProcess,
     command: MergeCheckCommand,
     observer: MergeCheckObserver,
-  ): Effect.fn.Return<MergeCheckResult | undefined, unknown> {
+  ) {
     const marks = marksOf(check);
     let seen = 0;
     const look = Effect.gen(function* () {
@@ -333,7 +331,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     yield* look;
     if (!end) return undefined;
     const { endedAt, exitCode } = end;
-    if (end.reason === "exit" && exitCode === 0) return { passed: true, endedAt };
+    if (end.reason === "exit" && exitCode === 0) return { passed: true as const, endedAt };
     const logPath = yield* lastLogOf(check);
     const crash = crashSummary(exitCode);
     const [reason, summary] =
@@ -379,7 +377,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     commit: string,
     command: MergeCheckCommand,
     observer: MergeCheckObserver,
-  ): Effect.fn.Return<MergeCheckResult, unknown> {
+  ) {
     const record = yield* find(batchPath);
     if (!command.checkedOut) yield* checkOutFor(cwdOf(record), commit, command.parts);
     const chosen = chosenSteps(command);
@@ -597,10 +595,10 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     );
 
   /** Same admission and locks as every other landing in the repository. */
-  const admitted = <A>(
+  const admitted = <A, E>(
     record: WorktreeRecord,
     members: MergePublication["members"],
-    effect: Effect.Effect<A, unknown>,
+    effect: Effect.Effect<A, E>,
   ) => {
     const operationId = `merge-batch:${record.branch}`;
     return Effect.acquireUseRelease(
@@ -630,15 +628,15 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     batchPath: string,
     { members, ...change }: MergePublication,
     authorization: MergeAuthorization,
-  ): Effect.fn.Return<PublishResult, unknown> {
+  ) {
     const { from, commit } = change;
     const record = yield* find(batchPath);
     return yield* admitted(
       record,
       members,
-      Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
+      Effect.gen(function* () {
         const target = yield* targetOf(record);
-        if (target.commit !== from) return { outcome: "changed" };
+        if (target.commit !== from) return { outcome: "changed" as const };
         const publication = {
           ...change,
           members: yield* Effect.forEach(members, (member) =>
@@ -658,8 +656,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           const head = yield* headBranch(target.path);
           if (head !== target.branch)
             return {
-              outcome: "blocked",
-              obstacle: "target-branch",
+              outcome: "blocked" as const,
+              obstacle: "target-branch" as const,
               summary: `Waiting for ${target.branch}`,
               detail: `${wanted}, but Cake cannot merge it into ${target.branch}, because ${target.path} is on ${head}.`,
               fix: `Switch ${target.path} back to ${target.branch}.`,
@@ -675,14 +673,14 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
               files.push(file);
           if (files.length)
             return {
-              outcome: "blocked",
-              obstacle: "local-changes",
+              outcome: "blocked" as const,
+              obstacle: "local-changes" as const,
               summary: `Waiting for ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`,
               detail: `${wanted}, but it changes files that are not committed in ${target.path}: ${named(files)}. Merging would write over them.`,
               fix: `Commit ${files.length > 1 ? "these files" : "this file"} or move ${files.length > 1 ? "them" : "it"} away.`,
             };
         }
-        const transition = Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
+        const transition = Effect.gen(function* () {
           if (commit !== from) yield* setPublishing(batchPath, publication);
           // Sessions, settings and the target can change while Cake reads and saves. The target
           // comes last, because Git moves whatever branch is checked out by then.
@@ -693,20 +691,21 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
               : yield* isReadyAt(target.path, target.branch, from));
           if (!unchanged) {
             if (commit !== from) yield* setPublishing(batchPath, undefined);
-            return { outcome: "changed" };
+            return { outcome: "changed" as const };
           }
           const refused = commit === from ? undefined : yield* fastForward(target.path, commit);
           const reached = (yield* targetOf(record)).commit;
           if (reached === commit) {
             yield* writeReceipts(batchPath, publication);
-            return { outcome: "landed" };
+            return { outcome: "landed" as const };
           }
-          if (yield* contains(target.path, reached, commit)) return { outcome: "unconfirmed" };
+          if (yield* contains(target.path, reached, commit))
+            return { outcome: "unconfirmed" as const };
           yield* undoFastForward(target.path, cwdOf(record), target.branch, publication);
           yield* setPublishing(batchPath, undefined);
           return {
-            outcome: "blocked",
-            obstacle: "git-refused",
+            outcome: "blocked" as const,
+            obstacle: "git-refused" as const,
             summary: "Waiting for the main checkout",
             detail: `${wanted}, but Git could not merge it into ${target.path}: ${refused?.trim() ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
           };

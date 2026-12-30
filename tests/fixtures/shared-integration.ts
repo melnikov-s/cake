@@ -192,6 +192,7 @@ function remoteRoom(directory: string) {
     existsSync(inbox) ? readFileSync(inbox, "utf8").split("\n").slice(0, -1) : [];
   // After a restart, the room already has what colleagues did before.
   let read = lines().length;
+  // test-time: process — Tail commands written by a second process into the shared integration log.
   setInterval(() => {
     for (const line of lines().slice(read)) {
       read += 1;

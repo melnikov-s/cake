@@ -1,6 +1,6 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { screen, waitFor, within } from "@testing-library/react";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import type { ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import { workingDirectorySessionPath } from "../../../src/services/storage/session-files";
 import { fixtureAnswer } from "../../fixtures/pi-model";
@@ -82,20 +82,17 @@ async function search(
 ) {
   const rows = typeof expected === "string" ? [expected] : expected;
   let next = turn;
-  const deadline = Date.now() + 4000;
-  do {
-    next = await run(cake, next, "memory.search", input);
-    const output = received(next);
-    expect(output).toContain("Searched ");
-    if (rows.every((text) => match(output, text).messageId)) return { turn: next, found: output };
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  } while (Date.now() < deadline);
-  for (const text of rows)
-    expect(
-      match(received(next), text).messageId,
-      `Missing row: ${text}\n${received(next)}`,
-    ).toBeTruthy();
-  return { turn: next, found: received(next) };
+  return vi.waitFor(
+    async () => {
+      next = await run(cake, next, "memory.search", input);
+      const output = received(next);
+      expect(output).toContain("Searched ");
+      for (const text of rows)
+        expect(match(output, text).messageId, `Missing row: ${text}\n${output}`).toBeTruthy();
+      return { turn: next, found: output };
+    },
+    { timeout: 4000 },
+  );
 }
 /** The user asks Project Chat something, and its agent looks it up before it answers. */
 async function askProjectChat(cake: RunningCake) {

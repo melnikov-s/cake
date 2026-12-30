@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { virtualTimers, restoreTimers } from "./virtual-timers";
+import userEvent from "@testing-library/user-event";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { applySnapshot, toSnapshot } from "r-state-tree";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
@@ -26,25 +28,32 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(SVGElement.prototype, "getBBox");
+  restoreTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 const names = ["alpha", "beta", "gamma", "delta"];
 /** Longer than the pause that ends a walk, to observe that nothing opens. */
-const pastSettling = () => act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+const pastSettling = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(350);
+  });
+const waitFor = <A,>(check: () => A) => vi.waitFor(check);
 
 /** Recents read alpha, beta, gamma, delta from the top, with alpha open. */
 function renderRecents(
   client: Parameters<typeof renderAppShellNavigation>[0] = {},
   options: Parameters<typeof renderAppShellNavigation>[1] = {},
 ) {
+  virtualTimers();
   const fixture = renderAppShellNavigation(client, {
     names,
     history: names.toReversed(),
     ...options,
   });
-  const { root, user } = fixture;
+  const { root } = fixture;
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
   const order = () => root.projectRailStore.recents.map((row) => row.sessionId);
   const open = () => root.appShellStore.activeConversation?.sessionId;
   const highlighted = () =>
@@ -66,6 +75,7 @@ function renderRecents(
     expect(order()).toEqual(names);
   };
   return Object.assign(fixture, {
+    user,
     order,
     open,
     highlighted,

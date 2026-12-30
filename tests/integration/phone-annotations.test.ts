@@ -265,8 +265,7 @@ const swipe = (locator: Locator) =>
 
 /** Once fades have ended. */
 async function shoot(page: Page, name: string) {
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${shots}/${name}.png` });
+  await page.screenshot({ animations: "disabled", path: `${shots}/${name}.png` });
 }
 
 /** Draws a stand-in where iOS would show its keyboard. */
@@ -449,7 +448,6 @@ describe(`Annotating text on a phone (${engine})`, () => {
       await browserExpect(question).toHaveCount(0);
 
       await text.tap();
-      await page.waitForTimeout(200);
       await browserExpect(question).toBeVisible();
       await question.getByRole("button", { name: "Keep editing" }).tap();
       await browserExpect(comment(page)).toHaveValue("Keep this.");

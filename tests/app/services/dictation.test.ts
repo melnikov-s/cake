@@ -339,7 +339,7 @@ it.effect(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       native.prepareSpeaker.mockImplementationOnce(() => {
-        Effect.runSync(Deferred.succeed(started, undefined));
+        Deferred.doneUnsafe(started, Effect.void);
         return new Promise<never>(() => {});
       });
       const service = yield* Dictation;
@@ -505,7 +505,7 @@ it.effect("concurrent prepare calls acquire one bundled worker and wait for warm
     const ready = yield* Deferred.make<void>(),
       started = yield* Deferred.make<void>();
     native.ready = () => {
-      Effect.runSync(Deferred.succeed(started, undefined));
+      Deferred.doneUnsafe(started, Effect.void);
       return Effect.runPromise(Deferred.await(ready));
     };
     const service = yield* Dictation;
@@ -571,7 +571,7 @@ it.effect(
       native.ready = () =>
         new Promise<void>((resolve) => {
           complete = resolve;
-          Effect.runSync(Deferred.succeed(started, undefined));
+          Deferred.doneUnsafe(started, Effect.void);
         });
       const service = yield* Dictation;
       const loading = yield* service.prepare().pipe(Effect.result, Effect.forkChild);
@@ -607,11 +607,11 @@ it.effect(
       const modelReady = yield* Deferred.make<void>();
       const vocabularyStarted = yield* Deferred.make<void>();
       native.ready = () => {
-        Effect.runSync(Deferred.succeed(modelStarted, undefined));
+        Deferred.doneUnsafe(modelStarted, Effect.void);
         return Effect.runPromise(Deferred.await(modelReady));
       };
       native.prepareVocabulary.mockImplementationOnce(() => {
-        Effect.runSync(Deferred.succeed(vocabularyStarted, undefined));
+        Deferred.doneUnsafe(vocabularyStarted, Effect.void);
         return new Promise<void>(() => {});
       });
       const service = yield* Dictation;
@@ -647,7 +647,7 @@ it.effect(
       native.ready = () =>
         new Promise<void>((resolve) => {
           complete = resolve;
-          Effect.runSync(Deferred.succeed(started, undefined));
+          Deferred.doneUnsafe(started, Effect.void);
         });
       const service = yield* Dictation;
       const loading = yield* service.prepare().pipe(Effect.forkChild);
@@ -702,7 +702,7 @@ it.effect(
               },
               { once: true },
             );
-            Effect.runSync(Deferred.succeed(started, undefined));
+            Deferred.doneUnsafe(started, Effect.void);
           }),
       );
       const service = yield* Dictation;
@@ -786,7 +786,7 @@ it.effect("speech detection and recognition share the serialized worker", () =>
     let detecting = false;
     native.detectSpeech.mockImplementationOnce(async () => {
       detecting = true;
-      Effect.runSync(Deferred.succeed(started, undefined));
+      Deferred.doneUnsafe(started, Effect.void);
       await Effect.runPromise(Deferred.await(finish));
       detecting = false;
       return false;
@@ -815,7 +815,7 @@ it.effect("interrupted speech detection discards the worker and allows re-prepar
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     native.detectSpeech.mockImplementationOnce(() => {
-      Effect.runSync(Deferred.succeed(started, undefined));
+      Deferred.doneUnsafe(started, Effect.void);
       return new Promise<boolean>(() => {});
     });
     const service = yield* Dictation;
@@ -946,7 +946,7 @@ it.effect("interrupting inference discards the worker and permits a fresh warmup
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     native.transcribe.mockImplementationOnce(() => {
-      Effect.runSync(Deferred.succeed(started, undefined));
+      Deferred.doneUnsafe(started, Effect.void);
       return new Promise<never>(() => {});
     });
     const service = yield* Dictation;

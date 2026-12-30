@@ -137,8 +137,8 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     cancel();
     view.unmount();
     fixture[Symbol.dispose]();
-    Effect.runSync(Deferred.succeed(recognitionDone, undefined));
-    Effect.runSync(Deferred.succeed(synthesisDone, undefined));
+    Deferred.doneUnsafe(recognitionDone, Effect.void);
+    Deferred.doneUnsafe(synthesisDone, Effect.void);
   };
   return {
     root,
@@ -175,8 +175,8 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     },
     async settleLate() {
       await act(async () => {
-        Effect.runSync(Deferred.succeed(recognitionDone, undefined));
-        Effect.runSync(Deferred.succeed(synthesisDone, undefined));
+        Deferred.doneUnsafe(recognitionDone, Effect.void);
+        Deferred.doneUnsafe(synthesisDone, Effect.void);
         await lateAudio?.({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" });
       });
     },

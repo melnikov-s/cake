@@ -100,7 +100,10 @@ export const IntegrationSessionsLive = Layer.effect(
         );
       });
     const open = Effect.fn("Integrations.openBound")(
-      function* (key: SessionKey, retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>) {
+      function* (
+        key: SessionKey,
+        retain?: () => Effect.Effect<unknown, SessionRuntimeError, Scope.Scope>,
+      ) {
         const { sessionId, integration: integrationId } = key;
         const scope = yield* Scope.Scope;
         const integration = yield* registry.forSession(integrationId, key.options, scope);

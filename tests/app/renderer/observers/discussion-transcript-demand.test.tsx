@@ -457,6 +457,7 @@ it("never asks for an old side chat restored from a snapshot, and restores a cur
   const saved = await savedAfterOpening(extra, [...extra.map(({ id }) => id), current.id]);
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     using test = await setup({ extra, snapshot: saved });
     expect(test.chat.sideChats.discussionSessions).toHaveLength(4);
     const session = test.chat.sideChats.discussionSessions.find(
@@ -466,13 +467,14 @@ it("never asks for an old side chat restored from a snapshot, and restores a cur
     const release = session.model.retainTranscript();
     await vi.waitFor(() => expect(session.model.transcriptCurrent).toBe(true));
     // Longer than the first retries of a refused request.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await vi.advanceTimersByTimeAsync(600);
     expect(lifecycleIds(test)).toEqual([current.id]);
     expect(test.observe).toHaveBeenCalledOnce();
     expect(logged).not.toHaveBeenCalled();
     expect(test.fixture.root.toastStore.toasts).toEqual([]);
     release();
   } finally {
+    vi.useRealTimers();
     logged.mockRestore();
   }
 });
@@ -496,11 +498,14 @@ it.each(["resolved", "open"] as const)(
         </StoreProvider>,
       );
       expect(await screen.findAllByText(retiredMessage)).toHaveLength(1);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       // Other demand changes re-run observation; they must not ask again either.
       act(() => {
         test.chat.sideChats.discussionSession(thread(CAKE_CHAT_SESSION_ID, 1).id);
       });
-      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
       expect(test.observe).toHaveBeenCalledOnce();
       expect(lifecycleIds(test)).not.toContain(old.id);
       expect(screen.getAllByText(retiredMessage)).toHaveLength(1);
@@ -508,6 +513,7 @@ it.each(["resolved", "open"] as const)(
       expect(logged.mock.calls.flat().join()).not.toContain("observation failed");
       view.unmount();
     } finally {
+      vi.useRealTimers();
       logged.mockRestore();
     }
   },

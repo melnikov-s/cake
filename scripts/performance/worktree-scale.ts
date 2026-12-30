@@ -11,6 +11,7 @@ import { performance } from "node:perf_hooks";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import type { ProjectTodoUpdate } from "../../src/contracts/projects/project-todos";
 import { IntegrationSessionsLive } from "../../src/layers/IntegrationSessions";
+import { unusedListServices } from "../../tests/helpers/unusedAgentServices";
 import { invoke } from "../../src/domain/application/agentControl";
 import { createMessageBoardOperations } from "../../src/domain/artifacts/cake-message-board-operations";
 import * as boards from "../../src/domain/artifacts/messageBoards";
@@ -119,20 +120,20 @@ const timedStream = <A, E, R>(phase: string, stream: Stream.Stream<A, E, R>) =>
   Stream.fromEffect(timed(phase, Stream.runCollect(stream))).pipe(
     Stream.flatMap(Stream.fromIterable),
   );
-/** Times whatever a service offers, so that the same workload also runs on an older revision. */
-function timeMethods<S extends object>(service: S, names: readonly string[]): S {
-  const copy: Record<string, unknown> = Object.fromEntries(Object.entries(service));
-  for (const name of names) {
-    const method = copy[name];
-    if (typeof method !== "function") continue;
-    copy[name] = (...args: unknown[]) => {
-      const result: unknown = method(...args);
-      if (Effect.isEffect(result)) return timed(name, result);
-      return Stream.isStream(result) ? timedStream(name, result) : result;
-    };
-  }
-  return Object.assign({ ...service }, copy);
-}
+const timeMethod =
+  <Args extends unknown[], A, E, R>(
+    name: string,
+    method: (...args: Args) => Effect.Effect<A, E, R>,
+  ) =>
+  (...args: Args) =>
+    timed(name, method(...args));
+const timeStream =
+  <Args extends unknown[], A, E, R>(
+    name: string,
+    method: (...args: Args) => Stream.Stream<A, E, R>,
+  ) =>
+  (...args: Args) =>
+    timedStream(name, method(...args));
 
 async function writeFixture() {
   await mkdir(agent, { recursive: true });
@@ -282,21 +283,22 @@ try {
     ),
     Layer.effect(
       SessionFamilyStorage,
-      Effect.map(SessionFamilyStorage, (service) =>
-        timeMethods(service, ["state", "familyForMember"]),
-      ),
+      Effect.map(SessionFamilyStorage, (service) => ({
+        ...service,
+        state: timeMethod("state", service.state),
+        familyForMember: timeMethod("familyForMember", service.familyForMember),
+      })),
     ).pipe(Layer.provide(makeSessionFamilyStorageLive(familyFile))),
   ).pipe(Layer.provide(platform));
   const archive = Layer.effect(
     SessionArchiveStorage,
-    Effect.map(SessionArchiveStorage, (service) =>
-      timeMethods(service, [
-        "resolvedProjects",
-        "resolutionSnapshot",
-        "resolvedIds",
-        "resolvedIdsAt",
-      ]),
-    ),
+    Effect.map(SessionArchiveStorage, (service) => ({
+      ...service,
+      resolvedProjects: timeStream("resolvedProjects", service.resolvedProjects),
+      resolutionSnapshot: timeMethod("resolutionSnapshot", service.resolutionSnapshot),
+      resolvedIds: timeMethod("resolvedIds", service.resolvedIds),
+      resolvedIdsAt: timeMethod("resolvedIdsAt", service.resolvedIdsAt),
+    })),
   ).pipe(
     Layer.provide(
       makeSessionArchiveStorageLive(metadataRoot, { activeRoot: sessionRoot, resolvedRoot }),
@@ -323,15 +325,20 @@ try {
   ).pipe(Layer.provide(native));
   const runtimes = Layer.effect(
     CakeSessionRuntimes,
-    Effect.map(CakeSessionRuntimes, (service) =>
-      timeMethods(service, ["sessionIds", "sessionIdsAt", "catalog", "contextMetadata"]),
-    ),
+    Effect.map(CakeSessionRuntimes, (service) => ({
+      ...service,
+      sessionIds: timeStream("sessionIds", service.sessionIds),
+      sessionIdsAt: timeMethod("sessionIdsAt", service.sessionIdsAt),
+      catalog: timeStream("catalog", service.catalog),
+      contextMetadata: timeMethod("contextMetadata", service.contextMetadata),
+    })),
   ).pipe(
     Layer.provide(IntegrationSessionsLive),
     Layer.provide(Layer.mergeAll(native, registry, stored, recovery)),
   );
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
+      unusedListServices,
       stored,
       archive,
       runtimes,
@@ -432,9 +439,7 @@ try {
       projectPath: project,
     };
     // Control commands share one signature, which also names what only other commands use.
-    const listSessions = Effect.scoped(
-      invoke("sessions.list", { limit: 50 }, caller),
-    ) as Effect.Effect<unknown, unknown>;
+    const listSessions = Effect.scoped(invoke("sessions.list", { limit: 50 }, caller));
     const cases: Record<string, (sample: number) => Promise<unknown>> = {
       "todos.read": (sample) =>
         call("todos.read", { id: todoIds[sample % todoIds.length] }, `read-${sample}`),

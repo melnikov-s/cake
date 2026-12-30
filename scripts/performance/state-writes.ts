@@ -243,10 +243,10 @@ const sessionTurn = (index: number) => {
 };
 
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
-const measure = Effect.fnUntraced(function* <R>(
+const measure = Effect.fnUntraced(function* <R, E>(
   name: string,
   directory: string,
-  use: Effect.Effect<number, unknown, R>,
+  use: Effect.Effect<number, E, R>,
 ) {
   const before = totals();
   const systemBefore = yield* systemBytes;
@@ -352,9 +352,7 @@ try {
       }).pipe(Effect.provide(state()));
       console.log(`  First read after a restart: ${(performance.now() - started).toFixed(0)} ms`);
       assert.deepEqual(reopened, saved);
-    }).pipe(
-      Effect.provide(Layer.provideMerge(NodeChildProcessSpawner.layer, platform)),
-    ) as Effect.Effect<void>,
+    }).pipe(Effect.provide(Layer.provideMerge(NodeChildProcessSpawner.layer, platform))),
   );
 } finally {
   await rm(root, { recursive: true, force: true });

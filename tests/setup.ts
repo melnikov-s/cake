@@ -41,7 +41,7 @@ afterAll(async () => {
   // A window keeps its problems until a client can send them. The next file's client would.
   const { problemReports } = await import("../src/renderer/diagnostics/problem-reports");
   problemReports.connect(async () => true);
-  await new Promise((resolve) => setTimeout(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
 });
 if (typeof document !== "undefined") {
   const { installFastComputedStyle } = await import("./helpers/fast-computed-style");

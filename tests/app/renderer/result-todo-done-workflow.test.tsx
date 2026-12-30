@@ -220,7 +220,7 @@ async function renderChat(kind: ChatKind) {
     });
   };
   /** Commit through the domain, then publish the application projection to the window. */
-  const commit = async <A,>(effect: Effect.Effect<A, unknown, ApplicationState>) => {
+  const commit = async <A, E>(effect: Effect.Effect<A, E, ApplicationState>) => {
     const value = await runtime.runPromise(effect);
     const next = await state();
     act(() => project(next));

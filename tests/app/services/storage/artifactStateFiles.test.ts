@@ -211,13 +211,13 @@ const collect = Effect.fnUntraced(function* (storage: Storage) {
 /** Repeats an operation with a failure at its first step, then at its second, until none is left. */
 const atEachStep = Effect.fnUntraced(function* <E>(
   kind: "crash" | "error",
-  prepare: (fixture: Fixture) => Effect.Effect<unknown, unknown>,
+  prepare: (fixture: Fixture) => Effect.Effect<unknown, { readonly _tag: string }>,
   run: (storage: Storage) => Effect.Effect<unknown, E>,
   check: (
     storage: Storage,
     fixture: Fixture,
     completed: boolean,
-  ) => Effect.Effect<unknown, unknown>,
+  ) => Effect.Effect<unknown, { readonly _tag: string }>,
 ) {
   for (let at = 1; ; at++) {
     const fixture = yield* setup();
@@ -529,7 +529,7 @@ describe("artifact states in their own files", () => {
           publish(storage, 2, { version: 0, value: "new" }),
         ];
         for (const attempt of attempts) {
-          const error = yield* Effect.flip(attempt);
+          const error = yield* Effect.flip(Effect.asVoid(attempt));
           assert.equal(error._tag, "ArtifactStorageError");
           assert.match(error.message, /saved state of artifact "drawing" is missing or damaged/);
           assert.ok(error.message.includes(file));

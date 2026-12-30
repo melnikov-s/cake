@@ -6314,9 +6314,8 @@ it.effect(
       });
 
       // The due message wakes the Project Chat as an ordinary input carrying its origin.
-      // SAFETY: the fixture context provides the worker's chat and Project Session services.
       const worker = yield* Effect.forkScoped(
-        scheduledMessages.runWorker.pipe(Effect.provide(f.context)) as Effect.Effect<never>,
+        scheduledMessages.runWorker.pipe(Effect.provide(f.context)),
       );
       yield* TestClock.adjust("16 seconds");
       const woken = yield* Queue.take(f.prompts);
@@ -6357,7 +6356,7 @@ it.effect("a waiting message shows whether the user or the agent of its chat sch
       createdBySessionId: chat,
       text: "From the user",
       sendAt: "1970-01-01T00:00:20.000Z",
-    }).pipe(Effect.provide(f.context)) as Effect.Effect<ScheduledMessage>;
+    }).pipe(Effect.provide(f.context));
     const [agent, user] = f.storedSchedules();
     assert.ok(agent && user);
     // Saved before Cake recorded who scheduled a message.
@@ -6386,10 +6385,7 @@ it.effect("a waiting message shows whether the user or the agent of its chat sch
         ),
       ]),
     );
-    // SAFETY: the fixture context provides the worker's chat and Project Session services.
-    yield* Effect.forkScoped(
-      scheduledMessages.runWorker.pipe(Effect.provide(f.context)) as Effect.Effect<never>,
-    );
+    yield* Effect.forkScoped(scheduledMessages.runWorker.pipe(Effect.provide(f.context)));
     for (const [text, incoming] of [
       ["From the agent", true],
       ["From the user", false],
@@ -6399,12 +6395,7 @@ it.effect("a waiting message shows whether the user or the agent of its chat sch
       yield* TestClock.adjust("10 seconds");
       // If the worker was still finishing the last delivery, its next look starts only now.
       const delivered = yield* Queue.take(f.prompts).pipe(
-        Effect.raceFirst(
-          Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10))).pipe(
-            Effect.andThen(TestClock.adjust("1 second")),
-            Effect.forever,
-          ),
-        ),
+        Effect.raceFirst(TestClock.adjust("1 second").pipe(Effect.forever)),
       );
       expect(delivered.sessionId).toBe(chat);
       // Pi holds its own queue. Cake holds that of a permanent chat and of other integrations.
@@ -6822,10 +6813,7 @@ it.effect("what a session with task inputs schedules stays as closed as what it 
     const schedule = (text: string) =>
       f.call("sessions.schedule", { sessionId: target, text, delaySeconds: 10 });
     const closed = { ok: false, error: expect.stringContaining("task inputs") };
-    // SAFETY: the fixture context provides the worker's chat and Project Session services.
-    yield* Effect.forkScoped(
-      scheduledMessages.runWorker.pipe(Effect.provide(f.context)) as Effect.Effect<never>,
-    );
+    yield* Effect.forkScoped(scheduledMessages.runWorker.pipe(Effect.provide(f.context)));
 
     yield* schedule("Nothing private");
     expect(yield* call("sessions.scheduled", {})).toMatchObject({

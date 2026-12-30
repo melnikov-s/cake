@@ -1,3 +1,6 @@
+import { observedSnapshot } from "../../../helpers/observed-snapshot";
+import { milestones } from "../../../helpers/milestones";
+
 import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -30,26 +33,18 @@ const configuration = {
 
 afterEach(() => vi.unstubAllEnvs());
 
-const until = Effect.fn("Test.until")(function* <A, E, R>(
-  read: Effect.Effect<A, E, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.sleep("10 millis");
-  }
-  return yield* Effect.die(new Error("Timed out waiting for the session"));
-});
-
 const open = (waitsForBackground: boolean) =>
   Effect.gen(function* () {
     /** How often the session list was told to read this session again. */
+    const activity = milestones();
     const told = { count: 0 };
     const session = yield* openIntegrationSession({
       configuration,
       waitsForBackground: Effect.succeed(waitsForBackground),
-      onTurnActivityChanged: Effect.sync(() => void (told.count += 1)),
+      onTurnActivityChanged: Effect.sync(() => {
+        told.count += 1;
+        activity.changed();
+      }),
     });
     const root = process.env.CLAUDE_CONFIG_DIR ?? "";
     const runtimes = yield* CakeSessionRuntimes;
@@ -61,13 +56,14 @@ const open = (waitsForBackground: boolean) =>
     });
     return {
       ...session,
+      activity,
       told,
       status,
       jobs: Effect.map(status, (current) => current?.backgroundJobs),
       leave: Effect.fn("Test.leave")(function* (jobs: readonly object[]) {
         yield* session.handle.prompt(`Leave jobs ${JSON.stringify(jobs)}`);
-        yield* until(session.handle.snapshot(), ({ streaming }) => streaming);
-        yield* until(session.handle.snapshot(), ({ streaming }) => !streaming);
+        yield* observedSnapshot(session.handle, ({ streaming }) => streaming);
+        yield* observedSnapshot(session.handle, ({ streaming }) => !streaming);
       }),
       write: (id: string, text: string) =>
         Effect.promise(() =>
@@ -132,12 +128,15 @@ it.live("follows a job from the queue to its run, without telling the list about
   withSession(
     (session) =>
       Effect.gen(function* () {
+        const output = milestones();
         const written: number[] = [];
         yield* session.handle.updates.pipe(
           Stream.runForEach((update) =>
             Effect.sync(() => {
-              if (update._tag === "Event" && update.event.type === "background-output")
+              if (update._tag === "Event" && update.event.type === "background-output") {
                 written.push(update.event.at);
+                output.changed();
+              }
             }),
           ),
           Effect.forkScoped,
@@ -145,17 +144,27 @@ it.live("follows a job from the queue to its run, without telling the list about
         yield* session.leave([captures]);
         expect((yield* session.status)?.waitingForBackground).toBe(true);
         yield* session.write("captures", "[cake:validation] queued #7 pnpm visual:capture\n");
-        const [queued] = (yield* until(session.jobs, (jobs) => jobs?.[0]?.state === "queued"))!;
+        const [queued] = (yield* session.activity.until(
+          session.jobs,
+          (jobs) => jobs?.[0]?.state === "queued",
+        ))!;
         yield* session.write("captures", "[cake:validation] running #7 (4/4): pnpm visual\n");
-        const [running] = (yield* until(session.jobs, (jobs) => jobs?.[0]?.state === "running"))!;
+        const [running] = (yield* session.activity.until(
+          session.jobs,
+          (jobs) => jobs?.[0]?.state === "running",
+        ))!;
         expect(running!.since).toBeGreaterThan(queued!.since!);
 
         // Only an open chat hears of what follows.
-        yield* Effect.sleep("1200 millis");
+        yield* output.until(
+          session.handle.snapshot(),
+          (snapshot) =>
+            snapshot.backgroundOutput?.captures === written.at(-1) && written.length > 0,
+        );
         const { told } = session;
         const [count, heard] = [told.count, written.length];
         yield* session.write("captures", "Captured 1 of 12\n");
-        yield* until(
+        yield* output.until(
           Effect.sync(() => written.length),
           (length) => length > heard,
         );

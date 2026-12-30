@@ -58,6 +58,7 @@ export function defaultIntegrationSessions(home: string, project: string) {
   );
   const until = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
     read.pipe(
+      // test-time: process — Observe the external CLI's transcript and the backend binding journal.
       Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
       Effect.timeout("12 seconds"),
       Effect.tapError(() => Effect.sync(() => console.error({ results, piWork }))),

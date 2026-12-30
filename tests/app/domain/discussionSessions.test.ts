@@ -31,7 +31,17 @@ import { AttachmentUploadError } from "../../../src/contracts/filesystem/attachm
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Queue, Scope, Stream, Schema } from "effect";
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Queue,
+  Scope,
+  Stream,
+  Schema,
+  SubscriptionRef,
+} from "effect";
 import { DiscussionTitleRequests } from "../../../src/services/discussion-sessions/DiscussionTitleRequests";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import {
@@ -1148,10 +1158,12 @@ describe("permanent chat subagent forks", () => {
           },
         );
         const coordinator = yield* SubagentCoordinator;
-        while (
-          (yield* coordinator.storage.get(receipt.handleId))?.completionDisposition !== "notified"
-        )
-          yield* Effect.yieldNow;
+        yield* SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.filter(
+            (state) => !(state.handles.get(receipt.handleId)?.completionDisposition !== "notified"),
+          ),
+          Stream.runHead,
+        );
         const sessionId = (yield* coordinator.storage.get(receipt.handleId))?.privateSessionId;
         const worker = fixture.options.find((runtime) => runtime.sessionId === sessionId);
         const prompt = fixture.prompts.map(([text]) => text).join("\n");
@@ -1250,11 +1262,13 @@ describe("agent-owned context-fork tool boundary", () => {
           expect(receipt.result.sourceSessionId).toBe(sessionId);
           expect(receipt.result.ref).toContain("cake://subagent/");
           const coordinator = yield* SubagentCoordinator;
-          while (
-            (yield* coordinator.storage.get(receipt.result.handleId))?.completionDisposition !==
-            "notified"
-          )
-            yield* Effect.yieldNow;
+          yield* SubscriptionRef.changes(coordinator.state).pipe(
+            Stream.filter(
+              (state) =>
+                !(state.handles.get(receipt.result.handleId)?.completionDisposition !== "notified"),
+            ),
+            Stream.runHead,
+          );
           const saved = yield* coordinator.storage.get(receipt.result.handleId);
           expect(saved).toMatchObject({
             parentSessionId: sessionId,

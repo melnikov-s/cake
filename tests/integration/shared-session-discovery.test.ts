@@ -38,8 +38,7 @@ import { makeSessionArchiveStorageLive } from "../../src/services/storage/Sessio
 const roots: string[] = [];
 const timestamp = "2026-01-01T00:00:00.000Z";
 const filename = (id: string) => `2026-01-01T00-00-00-000Z_${id}.jsonl`;
-const collect = <A>(stream: Stream.Stream<A, unknown>) =>
-  Effect.runPromise(Stream.runCollect(stream));
+const collect = <A, E>(stream: Stream.Stream<A, E>) => Effect.runPromise(Stream.runCollect(stream));
 
 async function fixture() {
   const root = await fsp.mkdtemp(join(tmpdir(), "cake-session-discovery-"));

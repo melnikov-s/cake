@@ -248,7 +248,9 @@ async function withoutScrollbarReveal<Result>(page: Page, run: () => Promise<Res
 async function settle(page: Page) {
   await page.evaluate(async () => {
     for (let frame = 0; frame < 6; frame++)
-      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
   });
 }
 
@@ -367,6 +369,7 @@ async function pinnedFrames(page: Page, run: () => Promise<void>) {
 
 const streamFor = async (page: Page, milliseconds: number, mode = "text+tool+arrive") => {
   await fixtureCall(page, "startLive", 16, mode);
+  // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
   await page.waitForTimeout(milliseconds);
   await fixtureCall(page, "stopLive");
   await settle(page);
@@ -498,11 +501,13 @@ test.describe("transcript follow rules", () => {
     }) => {
       const transcript = page.locator(".transcript");
       await fixtureCall(page, "startLive", 16, "text");
+      // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
       await page.waitForTimeout(300);
       await transcript.hover({ position: { x: 40, y: 200 } });
       await page.mouse.wheel(0, delta);
       await scrollEnd(transcript);
       const reading = await anchor(transcript);
+      // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
       const samples = await anchorEveryFrame(page, () => page.waitForTimeout(1200));
       await fixtureCall(page, "stopLive");
       expect(samples).toEqual([`${reading.id}@${reading.offset}`]);
@@ -527,6 +532,7 @@ test.describe("transcript follow rules", () => {
         // A message above the viewport grows (a tool card expanding, an image loading).
         await fixtureCall(page, "grow", "message-2");
         await settle(page);
+        // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
         await page.waitForTimeout(300);
       }),
     );
@@ -603,7 +609,7 @@ test.describe("expanding while following", () => {
     // A bounded Work log scrolls inside itself, so following never hides what was opened.
     await summary.click();
     await expect(log).toHaveAttribute("open", "");
-    await page.waitForTimeout(800);
+
     await settle(page);
     await expect.poll(() => gap(transcript)).toBeLessThanOrEqual(1);
     await expect(summary).toBeInViewport();
@@ -615,11 +621,13 @@ test.describe("more reader input", () => {
   test("rule 2: PageUp and touch scrolling end following too", async ({ fixturePage: page }) => {
     const transcript = page.locator(".transcript");
     await fixtureCall(page, "startLive", 16, "text");
+    // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
     await page.waitForTimeout(200);
     await transcript.focus();
     await page.keyboard.press("PageUp");
     await scrollEnd(transcript);
     const reading = await anchor(transcript);
+    // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
     const samples = await anchorEveryFrame(page, () => page.waitForTimeout(800));
     await fixtureCall(page, "stopLive");
     expect(samples).toEqual([`${reading.id}@${reading.offset}`]);
@@ -643,6 +651,7 @@ test.describe("more reader input", () => {
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await scrollEnd(transcript);
     const touched = await anchor(transcript);
+    // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
     const touchSamples = await anchorEveryFrame(page, () => page.waitForTimeout(800));
     await fixtureCall(page, "stopLive");
     expect(touchSamples).toEqual([`${touched.id}@${touched.offset}`]);
@@ -664,6 +673,7 @@ test.describe("earlier history", () => {
       await fixtureCall(page, "releaseHistory");
       await expect(transcript.getByText("Older page 1 message 63.")).toBeAttached();
       await settle(page);
+      // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
       await page.waitForTimeout(300);
     });
     expect(samples).toEqual([`${reading.id}@${reading.offset}`]);
@@ -685,11 +695,13 @@ test.describe("embedded widget frame", () => {
     await page.mouse.move(bounds.x + bounds.width / 2, Math.max(viewport.y, bounds.y) + 30);
     await fixtureCall(page, "startLive", 16, "text");
     // Between frames the list may have grown before it has scrolled; judge what is painted.
+    // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
     const following = await pinnedFrames(page, () => page.waitForTimeout(300));
     expect(following.final).toBeLessThan(1);
     await page.mouse.wheel(0, -40);
     await scrollEnd(transcript);
     const reading = await anchor(transcript);
+    // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
     const samples = await anchorEveryFrame(page, () => page.waitForTimeout(800));
     await fixtureCall(page, "stopLive");
     expect(samples).toEqual([`${reading.id}@${reading.offset}`]);
@@ -703,10 +715,11 @@ test.describe("image-heavy transcript", () => {
     const transcript = page.locator(".transcript");
     // Scroll far up into rows whose images have not loaded yet.
     await wheel(page, transcript, -6000);
-    await page.waitForTimeout(500);
+
     await settle(page);
     const reading = await anchor(transcript);
     const samples = await anchorEveryFrame(page, async () => {
+      // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
       await page.waitForTimeout(1500);
       await streamFor(page, 800);
     });
@@ -1129,17 +1142,19 @@ test("evidence: accepted Enter returns to bottom; explicit navigation also follo
   const shot = (name: string) => page.screenshot({ path: join(captureDirectory, `${name}.png`) });
   await mkdir(captureDirectory, { recursive: true });
   await fixtureCall(page, "startLive", 40, "text+tool+arrive");
+  // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
   await page.waitForTimeout(2000);
   await shot("1-following-while-streaming");
   // The explicit arrow appears once more than a viewport of content lies below.
   await wheel(page, transcript, -1600);
   await shot("2-scrolled-up");
   const reading = await anchor(transcript);
+  // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
   await page.waitForTimeout(4000);
   await shot("3-still-holding-after-4s-of-streaming");
   expect(await anchor(transcript)).toEqual(reading);
   await input.fill("Please summarize.");
-  await page.waitForTimeout(500);
+
   await input.press("Enter");
   await expect.poll(() => fixtureCall(page, "submittedText")).toBe("Please summarize.");
   await settle(page);
@@ -1156,6 +1171,7 @@ test("evidence: accepted Enter returns to bottom; explicit navigation also follo
   if (process.platform === "darwin") await input.press("Meta+ArrowDown");
   else await jump.click();
   await expect.poll(() => gap(transcript)).toBeLessThan(1);
+  // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
   await page.waitForTimeout(2500);
   await shot("6-following-again");
   expect(await gap(transcript)).toBeLessThan(1);
@@ -1327,6 +1343,7 @@ test.describe("real application", () => {
       await expect.poll(() => anchor(transcript).catch(() => undefined)).toEqual(reading);
       models.write("Background content keeps growing.\n\n".repeat(100));
       models.release();
+      // test-time: measurement — Observe late layout changes after releasing the pending model.
       await page.waitForTimeout(500);
       expect(await anchor(transcript)).toEqual(reading);
       expect(await recordedRendererErrors(page)).toEqual([]);
@@ -1358,7 +1375,7 @@ test.describe("real application", () => {
       for (let step = 0; step < 400; step++) {
         if ((await transcript.evaluate((element) => element.scrollTop)) < 1) break;
         await page.mouse.wheel(0, -3000);
-        await page.waitForTimeout(16);
+        await page.evaluate(() => new Promise(requestAnimationFrame));
       }
       await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeLessThan(1);
       await expect(transcript.getByText("Large follow fixture", { exact: true })).toBeVisible();

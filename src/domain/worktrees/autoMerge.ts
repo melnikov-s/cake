@@ -348,8 +348,8 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       yield* storage.queueAutoMerge(request, yield* Clock.currentTimeMillis);
       continue;
     }
-    const authorize = (repairReminder = false) =>
-      Effect.gen(function* () {
+    const authorize = Effect.fn("AutoMerge.authorize")(
+      function* (repairReminder: boolean) {
         const owner = (yield* worktrees.records()).find(
           (item) => item.worktreePath === request.workspacePath,
         );
@@ -400,11 +400,11 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
             message:
               "Auto-merge was disabled or readiness became stale; session remains unresolved",
           });
-      }).pipe(
-        Effect.mapError(
-          (error) => new WorktreeLandingError({ operation: "autoMerge", message: error.message }),
-        ),
-      );
+      },
+      Effect.mapError(
+        (error) => new WorktreeLandingError({ operation: "autoMerge", message: error.message }),
+      ),
+    );
     // Reconcile the source operation before scheduling. Unrelated operations are
     // admitted by the engine's repository-keyed FIFO, not an app-wide scheduler gate.
     if (operation && !["landed", "complete", "failed"].includes(operation.phase)) {
@@ -453,7 +453,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
         automatic: {
           requestId: request.id,
           commit: request.commit,
-          authorize: authorize().pipe(Effect.provideContext(services)),
+          authorize: authorize(false).pipe(Effect.provideContext(services)),
           postpone: Effect.gen(function* () {
             if ((yield* workIn(request.workspacePath)) !== "background") return false;
             // Not applied if the declaration was withdrawn meanwhile. Authorization then says so.
@@ -478,7 +478,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
             const repairing = { ...admitted, readyToMerge: false };
             let expected = admitted;
             return Effect.gen(function* () {
-              yield* authorize();
+              yield* authorize(false);
               // Retire Git permission, retaining the attempt while its repair is in flight.
               const retired = yield* storage.updateAutoMerge(
                 request.id,

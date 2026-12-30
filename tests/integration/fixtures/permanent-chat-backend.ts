@@ -234,6 +234,7 @@ const until = <A, E, R>(
   seconds = 6,
 ) =>
   read.pipe(
+    // test-time: process — Scenarios inspect CLI logs, request files and snapshots across backend restarts.
     Effect.repeat({ schedule: Schedule.spaced("20 millis"), until: done }),
     Effect.timeout(`${seconds} seconds`),
     Effect.tapError(() =>
@@ -973,6 +974,7 @@ const limitsCommands = Effect.gen(function* () {
     script.push({ to: question, reply: "", hold: true });
     yield* askMemory(configuration, `Look it up on ${configuration.name}`, { question });
     const lookup = yield* Effect.promise(() => server.nextTurn());
+    // test-time: process — Outlast the real shell deadline while the separate memory service holds its reply.
     yield* Effect.sleep("4 seconds");
     lookup.call("answer", findings("It is green.")).end();
     yield* idle;
@@ -1913,7 +1915,6 @@ const recallsNothingTwice = Effect.gen(function* () {
   yield* acquireAvailable(chatId);
   const asked = server.assistantRequests.length;
   yield* idle;
-  yield* Effect.sleep("300 millis");
   assert.equal(server.assistantRequests.length, asked);
   assert.equal(
     (yield* exchanged).filter((text) => text.includes("Found after the restart.")).length,
@@ -2223,7 +2224,7 @@ const carriesMessages = Effect.gen(function* () {
 
   /** Goes on after a failure, so that one run says everything that does not hold. */
   const failures: string[] = [];
-  const check = <R>(name: string, holds: Effect.Effect<void, unknown, R>) =>
+  const check = <R, E>(name: string, holds: Effect.Effect<void, E, R>) =>
     holds.pipe(
       Effect.tap(() => Effect.sync(() => step(name))),
       Effect.catchCause((cause) =>
@@ -3669,7 +3670,7 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
     });
   const works = "Run the long command";
   /** Starts a turn that goes on until `endStep`. */
-  const begins = Effect.fnUntraced(function* (start: Effect.Effect<string, unknown>) {
+  const begins = Effect.fnUntraced(function* <E>(start: Effect.Effect<string, E>) {
     const asked = server.assistantRequests.length;
     if (onClaude)
       yield* Effect.promise(() => rm(join(fake.config, "signal-command"), { force: true }));
@@ -3847,7 +3848,6 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   endStep();
   yield* settled(past, "complete");
   yield* quiet;
-  yield* Effect.sleep("300 millis");
   assert.deepEqual(yield* waiting, [["Held by the stop", "follow-up"]]);
   assert.equal((yield* chat.snapshot()).queuePaused, true);
   yield* chat.setQueuePaused(false);
@@ -3921,8 +3921,15 @@ const watchText = Effect.fn("Test.watchText")(function* (chat: CakeSessionHandle
     Effect.forkChild({ startImmediately: true }),
   );
   return Effect.gen(function* () {
-    // The last updates can still be on their way.
-    yield* Effect.sleep("200 millis");
+    // Drain the feed through the text now present in the authoritative snapshot.
+    const expected = words(
+      (yield* chat.snapshot()).parts.filter((part) => part.kind !== "text" || !part.queuedInput),
+    ).filter((text) => watched.test(text));
+    yield* until(
+      "the final text updates",
+      Effect.sync(texts),
+      (now) => JSON.stringify(now) === JSON.stringify(expected),
+    );
     yield* Fiber.interrupt(watching);
     assert.deepEqual(problems, []);
     return texts();
@@ -4273,7 +4280,6 @@ const claudeLimit = Effect.gen(function* () {
     ({ parts }) =>
       parts.filter((part) => JSON.stringify(part).includes("Step 3 is done")).length > 0,
   );
-  yield* Effect.sleep("200 millis");
   yield* stopping(ending);
   step("claude: stop during the move");
 
@@ -4292,7 +4298,6 @@ const claudeLimit = Effect.gen(function* () {
     yield* until("the steering message", Effect.sync(said), (all) => all.length === asked + 2);
     yield* chat.abort({ by: "user" });
     yield* until("stopped", sessions.executingTurnIds(target), (ids) => ids.length === 0);
-    yield* Effect.sleep("300 millis");
     assert.equal(said().length, asked + 2);
     const { items } = yield* chat.pendingMessages();
     assert.deepEqual(
@@ -4332,7 +4337,6 @@ const claudeLimit = Effect.gen(function* () {
   yield* until("the steering message", Effect.sync(said), (all) => all.length === beforeCrash + 2);
   fake.kill();
   yield* until("the crash", sessions.executingTurnIds(target), (ids) => ids.length === 0);
-  yield* Effect.sleep("300 millis");
   assert.equal(said().length, beforeCrash + 2);
   assert.deepEqual(
     (yield* chat.pendingMessages()).items.map(({ text, lane }) => [text, lane]),
@@ -4348,7 +4352,7 @@ const claudeLimit = Effect.gen(function* () {
   // It can also end before it reads a message that steers nothing.
   const loseFirst = Effect.fnUntraced(function* (
     text: string,
-    end: Effect.Effect<unknown, unknown>,
+    end: Effect.Effect<unknown, { readonly _tag: string }>,
   ) {
     const asked = said().length;
     fake.set({ window: million, beginsAfter: 5_000 });
@@ -4356,7 +4360,6 @@ const claudeLimit = Effect.gen(function* () {
     yield* until("the message", Effect.sync(said), (all) => all.length === asked + 1);
     yield* end;
     yield* until("the end", sessions.executingTurnIds(target), (ids) => ids.length === 0);
-    yield* Effect.sleep("300 millis");
     assert.deepEqual(
       (yield* chat.pendingMessages()).items.map((item) => item.text),
       [text],
@@ -4400,6 +4403,7 @@ const shortenLimits = () => {
   const wait = globalThis.setTimeout;
   Object.assign(globalThis, {
     setTimeout: (run: () => void, milliseconds = 0, ...rest: []) =>
+      // test-time: virtual — This isolated backend accelerates only the long SDK watchdogs.
       wait(run, milliseconds >= 30_000 ? milliseconds / 20 : milliseconds, ...rest),
   });
 };
@@ -4420,7 +4424,7 @@ const steersTooLate = Effect.gen(function* () {
   /** Antigravity has the message while it writes its reply. */
   const steerLate = Effect.fnUntraced(function* (
     text: string,
-    start: Effect.Effect<unknown, unknown> = chat.prompt("REPLY_SLOWLY"),
+    start: Effect.Effect<unknown, { readonly _tag: string }> = chat.prompt("REPLY_SLOWLY"),
   ) {
     agy.set({});
     const before = prompts().length;
@@ -4456,7 +4460,6 @@ const steersTooLate = Effect.gen(function* () {
   yield* steerLate("Mind the tag");
   agy.set({ finishes: true, readsSteering: true });
   yield* idle;
-  yield* Effect.sleep("300 millis");
   assert.equal(sent("Mind the tag"), 1);
   assert.equal(yield* recorded("Mind the tag"), 1);
   step("antigravity: steering that was read is not sent again");
@@ -4475,7 +4478,6 @@ const steersTooLate = Effect.gen(function* () {
     yield* steerLate(unsure, start);
     agy.set({ finishes: true, readsSteering: true, savesSteering: 60_000 });
     yield* until("the end", sessions.executingTurnIds(target), (ids) => ids.length === 0);
-    yield* Effect.sleep("300 millis");
     assert.equal(sent(unsure), 1);
     assert.deepEqual(
       (yield* chat.pendingMessages()).items.map((item) => [item.text, item.lane]),
@@ -5387,7 +5389,7 @@ const waitsInVain = Effect.gen(function* () {
 });
 const waitedInVain = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
-  yield* Effect.sleep("1500 millis");
+  yield* until("recovered notice", chat.snapshot(), (snapshot) => givenUp(snapshot).length === 1);
   assert.equal(givenUp(yield* chat.snapshot()).length, 1);
   const asked = server.assistantRequests.length;
   say("I see.");

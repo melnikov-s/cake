@@ -79,6 +79,7 @@ it("spends the ordinary budget before and after the person's turn, and never dur
     "sessions.mutate",
     new AbortController().signal,
     async (_signal, waitForPerson) => {
+      // test-time: virtual — The simulated tool outlives the deadline on the fake JS clock.
       await new Promise((resolve) => setTimeout(resolve, 60_000));
       await waitForPerson(() => answer.promise);
       await new Promise<never>(() => undefined);

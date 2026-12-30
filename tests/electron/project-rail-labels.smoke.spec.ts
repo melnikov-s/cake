@@ -91,6 +91,7 @@ for (const theme of ["light", "dark"] as const) {
         await expect(button).toHaveCSS("height", height);
         // A visible name never gets a duplicate tooltip.
         await button.hover();
+        // test-time: measurement — Observe the native hover delay to catch tooltips appearing after the focus change.
         await page.waitForTimeout(180);
         await expect(page.getByRole("tooltip")).toHaveCount(0);
       }
@@ -141,6 +142,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Tab");
       await automations.focus();
       expect(await automations.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
+      // test-time: measurement — Observe the native hover delay to catch tooltips appearing after the focus change.
       await page.waitForTimeout(180);
       await expect(page.getByRole("tooltip")).toHaveCount(0);
       await automations.press("Enter");
@@ -185,6 +187,7 @@ for (const theme of ["light", "dark"] as const) {
       await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
       await expect(rail).toHaveAttribute("data-labels-visible", "true");
       await expect(page.getByRole("tooltip")).toHaveCount(0);
+      // test-time: measurement — Observe the native hover delay to catch tooltips appearing after the focus change.
       await page.waitForTimeout(180);
       await expect(page.getByRole("tooltip")).toHaveCount(0);
       await cdp.detach();

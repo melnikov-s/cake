@@ -10,7 +10,7 @@ export interface DurableArtifactReferences {
   readonly lineageIds: ReadonlyArray<string>;
 }
 
-class DurableArtifactScanError extends Schema.TaggedError<DurableArtifactScanError>()(
+export class DurableArtifactScanError extends Schema.TaggedError<DurableArtifactScanError>()(
   "DurableArtifactScanError",
   { message: Schema.String, cause: Schema.Defect() },
 ) {}

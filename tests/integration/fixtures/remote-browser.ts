@@ -50,6 +50,7 @@ async function scriptedModel() {
       const seconds = Number(/^long(\d+)/.exec(question)?.[1] ?? 0);
       if (seconds) {
         let word = 0;
+        // test-time: process — Stream words at a known rate to the remote browser over the real network.
         const timer = setInterval(() => {
           if (word === seconds * 40) {
             clearInterval(timer);
@@ -128,9 +129,8 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
   yield* Effect.promise(async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", paths.piAgent);
     vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", "");
-    await Promise.all(
-      [project, paths.state, paths.piAgent].map((path) => mkdir(path, { recursive: true })),
-    );
+    for (const directory of [project, paths.state, paths.piAgent])
+      await mkdir(directory, { recursive: true });
     await writeFile(
       join(paths.piAgent, "models.json"),
       JSON.stringify({

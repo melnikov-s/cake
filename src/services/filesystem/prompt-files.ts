@@ -32,9 +32,13 @@ export const snapshotPromptFiles = Effect.fn("PromptFiles.snapshot")(function* (
   );
   const access = yield* ProjectAccess;
   const roots = yield* access.allowedWorkingDirectories().pipe(Effect.mapError(fail));
+  const allowed = yield* Effect.forEach(
+    roots,
+    (root) => Effect.tryPromise({ try: () => realpath(root), catch: fail }),
+    { concurrency: 8 },
+  );
   return yield* Effect.tryPromise({
     try: async (signal) => {
-      const allowed = await Promise.all(roots.map((root) => realpath(root)));
       const files: PromptFileSnapshot[] = [];
       let characters = input.text.length;
       for (const requestedPath of paths) {

@@ -27,10 +27,12 @@ const background = Effect.tryPromise(async () => {
   const pid = Number(await readFile(join(directory, "pid"), "utf8"));
   if (!pid) throw new Error("Not written yet");
   return pid;
+  // test-time: process — Observe termination and output of a real spawned check process.
 }).pipe(Effect.retry(Schedule.spaced("10 millis")), Effect.timeout("5 seconds"));
 /** A killed process still has its ID until the system has cleaned it up. `leaves` runs far longer. */
 const ended = (pid: number) =>
   Effect.sync(() => !isRunning(pid)).pipe(
+    // test-time: process — Observe termination and output of a real spawned check process.
     Effect.repeat({ until: (gone) => gone, schedule: Schedule.spaced("10 millis") }),
     Effect.timeout("5 seconds"),
   );

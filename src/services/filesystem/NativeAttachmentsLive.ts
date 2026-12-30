@@ -89,10 +89,11 @@ export const NativeAttachmentsLive = Layer.effect(
         selected.get(connectionId) ??
         new Map<string, { size: number; mtimeMs: number; expires: number }>();
       for (const [path, grant] of grants) if (grant.expires < Date.now()) grants.delete(path);
-      const attachments = yield* Effect.tryPromise({
-        try: () =>
-          Promise.all(
-            result.filePaths.slice(0, 20).map(async (path): Promise<Attachment> => {
+      const attachments = yield* Effect.forEach(
+        result.filePaths.slice(0, 20),
+        (path) =>
+          Effect.tryPromise({
+            try: async (signal): Promise<Attachment> => {
               const mimeType = imageMimeTypes.get(extname(path).toLowerCase());
               if (!mimeType) {
                 const metadata = await stat(path);
@@ -108,7 +109,7 @@ export const NativeAttachmentsLive = Layer.effect(
               const metadata = await stat(path);
               if (!metadata.isFile() || metadata.size > 15_000_000)
                 throw new Error("Selected image is too large");
-              const data = await readFile(path);
+              const data = await readFile(path, { signal });
               if (data.byteLength > 15_000_000) throw new Error("Selected image is too large");
               return {
                 kind: "image",
@@ -116,11 +117,12 @@ export const NativeAttachmentsLive = Layer.effect(
                 mimeType,
                 data: data.toString("base64"),
               };
-            }),
-          ),
-        catch: (cause) =>
-          new WorkspaceFileError({ operation: "chooseAttachments", message: String(cause) }),
-      });
+            },
+            catch: (cause) =>
+              new WorkspaceFileError({ operation: "chooseAttachments", message: String(cause) }),
+          }),
+        { concurrency: 4 },
+      );
       selected.set(connectionId, grants);
       return { attachments };
     });

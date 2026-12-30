@@ -17,6 +17,7 @@ const engine = existsSync(webkit.executablePath()) ? "webkit" : "chromium";
 const shots = ".visual-captures/phone-connection";
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+// test-time: measurement — Pace network fault injection and traffic samples in the real WebKit connection.
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const composerOf = (page: Page) => page.locator('[data-slot="composer-dock"] textarea').first();
@@ -100,8 +101,10 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       const { network, page } = setup;
       // Lost on the way: the phone sent it, the server never saw it.
       network.conditions.silentUp = true;
+      const connection = network.current()!;
+      const sent = connection.receivedFromPhone;
       await send(page, "lost");
-      await pause(300);
+      await browserExpect.poll(() => connection.receivedFromPhone).toBeGreaterThan(sent);
       network.conditions.offline = true;
       network.cut();
       network.conditions.silentUp = false;
@@ -257,7 +260,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await signOut.click();
       const warning = page.getByRole("alertdialog", { name: "Delete 1 unsent message?" });
       await browserExpect(warning).toBeVisible();
-      await pause(400);
       await page.screenshot({ path: `${shots}/sign-out.png` });
       await warning.getByRole("button", { name: "Cancel" }).click();
       expect(await page.evaluate(() => JSON.stringify(localStorage))).toContain("Question deleted");
@@ -438,8 +440,11 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       };
       await attach("one.png");
       network.conditions.silentDown = true;
+      // Upload open is a round trip: without its reply the model cannot be called.
+      const connection = network.current()!;
+      const uploaded = connection.bytesUp;
       await send(page, "attached");
-      await pause(500);
+      await browserExpect.poll(() => connection.bytesUp).toBeGreaterThan(uploaded);
       network.cut();
       network.conditions.silentDown = false;
       await answered(page, "attached");
@@ -448,7 +453,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       network.cut();
       await send(page, "reattached");
       await browserExpect(page.getByText("Waiting to send")).toBeVisible();
-      await pause(300);
       await page.reload();
       network.conditions.offline = false;
       await answered(page, "reattached");
@@ -512,14 +516,12 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       network.conditions.offline = true;
       network.cut();
       // Before the page notices, the message already left for the dead connection.
-      await pause(500);
       await send(page, "unsent");
       await page.getByRole("button", { name: "Take back" }).click();
       await browserExpect(composerOf(page)).toHaveValue("Question unsent");
       await composerOf(page).fill("");
       network.conditions.offline = false;
       await browserExpect.poll(() => network.current(), { timeout: 15_000 }).toBeTruthy();
-      await pause(500);
       network.conditions.silentDown = true;
       await send(page, "had");
       await browserExpect.poll(() => model.questions.includes("had")).toBe(true);
@@ -572,7 +574,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
           .click();
         await browserExpect(page.getByText("What should we build in")).toBeVisible();
         breakNetwork();
-        await pause(500);
         await send(page, question);
         const workspace = page.locator('[data-slot="workspace"]');
         return (await workspace.getAttribute("data-session-id")) ?? "";
@@ -629,12 +630,11 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       const rail = await browserRail(page);
       await rail.getByRole("button", { name: "Open Project Chat for Project" }).first().click();
       await browserExpect(page.getByText("Earlier answer 299")).toBeVisible({ timeout: 60_000 });
-      await pause(2_000);
       const loading = network.current();
       expect(loading?.closedAt).toBeUndefined();
       const transcript = page.locator(".transcript").first();
       await transcript.evaluate((element) => element.scrollBy(0, -3_000));
-      await pause(1_000);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
       /** The first message on the screen, and where it is. */
       const reading = () =>
         transcript.evaluate((element) => {
@@ -649,6 +649,7 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await browserExpect
         .poll(() => network.current() !== undefined, { timeout: 15_000 })
         .toBe(true);
+      // test-time: measurement — Include late traffic in the resumed connection’s transfer budget.
       await pause(8_000);
       const resumed = network.current();
       expect(await reading()).toEqual(before);
@@ -678,21 +679,25 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       let running = true;
       const drops = (async () => {
         while (running) {
+          // test-time: measurement — The network chaos exercise varies inter-disconnect time.
           await pause(800 + random() * 2_500);
           network.cut();
         }
       })();
       for (const question of questions) {
         await send(page, question);
+        // test-time: measurement — Vary user think time independently of the network cuts.
         await pause(random() * 1_500);
       }
       // A suspended page neither receives nor learns that its connection ended.
       network.conditions.silentDown = true;
       network.conditions.silentUp = true;
+      // test-time: measurement — Simulate three seconds of blackholed packets in both directions.
       await pause(3_000);
       network.conditions.silentDown = false;
       network.conditions.silentUp = false;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      // test-time: measurement — Keep injecting drops after the page resumes to stress delivery under churn.
       await pause(12_000);
       running = false;
       await drops;
@@ -710,7 +715,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
             .join(" "),
         );
       });
-      await pause(1000);
       const server = await transcript(projectChatId);
       const sent = server
         .filter(({ role, text }) => role === "user" && text.startsWith("Question "))

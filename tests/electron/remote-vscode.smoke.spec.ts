@@ -126,6 +126,7 @@ test("separate Node backend serves a real leased code-server workbench to remote
     output += chunk.toString();
   });
   const exited = new Promise<void>((resolve) => backend.once("exit", () => resolve()));
+  // test-time: watchdog — Terminate the remote VS Code backend on timeout.
   const watchdog = setTimeout(() => backend.kill("SIGKILL"), 115_000);
   let application: ElectronApplication | undefined;
   let observer: ElectronApplication | undefined;

@@ -43,6 +43,7 @@ import {
   type AutomationLedger,
 } from "../../../src/services/storage/AutomationStorage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
+import { milestones } from "../../helpers/milestones";
 import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
@@ -136,9 +137,11 @@ const fixture = async () => {
     ),
   );
   const events: string[] = [];
+  const executionChanges = milestones();
   const clients = fakeClientEvents({
     sendTo: () => false,
     broadcast: (event) => {
+      if (event.type === "artifact-execution-invalidated") executionChanges.changed();
       events.push(event.type);
     },
   });
@@ -268,6 +271,7 @@ const fixture = async () => {
     restart: startBackend(true),
     commands,
     events,
+    executionChanges,
     persisted: () => ledger,
   };
 };
@@ -895,11 +899,10 @@ describe("global artifact domain workflow", () => {
             input: schedule.input,
           });
         const untilStopped = Effect.fn("GlobalArtifactTest.untilStopped")(function* () {
-          for (let attempt = 0; attempt < 200; attempt++) {
-            if (!(yield* (yield* ArtifactRuntime).status(lineageId)).running) return;
-            yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
-          }
-          throw new Error("Detached widget runtime kept running");
+          yield* f.executionChanges.until(
+            (yield* ArtifactRuntime).status(lineageId),
+            (status) => !status.running,
+          );
         });
         const attachTab = widgetAttachments.attach({
           id: "dashboard-tab",

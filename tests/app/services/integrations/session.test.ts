@@ -168,6 +168,66 @@ it.effect(
 );
 
 const host = { resources: async () => ({ instructions: "test" }) };
+it.effect(
+  "closing a session interrupts its pending SDK save and rejects later native ref changes",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      let calls = 0;
+      const storage = Layer.mock(SessionBindingStorage, {
+        get: () => Effect.succeed(undefined),
+        updateMetadata: () => Effect.void,
+        replaceNativeRef: () => {
+          calls++;
+          return Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          );
+        },
+      });
+      const sdk = Promise.withResolvers<(next: string) => Promise<void>>();
+      const pending = yield* Effect.gen(function* () {
+        yield* openIntegrationSession({
+          binding,
+          host,
+          options: options(),
+          storage: yield* SessionBindingStorage,
+          cleanupScope: yield* Scope.Scope,
+          retain: () => Effect.void,
+          integration: {
+            id: "independent",
+            name: "test",
+            async open(request) {
+              sdk.resolve(request.replaceNativeRef!);
+              return {
+                async snapshot() {
+                  return { messages: [], streaming: false };
+                },
+                async submit() {
+                  throw new Error("Unexpected submit");
+                },
+                async close() {},
+                async stop() {},
+              };
+            },
+          },
+        });
+        const replace = yield* Effect.promise(() => sdk.promise);
+        const save = replace("one").then(
+          () => false,
+          () => true,
+        );
+        yield* Deferred.await(started);
+        return { save, replace };
+      }).pipe(Effect.scoped, Effect.provide(storage));
+      yield* Deferred.await(interrupted);
+      expect(yield* Effect.promise(() => pending.save)).toBe(true);
+      yield* Effect.promise(() => expect(pending.replace("two")).rejects.toThrow());
+      expect(calls).toBe(1);
+    }),
+);
+
 const metadata = Layer.mock(SessionBindingStorage, {
   get: () => Effect.succeed(undefined),
   updateMetadata: () => Effect.void,

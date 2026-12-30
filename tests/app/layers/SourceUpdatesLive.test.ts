@@ -26,6 +26,7 @@ const setup = Effect.fn("Test.setup")(function* (
   selection: Effect.Effect<void, SourceBuildError> = Effect.void,
 ) {
   const changes = yield* Queue.unbounded<void>();
+  const checked = yield* Queue.unbounded<number>();
   const checkout = { commits: 0 };
   const built = yield* Deferred.make<string, SourceBuildError>();
   const host = {
@@ -43,7 +44,10 @@ const setup = Effect.fn("Test.setup")(function* (
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(SourceBuilds, {
-            newerCommits: () => Effect.sync(() => checkout.commits),
+            newerCommits: () =>
+              Effect.sync(() => checkout.commits).pipe(
+                Effect.tap((count) => Queue.offer(checked, count)),
+              ),
             checkoutChanges: () => Stream.fromQueue(changes),
             build: (onStep) => Effect.andThen(onStep("build"), Deferred.await(built)),
             selectRunning: () => selection,
@@ -81,7 +85,14 @@ const setup = Effect.fn("Test.setup")(function* (
     next: Queue.take(seen).pipe(Effect.timeout("2 seconds")),
     commit: Effect.suspend(() => {
       checkout.commits += 1;
-      return Queue.offer(changes, undefined);
+      return Queue.offer(changes, undefined).pipe(
+        Effect.andThen(
+          Stream.fromQueue(checked).pipe(
+            Stream.filter((n) => n === checkout.commits),
+            Stream.runHead,
+          ),
+        ),
+      );
     }),
   };
 });
@@ -144,7 +155,6 @@ it.live("keeps running after a failed build and says why until the user tries ag
     expect(yield* next).toEqual(failed);
     // More commits don't hide that this update failed.
     yield* commit;
-    yield* Effect.sleep("20 millis");
     expect(yield* updates.observe(browser).pipe(Stream.runHead)).toMatchObject({ value: failed });
     expect(host.quit).not.toHaveBeenCalled();
     expect(updates.restarting()).toBe(false);
@@ -172,7 +182,7 @@ it.live("reports a new build as started once it shares again and shows its windo
       handoff: { sharing: { port: 4318, sessions: [] } },
     });
     yield* settle;
-    yield* Effect.sleep("20 millis");
+    yield* Effect.promise(() => vi.waitFor(() => expect(sharing.resume).toHaveBeenCalledOnce()));
     expect(sharing.resume).toHaveBeenCalledWith({ port: 4318, sessions: [] });
     // The page of a browser says nothing about the window.
     expect(host.started).not.toHaveBeenCalled();
@@ -208,18 +218,25 @@ it.live.each([
   "is settled only once accepted and selected for the next start ($accepted, $settled)",
   ({ accepted, selection, settled, deleted }) =>
     Effect.gen(function* () {
-      const answer = yield* Deferred.make<boolean>();
+      const answer = Promise.withResolvers<boolean>();
+      const requested = Promise.withResolvers<void>();
       const { updates, host, deleteOthers, sharing } = yield* setup(
-        { trial: true, started: () => Effect.runPromise(Deferred.await(answer)) },
+        {
+          trial: true,
+          started: () => {
+            requested.resolve();
+            return answer.promise;
+          },
+        },
         undefined,
         selection,
       );
       yield* updates.observe(window).pipe(Stream.runHead);
       const settling = yield* updates.settle(sharing).pipe(Effect.forkScoped);
-      yield* Effect.sleep("20 millis");
+      yield* Effect.promise(() => requested.promise);
       expect(host.settled).not.toHaveBeenCalled();
       expect(deleteOthers).not.toHaveBeenCalled();
-      yield* Deferred.succeed(answer, accepted);
+      answer.resolve(accepted);
       yield* Fiber.join(settling);
       expect(host.settled).toHaveBeenCalledTimes(settled);
       expect(deleteOthers).toHaveBeenCalledTimes(deleted);

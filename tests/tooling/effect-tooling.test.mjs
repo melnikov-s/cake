@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { tsrsVersion } from "../../scripts/typecheck.ts";
@@ -12,13 +12,18 @@ for (const [name, [command, ...args]] of Object.entries(compilers))
   test(`workspace ${name} accepts yielded Effects and rejects Effect errors and warnings`, (t) => {
     const root = mkdtempSync(resolve(".workflow-node-test-effect-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    const source = join(root, "program.ts");
+    mkdirSync(join(root, "src"));
+    const source = join(root, "src/program.ts");
     const project = join(root, "tsconfig.json");
     writeFileSync(
       project,
       JSON.stringify({
         extends: resolve("tsconfig.json"),
-        include: ["program.ts"],
+        // Resolve the production overrides against this fixture’s own src directory.
+        compilerOptions: {
+          plugins: JSON.parse(readFileSync("tsconfig.json", "utf8")).compilerOptions.plugins,
+        },
+        include: ["src/program.ts"],
       }),
     );
     const check = () => {
@@ -54,4 +59,22 @@ for (const [name, [command, ...args]] of Object.entries(compilers))
     const warning = check();
     assert.notEqual(warning.status, 0, warning.output);
     assert.match(warning.output, /warning TS\d+:.*globalErrorInEffectFailure/);
+
+    writeFileSync(
+      source,
+      `import { Effect } from "effect";
+export const env = Effect.gen(function* () { const path=process.env.PATH; return path; });
+declare const broad: Effect.Effect<number, unknown>;
+export const program = Effect.gen(function* () {yield* broad;yield* Effect.promise(()=>Effect.runPromise(Effect.void))});
+export const recovered = Effect.void.pipe(Effect.catch(() => Effect.void));`,
+    );
+    const production = check();
+    for (const rule of [
+      "processEnvInEffect",
+      "runEffectInsideEffect",
+      "catchUnfailableEffect",
+      "anyUnknownInErrorContext",
+    ]) {
+      assert.match(production.output, new RegExp("error TS\\d+:.*" + rule, "s"), production.output);
+    }
   });

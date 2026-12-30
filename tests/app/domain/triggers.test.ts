@@ -59,6 +59,7 @@ import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
+import { unusedTriggerServices } from "../../helpers/unusedAgentServices";
 import { planLimitsTestLayer } from "../helpers/triggerTestLayer";
 import { ProjectSessionError } from "../../../src/contracts/project-sessions/project-session-data";
 
@@ -180,7 +181,7 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     runs: 0,
     running: 0,
     most: 0,
-    next: Effect.succeed<CheckResult>({ status: "quiet" }) as Effect.Effect<CheckResult>,
+    next: Effect.succeed<CheckResult>({ status: "quiet" }),
   };
   let usage: PlanUsage = { status: "none" };
   /** What a plan answers to a message, if not its reply. */
@@ -265,6 +266,7 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     integration(claudePlan.id, claudePlan.name, [claude], { reportsPlanLimits: true }),
   );
   const layer = Layer.mergeAll(
+    unusedTriggerServices,
     ScheduledMessages.layer.pipe(
       Layer.provide(
         Layer.succeed(ScheduledMessageStorage, {
@@ -375,15 +377,12 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     }),
   );
   type Provided = Layer.Success<typeof layer>;
-  // SAFETY: every session, chat and automation run is replaced above.
-  const only = <A, E>(effect: Effect.Effect<A, E, never>) =>
-    effect as unknown as Effect.Effect<A, E, Provided>;
   const start = Effect.gen(function* () {
     limits = yield* PlanLimits;
     yield* scheduledMessages.initialize();
     yield* (yield* AutomationRecords).initialize();
-    yield* only(scheduledMessages.runWorker as Effect.Effect<never>).pipe(Effect.forkScoped);
-    yield* only(triggerWorker.runWorker as Effect.Effect<never>).pipe(Effect.forkScoped);
+    yield* scheduledMessages.runWorker.pipe(Effect.forkScoped);
+    yield* triggerWorker.runWorker.pipe(Effect.forkScoped);
     yield* TestClock.adjust("1 second");
   });
   return {
@@ -435,15 +434,13 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     waiting: (sessionId = chat) =>
       saved.messages.filter((item) => item.targetSessionId === sessionId && !item.attempt?.read),
     schedule: (input: Partial<ScheduleMessageInput>) =>
-      only(
-        scheduledMessages.schedule(
-          {
-            targetSessionId: chat,
-            text: "Go on",
-            ...input,
-          },
-          "user",
-        ) as Effect.Effect<ScheduledMessage, ScheduledMessageError>,
+      scheduledMessages.schedule(
+        {
+          targetSessionId: chat,
+          text: "Go on",
+          ...input,
+        },
+        "user",
       ),
     /** What the user reads in a chat about messages that were given up. */
     notices: (sessionId = chat) =>
@@ -455,8 +452,7 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
           ({ title, detail }) => `${title}: ${detail}`,
         );
       }),
-    cancel: (id: string) =>
-      only(scheduledMessages.cancel(id) as Effect.Effect<void, ScheduledMessageError>),
+    cancel: (id: string) => scheduledMessages.cancel(id),
     /** One launch of Cake over what it saved. */
     launch: <A, E>(run: Effect.Effect<A, E, Provided>) =>
       start.pipe(Effect.andThen(run), Effect.provide(layer), Effect.scoped),

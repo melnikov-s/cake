@@ -105,6 +105,7 @@ const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
       const closed = new Promise<number>((resolve) =>
         socket.once("close", () => {
           sockets.delete(socket);
+          // test-time: measurement — Measure the real socket lifetime from its handshake to server disconnect.
           resolve(Date.now() - opened);
         }),
       );
@@ -209,6 +210,7 @@ it.live(
           `${callback}${login}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 9000\r\n\r\n`,
         ),
       };
+      // test-time: process — Drip real bytes into a pending TCP connection across its handshake timeout.
       const drip = setInterval(() => {
         strangers.headers.socket.write("A: b\r\n");
         strangers.body.socket.write("a");
@@ -226,6 +228,7 @@ it.live(
         socket.on("data", (data) => {
           if (received === 0) {
             socket.pause();
+            // test-time: process — Apply actual backpressure past the server write deadline before draining the socket.
             setTimeout(() => socket.resume(), 33_000);
           }
           received += Buffer.byteLength(data);

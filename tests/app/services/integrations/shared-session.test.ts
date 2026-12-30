@@ -231,7 +231,7 @@ const answeringLater = Effect.fn("Test.answeringLater")(function* () {
   };
 });
 /** Lets Cake handle everything that has arrived. */
-const pause = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+const pause = TestClock.adjust(0);
 const accept = (answer: PromiseWithResolvers<void> | undefined) =>
   Effect.sync(() => answer?.resolve()).pipe(Effect.andThen(pause));
 const refuse = (answer: PromiseWithResolvers<void> | undefined) =>

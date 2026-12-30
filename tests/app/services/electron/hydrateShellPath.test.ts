@@ -144,6 +144,7 @@ describe("login shell PATH hydration", () => {
         kind: "failed",
         reason: "timed out after 200ms",
       });
+      // test-time: watchdog — Bound the real hung shell process; fake clocks cannot interrupt that process.
       expect(Date.now() - started).toBeLessThan(2_000);
     },
   );

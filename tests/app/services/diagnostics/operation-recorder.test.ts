@@ -86,7 +86,7 @@ describe("which failures ask for a trace", () => {
   });
   const refused = new RefusedError({ operation: "open", message: "Pick a project first" });
 
-  it.effect.each<readonly [string, Effect.Effect<void, unknown>]>([
+  it.effect.each<readonly [string, Effect.Effect<void, { readonly _tag: string }>]>([
     ["success", Effect.void],
     ["cancellation", Effect.interrupt],
     ["a refused request", Effect.fail(refused)],
@@ -113,31 +113,33 @@ describe("which failures ask for a trace", () => {
     }),
   );
 
-  it.effect.each<readonly [string, Effect.Effect<void, unknown>, string, string]>([
-    ["a defect", Effect.die(new TypeError("boom")), "TypeError", "entry"],
-    ["a system error", Effect.fail(permission), "PlatformError", "entry"],
+  it.effect.each<readonly [string, Effect.Effect<void, { readonly _tag: string }>, string, string]>(
     [
-      "a storage error",
-      Effect.fail(new ThingStorageError({ operation: "save", message: "disk" })),
-      "ThingStorageError",
-      "entry",
+      ["a defect", Effect.die(new TypeError("boom")), "TypeError", "entry"],
+      ["a system error", Effect.fail(permission), "PlatformError", "entry"],
+      [
+        "a storage error",
+        Effect.fail(new ThingStorageError({ operation: "save", message: "disk" })),
+        "ThingStorageError",
+        "entry",
+      ],
+      [
+        "a plain exception that a typed error says it came from",
+        Effect.fail(piSdkError("inspect")(new TypeError("boom"))),
+        "PiSdkError",
+        "entry",
+      ],
+      [
+        "a system error that callers turned into a refusal",
+        Effect.fail(permission).pipe(
+          Effect.withSpan("inner"),
+          Effect.mapError(() => refused),
+        ),
+        "PlatformError",
+        "inner",
+      ],
     ],
-    [
-      "a plain exception that a typed error says it came from",
-      Effect.fail(piSdkError("inspect")(new TypeError("boom"))),
-      "PiSdkError",
-      "entry",
-    ],
-    [
-      "a system error that callers turned into a refusal",
-      Effect.fail(permission).pipe(
-        Effect.withSpan("inner"),
-        Effect.mapError(() => refused),
-      ),
-      "PlatformError",
-      "inner",
-    ],
-  ])("%s", ([, effect, type, origin]) =>
+  )("%s", ([, effect, type, origin]) =>
     Effect.gen(function* () {
       const { requests, run } = recording();
       yield* run(Effect.asVoid(effect).pipe(Effect.withSpan("entry")));
@@ -174,6 +176,7 @@ describe("which failures ask for a trace", () => {
 
 describe("slow operations", () => {
   const lasting = (name: string, duration: `${number} millis`) =>
+    // test-time: virtual — TestClock supplies span duration, including an operation that is still running.
     Effect.sleep(duration).pipe(Effect.withSpan(name));
 
   it.effect("are measured against what the same operation usually takes", () =>
@@ -248,6 +251,7 @@ it.effect("a loop gets traces of its own once its starter is long gone", () =>
     const { recorder, run } = recording();
     const pass = Effect.void.pipe(Effect.withSpan("Loop.pass"));
     yield* run(
+      // test-time: virtual — TestClock supplies span duration, including an operation that is still running.
       Effect.sleep("30 seconds").pipe(
         Effect.andThen(pass),
         Effect.repeat({ times: 2 }),

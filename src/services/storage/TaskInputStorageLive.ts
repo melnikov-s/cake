@@ -95,12 +95,10 @@ export const makeTaskInputStorageLive = (state: string) =>
       const grants = join(root, "grants");
       const recipients = join(root, "recipients");
       const access = join(root, "access");
-      yield* Effect.promise(() =>
-        Promise.all(
-          [inputs, grants, recipients, access].map((path) =>
-            mkdir(path, { recursive: true, mode: 0o700 }),
-          ),
-        ),
+      yield* Effect.forEach(
+        [inputs, grants, recipients, access],
+        (path) => Effect.promise(() => mkdir(path, { recursive: true, mode: 0o700 })),
+        { concurrency: 4, discard: true },
       );
       const lock = yield* Semaphore.make(1);
       const io = <A>(operation: string, work: () => Promise<A>) =>

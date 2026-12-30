@@ -348,6 +348,7 @@ try {
                   ? Effect.void
                   : Effect.fail("waiting for parent seed"),
               ),
+              // test-time: process — Observe the persisted parent seed before a real backend restart.
               Effect.retry(Schedule.spaced("10 millis")),
               Effect.timeout("15 seconds"),
             );
@@ -503,6 +504,7 @@ try {
                     ? Effect.succeed(record)
                     : Effect.fail("waiting for durable queued report");
                 }),
+                // test-time: process — Wait for the queued report to be durable before killing the backend.
                 Effect.retry(Schedule.spaced("10 millis")),
                 Effect.timeout("15 seconds"),
               );
@@ -569,6 +571,7 @@ try {
                 ? Effect.succeed(records[0])
                 : Effect.fail("waiting for worker recovery"),
             ),
+            // test-time: process — Read the recovery journal written by the resumed worker.
             Effect.retry(Schedule.spaced("10 millis")),
             Effect.timeout("15 seconds"),
           );
@@ -580,6 +583,7 @@ try {
                 ? Effect.void
                 : Effect.fail("waiting for the parent to answer the report"),
             ),
+            // test-time: process — Observe the restored parent's reply in its transcript.
             Effect.retry(Schedule.spaced("10 millis")),
             Effect.timeout("15 seconds"),
           );
@@ -682,6 +686,7 @@ try {
               ? Effect.succeed(records)
               : Effect.fail("waiting for durable settlement"),
           ),
+          // test-time: process — Wait for committed settlement on disk before terminating Cake.
           Effect.retry(Schedule.spaced("10 millis")),
           Effect.timeout("15 seconds"),
         );

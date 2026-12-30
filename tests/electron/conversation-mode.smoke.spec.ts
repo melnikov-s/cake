@@ -1067,6 +1067,7 @@ test("voice mode survives a focus change, and a locked screen ends it with a rea
       BrowserWindow.getAllWindows()[0]!.emit("blur"),
     );
     await f.page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    // test-time: measurement — Check microphone retention past the blur grace period in Electron.
     await f.page.waitForTimeout(500);
     await expect(microphone).toHaveText("Mic on");
     expect(await live()).toBe(true);
@@ -1327,6 +1328,7 @@ test("ignores an installed Pocket TTS, downloads Phonon and answers with a chose
       }, before);
     await expect.poll(async () => (await played()) !== null, { timeout: 60_000 }).toBe(true);
     // A later phrase can still be on its way when the first one ends.
+    // test-time: measurement — Include delayed playback of a second phrase in the native audio sample.
     await f.page.waitForTimeout(1_500);
     const samples = (await played()) ?? [];
     await writeFile(

@@ -92,6 +92,7 @@ const giveUpAfterMs = Number(process.env.CAKE_INTERACTIVE_TIMEOUT_MS ?? 50);
 const giveUp = (work: Promise<unknown>) => {
   void work.catch(() => undefined);
   return new Promise<never>((_resolve, reject) => {
+    // test-time: watchdog — Model the external tool's own deadline, separate from Cake cancellation.
     setTimeout(() => reject(new Error("The tool timed out")), giveUpAfterMs);
   });
 };

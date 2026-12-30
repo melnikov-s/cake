@@ -96,6 +96,7 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
         `.session-item[data-session-id="${churnDestination(index).id}"] .session-row > button`,
       );
     await expect(row(0)).toBeVisible({ timeout: 20_000 });
+    // test-time: measurement — Count resource use over a defined activity or idle window in real Electron.
     await delay(5_000);
 
     const problems: string[] = [];
@@ -109,6 +110,7 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
       const before = (await resourceUse(app)).diskWrites.lastDay;
       await action();
       // Outlasts the debounced saves and the log's batches.
+      // test-time: measurement — Count resource use over a defined activity or idle window in real Electron.
       await delay(2_000);
       const after = (await resourceUse(app)).diskWrites.lastDay;
       const written = writesBetween(before, after);
@@ -120,6 +122,7 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
     };
 
     // Longer than a minute: session-families.json was once rewritten every minute.
+    // test-time: measurement — Count resource use over a defined activity or idle window in real Electron.
     await measure("idle", { bytes: 64_000, writesPerFile: 3 }, () => delay(65_000), []);
     const { memory, cpu, network, helpers } = await resourceUse(app);
     measurements.push({
@@ -142,6 +145,7 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
     await measure("switch sessions", { bytes: 256_000, writesPerFile: 30 }, async () => {
       for (const index of [1, 2, 3, 0]) {
         await row(index).click();
+        // test-time: measurement — Count resource use over a defined activity or idle window in real Electron.
         await delay(500);
       }
     });
@@ -225,6 +229,7 @@ test("yesterday's excessive writing is reported once, in the log, a notice and S
     // Restarting while it is still excessive must not repeat the notice.
     const second = await launch(profile, { checkSeconds });
     application = second.application;
+    // test-time: measurement — Count resource use over a defined activity or idle window in real Electron.
     await delay(2 * checkSeconds * 1_000);
     await expect(
       second.page.getByText("Cake is writing a lot to disk", { exact: true }),

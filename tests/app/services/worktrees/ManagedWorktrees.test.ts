@@ -1604,14 +1604,10 @@ describe("ManagedWorktrees Effect service", () => {
               worktreePath: string,
               position: number,
             ) {
-              while (true) {
-                const status = yield* worktrees.status(worktreePath);
-                if (status?.landingState === "queued") {
-                  expect(status.landingQueuePosition).toBe(position);
-                  return;
-                }
-                yield* Effect.yieldNow;
-              }
+              expect(yield* worktrees.status(worktreePath)).toMatchObject({
+                landingState: "queued",
+                landingQueuePosition: position,
+              });
             });
             yield* Deferred.await(queued);
             yield* awaitQueued(secondPath, 1);
@@ -1673,14 +1669,10 @@ describe("ManagedWorktrees Effect service", () => {
           yield* worktrees.prepareLanding(firstPath, "first");
           yield* worktrees.prepareLanding(secondPath, "second");
 
-          while (true) {
-            const status = yield* worktrees.status(secondPath);
-            if (status?.landingState === "queued") {
-              expect(status.landingQueuePosition).toBe(1);
-              break;
-            }
-            yield* Effect.yieldNow;
-          }
+          expect(yield* worktrees.status(secondPath)).toMatchObject({
+            landingState: "queued",
+            landingQueuePosition: 1,
+          });
 
           yield* worktrees.cancelLanding(firstPath, "first");
           expect(yield* worktrees.status(secondPath)).toMatchObject({ landingState: "running" });

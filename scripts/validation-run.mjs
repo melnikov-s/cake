@@ -64,6 +64,7 @@ export const validationCommands = {
     lane: "light",
     priority: 0,
     steps: [
+      ["node", "scripts/test-time.mjs"],
       [
         "oxlint",
         "--threads=1",
@@ -123,6 +124,7 @@ export const validationCommands = {
         "--test-concurrency=1",
         "tests/tooling/validation-queue.test.mjs",
         "tests/tooling/effect-tooling.test.mjs",
+        "tests/tooling/test-time.test.mjs",
         "tests/tooling/typecheck.test.mjs",
       ],
     ],

@@ -1,3 +1,5 @@
+import { observedSnapshot, observedState } from "../../../helpers/observed-snapshot";
+import { processState as until } from "../../helpers/process-state";
 import type { ConversationSnapshot } from "../../../../src/contracts/conversations/session-contract";
 import { answersBeforeLast } from "../../../../src/domain/subagents/subagentAnswers";
 import { createHash } from "node:crypto";
@@ -113,19 +115,10 @@ const stable = (parts: readonly UiPart[]) =>
         ? { ...part, renderKey: undefined }
         : part,
   );
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-  return yield* Effect.die(new Error("Timed out waiting for the session"));
-});
 const runningTool = (session: Session) =>
-  until(session.rows, (rows) => rows.some((row) => row.state === "running"));
+  observedState(session.handle, session.rows, (rows) =>
+    rows.some((row) => row.state === "running"),
+  );
 const notices = (parts: readonly UiPart[]) => parts.filter((part) => part.kind === "notice");
 const queued = (session: Session) =>
   Effect.map(session.handle.pendingMessages(), ({ items }) => items.map(({ text }) => text));
@@ -230,7 +223,7 @@ it.live.each([{ unsaidStops: false }, { unsaidStops: true }])(
           yield* until(sessions.catalogEntry(directories(root), sessionId), (entry) =>
             Boolean(entry?.messageCount),
           );
-          return yield* until(session.handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+          return yield* observedSnapshot(session.handle, ({ usage }) => Boolean(usage?.context));
         }),
       );
       expect(live.parts.map((part) => (part.kind === "tool" ? part.name : part.kind))).toEqual([
@@ -657,8 +650,8 @@ it.live("steers a running turn, and settles both messages with one answer", () =
         yield* runningTool(session);
         yield* session.handle.steer("Use the other file");
         expect(yield* Fiber.join(settled)).toMatchObject({ outcome: "complete" });
-        const { parts, streaming } = yield* until(
-          session.handle.snapshot(),
+        const { parts, streaming } = yield* observedSnapshot(
+          session.handle,
           (snapshot) => !snapshot.streaming,
         );
         expect(streaming).toBe(false);
@@ -704,8 +697,8 @@ it.live("tells the answers of queued follow-ups apart, also when read back", () 
         yield* session.handle.steer("Use the other file");
         yield* session.handle.followUp("And the callers?");
         yield* Fiber.join(settled);
-        const { parts } = yield* until(
-          session.handle.snapshot(),
+        const { parts } = yield* observedSnapshot(
+          session.handle,
           (snapshot) =>
             !snapshot.streaming &&
             text(snapshot.parts).at(-1)?.startsWith("assistant") === true &&
@@ -786,8 +779,8 @@ it.live("holds queued messages so they can be edited, moved, removed and sent no
         // Nothing waits inside Claude Code, which would merge the messages.
         yield* handle.sendQueuedMessageNow(one!);
         expect(yield* Fiber.join(first)).toMatchObject({ outcome: "aborted" });
-        const { parts } = yield* until(
-          handle.snapshot(),
+        const { parts } = yield* observedSnapshot(
+          handle,
           (snapshot) => !snapshot.streaming && text(snapshot.parts).length >= 8,
         );
         expect(text(parts)).toEqual([
@@ -820,7 +813,7 @@ it.live("stops a turn, holds the queue, and goes on when asked", () =>
         expect((yield* session.rows).map((row) => row.state)).toEqual(["interrupted"]);
         expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
         yield* handle.setQueuePaused(false);
-        const { parts } = yield* until(handle.snapshot(), (snapshot) =>
+        const { parts } = yield* observedSnapshot(handle, (snapshot) =>
           text(snapshot.parts).includes("assistant: Echo: Later"),
         );
         expect(parts.some((part) => part.kind === "notice")).toBe(false);
@@ -1029,8 +1022,8 @@ it.live("sends images and Cake's context without changing the message the user s
       Effect.gen(function* () {
         const session = yield* openSession;
         yield* submit(session);
-        return yield* until(
-          session.handle.snapshot(),
+        return yield* observedSnapshot(
+          session.handle,
           (snapshot) => !snapshot.streaming && text(snapshot.parts).length === 2,
         );
       }),
@@ -1069,8 +1062,8 @@ it.live("tells Claude about voice mode once, outside the message that the user s
             })
             .pipe(
               Effect.andThen(
-                until(
-                  session.handle.snapshot(),
+                observedSnapshot(
+                  session.handle,
                   (snapshot) => !snapshot.streaming && text(snapshot.parts).length === count,
                 ),
               ),
@@ -1118,7 +1111,7 @@ it.live("suggests Claude's commands, runs them, and keeps history from before a 
     const live = yield* cake(
       Effect.gen(function* () {
         const session = yield* openSession;
-        const { commands } = yield* until(session.handle.snapshot(), (snapshot) =>
+        const { commands } = yield* observedSnapshot(session.handle, (snapshot) =>
           snapshot.commands.some(({ source }) => source === "skill"),
         );
         // Clearing would leave Cake attached to a conversation that no longer continues. Skills
@@ -1177,6 +1170,7 @@ it.live.each([
           const first = yield* cacheOf(session);
           expect(first?.lifetimeMs).toBe(lifetimeMs);
           expect(first?.expiresAt).toBeGreaterThanOrEqual(before + lifetimeMs);
+          // test-time: process — The CLI stamps its cache expiry between the two host clock readings.
           expect(first?.expiresAt).toBeLessThanOrEqual(Date.now() + lifetimeMs);
 
           // A request that writes nothing does not say how long the cache lasts, but renews it.
@@ -1186,7 +1180,7 @@ it.live.each([
           expect(renewed?.expiresAt).toBeGreaterThan(first!.expiresAt);
 
           yield* session.ask("And again");
-          yield* until(session.handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+          yield* observedSnapshot(session.handle, ({ usage }) => Boolean(usage?.context));
           return yield* cacheOf(session);
         }),
       );
@@ -1379,9 +1373,8 @@ it.live("counts the steps of Claude's background agent as signs of life", () =>
           (yield* CakeSessionRuntimes).liveSessions(),
           ([live]) => live!.lastEventAt,
         );
-        yield* Effect.sleep("300 millis");
         const before = yield* lastEventAt;
-        yield* Effect.sleep("100 millis");
+        yield* session.handle.snapshot();
         expect(yield* lastEventAt).toBe(before);
         fake.signal("step", "now");
         yield* until(lastEventAt, (at) => at > before);
@@ -1415,12 +1408,12 @@ it.live.each([
               yield* until(sessions.activeWorkingDirectories(), (paths) => paths.length === 0);
             }),
           );
-          yield* Effect.sleep("300 millis");
           expect(yield* open).toEqual([working]);
           if (ending === "exited") yield* kill(fake);
           else fake.signal(task, ending);
           if (ending === "completed") {
             // Longer than Cake waits for the turn in which Claude reads the report.
+            // test-time: process — Keep the external Claude report unanswered through its real grace period.
             yield* Effect.sleep("2500 millis");
             expect(yield* open).toEqual([true]);
             fake.signal(`${task}-answer`, "now");
@@ -1527,10 +1520,10 @@ it.live("puts a message that a crash lost back in the queue, and sends it when r
         yield* session.ask("Hello");
         // The fake exits before it saves this message, so Claude would never know of it.
         yield* handle.submit(input(1, "Crash"));
-        yield* until(handle.snapshot(), (snapshot) => snapshot.streaming);
+        yield* observedSnapshot(handle, (snapshot) => snapshot.streaming);
         yield* handle.followUp("Later");
         const before = activity.count;
-        const crashed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        const crashed = yield* observedSnapshot(handle, (snapshot) => !snapshot.streaming);
         expect(crashed.queuePaused).toBe(true);
         expect(yield* queued(session)).toEqual(["Crash", "Later"]);
         expect(text(crashed.parts)).toEqual([
@@ -1576,11 +1569,11 @@ it.live("puts only the unsaved messages of a crashed turn back in the queue", ()
         const session = yield* openWatched;
         const { handle, settled } = session;
         yield* handle.submit(input(1, "Crash when steered"));
-        yield* until(handle.snapshot(), (snapshot) =>
+        yield* observedSnapshot(handle, (snapshot) =>
           text(snapshot.parts).includes("assistant: Working on it."),
         );
         yield* handle.submit({ ...input(2, "Use the other file"), delivery: "steer" });
-        const crashed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        const crashed = yield* observedSnapshot(handle, (snapshot) => !snapshot.streaming);
         expect(text(crashed.parts)).toEqual([
           "user: Crash when steered",
           "assistant: Working on it.",
@@ -1597,7 +1590,7 @@ it.live("puts only the unsaved messages of a crashed turn back in the queue", ()
         yield* handle.submit(input(3, "Keep working"));
         yield* runningTool(session);
         yield* kill(fake);
-        const killed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        const killed = yield* observedSnapshot(handle, (snapshot) => !snapshot.streaming);
         expect(yield* queued(session)).toEqual([]);
         expect(notices(killed.parts).at(-1)).toMatchObject({
           detail: expect.stringContaining("Send a message to continue."),
@@ -1632,8 +1625,8 @@ it.live("keeps queued messages when Claude can't start, and sends them after sig
         // Trying twice says it once.
         for (const _ of [1, 2]) {
           yield* handle.setQueuePaused(false);
-          const failed = yield* until(
-            handle.snapshot(),
+          const failed = yield* observedSnapshot(
+            handle,
             (snapshot) => snapshot.queuePaused === true,
           );
           expect(yield* queued(session)).toEqual(["One", "Two"]);
@@ -1765,12 +1758,12 @@ it.live("replays messages that a crash returned in the order and with the text l
         const session = yield* openWatched;
         const { handle } = session;
         yield* handle.submit(input(1, "Crash when steered"));
-        yield* until(handle.snapshot(), (snapshot) =>
+        yield* observedSnapshot(handle, (snapshot) =>
           text(snapshot.parts).includes("assistant: Working on it."),
         );
         yield* handle.submit({ ...input(2, "Later"), delivery: "follow-up" });
         yield* handle.submit({ ...input(3, "Use the other file"), delivery: "steer" });
-        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* observedSnapshot(handle, (snapshot) => snapshot.queuePaused === true);
         expect(yield* queued(session)).toEqual(["Use the other file", "Later"]);
         yield* settledCount(session, 1);
       }),
@@ -1787,7 +1780,7 @@ it.live("replays messages that a crash returned in the order and with the text l
         yield* settledCount(session, 2);
         expect(words(fake).slice(2)).toEqual(["Use the other file", "Later"]);
         yield* handle.submit(input(4, "Crash"));
-        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* observedSnapshot(handle, (snapshot) => snapshot.queuePaused === true);
         yield* handle.updateQueuedMessage(turnId(4), "Try again");
       }),
     );
@@ -1813,7 +1806,7 @@ it.live("tells another session when a crash loses its message, and never sends i
         const session = yield* openWatched;
         const { handle, settled, failures } = session;
         yield* handle.submit(input(1, "Crash when steered"));
-        yield* until(handle.snapshot(), (snapshot) =>
+        yield* observedSnapshot(handle, (snapshot) =>
           text(snapshot.parts).includes("assistant: Working on it."),
         );
         yield* handle.submit({ ...delegated(2, "Theirs"), delivery: "steer" });
@@ -1917,7 +1910,7 @@ it.live("does not claim to know what Claude saved when it can't read the file af
         const file = yield* transcriptOf(fake);
         yield* Effect.promise(() => chmod(file, 0o000));
         yield* kill(fake);
-        const crashed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        const crashed = yield* observedSnapshot(handle, (snapshot) => !snapshot.streaming);
         yield* Effect.promise(() => chmod(file, 0o600));
         // Claude had started on it. Resuming a queue must not start it again.
         expect(yield* queued(session)).toEqual([]);
@@ -1954,7 +1947,7 @@ it.live("sends changed instructions again when the message that carried them was
         yield* ask("Hello");
         yield* describeBoard("Draw a board");
         yield* handle.submit(input(1, "Crash"));
-        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* observedSnapshot(handle, (snapshot) => snapshot.queuePaused === true);
         yield* handle.updateQueuedMessage(turnId(1), "Try again");
         yield* handle.setQueuePaused(false);
         yield* settledCount(session, 2);
@@ -1962,7 +1955,7 @@ it.live("sends changed instructions again when the message that carried them was
         // The same when Cake restarts before the user resumes.
         yield* describeBoard("Paint a board");
         yield* handle.submit(input(2, "Crash"));
-        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* observedSnapshot(handle, (snapshot) => snapshot.queuePaused === true);
         yield* handle.updateQueuedMessage(turnId(2), "Try once more");
       }),
     );
@@ -1998,7 +1991,7 @@ it.live("queues a steering message that arrives after a crash, behind the return
         const session = yield* openWatched;
         const { handle } = session;
         yield* handle.submit(input(1, "Crash"));
-        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* observedSnapshot(handle, (snapshot) => snapshot.queuePaused === true);
         yield* handle.submit({ ...input(2, "Also this"), delivery: "steer" });
         expect(yield* queued(session)).toEqual(["Crash", "Also this"]);
         // Nothing runs, so neither can be used to steer.
@@ -2057,7 +2050,7 @@ it.live("asks Claude to go on when a restart cut a turn off, however its text wa
       Effect.gen(function* () {
         const { handle } = yield* openWatched;
         yield* handle.submit(message);
-        yield* until(handle.snapshot(), ({ parts }) =>
+        yield* observedSnapshot(handle, ({ parts }) =>
           parts.some((part) => part.kind === "tool" && part.inputStreaming === true),
         );
       }),
@@ -2123,7 +2116,7 @@ it.live("warns when a session is not billed to the plan, although Settings shows
           title: "This session isn’t using a Claude plan",
           detail: expect.stringContaining("Token from ANTHROPIC_AUTH_TOKEN · ada@example.com"),
         });
-        const { parts } = yield* until(handle.snapshot(), (snapshot) => snapshot.parts.length > 0);
+        const { parts } = yield* observedSnapshot(handle, (snapshot) => snapshot.parts.length > 0);
         expect(parts).toEqual([warning]);
         fake.set({ projectAccount: { apiKeySource: "apiKeyHelper", tokenSource: "none", email } });
         expect(yield* ask("Hello")).toMatchObject({ outcome: "complete" });
@@ -2199,7 +2192,7 @@ it.live.each(Object.keys(damages))(
           // Claude answered the first of these. Cake must not have it done twice.
           const theirs = delegated(5, "Theirs");
           yield* handle.recover([input(2, "And now?"), input(4, "New"), theirs]);
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 300)));
+          yield* observedSnapshot(handle, (snap) => snap.queuePaused === true);
           expect(sent(fake)).toHaveLength(3);
           expect(yield* queued(session)).toContain("New");
           expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
@@ -2843,13 +2836,16 @@ it.live("shows a compaction while the turn goes on, and never the size from befo
         fake.set({ counts: "never" });
         const settled = yield* session.send("Compact and go on");
         fake.signal("compact", "now");
-        yield* until(session.handle.snapshot(), ({ parts }) =>
+        yield* observedSnapshot(session.handle, ({ parts }) =>
           parts.some(({ kind }) => kind === "compaction"),
         );
         const unknown = { tokens: null, contextWindow: 200000, percent: null };
         expect(yield* context).toEqual(unknown);
         fake.signal("count", "now");
-        yield* Effect.sleep("300 millis");
+        yield* until(
+          Effect.sync(() => fake.log()),
+          (log) => log.some((row) => row.event === "count-sent"),
+        );
         expect(yield* context).toEqual(unknown);
         // A turn that ends without a count doesn't bring it back either.
         fake.signal("step", "now");
@@ -2874,7 +2870,7 @@ it.live("prunes tool activity from Claude's context and keeps the original and e
         yield* settledCount(session, 1);
         const original = yield* transcriptOf(fake);
         const source = yield* Effect.promise(() => readFile(original, "utf8"));
-        const { parts, usage: full } = yield* until(handle.snapshot(), ({ usage }) =>
+        const { parts, usage: full } = yield* observedSnapshot(handle, ({ usage }) =>
           Boolean(usage?.context),
         );
         expect(full?.context).toEqual({ tokens: 1000, contextWindow: 200000, percent: 0.5 });
@@ -2885,8 +2881,8 @@ it.live("prunes tool activity from Claude's context and keeps the original and e
         expect(next).not.toBe(sessionId);
         // The window stays on screen, and what the dialogue fills of it follows without a reply.
         expect((yield* handle.snapshot()).usage?.context?.contextWindow).toBe(200000);
-        const { usage: measured } = yield* until(
-          handle.snapshot(),
+        const { usage: measured } = yield* observedSnapshot(
+          handle,
           ({ usage }) => usage?.context?.tokens != null,
         );
         expect(measured).toEqual({
@@ -2912,7 +2908,7 @@ it.live("prunes tool activity from Claude's context and keeps the original and e
         yield* settledCount(session, 2);
         expect(resumedContext(fake)).toEqual({ session: next, messages: greeting });
         expect(yield* Effect.promise(() => readFile(original, "utf8"))).toBe(source);
-        const { usage } = yield* until(handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+        const { usage } = yield* observedSnapshot(handle, ({ usage }) => Boolean(usage?.context));
         expect(usage?.cost).toBeCloseTo(0.02);
         return { before: yield* handle.snapshot(), original, source };
       }),
@@ -2994,16 +2990,15 @@ it.live("keeps the context window on screen when Claude can't start after a prun
         const session = yield* openSession;
         const { handle } = session;
         yield* session.ask("Fix the greeting");
-        yield* until(handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+        yield* observedSnapshot(handle, ({ usage }) => Boolean(usage?.context));
         fake.set({ broken: "Out of order" });
         expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
-        yield* Effect.sleep("500 millis");
         const { usage, parts } = yield* handle.snapshot();
         expect(usage?.context).toEqual({ tokens: null, contextWindow: 200000, percent: null });
         expect(notices(parts).map(({ title }) => title)).toEqual([prunedTitle]);
         fake.set({});
         expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
-        yield* until(handle.snapshot(), ({ usage }) => usage?.context?.tokens === 1000);
+        yield* observedSnapshot(handle, ({ usage }) => usage?.context?.tokens === 1000);
       }),
     );
   }),
@@ -3185,8 +3180,7 @@ it.live(
             const session = yield* openWatched;
             yield* session.replay;
             if (restart === 0) yield* settledCount(session, 1);
-            // Long enough for a message to go out if something let it.
-            yield* Effect.sleep("300 millis");
+
             expect(session.settled).toEqual(restart === 0 ? ["1 aborted"] : []);
             expect(yield* session.handle.snapshot()).toMatchObject({
               queuePaused: true,
@@ -3213,7 +3207,7 @@ it.live(
         Effect.gen(function* () {
           const session = yield* openWatched;
           yield* session.replay;
-          yield* Effect.sleep("300 millis");
+
           expect(session.settled).toEqual([]);
           expect(words(fake)).toEqual(["Keep working", "After"]);
         }),
@@ -3242,10 +3236,10 @@ it.live.each(["write", "commit"] as const)(
           yield* handle.submit({ ...input(3, "After"), delivery: "follow-up" });
           yield* Effect.promise(() => chmod(locked, 0o500));
           yield* handle.submit({ ...input(4, "Finish"), delivery: "steer" });
-          yield* until(handle.snapshot(), ({ parts }) =>
+          yield* observedSnapshot(handle, ({ parts }) =>
             notices(parts).some(({ title }) => title === "Tool activity wasn’t removed"),
           ).pipe(Effect.ensuring(Effect.promise(() => chmod(locked, 0o700))));
-          yield* until(handle.snapshot(), ({ parts }) =>
+          yield* observedSnapshot(handle, ({ parts }) =>
             text(parts).includes("assistant: Echo: After"),
           );
           yield* until(
@@ -3495,7 +3489,7 @@ const expectHeldUntilResumed = Effect.fn("Test.expectHeldUntilResumed")(function
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.replay;
-        yield* Effect.sleep("300 millis");
+
         expect(yield* session.handle.snapshot()).toMatchObject({
           queuePaused: true,
           streaming: false,
@@ -3521,7 +3515,7 @@ const expectHeldUntilResumed = Effect.fn("Test.expectHeldUntilResumed")(function
     Effect.gen(function* () {
       const session = yield* openWatched;
       yield* session.replay;
-      yield* Effect.sleep("300 millis");
+
       expect(words(fake)).toEqual([...before, "Held", "Last"]);
     }),
   );
@@ -3612,7 +3606,7 @@ it.live.each(["moved", "edited"] as const)(
   "never sends a prune to Claude that was %s to the front while Claude was starting",
   (change) =>
     Effect.gen(function* () {
-      const context = yield* setup({ startsAfter: 500 });
+      const context = yield* setup({ holdStart: true });
       const { fake } = context;
       const { session, settled } = yield* openAlone(context, sessionId, async () => undefined);
       yield* Effect.promise(async () => {
@@ -3621,10 +3615,11 @@ it.live.each(["moved", "edited"] as const)(
         await session.submit(waiting(1, "First"));
         await session.submit(waiting(2, change === "moved" ? "/toolprune" : "Second"));
         const resumed = queue.pause!(false);
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await starting(fake);
         expect(sent(fake)).toEqual([]);
         if (change === "moved") await queue.move!(turnId(2), turnId(1));
         else await queue.edit!(turnId(1), "/toolprune");
+        fake.signal("initialize", "ready");
         await resumed;
         await vi.waitFor(() => expect(settled).toHaveLength(2), 5000);
         const [prune, message] = change === "moved" ? [2, 1] : [1, 2];
@@ -3650,7 +3645,7 @@ it.live("holds the queue when it is paused again while Claude starts, also after
       }),
     );
     yield* Effect.promise(() => fake.ended());
-    fake.set({ startsAfter: 500 });
+    fake.set({ holdStart: true });
     yield* cake(
       Effect.gen(function* () {
         const session = yield* openWatched;
@@ -3658,10 +3653,9 @@ it.live("holds the queue when it is paused again while Claude starts, also after
         yield* session.replay;
         yield* settledCount(session, 1);
         yield* handle.setQueuePaused(false);
-        yield* Effect.sleep("100 millis");
+        yield* Effect.promise(() => starting(fake));
         yield* handle.setQueuePaused(true);
-        // Well after Claude has started.
-        yield* Effect.sleep("1500 millis");
+        yield* Effect.promise(() => releaseStart(fake));
         expect(words(fake)).toEqual(["Keep working"]);
         expect(session.settled).toEqual(["1 aborted"]);
         expect((yield* handle.snapshot()).queuePaused).toBe(true);
@@ -3672,9 +3666,18 @@ it.live("holds the queue when it is paused again while Claude starts, also after
   }),
 );
 
-/** The integration alone, with a Claude that takes a while to start. */
+const starting = (fake: ReturnType<typeof installFakeClaude>) =>
+  vi.waitFor(() => expect(fake.log().some((row) => row.event === "initializing")).toBe(true), 5000);
+const releaseStart = async (fake: ReturnType<typeof installFakeClaude>) => {
+  fake.signal("initialize", "ready");
+  await vi.waitFor(
+    () => expect(fake.log().some((row) => row.event === "initialized")).toBe(true),
+    5000,
+  );
+};
+/** The integration alone, with a Claude that waits for us to let it start. */
 const startsSlowly = Effect.gen(function* () {
-  const context = yield* setup({ startsAfter: 500 });
+  const context = yield* setup({ holdStart: true });
   const { session, settled } = yield* openAlone(context, sessionId, async () => undefined);
   const queue = session.queue!;
   return {
@@ -3683,8 +3686,8 @@ const startsSlowly = Effect.gen(function* () {
     queue,
     told: () => words(context.fake),
     list: async () => (await queue.list()).map(({ text }) => text),
-    whileStarting: () => new Promise((resolve) => setTimeout(resolve, 100)),
-    started: () => new Promise((resolve) => setTimeout(resolve, 1500)),
+    whileStarting: () => starting(context.fake),
+    started: () => releaseStart(context.fake),
   };
 });
 
@@ -3697,8 +3700,9 @@ it.live("keeps a follow-up that was sent to an idle Claude when the queue is pau
       await claude.whileStarting();
       await session.submit(waiting(2, "Second"));
       await queue.pause!(true);
-      await first;
       await claude.started();
+      await first;
+
       expect(told()).toEqual([]);
       expect(await list()).toEqual(["First", "Second"]);
       expect(await session.receipt?.(turnId(1))).toBe("pending");
@@ -3720,9 +3724,10 @@ it.live("still sends a direct prompt when the queue is paused while Claude start
       await claude.whileStarting();
       await session.submit(waiting(2, "Held"));
       await queue.pause!(true);
+      await claude.started();
       await direct;
       await vi.waitFor(() => expect(settled).toEqual(["1 complete"]), 5000);
-      await claude.started();
+
       expect(told()).toEqual(["Direct"]);
       expect(await list()).toEqual(["Held"]);
       await session.close();
@@ -3742,11 +3747,12 @@ it.live("sends only the message that the user sent now from a paused queue", () 
       await queue.pause!(false);
       await claude.whileStarting();
       await queue.pause!(true);
-      await queue.sendNow!(turnId(3));
+      const sending = queue.sendNow!(turnId(3));
+      await claude.started();
+      await sending;
       await vi.waitFor(() => expect(settled).toEqual(["3 complete"]), 5000);
       // A prune releases nothing behind it either.
       await queue.sendNow!(turnId(2));
-      await claude.started();
       expect(settled).toEqual(["3 complete", "2 complete"]);
       expect(told()).toEqual(["Third"]);
       expect(await list()).toEqual(["First", "Fourth"]);

@@ -97,6 +97,7 @@ const blockMain = (application: ElectronApplication, ms: number) =>
       const userCode = runInThisContext("(function userCode(run, ms) { run(ms); return ms; })", {
         filename: "/Users/me/src/private/notes.js",
       }) as (run: typeof plantedLoop, ms: number) => void;
+      // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
       setTimeout(() => userCode(plantedLoop, ms), 100);
     },
     { filename: `${join(repositoryRoot, "out/main/planted.js")}?token=secret-value`, ms },
@@ -133,20 +134,25 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     const { page } = first;
     const mainPid = await app.evaluate(() => process.pid);
     let harness = await openRpcHarness(app, "resource-monitors");
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(checkSeconds * 1_000);
 
     // Ordinary use, short stalls below the limit, and a computer that sleeps for 20 seconds.
     await app.evaluate(() => {
       const end = Date.now() + 2_500;
+      // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
       while (Date.now() < end);
     });
     await page.evaluate(() => {
       const end = Date.now() + 2_500;
+      // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
       while (Date.now() < end);
     });
     process.kill(mainPid, "SIGSTOP");
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(20_000);
     process.kill(mainPid, "SIGCONT");
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(1.5 * checkSeconds * 1_000);
     const benign = await resourceUse(harness);
     measurements.benign = benign;
@@ -157,6 +163,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
 
     // The main process: a loop in a file of Cake's bundle, and a blocking call into Node.
     await blockMain(app, 8_000);
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(13_000);
     await app.evaluate(
       (_electron, filename) => {
@@ -166,10 +173,12 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
           { filename },
         ) as (run: unknown) => void;
         const { execFileSync } = process.getBuiltinModule("node:child_process");
+        // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
         setTimeout(() => plantedCall(execFileSync), 100);
       },
       join(repositoryRoot, "out/main/planted.js"),
     );
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(13_000);
     // The window, in a script that Chromium attributes to one of Cake's files.
     const session = await page.context().newCDPSession(page);
@@ -199,6 +208,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     const otherStack = await app.evaluate(async ({ BrowserWindow }, file) => {
       const other = new BrowserWindow({ show: false });
       await other.loadFile(file);
+      // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
       await new Promise((done) => setTimeout(done, 1_000));
       const stack = await other.webContents.mainFrame.collectJavaScriptCallStack();
       other.destroy();
@@ -224,6 +234,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
       const { spawn: start } = process.getBuiltinModule("node:child_process");
       return start("/bin/sleep", ["900"], { stdio: "ignore", detached: true }).pid!;
     });
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(1.5 * checkSeconds * 1_000);
     const planted = await resourceUse(harness);
     measurements.planted = planted;
@@ -264,8 +275,10 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
       })
     ).split("\n");
     await blockMain(app, 60_000);
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(9_000);
     process.kill(mainPid, "SIGKILL");
+    // test-time: measurement — Exercise and measure actual OS resource sampling, including planted event-loop stalls.
     await delay(2_000);
     application = undefined;
     const state = join(profile.cakeHome, "state");

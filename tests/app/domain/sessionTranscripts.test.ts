@@ -68,7 +68,11 @@ interface Computer {
   readonly saved: (
     id: string,
     history: IntegrationHistory,
-  ) => Effect.Effect<string, unknown, IntegrationRegistry | SessionBindingStorage>;
+  ) => Effect.Effect<
+    string,
+    { readonly _tag: string },
+    IntegrationRegistry | SessionBindingStorage
+  >;
   readonly read: (input: SessionRead, readerId?: string) => ReturnType<typeof readSession>;
 }
 

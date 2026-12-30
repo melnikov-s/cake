@@ -1,3 +1,4 @@
+import { TestClock } from "effect/testing";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Schema, Scope } from "effect";
 import { expect } from "vitest";
@@ -89,12 +90,12 @@ const open = Effect.fn("Test.open")(function* (
   return { handle, received, send, guidance };
 });
 
-it.live("tells an integration how to answer only when voice mode changes", () =>
+it.effect("tells an integration how to answer only when voice mode changes", () =>
   Effect.gen(function* () {
     const { handle, received, send, guidance } = yield* open();
     yield* send("Typed", "text");
     yield* send("Spoken", "voice");
-    yield* Effect.sleep(20);
+    yield* TestClock.adjust(0);
     yield* send("Again", "voice");
     yield* send("From another session");
     yield* send("Typed again", "text");
@@ -112,11 +113,11 @@ it.live("tells an integration how to answer only when voice mode changes", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("tells the agent what the user heard, once, with the message", () =>
+it.effect("tells the agent what the user heard, once, with the message", () =>
   Effect.gen(function* () {
     const { received, send, handle } = yield* open();
     yield* send("One", "voice");
-    yield* Effect.sleep(20);
+    yield* TestClock.adjust(0);
     yield* send("Two", {
       mode: "voice",
       playback: { status: "interrupted", kind: "answer", phrases: 1, partial: true },
@@ -128,12 +129,12 @@ it.live("tells the agent what the user heard, once, with the message", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("remembers across a restart what the agent was told", () =>
+it.effect("remembers across a restart what the agent was told", () =>
   Effect.gen(function* () {
     const stored: Partial<SessionBinding> = {};
     const first = yield* open(stored);
     yield* first.send("Spoken", "voice");
-    yield* Effect.sleep(20);
+    yield* TestClock.adjust(0);
     expect(stored.responseMode).toBe("voice");
     const second = yield* open(stored);
     yield* second.send("Again", "voice");
@@ -142,12 +143,12 @@ it.live("remembers across a restart what the agent was told", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("repeats the guidance when the message that carried it was withdrawn or edited", () =>
+it.effect("repeats the guidance when the message that carried it was withdrawn or edited", () =>
   Effect.gen(function* () {
     const { handle, send, guidance } = yield* open();
     const withdrawn = yield* send("Never mind", "voice", "follow-up");
     yield* handle.removeQueuedMessage(withdrawn);
-    yield* Effect.sleep(20);
+    yield* TestClock.adjust(0);
     const edited = yield* send("Draft", "voice", "follow-up");
     yield* handle.updateQueuedMessage(edited, "Better");
     yield* send("Next", "voice", "follow-up");
@@ -155,7 +156,7 @@ it.live("repeats the guidance when the message that carried it was withdrawn or 
   }).pipe(Effect.scoped),
 );
 
-it.live("leaves Pi and commands alone", () =>
+it.effect("leaves Pi and commands alone", () =>
   Effect.gen(function* () {
     // Pi reads the mode from its own transcript, and so do the permanent chats that use it.
     const pi = yield* open({}, "pi");

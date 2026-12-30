@@ -2694,11 +2694,11 @@ describe("S1 Pi runtime", () => {
       join(agentDir, "extensions", "catalog.ts"),
       `export default function (pi) { pi.registerCommand("catalog-probe", { description: "probe", handler() {} }); }\n`,
     );
-    // A slow-loading extension keeps Pi's reload in flight long enough for
-    // concurrent snapshots to land inside its context-invalidation window.
+    // The extension can only finish reloading once the test has requested the snapshots.
+    const marker = `__cakeReload_${crypto.randomUUID()}`;
     await writeFile(
       join(agentDir, "extensions", "slow.ts"),
-      `export default async function () { await new Promise((resolve) => setTimeout(resolve, 400)); };\n`,
+      `export default async function () { await Reflect.get(globalThis, ${JSON.stringify(marker)})?.(); };\n`,
     );
     const runtime = await createCakeSessionRuntime({
       cwd: directory,
@@ -2716,8 +2716,26 @@ describe("S1 Pi runtime", () => {
     // Snapshots taken before, during, and after a Pi reload must all resolve
     // and keep reporting extension commands. Reading the catalog through a
     // captured extension ctx used to throw while the reload was in flight.
-    const reload = runtime.reload?.() ?? Promise.resolve();
-    const concurrentSnapshots = Array.from({ length: 5 }, () => runtime.snapshot());
+    const loading = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    Reflect.set(globalThis, marker, () => {
+      loading.resolve();
+      return finish.promise;
+    });
+    const reload = runtime.reload!();
+    let concurrentSnapshots: ReturnType<typeof runtime.snapshot>[];
+    try {
+      await Promise.race([
+        loading.promise,
+        reload.then(() => {
+          throw new Error("Pi did not reload the extension");
+        }),
+      ]);
+      concurrentSnapshots = Array.from({ length: 5 }, () => runtime.snapshot());
+    } finally {
+      Reflect.deleteProperty(globalThis, marker);
+      finish.resolve();
+    }
     await Promise.all([reload, ...concurrentSnapshots]);
     // Snapshots taken while the reload is still in flight may legitimately
     // report reloadPending, but they must never fail and must keep reporting
@@ -3700,7 +3718,11 @@ describe("S1 Pi runtime", () => {
         id: `message-${index}`,
         parentId: index === 0 ? null : `message-${index - 1}`,
         timestamp,
-        message: { role: "user", content: `Message ${index}`, timestamp: Date.now() + index },
+        message: {
+          role: "user",
+          content: `Message ${index}`,
+          timestamp: 1_700_000_000_000 + index,
+        },
       });
     }
     await mkdir(workspaceSessionDir, { recursive: true });

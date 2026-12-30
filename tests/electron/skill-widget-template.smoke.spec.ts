@@ -106,6 +106,7 @@ test("a portable skill and added library create independent native drawings with
         skills: [{ name: "excalidraw-artifacts", baseDir: skillDirectory }],
       },
     );
+    // test-time: measurement — Report actual widget creation and request latencies.
     const preparationMs = performance.now() - preparationStarted;
     const calls: string[] = [];
     const requestStarted = performance.now();
@@ -119,11 +120,13 @@ test("a portable skill and added library create independent native drawings with
       artifactId: string;
       execution: { compiled: boolean; generated: boolean };
     }>(examples[0].command, examples[0].input);
+    // test-time: measurement — Report actual widget creation and request latencies.
     const requestMs = performance.now() - requestStarted;
     expect(hello.execution).toMatchObject({ compiled: false, generated: false });
     expect(calls).toEqual(["read SKILL.md", "widgets.instantiate"]);
     const secondStarted = performance.now();
     const flow = await invoke<{ artifactId: string }>(examples[1].command, examples[1].input);
+    // test-time: measurement — Report actual widget creation and request latencies.
     const secondCreationMs = performance.now() - secondStarted;
     expect(flow.artifactId).not.toBe(hello.artifactId);
     const open = async (title: string, id: string) => {

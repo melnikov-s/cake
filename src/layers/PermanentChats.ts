@@ -250,7 +250,7 @@ export const PermanentChatsLive = Layer.effect(
 
     const open = Effect.fn("PermanentChats.open")(function* (
       { address, options: requested }: ChatKey,
-      retain: () => Effect.Effect<unknown, unknown, Scope.Scope>,
+      retain: () => Effect.Effect<unknown, SessionRuntimeError, Scope.Scope>,
     ) {
       const scope = chatScope(address);
       if (!scope) return yield* runtimeError("acquire", new Error("Not a permanent chat"));

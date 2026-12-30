@@ -181,6 +181,7 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
       await expect(revealed).toHaveCount(1);
       // Keep scrolling beyond the first wheel event's idle deadline.
       for (let index = 0; index < 6; index++) {
+        // test-time: measurement — Pace a wheel gesture to exercise the real idle transition.
         await page.waitForTimeout(110);
         await page.mouse.wheel(0, -75);
       }
@@ -241,6 +242,7 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
           await page.mouse.move(rect.x + rect.width - 30, point.y - 310, { steps: 8 });
           await expect.poll(gap).toBeGreaterThan(viewportHeight);
           // Hold outside the gutter, without moving, longer than the idle delay.
+          // test-time: measurement — Hold the pointer still past the gutter idle deadline.
           await page.waitForTimeout(600);
           expect(await contrast()).toBeGreaterThan(12);
           if (paneOpen) {

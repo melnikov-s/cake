@@ -261,7 +261,10 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
   ) {
     const restore = Effect.fn("ManagedWorktrees.restoreResolvedInternal")(function* (
       target: string,
-    ): Effect.fn.Return<WorktreeRecord | undefined, unknown> {
+    ): Effect.fn.Return<
+      WorktreeRecord | undefined,
+      Effect.Error<ReturnType<typeof restoreRecord>>
+    > {
       const normalized = resolveNormalized(target);
       const pending = (yield* Ref.get(recordsRef)).find(
         (entry) => resolveNormalized(entry.worktreePath) === normalized,
@@ -278,7 +281,7 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
     });
     const restoreRecord = Effect.fn("ManagedWorktrees.restoreRecord")(function* (
       normalized: string,
-    ): Effect.fn.Return<WorktreeRecord | undefined, unknown> {
+    ) {
       const record = (yield* Ref.get(recordsRef)).find(
         (entry) =>
           (isRestorableWorktree(entry) || entry.retiringSourceCommit !== undefined) &&

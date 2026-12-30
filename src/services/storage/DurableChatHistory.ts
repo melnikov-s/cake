@@ -289,8 +289,9 @@ const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: Database
         });
         continue;
       }
-      try {
-        const written = humanMessage(message.content);
+      const parsed = yield* Effect.result(Effect.try(() => humanMessage(message.content)));
+      if (parsed._tag === "Success") {
+        const written = parsed.success;
         turnEntryId = written && entryId;
         if (!written) continue;
         const label = labelOf(labels, entryId, message.timestamp);
@@ -302,7 +303,7 @@ const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: Database
           createdAt: message.timestamp,
           ...(label ? { label } : null),
         });
-      } catch {
+      } else {
         turnEntryId = undefined;
         skipped++;
       }

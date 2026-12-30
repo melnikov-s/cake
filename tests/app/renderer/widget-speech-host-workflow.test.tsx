@@ -64,7 +64,7 @@ function stubAudio() {
         connect: vi.fn(),
         disconnect: vi.fn(),
         stop: vi.fn(),
-        start: () => setTimeout(() => node.onended?.(), 0),
+        start: () => queueMicrotask(() => node.onended?.()),
       };
       return node;
     }

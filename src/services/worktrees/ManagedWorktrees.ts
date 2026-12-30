@@ -144,9 +144,9 @@ export type PublishResult =
 /** What lets a batch reach the target. Both are asked for right before Git moves it. */
 export interface MergeAuthorization {
   /** Whether the sessions, their sources and their check are still the ones that passed. */
-  readonly stands: Effect.Effect<boolean, unknown>;
+  readonly stands: Effect.Effect<boolean, { readonly message: string }>;
   /** Keeps Auto-merge from being switched while a merge starts, moves the target and is saved. */
-  readonly whileSwitchHeld: <A>(transition: Effect.Effect<A, unknown>) => Effect.Effect<A, unknown>;
+  readonly whileSwitchHeld: <A, E>(transition: Effect.Effect<A, E>) => Effect.Effect<A, E>;
 }
 
 /** Runs what moves the target of a single landing, if that is still allowed at that moment. */

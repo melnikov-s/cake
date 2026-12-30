@@ -85,7 +85,7 @@ it("releases page ownership and never settles another page's stored message afte
   tab.takenElsewhere(A);
   pending.resolve(TurnId.make(A));
   await pending.promise;
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(tab.saved().map((m) => m.id)).toEqual([A]);
   expect(outbox.state(A)).toBeDefined();
 });
@@ -355,15 +355,20 @@ it("keeps the text of an interrupted take-back when no chat is open, and never s
   await vi.waitFor(() => expect(connection.connected).toBe(false));
   outbox.takeBack(A).catch(() => undefined);
   outbox[Symbol.dispose]();
-  const next = setup({ tab });
-  await vi.waitFor(() =>
-    expect(next.outbox.returned).toMatchObject([
-      { text: "Hello", refusal: "The message was taken back." },
-    ]),
-  );
-  // Longer than the pause before a repeated attempt.
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  expect(next.attempts).toEqual([]);
-  await expect(next.outbox.adopt(A, open.signal)).rejects.toBeInstanceOf(MessageTakenBack);
-  expect(next.outbox.returned).toEqual([]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const next = setup({ tab });
+    await vi.waitFor(() =>
+      expect(next.outbox.returned).toMatchObject([
+        { text: "Hello", refusal: "The message was taken back." },
+      ]),
+    );
+    // Longer than the pause before a repeated attempt.
+    await vi.advanceTimersByTimeAsync(400);
+    expect(next.attempts).toEqual([]);
+    await expect(next.outbox.adopt(A, open.signal)).rejects.toBeInstanceOf(MessageTakenBack);
+    expect(next.outbox.returned).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

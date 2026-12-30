@@ -52,10 +52,7 @@ const cake = (directory: string) =>
   );
 
 /** Lets the saving fiber and the log's batch finish real file access. */
-const settle = TestClock.adjust("1 second").pipe(
-  Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))),
-  Effect.repeat({ times: 2 }),
-);
+const settle = TestClock.adjust("1 second").pipe(Effect.repeat({ times: 2 }));
 const temporary = Effect.gen(function* () {
   yield* TestClock.setTime(START);
   return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "cake-traces-" });
@@ -79,7 +76,6 @@ const savedFiles = Effect.fn(function* (directory: string) {
 /** Waits for real file access only until there are this many files. */
 const savedCount = (directory: string, count: number) =>
   TestClock.adjust("1 second").pipe(
-    Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))),
     Effect.andThen(savedFiles(directory)),
     Effect.repeat({ until: (files) => files.length >= count, times: 200 }),
   );
@@ -141,6 +137,11 @@ it.effect(
   60_000,
 );
 
+const logBatch = TestClock.adjust("1 second").pipe(
+  Effect.andThen(page({ kinds: ["log"] })),
+  Effect.repeat({ until: (result) => result.entries.length >= 2, times: 100 }),
+);
+
 it.effect("never writes or shows what attributes, errors and log data say", () =>
   Effect.gen(function* () {
     const directory = yield* temporary;
@@ -161,8 +162,7 @@ it.effect("never writes or shows what attributes, errors and log data say", () =
       );
       const stack = new Error(`${SECRET}\n    at SECRET (file:///Users/me/out/SECRET.js:1:1)`);
       yield* Effect.die(stack).pipe(Effect.withSpan("Chat.other"), Effect.exit);
-      yield* settle;
-      const files = yield* savedFiles(directory);
+      const files = yield* savedCount(directory, 2);
       expect(files).toHaveLength(2);
       const written = yield* everythingWritten(directory);
       expect(written).toContain("Chat.send");
@@ -173,7 +173,7 @@ it.effect("never writes or shows what attributes, errors and log data say", () =
       yield* Effect.logWarning("Could not send", { prompt: SECRET, note: "SECRET", tries: 2 });
       yield* Effect.logWarning(new Error(SECRET));
       yield* settle;
-      const { entries } = yield* page({ kinds: ["log"] });
+      const { entries } = yield* logBatch;
       expect(entries.map(({ summary }) => summary)).toEqual([
         expect.stringMatching(/^warning: \(no fixed text\) Error/),
         "warning: Could not send tries=2",
@@ -333,7 +333,14 @@ it.effect("finds a failure by time, session, operation and error, then shows its
         Effect.exit,
       );
       yield* Effect.logInfo("Unrelated");
-      yield* settle;
+      yield* savedCount(directory, 1);
+      yield* TestClock.adjust("1 second").pipe(
+        Effect.andThen(page({ trace })),
+        Effect.repeat({
+          until: (result) => result.entries.filter((entry) => entry.kind === "log").length >= 2,
+          times: 100,
+        }),
+      );
       const matches = Effect.fn(function* (input: DiagnosticsSearchInput) {
         return (yield* page({ kinds: ["trace"], ...input })).total;
       });
@@ -389,7 +396,7 @@ it.effect("an error that a boundary logged is saved; an expected warning is not"
         Effect.catch((error) => Effect.logError("Pass failed", error)),
         Effect.withSpan("Worker.second"),
       );
-      yield* settle;
+      yield* savedCount(directory, 1);
       const { entries } = yield* page({ kinds: ["trace"] });
       expect(entries.map(({ summary }) => summary)).toEqual([
         expect.stringMatching(/^logged-error: Worker\.second/),
@@ -562,8 +569,10 @@ it.effect("leaves out the quickest operations of a long timeline, not the last o
   Effect.gen(function* () {
     const directory = yield* temporary;
     yield* Effect.gen(function* () {
+      // test-time: virtual — TestClock advances both span durations before the trace is read.
       const quick = Effect.sleep("3 millis").pipe(Effect.withSpan("Quick.read"));
       yield* Effect.repeat(quick, { times: 199 }).pipe(
+        // test-time: virtual — TestClock advances both span durations before the trace is read.
         Effect.andThen(Effect.sleep("40 millis").pipe(Effect.withSpan("Late.step"))),
         Effect.withSpan("Whole.start"),
         Effect.forkChild,

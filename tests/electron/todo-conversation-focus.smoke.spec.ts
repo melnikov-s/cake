@@ -139,12 +139,14 @@ for (const global of [false, true])
       await expect(selectA).toBeFocused();
       await expect(bar).toContainText(`To-do:${titleA}`);
       await expect(bar.getByRole("img", { name: "Open", exact: true })).toBeVisible();
+      // test-time: measurement — Catch a delayed tooltip appearing after focus changes in real Electron.
       await page.waitForTimeout(500);
       await expect(
         page.getByRole("tooltip").filter({ hasText: /^(Find the startup|Make it easier)/ }),
       ).toHaveCount(0);
       // Descriptions are inline row details, never hover tooltips (3977f22d).
       await panel.getByRole("button", { name: titleA, exact: true }).hover();
+      // test-time: measurement — Catch a delayed tooltip appearing after focus changes in real Electron.
       await page.waitForTimeout(250);
       await expect(description).toHaveCount(0);
       await bar.hover();

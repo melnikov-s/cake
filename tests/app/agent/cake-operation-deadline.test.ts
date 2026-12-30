@@ -145,6 +145,7 @@ describe("Cake operation hard deadline", () => {
       operation(
         () =>
           new Promise((_resolve, reject) => {
+            // test-time: virtual — Vitest advances the operation deadline under scoped fake timers.
             setTimeout(() => reject(failure), 30_000);
           }),
       ),
@@ -218,6 +219,7 @@ describe("Cake operation hard deadline", () => {
     const inner = new CakeOperationRegistry([operation(() => new Promise<never>(() => undefined))]);
     const outer = new CakeOperationRegistry([
       operation(async (_input, execution) => {
+        // test-time: virtual — Vitest advances the operation deadline under scoped fake timers.
         await new Promise((resolve) => setTimeout(resolve, 60_000));
         return (await inner.invoke({ command }, execution)).json;
       }),

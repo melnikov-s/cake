@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
+import { virtualTimers, restoreTimers } from "./virtual-timers";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import {
   emptyProjectTodos,
@@ -371,7 +372,10 @@ it("keeps descriptions collapsed and suppresses description popups when entering
       </aside>
     </StoreProvider>,
   );
-  const wait = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 450)));
+  const wait = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(450);
+    });
   // user-event clicks at (0, 0): the pointer then rests there while rows move.
   const pointAt = (target: Element, clientX: number) =>
     act(() => {
@@ -379,13 +383,16 @@ it("keeps descriptions collapsed and suppresses description popups when entering
       target.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX }));
     });
   try {
-    const u = userEvent.setup();
+    const u = userEvent.setup({
+      advanceTimers: (ms) => (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(ms) : undefined),
+    });
     const panel = within(screen.getByRole("complementary", { name: "To-do" }));
     const row = () => panel.getByRole("button", { name: "Task A" });
     const details = () => panel.getByRole("button", { name: "Details: Task A" });
     const header = () => view.container.querySelector('[data-slot="selection-bar"]');
     await settleListLayout();
     expect(panel.getByText(description)).toBeDefined();
+    virtualTimers();
     for (const entry of ["mouse", "Enter"]) {
       if (entry === "mouse") await u.click(row());
       else {
@@ -405,6 +412,7 @@ it("keeps descriptions collapsed and suppresses description popups when entering
       expect(header()).toBeNull();
     }
   } finally {
+    restoreTimers();
     view.unmount();
   }
 });

@@ -1,3 +1,4 @@
+import type { SessionRuntimeError } from "../../services/integrations/CakeSessionRuntimes";
 import { Clock, Effect, Option, Schema } from "effect";
 import {
   ChatMemoryError,
@@ -26,7 +27,10 @@ export interface FilingContext {
   readonly scope: ChatScope;
   /** Only ordinary sessions have a distinct scope for filing their own turns. */
   readonly sessionId?: string;
-  readonly executingTurnIds: () => Effect.Effect<readonly string[], unknown>;
+  readonly executingTurnIds: () => Effect.Effect<
+    readonly string[],
+    ChatMemoryError | SessionRuntimeError
+  >;
   readonly onCreatingTodo?: (id: string) => void;
 }
 

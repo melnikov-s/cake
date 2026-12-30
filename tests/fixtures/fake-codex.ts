@@ -40,6 +40,7 @@ record({
 });
 if (state.stubborn) {
   process.on("SIGTERM", () => record({ event: "asked to stop" }));
+  // test-time: process — Keep the intentionally unresponsive CLI alive until killed by its parent.
   setInterval(() => undefined, 1_000);
   const ignore = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
   const helper = spawn(process.execPath, ["-e", ignore], { stdio: "ignore" });

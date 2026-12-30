@@ -1,3 +1,5 @@
+import { observedSnapshot } from "../../../helpers/observed-snapshot";
+import { processState as until } from "../../helpers/process-state";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -66,18 +68,6 @@ const setup = Effect.fn("Test.setup")(function* (
   return { root, fake, env, cake };
 });
 
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-  return yield* Effect.die(new Error("Timed out waiting for Antigravity session"));
-});
-
 it.live("stops a slow command in a permanent chat, and in no other session", () =>
   Effect.gen(function* () {
     const chat = yield* setup(undefined, 1);
@@ -128,7 +118,7 @@ it.live(
           expect(streamed).toContainEqual(
             expect.objectContaining({ kind: "text", role: "assistant", status: "streaming" }),
           );
-          return yield* until(session.handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+          return yield* observedSnapshot(session.handle, ({ usage }) => Boolean(usage?.context));
         }),
       );
 
@@ -250,7 +240,7 @@ it.live(
 
           // Stop cancels an in-flight turn and recycles the process so later turns stay healthy.
           const waiting = yield* session.send("WAIT_FOREVER");
-          yield* until(session.handle.snapshot(), ({ streaming }) => streaming);
+          yield* observedSnapshot(session.handle, ({ streaming }) => streaming);
           yield* session.handle.abort({ by: "user" });
           expect(yield* Fiber.join(waiting)).toMatchObject({ outcome: "aborted" });
           expect(yield* session.ask("After stop")).toMatchObject({
@@ -329,7 +319,7 @@ it.live(
           );
 
           const t1 = yield* handle.prompt("WAIT_FOREVER");
-          yield* until(handle.snapshot(), ({ streaming }) => streaming);
+          yield* observedSnapshot(handle, ({ streaming }) => streaming);
 
           const t2 = yield* handle.followUp("Second");
           const t3 = yield* handle.followUp("Third");

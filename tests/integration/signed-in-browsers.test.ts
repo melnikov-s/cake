@@ -44,6 +44,7 @@ it.live("lists the signed-in browsers and signs one out while the other stays co
     const { sharing } = yield* f.start();
     expect(yield* seen(sharing)).toEqual({ browsers: [], history: [], newSignInsStopped: false });
     yield* sharing.configure(f.input);
+    const beforeSignIn = Date.now();
     const phone = yield* f.signIn(iPhone);
     const laptop = yield* f.signIn(mac);
     const phoneSocket = yield* f.socket(phone);
@@ -62,8 +63,10 @@ it.live("lists the signed-in browsers and signs one out while the other stays co
       "Safari on iPhone": { account: "owner@gmail.com", connected: true, current: false },
       "Chrome on Mac": { account: "owner@gmail.com", connected: true, current: true },
     });
+    const observedAt = Date.now();
     for (const { signedInAt, lastActiveAt } of list.browsers) {
-      expect(Date.now() - signedInAt).toBeLessThan(60_000);
+      expect(signedInAt).toBeGreaterThanOrEqual(beforeSignIn);
+      expect(signedInAt).toBeLessThanOrEqual(observedAt);
       expect(lastActiveAt).toBeGreaterThanOrEqual(signedInAt);
     }
     expect((yield* seen(sharing)).browsers.some(({ current }) => current)).toBe(false);

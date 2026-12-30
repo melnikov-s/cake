@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { runPass } from "../../../src/domain/worktrees/autoMerge";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { startDelegation } from "./claude-delegation";
 
@@ -54,8 +55,11 @@ try {
           fake.signal(`${ending}-start`, "now");
           // Claude has declared readiness and its turn is over, but its agent goes on.
           yield* until(requestOf(task.sessionId), (request) => request !== undefined);
-          // Several passes of the worker, which looks once a second.
-          yield* Effect.sleep("3 seconds");
+          yield* until(
+            requestOf(task.sessionId),
+            (found) => found?.message === "Waiting for task completion",
+          );
+          yield* runPass();
           const waiting = yield* requestOf(task.sessionId);
           assert.equal(waiting?.state, "pending", `${ending}: ${JSON.stringify(waiting)}`);
           assert.equal(waiting?.message, "Waiting for task completion");
@@ -65,7 +69,12 @@ try {
           else fake.signal(ending, ending);
           if (ending === "completed" || ending === "failed") {
             // Claude reads the agent's report, and may still change something because of it.
-            yield* Effect.sleep("3 seconds");
+            yield* until(
+              Effect.sync(() => fake.log()),
+              (entries) =>
+                entries.some((entry) => entry.event === "task-reported" && entry.name === ending),
+            );
+            yield* runPass();
             assert.equal((yield* requestOf(task.sessionId))?.state, "pending", ending);
             assert.equal(git("rev-parse", "HEAD"), before);
             fake.signal(`${ending}-answer`, "now");
@@ -73,7 +82,7 @@ try {
           if (ending === "exited") {
             // Nobody knows how far the agent came, so Claude has to declare readiness again.
             yield* until(requestOf(task.sessionId), (found) => found?.state === "canceled");
-            yield* Effect.sleep("3 seconds");
+            yield* runPass();
             assert.equal((yield* requestOf(task.sessionId))?.state, "canceled");
             assert.equal(git("rev-parse", "HEAD"), before);
             assert.equal(existsSync(task.workingDirectory), true);

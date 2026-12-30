@@ -244,6 +244,7 @@ for (const background of [true, false]) {
       const started = performance.now();
       for (let index = 1; index <= lastChunk; index++) {
         for (const stream of streams.values()) stream.write(chunk(piece(index)));
+        // test-time: measurement — Pace incoming chunks to reproduce live transcript rendering load.
         await delay(24);
       }
       await expect(
@@ -271,6 +272,7 @@ for (const background of [true, false]) {
       const timedCommits = endReact.timedCommits - startReact.timedCommits;
       const result = {
         background,
+        // test-time: measurement — Compare frame and wall time for the live streaming sample.
         wallMs: performance.now() - started,
         rendererTaskMs,
         received,

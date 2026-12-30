@@ -216,7 +216,7 @@ it("starts an unused chat with a message sent before the exact lookup answered",
   const chat = collection.registry.load(CAKE_CHAT_SESSION_ID).conversationSessionStore.chatStore;
   chat.setDraft("First message");
   const sent = chat.submit("First message");
-  await new Promise((done) => setTimeout(done));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(start).not.toHaveBeenCalled();
   lookup.resolve({ ...summary, unstarted: true, messageCount: 0 });
   await sent;

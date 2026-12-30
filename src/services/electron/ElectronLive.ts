@@ -1,4 +1,4 @@
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import { Config, Effect, Layer, Option, Queue, Stream } from "effect";
 import { realpath, stat } from "node:fs/promises";
 import {
   BrowserWindow,
@@ -72,6 +72,11 @@ const trafficLightPosition = (titleBarHeight: number) => ({
 });
 
 const makeElectronService = (
+  environment: {
+    readonly smoke: boolean;
+    readonly rendererUrl: string | undefined;
+    readonly manualReload: boolean;
+  },
   options: ElectronLiveOptions,
   clientEvents: ClientEvents["Service"],
   clientWorkspaces: ClientWorkspaces["Service"],
@@ -118,8 +123,8 @@ const makeElectronService = (
   const capture = new ScreenCaptureWindow({
     preloadPath: options.preloadPath,
     rendererPath: options.rendererPath,
-    rendererUrl: process.env.ELECTRON_RENDERER_URL,
-    hidden: process.env.CAKE_ELECTRON_SMOKE === "1",
+    rendererUrl: environment.rendererUrl,
+    hidden: environment.smoke,
     // While the drop-down is open, a capture belongs to the conversation it shows.
     targetWindow: () => overlay.visibleWindow ?? currentWindow(),
     requestCapture: (window, talkAndDraw) =>
@@ -137,9 +142,9 @@ const makeElectronService = (
   const overlay: CakeChatOverlayWindow = new CakeChatOverlayWindow({
     preloadPath: options.preloadPath,
     rendererPath: options.rendererPath,
-    rendererUrl: process.env.ELECTRON_RENDERER_URL,
-    hidden: process.env.CAKE_ELECTRON_SMOKE === "1",
-    registerShortcuts: process.env.CAKE_ELECTRON_SMOKE !== "1",
+    rendererUrl: environment.rendererUrl,
+    hidden: environment.smoke,
+    registerShortcuts: !environment.smoke,
     focus: (): CakeWindowFocus => {
       const focused = BrowserWindow.getFocusedWindow();
       if (!focused) return "none";
@@ -215,9 +220,9 @@ const makeElectronService = (
   const artifactWindows = new ArtifactWindows({
     preloadPath: options.preloadPath,
     rendererPath: options.rendererPath,
-    rendererUrl: process.env.ELECTRON_RENDERER_URL,
+    rendererUrl: environment.rendererUrl,
     iconPath: options.cakeIconPath,
-    hidden: process.env.CAKE_ELECTRON_SMOKE === "1",
+    hidden: environment.smoke,
     prepareWindow: (window, openedBy) => connectWindow(window, openedBy),
   });
   let accessibilityNoticeShown = false;
@@ -322,8 +327,7 @@ const makeElectronService = (
 
   const loadRenderer = async (window: BrowserWindow) => {
     try {
-      if (process.env.ELECTRON_RENDERER_URL)
-        await window.loadURL(process.env.ELECTRON_RENDERER_URL);
+      if (environment.rendererUrl) await window.loadURL(environment.rendererUrl);
       else await window.loadFile(options.rendererPath);
     } catch (error) {
       // Closing or quitting mid-load aborts navigation; that is not an application failure.
@@ -380,9 +384,7 @@ const makeElectronService = (
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     contextMenus.installEditMenu(window);
     window.webContents.on("will-navigate", (event, url) => {
-      if (
-        !shouldAllowNavigation(window.webContents.getURL(), url, process.env.ELECTRON_RENDERER_URL)
-      )
+      if (!shouldAllowNavigation(window.webContents.getURL(), url, environment.rendererUrl))
         event.preventDefault();
     });
   };
@@ -414,7 +416,7 @@ const makeElectronService = (
             trafficLightPosition: trafficLightPosition(CAKE_TITLE_BAR_HEIGHT),
           }
         : browserWindowOptions),
-      ...(process.env.CAKE_ELECTRON_SMOKE === "1" ? { show: false } : null),
+      ...(environment.smoke ? { show: false } : null),
     });
     markCakeWindow(window.webContents);
     const nativeId = window.webContents.id;
@@ -510,7 +512,7 @@ const makeElectronService = (
     if (!stopped && windows.size === 0) createWindow();
   };
   const bringForward = (window: BrowserWindow) => {
-    if (process.env.CAKE_ELECTRON_SMOKE === "1") return;
+    if (environment.smoke) return;
     // The overlay is a non-activating panel, so Cake may not be the active app yet.
     if (process.platform === "darwin") options.application.focus({ steal: true });
     if (window.isMinimized()) window.restore();
@@ -571,12 +573,12 @@ const makeElectronService = (
         { role: "fileMenu" },
         { role: "editMenu" },
         { role: "viewMenu" },
-        ...(process.env.ELECTRON_RENDERER_URL || process.env.CAKE_MANUAL_RELOAD === "1"
+        ...(environment.rendererUrl || environment.manualReload
           ? [
               {
                 label: "Developer",
                 submenu: [
-                  ...(process.env.ELECTRON_RENDERER_URL
+                  ...(environment.rendererUrl
                     ? [
                         {
                           label: "Toggle Developer Tools",
@@ -587,7 +589,7 @@ const makeElectronService = (
                         } satisfies MenuItemConstructorOptions,
                       ]
                     : []),
-                  ...(process.env.CAKE_MANUAL_RELOAD === "1"
+                  ...(environment.manualReload
                     ? [
                         {
                           label: "Reload Cake",
@@ -975,11 +977,7 @@ const makeElectronService = (
         windowLifecycle = nextLifecycle;
         stopped = false;
         applicationQuitting = false;
-        if (
-          process.env.CAKE_ELECTRON_SMOKE === "1" &&
-          process.platform === "darwin" &&
-          options.application.dock
-        )
+        if (environment.smoke && process.platform === "darwin" && options.application.dock)
           options.application.dock.hide();
         configureApplicationBranding();
         options.application.on("activate", onActivate);
@@ -988,7 +986,7 @@ const makeElectronService = (
         powerMonitor.on("lock-screen", onScreenLocked);
         powerMonitor.on("suspend", onSleep);
         createWindow();
-        if (process.env.CAKE_ELECTRON_SMOKE !== "1") updates.start();
+        if (!environment.smoke) updates.start();
       }),
     ),
     focusOrCreateWindow: Effect.fn("Electron.focusOrCreateWindow")(() =>
@@ -1002,7 +1000,7 @@ const makeElectronService = (
           return;
         }
         // Background tests still handle second launches, but must never activate native windows.
-        if (process.env.CAKE_ELECTRON_SMOKE === "1") return;
+        if (environment.smoke) return;
         if (window.isMinimized()) window.restore();
         window.focus();
       }),
@@ -1088,7 +1086,20 @@ export const makeElectronLive = (options: ElectronLiveOptions) =>
       const clientWorkspaces = yield* ClientWorkspaces;
       const connections = yield* ClientConnections;
       const runDiagnostic = Effect.runSyncWith(yield* Effect.context<never>());
+      const flag = (name: string) =>
+        Config.String(name).pipe(
+          Config.withDefault(""),
+          Config.map((value) => value === "1"),
+          Effect.orDie,
+        );
       const service = makeElectronService(
+        {
+          smoke: yield* flag("CAKE_ELECTRON_SMOKE"),
+          rendererUrl: Option.getOrUndefined(
+            yield* Config.option(Config.String("ELECTRON_RENDERER_URL")).pipe(Effect.orDie),
+          ),
+          manualReload: yield* flag("CAKE_MANUAL_RELOAD"),
+        },
         options,
         clientEvents,
         clientWorkspaces,

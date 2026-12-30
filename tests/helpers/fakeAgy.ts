@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { FakeAgyState } from "../fixtures/fake-agy";
 import { installFakeProgram } from "./fakeProgram";
@@ -47,7 +47,10 @@ export function installFakeAgy(root: string, initial: FakeAgyState = {}, program
       FAKE_AGY_LOG: log,
       FAKE_AGY_STATE: state,
     },
-    set: (next: FakeAgyState) => writeFileSync(state, JSON.stringify(next)),
+    set: (next: FakeAgyState) => {
+      writeFileSync(state + ".next", JSON.stringify(next));
+      renameSync(state + ".next", state);
+    },
     log: entries,
     kill: () => {
       const started = entries().findLast(({ event }) => event === "start");
@@ -55,6 +58,7 @@ export function installFakeAgy(root: string, initial: FakeAgyState = {}, program
     },
     async ended() {
       while (entries().some(({ event, pid }) => event === "start" && running(pid)))
+        // test-time: process — The detached CLI is not our child; only the OS can report that its PID is gone.
         await new Promise((resolve) => setTimeout(resolve, 10));
     },
   };

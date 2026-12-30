@@ -332,10 +332,10 @@ const isNewObservation = Effect.fn("ProjectSessions.isNewObservation")(function*
   return true;
 });
 
-function ensureStartedSessionTodo(
+const ensureStartedSessionTodo = Effect.fn("ProjectSessions.ensureStartedSessionTodo")((
   projectPath: string,
   input: Pick<ProjectSessionStartInput, "sessionId" | "name" | "purpose" | "text" | "attachments">,
-) {
+) => {
   const brief = parseCrossSessionMessage(input.text)?.text ?? input.text;
   const name = input.name?.trim();
   const placeholder =
@@ -346,7 +346,7 @@ function ensureStartedSessionTodo(
     brief.trim().split("\n", 1)[0] ||
     (attachment && "name" in attachment ? attachment.name : "New Project Session");
   return ensureSessionTodo(projectPath, input.sessionId, title, brief);
-}
+});
 
 export const start = Effect.fn("ProjectSessions.start")(function* (
   input: ProjectSessionStartInput,

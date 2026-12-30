@@ -128,6 +128,8 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
   const entered = yield* Deferred.make<{ sessionId: string; turnId: string; text: string }>();
   const finish = yield* Deferred.make<PiTurnResult>();
   const settled = yield* Deferred.make<void>();
+  const runPrompt = Effect.runPromiseWith(yield* Effect.context());
+  const changes = yield* Queue.unbounded<void>();
   const settledTurns = yield* Queue.unbounded<string>();
   const received = yield* Deferred.make<void>();
   const persisted = yield* Deferred.make<void>();
@@ -298,7 +300,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
                   _response,
                   internal,
                 ) =>
-                  Effect.runPromise(
+                  runPrompt(
                     Effect.gen(function* () {
                       assert.ok(turnId);
                       inputs.push({ text, internal });
@@ -307,6 +309,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
                         options.sessionId === parentId
                       ) {
                         deliveries.push(delivery);
+                        yield* Queue.offer(changes, undefined);
                         recipients.push(options.sessionId!);
                         if (delivery === "follow-up") {
                           queue.push(text);
@@ -321,6 +324,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
                           queue.splice(queue.indexOf(text), 1);
                         }
                         ownTranscript.push(text);
+                        yield* Queue.offer(changes, undefined);
                         consumedInputs.add(turnId);
                         yield* Deferred.succeed(persisted, undefined);
                         yield* Deferred.succeed(received, undefined);
@@ -378,6 +382,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
     consumeQueued,
     queue,
     transcript,
+    changes,
     chatTranscripts,
     reply: (text: string) => {
       assistantReplies.push({ afterInput: transcript.length - 1, text });
@@ -2190,7 +2195,7 @@ describe("automatic spawned-session reporting", () => {
                 "prompt",
               );
             yield* send("What does the s: prefix mean?");
-            while (f.transcript.length < 1) yield* Effect.yieldNow;
+            while (f.transcript.length < 1) yield* Queue.take(f.changes);
             const firstInput = f.transcript[0];
             assert.ok(firstInput);
             assert.equal(splitContextReminders(firstInput).text, "What does the s: prefix mean?");
@@ -2218,7 +2223,7 @@ describe("automatic spawned-session reporting", () => {
             yield* send("Continue with my next question").pipe(
               Effect.provideService(SessionFamilyStorage, reloaded),
             );
-            while (f.transcript.length < 2) yield* Effect.yieldNow;
+            while (f.transcript.length < 2) yield* Queue.take(f.changes);
             assert.ok(f.transcript[1]?.includes(item.id));
             assert.ok(f.transcript[1]?.includes("pending user-facing handling"));
             // Reading supplies evidence to the model, but is not a user-facing acknowledgment.
@@ -2250,7 +2255,7 @@ describe("automatic spawned-session reporting", () => {
             );
             yield* f.storage.deferReferenceNotice(item); // Old worker checkpoint retry cannot resurrect it.
             yield* send("Another question");
-            while (f.transcript.length < 3) yield* Effect.yieldNow;
+            while (f.transcript.length < 3) yield* Queue.take(f.changes);
             assert.equal(f.transcript[2], "Another question");
             assert.equal((yield* pendingReports.list(CAKE_CHAT_SESSION_ID, {})).total, 0);
           }).pipe(
@@ -2299,7 +2304,7 @@ describe("automatic spawned-session reporting", () => {
               `Implemented the change; the failing check needs your investigation. ${ref}`,
             );
             yield* send(ref, false, "steer");
-            while (f.deliveries.length < 3) yield* Effect.yieldNow;
+            while (f.deliveries.length < 3) yield* Queue.take(f.changes);
             assert.deepEqual(f.deliveries, ["prompt", "prompt", "steer"]);
             assert.equal((yield* f.storage.state()).deferredReferences?.length, 1);
             // A link typed by the local user is itself an input, not a worker notification.
@@ -2312,7 +2317,7 @@ describe("automatic spawned-session reporting", () => {
               },
               "prompt",
             );
-            while (f.deliveries.length < 4) yield* Effect.yieldNow;
+            while (f.deliveries.length < 4) yield* Queue.take(f.changes);
             assert.equal((yield* f.storage.state()).deferredReferences?.length, 1);
             assert.equal((yield* f.storage.state()).deferredReferences?.[0]?.admissions, 1);
           }).pipe(
@@ -2436,7 +2441,7 @@ describe("automatic spawned-session reporting", () => {
                 { sessionId: parentId, text, attachments: [], renderUserMessageAsMarkdown: false },
                 "prompt",
               );
-            while (f.transcript.length < 2) yield* Effect.yieldNow;
+            while (f.transcript.length < 2) yield* Queue.take(f.changes);
             assert.deepEqual(f.transcript, ["/compact", "!pwd"]);
             assert.equal((yield* f.storage.state()).deferredReferences?.length, 1);
           }),
@@ -2527,10 +2532,10 @@ describe("automatic spawned-session reporting", () => {
               assert.deepEqual((yield* f.storage.state()).coordinatorDigest, []);
               yield* Deferred.succeed(f.consumeQueued, undefined);
               yield* send("Another question");
-              while (f.deliveries.length < 2) yield* Effect.yieldNow;
+              while (f.deliveries.length < 2) yield* Queue.take(f.changes);
               assert.equal(f.deliveries.length, 2);
               const transcript = f.chatTranscripts.get(recipientSessionId) ?? f.transcript;
-              while (transcript.length < 2) yield* Effect.yieldNow;
+              while (transcript.length < 2) yield* Queue.take(f.changes);
               assert.equal(transcript[1], "Another question");
             }).pipe(
               Effect.provide(
@@ -2641,7 +2646,7 @@ describe("automatic spawned-session reporting", () => {
               },
               "prompt",
             );
-            while (f.transcript.length < 2) yield* Effect.yieldNow;
+            while (f.transcript.length < 2) yield* Queue.take(f.changes);
             assert.equal(f.transcript[1], "Next question");
             assert.equal((yield* f.storage.state()).completionInbox?.length, 2);
           }).pipe(
@@ -2691,12 +2696,12 @@ describe("automatic spawned-session reporting", () => {
               )
               .pipe(Effect.provide(fakeTaskInputStorage()));
           yield* send(CAKE_CHAT_SESSION_ID);
-          while (!f.transcript.length) yield* Effect.yieldNow;
+          while (!f.transcript.length) yield* Queue.take(f.changes);
           assert.ok(f.transcript[0]?.includes("GLOBAL_RESULT"));
           assert.ok(!f.transcript[0]?.includes("PROJECT_RESULT"));
           assert.equal((yield* f.storage.state()).coordinatorDigest?.length, 1);
           yield* send(projectId);
-          while (!f.chatTranscripts.get(projectId)?.length) yield* Effect.yieldNow;
+          while (!f.chatTranscripts.get(projectId)?.length) yield* Queue.take(f.changes);
           const projectMessage = f.chatTranscripts.get(projectId)![0]!;
           assert.ok(projectMessage.includes("PROJECT_RESULT"));
           assert.ok(!projectMessage.includes("GLOBAL_RESULT"));
@@ -2722,7 +2727,7 @@ describe("automatic spawned-session reporting", () => {
               }),
             ),
           );
-          while (f.chatTranscripts.get(projectId)!.length < 2) yield* Effect.yieldNow;
+          while (f.chatTranscripts.get(projectId)!.length < 2) yield* Queue.take(f.changes);
           assert.equal(f.recipients.at(-1), projectId);
           assert.ok(f.chatTranscripts.get(projectId)!.at(-1)!.includes("PROJECT_NEEDS_DECISION"));
           assert.equal(f.transcript.length, 1);
@@ -3975,7 +3980,7 @@ describe("automatic spawned-session reporting", () => {
             assert.equal(turn?.report?.text, resultText);
             yield* deliverAll();
             // Wait for Cake Chat's transcript to persist the answer, then confirm receipt.
-            while (f.transcript.length < 2) yield* Effect.yieldNow;
+            while (f.transcript.length < 2) yield* Queue.take(f.changes);
             yield* deliverAll();
             assert.deepEqual((yield* f.storage.state()).turns, []);
             assert.equal(f.deliveries.length, 2);
@@ -4195,7 +4200,7 @@ describe("automatic spawned-session reporting", () => {
               );
               assert.equal((yield* f.storage.state()).deferredReferences?.length, 1);
               yield* userMessage("Keep planning");
-              while (f.transcript.length < 1) yield* Effect.yieldNow;
+              while (f.transcript.length < 1) yield* Queue.take(f.changes);
               assert.ok(!(f.transcript.at(0) ?? "").includes(resultText));
               yield* projectTodoAttention
                 .activate(CAKE_CHAT_TODO_SCOPE, todo.id, todo.revision)
@@ -4213,7 +4218,7 @@ describe("automatic spawned-session reporting", () => {
                     ),
                   ),
                 );
-              while (f.transcript.length < 2) yield* Effect.yieldNow;
+              while (f.transcript.length < 2) yield* Queue.take(f.changes);
               assert.ok((f.transcript.at(1) ?? "").includes(resultText));
               assert.ok(
                 (f.transcript.at(1) ?? "").includes(

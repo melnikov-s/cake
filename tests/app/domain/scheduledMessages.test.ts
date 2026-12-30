@@ -43,17 +43,12 @@ import type { ScheduledInputReceipt } from "../../../src/contracts/scheduled-mes
 import type { PiPendingMessages } from "../../../src/contracts/conversations/pending-message-data";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
+import { unusedScheduleServices } from "../../helpers/unusedAgentServices";
 import { TriggerTestLive } from "../helpers/triggerTestLayer";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 
-// SAFETY: this fixture replaces all target dependencies, leaving only its state services.
-const cancel = (id: string) =>
-  scheduledMessages.cancel(id) as Effect.Effect<
-    void,
-    ScheduledMessageError,
-    ScheduledMessages | ApplicationState
-  >;
+const cancel = scheduledMessages.cancel;
 const iso = (seconds: number) => new Date(seconds * 1_000).toISOString();
 const message = {
   id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
@@ -189,12 +184,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
             ),
       ),
   });
-  // SAFETY: all target acquisitions and metadata inspections are mocked above.
-  const worker = scheduledMessages.runWorker as Effect.Effect<
-    never,
-    never,
-    ScheduledMessages | ApplicationState
-  >;
+  const worker = scheduledMessages.runWorker;
   const start = Effect.fn("ScheduledMessagesTest.start")(function* () {
     yield* scheduledMessages.initialize();
     return yield* worker.pipe(Effect.forkScoped);
@@ -206,6 +196,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
   };
   return {
     layer: Layer.mergeAll(
+      unusedScheduleServices,
       TriggerTestLive,
       layer,
       application,
@@ -306,7 +297,6 @@ it.effect(
       vi.spyOn(projectSessionMetadata, "inspect").mockImplementation(
         () => Effect.succeed({}) as never,
       );
-      // SAFETY: the time-only schedule has no model or condition, and inspect above replaces project lookup.
       const schedule = scheduledMessages.schedule(
         {
           targetSessionId: sessionId,
@@ -314,11 +304,7 @@ it.effect(
           text: "Check this",
         },
         "user",
-      ) as Effect.Effect<
-        ScheduledMessage,
-        ScheduledMessageError,
-        ScheduledMessages | SessionBindingStorage
-      >;
+      );
       const layer = ScheduledMessages.layer.pipe(
         Layer.provide(
           Layer.succeed(ScheduledMessageStorage, {
@@ -361,8 +347,13 @@ it.effect(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            unusedScheduleServices,
+            TriggerTestLive,
+            fakeCakeSessionRuntimes({}),
             layer,
-            makeSessionBindingStorageLive(root),
+            makeSessionBindingStorageLive(root).pipe(
+              Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+            ),
             fakeSessionFamilyStorage(),
             fakeManagedWorktrees(),
             fakeTaskInputStorage(),

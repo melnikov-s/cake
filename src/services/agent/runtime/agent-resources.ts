@@ -1,3 +1,4 @@
+import type { SessionRuntimeError } from "../../integrations/CakeSessionRuntimes";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -106,7 +107,7 @@ export async function prepareAgentResources(
 /** What Cake tools need from the open session that calls them. */
 export interface AgentHostSession {
   /** Whether the session's current model can look at an image. */
-  readonly acceptsImages: Effect.Effect<boolean, unknown>;
+  readonly acceptsImages: Effect.Effect<boolean, SessionRuntimeError>;
   /** Turns running right now. A tool call belongs to the ones running when it began. */
   readonly runningTurns: () => readonly string[];
 }

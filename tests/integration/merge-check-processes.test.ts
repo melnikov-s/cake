@@ -73,7 +73,7 @@ it.each(["exits", "is-killed"] as const)(
       how,
       "echo begun; while [ -e hold ]; do sleep 0.05; done; echo done; exit 7",
     );
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await vi.waitFor(() => expect(readFileSync(check.logPath, "utf8")).toMatch(/begun\n$/));
     expect(alive(check.pid)).toBe(true);
     expect(readFileSync(check.logPath, "utf8")).toMatch(/begun\n$/);
     const ended = run((checks) => checks.awaitEnd(check, whenUncertain));

@@ -24,6 +24,7 @@ export async function withSystemClipboard<Result>(
         break;
       } catch (error) {
         if (!/locked|busy/i.test(String(error))) throw error;
+        // test-time: process — Acquire the cross-process SQLite lock on the system clipboard.
         await delay(20);
       }
     }

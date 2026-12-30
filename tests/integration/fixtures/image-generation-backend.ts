@@ -1,3 +1,4 @@
+import { observedSnapshot } from "../../helpers/observed-snapshot";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -155,14 +156,11 @@ const switchCodex = Effect.fn("Test.switchCodex")(function* (enabled: boolean) {
 const ask = Effect.fn("Test.ask")(function* (session: CakeSessionHandle, text: string) {
   const known = new Set((yield* session.snapshot()).parts.map(({ id }) => id));
   yield* session.prompt(text);
-  const { parts } = yield* session.snapshot().pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced("50 millis"),
-      until: ({ parts, streaming }) =>
-        !streaming && parts.some(({ id, kind }) => !known.has(id) && kind === "tool"),
-    }),
-    Effect.timeout("30 seconds"),
-  );
+  const { parts } = yield* observedSnapshot(
+    session,
+    ({ parts, streaming }) =>
+      !streaming && parts.some(({ id, kind }) => !known.has(id) && kind === "tool"),
+  ).pipe(Effect.timeout("30 seconds"));
   return parts.filter(({ id, kind }) => !known.has(id) && kind === "tool");
 });
 let claudeSession: CakeSessionHandle;
@@ -302,18 +300,18 @@ try {
         model: claude.name,
         resultDelivery: "ignore",
       });
-      const bindings = yield* (yield* SessionBindingStorage)
-        .list()
-        .pipe(
-          Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (all) => all.length > 0 }),
-          Effect.timeout("30 seconds"),
-        );
+      const bindings = yield* (yield* SessionBindingStorage).list().pipe(
+        // test-time: process — Observe the first binding committed by an external agent.
+        Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (all) => all.length > 0 }),
+        Effect.timeout("30 seconds"),
+      );
       const binding = bindings[0];
       assert.equal(binding?.integration, "cake.claude");
       const sessions = yield* CakeSessionRuntimes;
       // Kept open, as by a window that shows it.
       claudeSession = yield* sessions
         .acquireSession(binding.sessionId)
+        // test-time: process — The new CLI binding can precede availability of its native session.
         .pipe(Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 200 }));
       yield* attempt("pi", throughPi);
       yield* attempt("off", whileOff);

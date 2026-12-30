@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
+import { runPass as deliver } from "../../../src/domain/session-families/sessionFamilies";
+import { runPass as land } from "../../../src/domain/worktrees/autoMerge";
+import { Cause, Deferred, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as agentControl from "../../../src/domain/application/agentControl";
 import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
@@ -70,6 +72,11 @@ const running = (task: string) =>
     ? `The change is checked, and the ${task} server is running.`
     : `The ${task} tests are running`;
 const passed = (task: string) => `The ${task} tests pass, and the change is ready.`;
+const taskReported = (name: string) =>
+  until(
+    Effect.sync(() => fake.log()),
+    (entries) => entries.some((entry) => entry.event === "task-reported" && entry.name === name),
+  );
 /** How a notice about a session that ended without a result quotes it. */
 const quote = "Its last message: ";
 /** What the Project Chat was told, apart from its own words and from such quotes. */
@@ -85,7 +92,7 @@ const hears = (text: string) =>
 /** The Project Chat is told this once, also if the session landed and was resolved before that. */
 const reported = Effect.fn("Test.reported")(function* (text: string) {
   yield* hears(text);
-  yield* Effect.sleep("3 seconds");
+  yield* deliver();
   assert.equal(told(text), 1);
 });
 
@@ -144,6 +151,10 @@ const leave = Effect.fn("Test.leave")(function* (name: string) {
   const task = yield* delegate(name);
   checkedBefore.set(task.sessionId, before);
   yield* answerOf(task, running(name));
+  yield* until(
+    statusOf(task),
+    ({ info, list }) => info === "waiting-for-background" && list === info,
+  );
   if (silent.includes(name)) fake.set({});
   return task;
 });
@@ -171,7 +182,7 @@ const assertUnasked = Effect.fn("Test.assertUnasked")(function* (task: SessionBi
   assert.ok(!todo.needsAttention, JSON.stringify(todo));
 });
 /** Several passes of the workers that deliver, land and ask for attention. */
-const settle = Effect.sleep("3 seconds");
+const settle = deliver().pipe(Effect.andThen(land()), Effect.repeat({ times: 2 }));
 const assertUnfinished = Effect.fn("Test.assertUnfinished")(function* (
   task: SessionBinding,
   name: string,
@@ -324,7 +335,7 @@ const scenarios = {
         yield* answers(task, new RegExp(running(name)));
         yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
         if (after) fake.signal(name, "completed");
-        yield* Effect.sleep("3 seconds");
+        yield* taskReported(name);
         yield* assertUnfinished(task, name);
         assert.equal((yield* statusOf(task)).info, "waiting-for-background");
         yield* resume(task, name, true);
@@ -399,10 +410,10 @@ const scenarios = {
   // A server ends at Claude Code's time limit, and Claude then gets a turn.
   served: Effect.gen(function* () {
     const task = yield* leave("served");
-    yield* Effect.sleep("3 seconds");
+    yield* settle;
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     fake.signal("served", "limit");
-    yield* Effect.sleep("3 seconds");
+    yield* taskReported("served");
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     assert.equal((yield* statusOf(task)).info, "waiting-for-background");
     yield* assertUnfinished(task, "served");
@@ -458,7 +469,7 @@ const scenarios = {
         const task = yield* leave(name);
         assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
         fake.signal(name, end);
-        yield* Effect.sleep("1 second");
+        yield* taskReported(name);
         assert.equal((yield* statusOf(task)).info, "waiting-for-background");
         if (name === "unheard") fake.set({ onInterrupt: "hangs" });
         yield* sessionChats.abort({ sessionId: task.sessionId, stop: { by: "user" } });
@@ -468,7 +479,7 @@ const scenarios = {
         yield* assertWithdrawn(task, head);
         fake.set({});
         assert.equal((yield* statusOf(task)).outcome, "stopped");
-        assert.equal(yield* workOf(task), undefined);
+        assert.equal(yield* until(workOf(task), (work) => work === undefined), undefined);
         const { parts } = yield* Effect.scoped(
           Effect.gen(function* () {
             const handle = yield* (yield* CakeSessionRuntimes).acquireSession(task.sessionId);
@@ -494,7 +505,7 @@ const scenarios = {
         assert.ok(fake.log().some(({ request }) => request?.task_id === backgroundTaskOf[name]));
         assert.equal((yield* statusOf(task)).outcome, "stopped");
         yield* settle;
-        assert.equal(yield* workOf(task), undefined);
+        assert.equal(yield* until(workOf(task), (work) => work === undefined), undefined);
         assert.notEqual((yield* requestOf(task.sessionId))?.readyToMerge, true);
         assert.equal(git("rev-parse", "HEAD"), head);
         assert.equal(told(running(name)), 0);
@@ -523,10 +534,10 @@ const scenarios = {
     yield* agentControl.invoke("sessions.abort", { sessionId: task.sessionId }, chat);
     const request = yield* until(requestOf(task.sessionId), (found) => found?.state !== "pending");
     assert.equal(request?.state, "canceled", JSON.stringify(request));
-    yield* Effect.sleep("3 seconds");
+    yield* settle;
     assert.equal(git("rev-parse", "HEAD"), before);
     assert.equal((yield* statusOf(task)).info, "idle");
-    assert.deepEqual(yield* workOf(task), undefined);
+    assert.deepEqual(yield* until(workOf(task), (work) => work === undefined), undefined);
   }),
   // Someone else's message goes out at once, and cancels what was declared before it.
   joined: Effect.gen(function* () {
@@ -535,7 +546,13 @@ const scenarios = {
       Effect.gen(function* () {
         const handle = yield* (yield* CakeSessionRuntimes).acquireSession(task.sessionId);
         // An open window hears that no turn runs any more, but not that one has settled.
+        const listening = yield* Deferred.make<void>();
         const heardOf = yield* handle.lifecycle.pipe(
+          Stream.tap((event) =>
+            event._tag === "Runtime" && !event.streaming
+              ? Deferred.succeed(listening, undefined)
+              : Effect.void,
+          ),
           Stream.dropUntil(({ _tag }) => _tag === "TurnAccepted"),
           Stream.takeUntil(({ _tag }) => _tag === "Runtime" || _tag === "TurnSettled"),
           Stream.runLast,
@@ -543,7 +560,7 @@ const scenarios = {
           Effect.forkScoped({ startImmediately: true }),
         );
         // The feed starts with the current state.
-        yield* Effect.sleep("300 millis");
+        yield* Deferred.await(listening);
         yield* handle.prompt("Hello from the user");
         const last = Option.getOrThrow(yield* Fiber.join(heardOf));
         assert.ok(last._tag === "Runtime" && !last.streaming, JSON.stringify(last));

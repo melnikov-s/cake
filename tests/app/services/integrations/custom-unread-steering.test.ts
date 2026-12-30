@@ -1,5 +1,6 @@
+import { milestones } from "../../../helpers/milestones";
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { expect } from "vitest";
 import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
@@ -46,6 +47,7 @@ function customAgent({ reports = false }: AgentOptions = {}) {
     streaming: running.size > 0,
     activeTurnIds: [...running.keys()],
   });
+  const answers = milestones();
   const publish = () => emit({ type: "snapshot", snapshot: snapshot() });
   const show = (input: IntegrationInput) =>
     messages.push({
@@ -124,6 +126,7 @@ function customAgent({ reports = false }: AgentOptions = {}) {
           if (!steers) {
             read.push(visible(input));
             answered.push(read.slice());
+            answers.changed();
           }
           publish();
         },
@@ -141,6 +144,7 @@ function customAgent({ reports = false }: AgentOptions = {}) {
   return {
     integration,
     answered,
+    answers,
     submitted,
     readAll,
     crash: () => end("failed"),
@@ -152,21 +156,10 @@ function customAgent({ reports = false }: AgentOptions = {}) {
 }
 type Agent = ReturnType<typeof customAgent>;
 
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.sleep("10 millis");
-  }
-  return yield* Effect.die(new Error("Timed out waiting for the session"));
-});
-
 /** The session, and how each of its turns ended. */
 const openWatched = Effect.gen(function* () {
   const settled: string[] = [];
+  const turns = milestones();
   const failures = new Map<string, string | undefined>();
   const session = yield* openIntegrationSession({
     configuration,
@@ -174,9 +167,10 @@ const openWatched = Effect.gen(function* () {
       Effect.sync(() => {
         if (outcome === "failed") failures.set(turnId, message);
         settled.push(`${turnId.at(-1)} ${outcome}`);
+        turns.changed();
       }),
   });
-  return { ...session, settled, failures };
+  return { ...session, settled, failures, turns };
 });
 type Session = Effect.Success<typeof openWatched>;
 
@@ -213,7 +207,7 @@ const waiting = ({ handle }: Session) =>
     ),
   );
 const settles = (session: Session, ...expected: readonly string[]) =>
-  until(
+  session.turns.until(
     Effect.sync(() => session.settled),
     (settled) => expected.every((entry) => settled.includes(entry)),
   );
@@ -222,7 +216,7 @@ const settledOnce = ({ settled }: Session) =>
     ...new Set(settled.map((entry) => entry.split(" ")[0])),
   ]);
 const answers = (agent: Agent, count: number) =>
-  until(
+  agent.answers.until(
     Effect.sync(() => agent.answered.length),
     (length) => length === count,
   );
@@ -242,7 +236,6 @@ it.live("gives a custom agent the steering message that Stop came before, ahead 
         yield* steer(session);
         yield* handle.abort({ by: "user" });
         yield* settles(session, "1 aborted");
-        yield* Effect.sleep("100 millis");
         expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
         const stopped = yield* handle.snapshot();
         expect(stopped).toMatchObject({ streaming: false, queuePaused: true });
@@ -290,7 +283,6 @@ const steered = <E, R>(
 const stop = Effect.fn("Test.stop")(function* (session: Session) {
   yield* session.handle.abort({ by: "user" });
   yield* settles(session, "1 aborted");
-  yield* Effect.sleep("100 millis");
 });
 /** Lets the agent answer each message that Cake gives it, one after another. */
 const answerAll = Effect.fn("Test.answerAll")(function* (agent: Agent, from: number, to: number) {
@@ -417,7 +409,10 @@ it.live("keeps the message in front while a custom agent is offline", () =>
       yield* stop(session);
       agent.goOffline(true);
       yield* handle.submit(typed(3, "continue"));
-      yield* until(handle.snapshot(), (shown) => JSON.stringify(shown).includes("is offline"));
+      yield* handle.updates.pipe(
+        Stream.filter((shown) => JSON.stringify(shown).includes("is offline")),
+        Stream.runHead,
+      );
       expect((yield* waiting(session)).map((row) => row.split(": ")[1])).toEqual([
         "Hurry this up",
         "continue",
@@ -513,7 +508,6 @@ it.live("goes on after Cake restarts while a custom agent answers a message it g
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.replay;
-        yield* Effect.sleep("100 millis");
         expect(conversation((yield* session.handle.snapshot()).parts)).toEqual(before);
         expect(session.settled).toEqual([]);
         expect(yield* session.handle.snapshot()).toMatchObject({ streaming: true });
@@ -560,7 +554,6 @@ for (const away of [false, true])
             const session = yield* openWatched;
             const { handle } = session;
             yield* session.replay;
-            yield* Effect.sleep("100 millis");
             expect((yield* waiting(session)).map((row) => row.split(": ")[1])).toEqual([
               "continue",
             ]);
@@ -638,7 +631,6 @@ it.live("sends only the unread steering while the user holds the queue of a cust
       agent.finish(false);
       yield* answerAll(agent, 2, 2);
       yield* settles(session, "2 complete");
-      yield* Effect.sleep("100 millis");
       expect((yield* waiting(session)).map((row) => row.split(": ")[1])).toEqual(["Later"]);
       expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
       expect(texts(agent)).toEqual(inOrder.slice(0, 3));
@@ -674,7 +666,6 @@ it.live("doesn't go on by itself when a custom agent finished just as the user s
       agent.finishOnStop();
       yield* handle.abort({ by: "user" });
       yield* settles(session, "1 complete");
-      yield* Effect.sleep("100 millis");
       expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
       expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
       yield* handle.submit(typed(3, "continue"));

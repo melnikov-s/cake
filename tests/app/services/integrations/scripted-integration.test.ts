@@ -52,7 +52,9 @@ it("refreshes host instructions and skills for each new input", async () => {
   const session = await fixture.open();
   for (const turnId of ["one", "two"]) {
     await session.submit({ delivery: "prompt", text: "Describe host resources", turnId });
-    await setImmediate();
+    await vi.waitFor(() =>
+      expect(fixture.events).toContainEqual(expect.objectContaining({ type: "settled", turnId })),
+    );
     expect((await session.snapshot()).messages.at(-1)?.text).toBe(
       `${instructions.length} instruction characters, 1 skills`,
     );
@@ -120,8 +122,7 @@ it("a tool result returning after close cannot overwrite a stop on the new handl
   });
   const first = await fixture.open();
   await first.submit({ delivery: "prompt", text: "Delegate to Pi", turnId: "tool" });
-  await setImmediate();
-  expect(execute).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
   await first.close();
   const next = await fixture.open();
   await next.stop();

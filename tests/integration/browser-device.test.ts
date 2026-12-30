@@ -63,6 +63,7 @@ it("browser menu actions and pasted image bytes reach backend staging without a 
             Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
             const read = FileReader.prototype.readAsDataURL;
             FileReader.prototype.readAsDataURL = function (file) {
+              // test-time: process — Inject slow FileReader completion to control the order of actual browser uploads.
               setTimeout(() => read.call(this, file), 450);
             };
           });

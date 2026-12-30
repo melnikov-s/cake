@@ -36,9 +36,7 @@ export const sideChat: ChatScope = {
 };
 
 /** Two projects and global Cake Chat, each with a session that has run, and one side chat. */
-export const withPermanentChats = <A, E, R>(
-  use: Effect.Effect<A, E, R>,
-): Effect.Effect<A, unknown, Exclude<R, ApplicationState | ChatMemoryStorage>> =>
+export const withPermanentChats = <A, E, R>(use: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), "cake-permanent-chats-"))),

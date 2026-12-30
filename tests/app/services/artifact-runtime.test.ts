@@ -20,6 +20,7 @@ import { makeArtifactRuntimeWorker } from "../../../src/services/pi/live/Artifac
 import { ArtifactRuntimeLive } from "../../../src/services/artifact-runtime/ArtifactRuntimeLive";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { widgetRunGateFake } from "../helpers/widgetRunGate";
+import { milestones } from "../../helpers/milestones";
 import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 
 const lineageId = decodeArtifactLineageId("pr-dashboard");
@@ -134,9 +135,11 @@ function fixture(hostOverride?: ArtifactRuntimeHost) {
         return state;
       }),
   });
+  const executionChanges = milestones();
   const clients = fakeClientEvents({
     sendTo: () => false,
     broadcast: (event) => {
+      if (event.type === "artifact-execution-invalidated") executionChanges.changed();
       if (event.type === "artifact-state-invalidated") invalidations += 1;
     },
   });
@@ -144,7 +147,15 @@ function fixture(hostOverride?: ArtifactRuntimeHost) {
   // Attached at revision 1 unless a test moves or removes the attachment.
   const gate = widgetRunGateFake([[lineageId, 1]]);
   const layer = ArtifactRuntimeLive.pipe(Layer.provide(Layer.merge(dependencies, gate.layer)));
-  return { layer, dependencies, gate, host, commands, invalidations: () => invalidations };
+  return {
+    layer,
+    dependencies,
+    gate,
+    host,
+    commands,
+    executionChanges,
+    invalidations: () => invalidations,
+  };
 }
 
 describe("Independent artifact runtime", () => {
@@ -765,14 +776,11 @@ describe("Independent artifact runtime", () => {
 
 /** The watcher stops detached workers on its own fiber; wait on real sandbox I/O, bounded. */
 const untilStopped = Effect.fn("ArtifactRuntimeTest.untilStopped")(function* (
+  changes: ReturnType<typeof milestones>,
   stopHookRan: () => boolean,
 ) {
   const service = yield* ArtifactRuntime;
-  for (let attempt = 0; attempt < 500; attempt++) {
-    if (!(yield* service.status(lineageId)).running && stopHookRan()) return;
-    yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
-  }
-  throw new Error("Detached widget runtime kept running");
+  yield* changes.until(service.status(lineageId), (status) => !status.running && stopHookRan());
 });
 const lifecycleInputs = (commands: ReturnType<typeof fixture>["commands"]) =>
   commands.filter((command) => command.command === "test.lifecycle").map((c) => c.input);
@@ -840,7 +848,7 @@ describe("Widget run gate: only the attached revision runs", () => {
       yield* service.call({ target: revisionMarked(1), name: "refresh", input: { repo: "cake" } });
       f.gate.set(lineageId, 2);
       // The old worker stops on the attachment change itself, not at the next admission.
-      yield* untilStopped(() => lifecycleInputs(f.commands).length === 2);
+      yield* untilStopped(f.executionChanges, () => lifecycleInputs(f.commands).length === 2);
       expect(lifecycleInputs(f.commands)).toEqual([
         { revision: 1, event: "start" },
         { revision: 1, event: "stop" },
@@ -907,7 +915,7 @@ describe("Widget run gate: only the attached revision runs", () => {
         yield* Deferred.succeed(release, undefined);
         const outcome = yield* Fiber.join(running).pipe(Effect.flip);
         expect(outcome.message).toContain("is not attached");
-        yield* untilStopped(() => invoked.includes("test.cleanup"));
+        yield* untilStopped(f.executionChanges, () => invoked.includes("test.cleanup"));
         // The stop hook may clean up; the detached fetch never ran.
         expect(invoked).toEqual(["test.wait", "test.cleanup"]);
       }).pipe(Effect.provide(f.layer));

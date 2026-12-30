@@ -1,3 +1,4 @@
+import { milestones } from "../../helpers/milestones";
 import { sessionNotificationEntries } from "../../../src/contracts/cake-chats/session-digest-reminder";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import assert from "node:assert/strict";
@@ -79,6 +80,7 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
   const family = familyStorageHarness(settings.familyFiles);
   const board = messageBoardHarness();
   const release = yield* Deferred.make<void>();
+  const written = milestones();
   const started = yield* Deferred.make<void>();
   const admitted: Array<{
     text: string;
@@ -149,12 +151,14 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
               internal,
             ) => {
               admitted.push({ text, lane, internal });
-              Effect.runSync(Deferred.succeed(started, undefined));
+              Deferred.doneUnsafe(started, Effect.void);
               if (settings.hold) await Effect.runPromise(Deferred.await(release));
             },
           });
         },
-      }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer(settings.records))),
+      }).pipe(
+        Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer(settings.records, written.changed)),
+      ),
     ),
   );
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(core));
@@ -289,6 +293,7 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
     records,
     admitted,
     release,
+    written,
     started,
     familyFiles: family.files,
     familyWrites: family.writes,
@@ -611,7 +616,9 @@ describe("timed batch delivery", () => {
       yield* f.pass();
       assert.equal(f.admitted.length, 1, "never runs beside the in-flight batch turn");
       yield* Deferred.succeed(f.release, undefined);
-      while ((yield* f.records()).some((record) => record.inputs.length)) yield* Effect.yieldNow;
+      yield* f.written.until(f.records(), (records) =>
+        records.every((record) => !record.inputs.length),
+      );
       yield* f.pass();
       assert.equal(f.admitted.length, 2);
       assert.match(f.admitted[1]!.text, /During/);

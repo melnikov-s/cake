@@ -78,6 +78,7 @@ const makeTestLayer = (options?: {
           maximumActiveSaves = Math.max(maximumActiveSaves, activeSaves);
         }),
         () =>
+          // test-time: virtual — TestClock drives the slow storage fixture, including the zero-delay case.
           Effect.sleep(options?.saveDelayMs ?? 0).pipe(
             Effect.tap(() =>
               Effect.sync(() => {

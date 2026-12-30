@@ -162,7 +162,7 @@ it("hides a dismissed index error until the index loads, and loads it again on r
   expect(navigator.notice).toBeUndefined();
   navigator.refreshIndex();
   await calls(2);
-  await new Promise((done) => setTimeout(done));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(navigator.notice).toBeUndefined();
 
   navigator.retryIndex();

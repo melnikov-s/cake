@@ -31,6 +31,9 @@ export const mutateMcpSettings = Effect.fn("McpSettings.mutateAuthorized")(funct
   yield* (
     input.projectPath ? sessions.reloadWorkingDirectory(input.projectPath) : sessions.reloadAll()
   ).pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("Pi reload failed after saving MCP settings", cause),
+    ),
     Effect.mapError(
       () =>
         new McpSettingsError({

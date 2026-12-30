@@ -281,6 +281,7 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
           clearTimeout(timer);
           resolve(turn);
         };
+        // test-time: watchdog — Reject a waiter if the external model request never arrives.
         const timer = setTimeout(() => {
           turnWaiters.splice(turnWaiters.indexOf(settle), 1);
           reject(new Error(`Cake sent the model no message within ${timeoutMs} ms`));

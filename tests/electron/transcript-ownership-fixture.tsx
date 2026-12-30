@@ -836,6 +836,7 @@ Reflect.set(window, "transcriptFixture", {
   },
   startLive(intervalMs, mode) {
     // Ticks continue across runs so every live part keeps a unique id.
+    // test-time: measurement — Generate transcript changes at a controlled rate for frame sampling.
     liveTimer = setInterval(() => {
       tick++;
       if (mode.includes("tool") && tick % 3 === 0) {

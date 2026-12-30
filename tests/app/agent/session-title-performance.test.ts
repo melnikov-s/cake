@@ -44,6 +44,7 @@ it("bounds title parsing and recent-rename I/O while yielding during large scans
   async function lookup() {
     metrics = { bytesRead: 0, recordsParsed: 0 };
     let heartbeatTicks = 0;
+    // test-time: measurement — Sample event loop availability while session titles are generated.
     const interval = setInterval(() => {
       heartbeatTicks++;
     }, 1);

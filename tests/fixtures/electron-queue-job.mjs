@@ -32,6 +32,7 @@ if (["detached", "parallel", "alongside", "workers", "ended-launch"].includes(mo
   if (mode === "alongside") {
     const first = launch(name);
     while (!existsSync(join(root, `${name}.started`)))
+      // test-time: process — Wait for the sibling launcher's on-disk started marker.
       await new Promise((resolve) => setTimeout(resolve, 20));
     await Promise.all([first, launch(`${name}-second`, { alongside: true })]);
   } else if (mode === "ended-launch") {

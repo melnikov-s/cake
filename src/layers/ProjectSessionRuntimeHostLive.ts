@@ -341,7 +341,7 @@ export const makeProjectSessionRuntimeHostLive = (
             history: (targetSessionId, reference) =>
               Effect.gen(function* () {
                 const parsed = parseArtifactRef(
-                  Schema.decodeUnknownSync(ArtifactStableRef)(reference),
+                  yield* Schema.decodeUnknownEffect(ArtifactStableRef)(reference),
                 );
                 const revisions = yield* provideArtifactServices(
                   artifactWorkflows.historyForSession(targetSessionId, parsed.lineageId),
@@ -349,7 +349,7 @@ export const makeProjectSessionRuntimeHostLive = (
                 const effective = yield* provideArtifactServices(
                   artifactWorkflows.resolveEffectiveReference(
                     targetSessionId,
-                    Schema.decodeUnknownSync(ArtifactStableRef)(
+                    yield* Schema.decodeUnknownEffect(ArtifactStableRef)(
                       `cake://artifact/${parsed.lineageId}`,
                     ),
                   ),

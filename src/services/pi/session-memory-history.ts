@@ -295,4 +295,7 @@ export const piHistoryPages = (
   prior?: HistoryPage["health"],
   through?: string,
   onRead?: (bytes: number) => void,
-) => Stream.fromAsyncIterable(pages(path, id, prior, through, onRead), (error) => error);
+) =>
+  Stream.fromAsyncIterable(pages(path, id, prior, through, onRead), (error) =>
+    error instanceof Error ? error : new Error("Reading Pi history failed", { cause: error }),
+  );

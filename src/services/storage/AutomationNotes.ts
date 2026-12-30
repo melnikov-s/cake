@@ -30,6 +30,7 @@ export class AutomationNotes extends Context.Service<
 >()("cake/services/storage/AutomationNotes") {}
 
 const row = Schema.Struct({ id: Schema.Int, data: Schema.String });
+const decodeRow = Schema.decodeUnknownSync(row);
 const decodeNote = Schema.decodeUnknownSync(Schema.fromJsonString(AutomationNote));
 const rows = Schema.decodeUnknownSync(Schema.Array(row));
 const page = (note: typeof AutomationNote.Type, offset: number, maxChars: number) => {
@@ -110,7 +111,7 @@ export const makeAutomationNotesLive = (stateDirectory: string) =>
                   code: "not-found",
                   message: "Note not found in this automation.",
                 });
-              return page(decodeNote(Schema.decodeUnknownSync(row)(result).data), offset, 4_000);
+              return page(decodeNote(decodeRow(result).data), offset, 4_000);
             },
             catch: unavailable,
           }),

@@ -60,7 +60,7 @@ class Tab {
     return this.entries.map((entry) => entry.address);
   }
   go(by: number) {
-    setTimeout(() => {
+    queueMicrotask(() => {
       this.index += by;
       this.popped();
     });
@@ -138,7 +138,7 @@ function open(tab: Tab, options: RendererStoreFixtureOptions = {}, account = "ow
   };
 }
 /** Everything an action started, including the browser's own delay. */
-const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("browser history", () => {
   it("opens the session its address names, before and after connecting", async () => {
@@ -380,7 +380,7 @@ describe("browser history", () => {
       await settled();
       expect(page.active()).toBe(projectChat);
       expect(page.toasts()).toEqual([[title, "Showing its Project Chat."]]);
-      expect(tab.addresses).toEqual([`/project-chat/${hash}`]);
+      await vi.waitFor(() => expect(tab.addresses).toEqual([`/project-chat/${hash}`]));
       browser.setItem(
         "cake.browser.place.v1",
         JSON.stringify({
@@ -395,7 +395,7 @@ describe("browser history", () => {
     await settled();
     expect(page.active()).toBe(CAKE_CHAT_SESSION_ID);
     expect(page.toasts()).toEqual([["Session no longer available", "Showing Cake Chat."]]);
-    expect(tab.addresses).toEqual(["/cake-chat"]);
+    await vi.waitFor(() => expect(tab.addresses).toEqual(["/cake-chat"]));
   });
 
   it("still shows a session that was already resolved when it was opened", async () => {

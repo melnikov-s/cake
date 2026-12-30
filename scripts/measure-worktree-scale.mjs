@@ -31,7 +31,17 @@ try {
       },
     );
     execFileSync("tar", ["-xf", archive, "-C", source]);
-    await copyFile(join(root, workload), join(source, workload));
+    // The workload's typed fixture layers must also run against the baseline's services.
+    for (const file of [
+      workload,
+      "tests/helpers/unusedAgentServices.ts",
+      "tests/helpers/fakes/applicationState.ts",
+      "tests/app/helpers/subagentStorageFixture.ts",
+      "tests/app/helpers/triggerTestLayer.ts",
+    ]) {
+      await mkdir(resolve(source, file, ".."), { recursive: true });
+      await copyFile(join(root, file), join(source, file));
+    }
   }
   // External packages resolve beside the bundle, not from the checkout.
   await symlink(join(root, "node_modules"), join(directory, "node_modules"));

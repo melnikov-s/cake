@@ -141,6 +141,7 @@ test.skipIf(!helper || !output)(
         writeFile(join(output, `${name}.wav`), Buffer.concat([header, pcm])),
       );
       console.log(
+        // test-time: measurement — Measure synthesis wall time for the native speech model.
         `${name}: ${(samples.length / 24_000).toFixed(2)} s of audio in ${Math.round(performance.now() - started)} ms`,
       );
     });

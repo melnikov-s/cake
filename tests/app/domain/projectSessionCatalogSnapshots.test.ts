@@ -272,6 +272,7 @@ describe("production catalog generation filename snapshots", () => {
               directoryFiles: fixture.directoryFiles,
               listings,
               stats,
+              // test-time: measurement — Report catalog snapshot latency for the performance fixture.
               elapsedMs: +(performance.now() - start).toFixed(3),
               eventLoopActiveMs: +performance.eventLoopUtilization(loop).active.toFixed(3),
             }),

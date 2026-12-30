@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
+import { processState } from "../helpers/process-state";
 import { TestClock } from "effect/testing";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -381,9 +382,7 @@ const queryProcesses = () =>
     .split("\n")
     .filter((line) => line.trim().startsWith(`${process.pid} ${electronAsNode}`));
 const until = (condition: () => boolean) =>
-  Effect.promise(async () => {
-    while (!condition()) await new Promise((resolve) => setTimeout(resolve, 20));
-  });
+  TestClock.withLive(processState(Effect.sync(condition), Boolean));
 const endless =
   "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
 

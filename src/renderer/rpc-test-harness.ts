@@ -27,11 +27,7 @@ let delayController: AbortController | undefined;
 let runningDelay: Promise<void> | undefined;
 let runningStream: Promise<ReadonlyArray<number>> | undefined;
 
-function invokeSmokeCommand(
-  client: CakeIpcClientService,
-  type: string,
-  payload: JsonObject,
-): Effect.Effect<unknown, unknown> {
+function invokeSmokeCommand(client: CakeIpcClientService, type: string, payload: JsonObject) {
   switch (type) {
     case "choose-project":
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["choose-project"])(payload).pipe(
@@ -239,7 +235,11 @@ const harness = {
     const type = Schema.decodeUnknownSync(Schema.String)(input.type);
     const payload = { ...input };
     Reflect.deleteProperty(payload, "type");
-    return run(withClient((client) => invokeSmokeCommand(client, type, payload)));
+    return run(
+      withClient<unknown, Effect.Error<ReturnType<typeof invokeSmokeCommand>>>((client) =>
+        invokeSmokeCommand(client, type, payload),
+      ),
+    );
   },
   getHomeDirectory: () => run(withClient((client) => client.application.getHomeDirectory())),
   getApplicationState: () => run(withClient((client) => client.application.getState())),

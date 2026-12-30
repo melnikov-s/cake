@@ -239,6 +239,7 @@ it.effect.each([0, 1000, 5000])(
               if (!sessionFile || !options.historyHandoff)
                 return yield* Effect.die("Expected a cold Project Session handoff");
               const manager = options.historyHandoff.take(sessionFile, options.cwd, sessionId);
+              // test-time: measurement — Measure the stages of a cold open on the real filesystem.
               hydrationMs = performance.now() - hydrationStart;
               return {
                 ...fakeRuntime(options, () => undefined),
@@ -290,13 +291,16 @@ it.effect.each([0, 1000, 5000])(
           transcriptOpens.mockClear();
           exactLookups.mockClear();
           projections.mockClear();
+          // test-time: measurement — Measure the stages of a cold open on the real filesystem.
           const start = performance.now();
           // Match the backend calls awaited by ProjectWorkbenchStore before presentation.
           const entry = yield* lookup({ sessionId });
+          // test-time: measurement — Measure the stages of a cold open on the real filesystem.
           const lookupMs = performance.now() - start;
           expect(entry.sessionId).toBe(sessionId);
           const target = { sessionId, workingDirectory: entry.workingDirectory };
           yield* open(target);
+          // test-time: measurement — Measure the stages of a cold open on the real filesystem.
           const validatedMs = performance.now() - start;
           const stream = yield* observeConversation(target);
           let previewMs = 0;
@@ -310,6 +314,7 @@ it.effect.each([0, 1000, 5000])(
           const updates = yield* stream.pipe(
             Stream.tap((update) =>
               Effect.sync(() => {
+                // test-time: measurement — Measure the stages of a cold open on the real filesystem.
                 if (update._tag === "Preview") previewMs = performance.now() - start;
               }),
             ),
@@ -334,6 +339,7 @@ it.effect.each([0, 1000, 5000])(
             Stream.runCollect,
           );
           const first = updates[0];
+          // test-time: measurement — Measure the stages of a cold open on the real filesystem.
           const totalMs = performance.now() - start;
           // Reproduce timings with --reporter=default --silent=false. Fixture creation
           // and layer acquisition are outside these lookup-to-preview/live intervals.

@@ -1,3 +1,4 @@
+import { processState } from "../helpers/process-state";
 import { handoff } from "../../../src/domain/project-sessions/sessionHandoff";
 import { handoffChain } from "../../../src/services/storage/sessionHandoffChain";
 import { makeIntegrationStorageLive } from "../helpers/integrationStorage";
@@ -6268,6 +6269,7 @@ describe("Project Sessions domain", () => {
         for (const queue of active) yield* takeUpsert(queue);
         finished.resolve();
         for (const queue of active) yield* takeUpsert(queue);
+        // test-time: measurement — Report actual session operation latency for the scale fixture.
         const elapsedMs = performance.now() - start;
         const eventLoop = performance.eventLoopUtilization(loop);
         console.log(
@@ -6845,6 +6847,7 @@ describe("Project Sessions domain", () => {
 
   it.effect("announces prompted tool pruning and its settled turn once each", () => {
     const changes: SessionCatalogChange[] = [];
+    const changed = Promise.withResolvers<void>();
     return Effect.gen(function* () {
       yield* projectSessionContinuations.toolPrune({
         target: { sessionId: "session-1", workingDirectory: "/project" },
@@ -6862,14 +6865,25 @@ describe("Project Sessions domain", () => {
           .map(({ _tag }) => _tag);
       // The delivered prompt is announced after admission, off the send path; wait for it,
       // then make sure nothing announces it again.
-      for (let turn = 0; turn < 200 && announced().length < 2; turn++) yield* Effect.yieldNow;
-      for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+      yield* Effect.promise(() => changed.promise);
+      yield* TestClock.adjust(0);
 
       assert.deepEqual(announced().sort(), ["ProjectSessionChanged", "ProjectSessionTurnSettled"]);
     }).pipe(
       Effect.provide(
         makeLayer(defaultApplicationState(), {
-          onCatalogChange: (change) => changes.push(change),
+          onCatalogChange: (change) => {
+            changes.push(change);
+            if (
+              changes.filter(
+                (item) =>
+                  (item._tag === "ProjectSessionChanged" ||
+                    item._tag === "ProjectSessionTurnSettled") &&
+                  item.sessionId === "session-1",
+              ).length >= 2
+            )
+              changed.resolve();
+          },
         }),
       ),
     );
@@ -10198,10 +10212,10 @@ describe("custom-integration Project Session restart recovery", () => {
     return { turns, calls, complete, integration };
   };
   /** One backend lifetime over the same state directory: new services, same files. */
-  const lifetime = <A, E>(
+  const lifetime = <A, E, R>(
     root: string,
     owner: ReturnType<typeof nativeOwner>,
-    program: Effect.Effect<A, E, any>,
+    program: Effect.Effect<A, E, R>,
   ) => {
     const base = makeLayer(undefined, {
       recoveryLayer: makeRuntimeRecoveryStorageLive(root).pipe(Layer.provide(platform)),
@@ -10211,7 +10225,7 @@ describe("custom-integration Project Session restart recovery", () => {
     return Effect.gen(function* () {
       yield* (yield* IntegrationRegistry).register(owner.integration());
       return yield* program;
-    }).pipe(Effect.provide(Layer.merge(deps, sessions))) as Effect.Effect<A, E>;
+    }).pipe(Effect.provide(Layer.merge(deps, sessions)));
   };
   const bind = (pendingTurns?: ReadonlyArray<{ turnId: string }>) =>
     Effect.gen(function* () {
@@ -10226,15 +10240,7 @@ describe("custom-integration Project Session restart recovery", () => {
       });
       if (pendingTurns) yield* bindings.updateMetadata(sessionId, { pendingTurns });
     });
-  const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
-    Effect.gen(function* () {
-      for (let attempt = 0; attempt < 200; attempt++) {
-        const value = yield* read;
-        if (done(value)) return value;
-        yield* Effect.sleep("5 millis");
-      }
-      return yield* Effect.die("Recovery did not settle");
-    });
+  const eventually = processState;
   const pendingTurns = Effect.gen(function* () {
     return (yield* (yield* SessionBindingStorage).get(sessionId))?.pendingTurns ?? [];
   });

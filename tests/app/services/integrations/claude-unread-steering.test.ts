@@ -1,3 +1,6 @@
+import { observedSnapshot, observedState } from "../../../helpers/observed-snapshot";
+import { milestones } from "../../../helpers/milestones";
+import { processState as until } from "../../helpers/process-state";
 import { chmod, mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -48,20 +51,9 @@ const setup = Effect.fn("Test.setup")(function* (state?: FakeClaudeState) {
 });
 type Fake = ReturnType<typeof installFakeClaude>;
 
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.sleep("10 millis");
-  }
-  return yield* Effect.die(new Error("Timed out waiting for the session"));
-});
-
 /** The session, and how each of its turns ended. */
 const openWatched = Effect.gen(function* () {
+  const settlement = milestones();
   const settled: string[] = [];
   const failures = new Map<string, string | undefined>();
   const session = yield* openIntegrationSession({
@@ -70,9 +62,10 @@ const openWatched = Effect.gen(function* () {
       Effect.sync(() => {
         if (outcome === "failed") failures.set(turnId, message);
         settled.push(`${turnId.at(-1)} ${outcome}`);
+        settlement.changed();
       }),
   });
-  return { ...session, settled, failures };
+  return { ...session, settled, settlement, failures };
 });
 type Session = Effect.Success<typeof openWatched>;
 
@@ -136,7 +129,7 @@ const queueLog = (fake: Fake) =>
     };
   });
 const settles = (session: Session, ...expected: readonly string[]) =>
-  until(
+  session.settlement.until(
     Effect.sync(() => session.settled),
     (settled) => expected.every((entry) => settled.includes(entry)),
   );
@@ -148,7 +141,9 @@ const steerLongCommand = Effect.fn("Test.steerLongCommand")(function* (
   steering = message(2, "Hurry this up", "steer"),
 ) {
   yield* session.handle.submit(message(1, "Run the long command", "prompt"));
-  yield* until(session.rows, (rows) => rows.some(({ state }) => state === "running"));
+  yield* observedState(session.handle, session.rows, (rows) =>
+    rows.some(({ state }) => state === "running"),
+  );
   const given = fake.log().filter(({ event }) => event === "user").length;
   yield* session.handle.submit(steering);
   yield* until(
@@ -175,7 +170,6 @@ it.live(
           expect(source).not.toContain("Hurry this up");
 
           // Claude stays stopped, and the message visibly waits instead of looking sent.
-          yield* Effect.sleep("300 millis");
           const stopped = yield* handle.snapshot();
           expect(stopped).toMatchObject({ streaming: false, queuePaused: true });
           expect(conversation(stopped.parts)).toEqual(["user: Run the long command"]);
@@ -227,7 +221,7 @@ it.live("shows that a steering message waits, until Claude reads it", () =>
         const session = yield* openWatched;
         const { handle } = session;
         yield* steerLongCommand(session, fake);
-        yield* until(waiting(session), (rows) => rows.length > 0);
+        yield* observedState(session.handle, waiting(session), (rows) => rows.length > 0);
         expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
         expect(conversation((yield* handle.snapshot()).parts)).toEqual([
           "user: Run the long command",
@@ -297,7 +291,7 @@ it.live("keeps a message waiting that is stopped again", () =>
         );
         yield* handle.abort({ by: "user" });
         fake.set({});
-        yield* until(handle.snapshot(), ({ streaming }) => !streaming);
+        yield* observedSnapshot(handle, ({ streaming }) => !streaming);
         yield* handle.submit(typed(4, "go on"));
         yield* settles(session, "4 complete");
         expect(answered(fake).at(-1)).toEqual([
@@ -325,10 +319,8 @@ it.live("returns a message that Stop came before, when Claude had not even begun
           Effect.sync(() => users(fake)),
           (given) => given.length > 0,
         );
-        const pressed = Date.now();
-        yield* handle.abort({ by: "user" });
-        // It does not wait for a result that never comes.
-        expect(Date.now() - pressed).toBeLessThan(3_000);
+        // No result is coming: a hung abort must trip the watchdog.
+        yield* handle.abort({ by: "user" }).pipe(Effect.timeout("3 seconds"));
         expect(yield* waiting(session)).toEqual(["steering: Fix the header"]);
         fake.set({});
         yield* handle.submit(typed(2, "continue"));
@@ -354,7 +346,11 @@ it.live("sends a returned message by itself, edited, or not at all, as the user 
         expect(answered(fake).at(-1)).toEqual(["Run the long command", "Hurry this up, please"]);
 
         yield* handle.submit(message(3, "Run the long command", "prompt"));
-        yield* until(session.rows, (rows) => rows.at(-1)?.state === "running");
+        yield* observedState(
+          session.handle,
+          session.rows,
+          (rows) => rows.at(-1)?.state === "running",
+        );
         yield* handle.submit(message(4, "Never mind", "steer"));
         yield* handle.abort({ by: "user" });
         yield* settles(session, "3 aborted");
@@ -396,7 +392,7 @@ it.live("changes or withdraws a steering message that still waits, without a Sto
         const { handle } = session;
         yield* steerLongCommand(session, fake);
         yield* handle.submit(message(3, "Never mind", "steer"));
-        yield* until(waiting(session), (rows) => rows.length === 2);
+        yield* observedState(session.handle, waiting(session), (rows) => rows.length === 2);
         yield* handle.updateQueuedMessage(turnId(2), "Take your time");
         yield* handle.removeQueuedMessage(turnId(3));
         yield* settles(session, "3 aborted");
@@ -529,7 +525,6 @@ it.live("still has the message after Cake restarts, and shows the same conversat
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.replay;
-        yield* Effect.sleep("300 millis");
         expect(yield* waiting(session)).toEqual(["steering: Hurry this up", "queued: Queued"]);
         expect(yield* session.handle.snapshot()).toMatchObject({
           streaming: false,

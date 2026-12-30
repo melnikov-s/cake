@@ -82,7 +82,7 @@ const firstMergeButton = () => {
   if (!button) throw new Error("No Merge button");
   return button;
 };
-const settle = () => new Promise((done) => setTimeout(done, 0));
+const settle = () => new Promise<void>((done) => setImmediate(done));
 
 describe("Delta PRs view merge button", () => {
   beforeEach(() => {

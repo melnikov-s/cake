@@ -94,6 +94,7 @@ async function arm(page: Page, probe: Probe) {
         return probe.value === undefined || composer.value === probe.value;
       };
       const frame = () => {
+        // test-time: watchdog — Stop sampling a hung renderer operation.
         if (performance.now() - started > 30000) {
           observer.disconnect();
           return;
@@ -106,6 +107,7 @@ async function arm(page: Page, probe: Probe) {
             }
             tasks.push(...observer.takeRecords().map((entry) => entry.duration));
             observer.disconnect();
+            // test-time: measurement — Correlate renderer duration with measured long tasks.
             state.result = { ms: performance.now() - started, longTasks: tasks };
             performance.mark(`${mark}.end`);
             performance.measure(mark, `${mark}.start`, `${mark}.end`);

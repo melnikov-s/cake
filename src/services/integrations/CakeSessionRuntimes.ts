@@ -1,3 +1,14 @@
+import type { AutomationError } from "../../contracts/automations/automation-data";
+import type { DiscussionSessionError } from "../../contracts/discussion-sessions/discussion-session-data";
+import type { ProjectError } from "../../contracts/projects/project-error";
+import type { SubagentError } from "../../contracts/subagents/subagent-data";
+import type { DiscussionSessionEnvironmentError } from "../discussion-sessions/DiscussionSessionEnvironment";
+import type { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
+import type { SessionCoordinationStorageError } from "../../contracts/storage/session-coordination-storage-errors";
+import type { SessionBindingError } from "../storage/SessionBindingStorage";
+import type { SessionArchiveStorageError } from "../storage/SessionArchiveStorage";
+import type { ProjectSessionRuntimeHostError } from "../pi/ProjectSessionRuntimeHost";
+import type { PiSdkError } from "../pi/PiSdkError";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
 import type { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
@@ -153,11 +164,18 @@ export interface CakeSessionRuntimeAcquireOptions {
   /** What a Project Chat lets its read-only subagents look up in its own project. */
   readonly subagentProjectReads?: SubagentProjectReadsFactory;
   /** Activates this candidate only when constructing the shared runtime, never on a cache hit. */
-  readonly onInitialize?: Effect.Effect<void, unknown>;
+  readonly onInitialize?: Effect.Effect<void, ProjectSessionRuntimeHostError | PiSdkError>;
   /** Finalizes this candidate on construction failure or after the final shared runtime lease. */
-  readonly onRelease?: Effect.Effect<void, unknown>;
+  readonly onRelease?: Effect.Effect<void, ProjectSessionRuntimeHostError>;
   /** Recheck lifecycle authority for execution paths that don't create a new turn. */
-  readonly checkExecution?: Effect.Effect<void, unknown>;
+  readonly checkExecution?: Effect.Effect<
+    void,
+    | SessionBindingError
+    | SessionArchiveStorageError
+    | SessionFamilyStorageError
+    | AutomationError
+    | SubagentError
+  >;
   readonly admitTurn?: (
     input: {
       readonly turnId: string;
@@ -166,7 +184,18 @@ export interface CakeSessionRuntimeAcquireOptions {
       readonly internal?: InternalInput;
     },
     accept: Effect.Effect<void, SessionRuntimeError>,
-  ) => Effect.Effect<void, unknown>;
+  ) => Effect.Effect<
+    void,
+    | SessionBindingError
+    | SessionArchiveStorageError
+    | SessionFamilyStorageError
+    | SessionRuntimeError
+    | AutomationError
+    | SessionCoordinationStorageError
+    | DiscussionSessionEnvironmentError
+    | DiscussionSessionError
+    | ProjectError
+  >;
   readonly onTurnSettled?: (event: {
     readonly sessionId: string;
     readonly turnId: string;
@@ -183,17 +212,24 @@ export interface CakeSessionRuntimeAcquireOptions {
     readonly followed?: boolean;
     /** What it left in the background was lost, so nothing it declared is confirmed. */
     readonly workLost?: boolean;
-  }) => Effect.Effect<void, unknown>;
+  }) => Effect.Effect<
+    void,
+    | SessionCoordinationStorageError
+    | SessionFamilyStorageError
+    | SessionRuntimeError
+    | AutomationError
+    | DiscussionSessionEnvironmentError
+  >;
   /** Whether a finished turn settles only once what it left in the background has ended. */
-  readonly waitsForBackground?: Effect.Effect<boolean, unknown>;
+  readonly waitsForBackground?: Effect.Effect<boolean, SessionFamilyStorageError>;
   /** Work that the agent left in the background ended with its program, and no turn says so. */
-  readonly onBackgroundLost?: (message: string) => Effect.Effect<void, unknown>;
+  readonly onBackgroundLost?: (message: string) => Effect.Effect<void, SessionFamilyStorageError>;
   /** Publishes lightweight activity after accepted turns start or settle. */
   readonly onTurnActivityChanged?: Effect.Effect<void>;
   /** Publishes kind-specific catalog metadata after shared conversation mutations. */
-  readonly onSessionChanged?: Effect.Effect<void, unknown>;
+  readonly onSessionChanged?: Effect.Effect<void, DiscussionSessionEnvironmentError>;
   /** New regular session's first durable conversation message, never a renderer selection. */
-  readonly onSessionCreated?: Effect.Effect<void, unknown>;
+  readonly onSessionCreated?: Effect.Effect<void, SessionBindingError>;
 }
 
 import type { SessionModel } from "../../utils/chat-session-end";

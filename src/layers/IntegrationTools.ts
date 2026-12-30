@@ -151,7 +151,7 @@ export function createIntegrationTools(input: {
   /** Skills whose widget templates the agent may use. */
   readonly templateSkills: () => Promise<NonNullable<IntegrationResources["skills"]>>;
   readonly cards?: OpenSessionCards;
-  readonly execute: <A>(effect: Effect.Effect<A, unknown>) => Promise<A>;
+  readonly execute: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
 }): IntegrationToolGrant {
   const { options, lifetime, selectionNow, cards, execute } = input;
   const { sessionId, messageParent: send } = options;

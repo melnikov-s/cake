@@ -83,7 +83,7 @@ export interface SubagentCoordinatorState {
 
 export interface SubagentCoordinatorService {
   readonly state: SubscriptionRef.SubscriptionRef<SubagentCoordinatorState>;
-  readonly fibers: FiberMap.FiberMap<SubagentHandleId>;
+  readonly fibers: FiberMap.FiberMap<SubagentHandleId, unknown, SubagentError>;
   readonly slots: RcMap.RcMap<string, Semaphore.Semaphore>;
   readonly scope: Scope.Scope;
   readonly storage: SubagentStorage["Service"];
@@ -112,7 +112,7 @@ export const SubagentCoordinatorLive = Layer.effect(
       revision: 0,
       handles: new Map(),
     });
-    const fibers = yield* FiberMap.make<SubagentHandleId>();
+    const fibers = yield* FiberMap.make<SubagentHandleId, unknown, SubagentError>();
     const titleRequests = yield* Queue.dropping<SubagentHandleId>(TITLE_REQUEST_CAPACITY);
     yield* Effect.addFinalizer(() => Queue.shutdown(titleRequests));
     const slots = yield* RcMap.make<string, Semaphore.Semaphore, never, never>({

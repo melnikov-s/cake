@@ -156,7 +156,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
           arrival: now,
         };
       }
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => setImmediate(resolve));
     });
   return {
     speech,

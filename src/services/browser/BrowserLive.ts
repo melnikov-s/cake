@@ -41,6 +41,23 @@ export const makeBrowserLive = (remote = false) =>
       const sync = <A>(operation: string, execute: () => A) =>
         Effect.try({ try: execute, catch: (cause) => browserError(operation, cause) });
 
+      const ownsView = Effect.fn("Browser.ownsView")(function* (
+        operation: string,
+        sessionId: string,
+        connectionId: number,
+      ) {
+        const owner = yield* Effect.result(sync(operation, () => runtime.owner(sessionId)));
+        if (owner._tag === "Failure") {
+          if (owner.failure.message === "Browser mode is not open") return false;
+          return yield* owner.failure;
+        }
+        if (owner.success !== connectionId)
+          return yield* browserError(
+            operation,
+            new Error("Browser view belongs to another window"),
+          );
+        return true;
+      });
       return Browser.of({
         open: Effect.fn("Browser.open")(function* (connectionId, input, document) {
           const sender = yield* sync("open", () =>
@@ -125,14 +142,8 @@ export const makeBrowserLive = (remote = false) =>
         nativeCdp: Effect.fn("Browser.nativeCdp")(
           function* (connectionId, sessionId, method, params, timeoutMs) {
             yield* sync("nativeCdp", () => electron.requireRendererConnection(connectionId));
-            try {
-              if (runtime.owner(sessionId) !== connectionId)
-                throw new Error("Browser view belongs to another window");
-            } catch (cause) {
-              if (cause instanceof Error && cause.message === "Browser mode is not open")
-                return { status: "mode-required" as const };
-              return yield* browserError("nativeCdp", cause);
-            }
+            if (!(yield* ownsView("nativeCdp", sessionId, connectionId)))
+              return { status: "mode-required" as const };
             const value = yield* native("nativeCdp", (signal) =>
               runtime.sendCdp(sessionId, method, params, signal, timeoutMs),
             );
@@ -142,14 +153,8 @@ export const makeBrowserLive = (remote = false) =>
         nativeEvents: Effect.fn("Browser.nativeEvents")(
           function* (connectionId, sessionId, methods, limit, clear) {
             yield* sync("nativeEvents", () => electron.requireRendererConnection(connectionId));
-            try {
-              if (runtime.owner(sessionId) !== connectionId)
-                throw new Error("Browser view belongs to another window");
-            } catch (cause) {
-              if (cause instanceof Error && cause.message === "Browser mode is not open")
-                return { status: "mode-required" as const };
-              return yield* browserError("nativeEvents", cause);
-            }
+            if (!(yield* ownsView("nativeEvents", sessionId, connectionId)))
+              return { status: "mode-required" as const };
             const value = yield* sync("nativeEvents", () =>
               runtime.takeCdpEvents(sessionId, methods, limit, clear),
             );
@@ -192,11 +197,8 @@ export const makeBrowserLive = (remote = false) =>
               !(yield* projectAccess.value.isAllowed(workingDirectory))
             )
               return yield* browserError("cdp", new Error("Project path is not allowed"));
-            try {
-              runtime.state(sessionId);
-            } catch {
+            if (yield* Effect.isFailure(Effect.try(() => runtime.state(sessionId))))
               return { status: "mode-required" as const };
-            }
             const value = yield* native("cdp", (signal) =>
               runtime.sendCdp(sessionId, method, params, signal, timeoutMs),
             );
@@ -213,11 +215,8 @@ export const makeBrowserLive = (remote = false) =>
               !(yield* projectAccess.value.isAllowed(workingDirectory))
             )
               return yield* browserError("cdpEvents", new Error("Project path is not allowed"));
-            try {
-              runtime.state(sessionId);
-            } catch {
+            if (yield* Effect.isFailure(Effect.try(() => runtime.state(sessionId))))
               return { status: "mode-required" as const };
-            }
             const value = yield* sync("cdpEvents", () =>
               runtime.takeCdpEvents(sessionId, methods, limit, clear),
             );

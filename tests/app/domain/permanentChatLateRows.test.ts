@@ -98,8 +98,7 @@ const counts = (updates: readonly SessionRuntimeUpdate[]) =>
           readSkill: () => Effect.succeed(undefined),
           limitShell: async (shell) => shell,
           emit: (event) => {
-            if (event.type === "streaming")
-              return Effect.runSync(Deferred.succeed(done, undefined));
+            if (event.type === "streaming") return Deferred.doneUnsafe(done, Effect.void);
             if (event.type === "snapshot") {
               shown.clear();
               for (const { id, kind } of event.snapshot.parts ?? []) shown.set(id, kind);

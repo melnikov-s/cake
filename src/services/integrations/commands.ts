@@ -106,13 +106,13 @@ type Commands = Pick<
   | "updateQueuedMessage"
   | "removeQueuedMessage"
 >;
-export function sessionCommands(
+export function sessionCommands<ChangeError>(
   session: IntegrationSession,
   binding: SessionBinding,
   host: IntegrationHost,
   storage: SessionBindingStorage["Service"],
   active: () => string[],
-  changed: Effect.Effect<void, unknown>,
+  changed: Effect.Effect<void, ChangeError>,
   refreshQueue: Effect.Effect<void>,
   endRun: (
     confirmSharedRun: string | undefined,

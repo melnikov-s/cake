@@ -24,9 +24,9 @@ import { makeChangeFeed } from "../change-feeds/ChangeFeed";
 import { ReviewStorage, ReviewStorageError, type ReviewStorageChange } from "./ReviewStorage";
 import { atomicWriteFile } from "./internal/atomicFile";
 
-type ReviewSessionLoader = (
+type ReviewSessionLoader<E> = (
   record: ReviewThreadRecord,
-) => Effect.Effect<ReviewSessionProjection, unknown>;
+) => Effect.Effect<ReviewSessionProjection, E>;
 
 const storageError = (operation: string, cause: unknown) =>
   new ReviewStorageError({
@@ -37,10 +37,10 @@ const storageError = (operation: string, cause: unknown) =>
 const digestKey = (value: string) => createHash("sha256").update(value).digest("hex");
 const serialKey = (...parts: ReadonlyArray<string>) => parts.join("\u0000");
 
-export const makeReviewStorageLive = (
+export const makeReviewStorageLive = <E = never>(
   root: string,
   piSessionRoot: string,
-  loadSession: ReviewSessionLoader = () => Effect.succeed({ parts: [] }),
+  loadSession: ReviewSessionLoader<E> = () => Effect.succeed({ parts: [] }),
 ) =>
   Layer.effect(
     ReviewStorage,

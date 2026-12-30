@@ -178,6 +178,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
         let frame: number;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const sample = () => {
+          // test-time: measurement — Sample actual viewport drift across asynchronously mounted messages.
           timer = setTimeout(() => {
             const target = element.querySelector<HTMLElement>(
               '[data-slot="transcript-item"][aria-current="true"]',
@@ -211,7 +212,9 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       await expectRevealed(transcript, selected);
       await transcript.evaluate(async () => {
         for (let frame = 0; frame < 6; frame++)
-          await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
       });
       const linkedOffsets = await transcript.evaluate((element) =>
         (element as HTMLElement & { stopNavigationFrames(): number[] }).stopNavigationFrames(),

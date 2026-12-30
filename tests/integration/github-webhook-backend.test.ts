@@ -163,6 +163,7 @@ it("accepts a signed PR review on standalone ingress, survives a crash, and runs
   };
   const awaitHistory = <A, E, R>(read: Effect.Effect<A, E, R>, matching: (a: A) => boolean) =>
     read.pipe(
+      // test-time: process — Inspect durable automation history after delivery by a real HTTP webhook.
       Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: matching }),
       Effect.timeout("15 seconds"),
     );

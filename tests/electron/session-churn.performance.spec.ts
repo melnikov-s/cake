@@ -100,6 +100,7 @@ async function installProbe(page: Page) {
           if (issue) {
             reason = issue;
             frameId = requestAnimationFrame(frame);
+            // test-time: measurement — Report the observed renderer navigation duration.
           } else finish({ ms: performance.now() - started });
         };
         const onEvent = (event: Event) => {
@@ -118,6 +119,7 @@ async function installProbe(page: Page) {
           reason = "waiting for a frame";
           frameId = requestAnimationFrame(frame);
         };
+        // test-time: watchdog — End a hung performance sample without claiming navigation succeeded.
         const timeout = setTimeout(() => finish({ reason }), 20_000);
         if (trigger) document.addEventListener(trigger.type, onEvent, true);
         else frameId = requestAnimationFrame(frame);
@@ -266,6 +268,7 @@ test("isolated session churn @performance", async () => {
 
     const sampleMemory = () => memorySample(app, windowId, session);
     const idleAtAnchor = async () => {
+      // test-time: measurement — Measure resource retention through the specified idle period.
       await delay(idleMs);
       await expect(workspace.locator(item(churnDestination(anchor).id))).toHaveAttribute(
         "data-navigation-active",

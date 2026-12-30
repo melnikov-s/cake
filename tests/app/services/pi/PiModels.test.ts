@@ -706,6 +706,7 @@ describe("PiModels", () => {
         logout: () => Effect.void,
         complete: () =>
           Deferred.succeed(started, undefined).pipe(
+            // test-time: virtual — TestClock advances this provider beyond the normal utility deadline.
             Effect.andThen(Effect.sleep("3 minutes")),
             Effect.as("memory summary"),
           ),

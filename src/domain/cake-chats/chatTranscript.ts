@@ -555,7 +555,7 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
   chat: PermanentChat,
   cursor?: string,
   live?: { readonly sessionId: string; readonly handle: Pick<CakeSessionHandle, "history"> },
-): Effect.fn.Return<TranscriptPage, unknown, ChatMemoryStorage | CakeSessionRuntimes> {
+) {
   const memory = yield* ChatMemoryStorage;
   const sources = yield* memory.sources(chat.scope);
   const at = cursor === undefined ? undefined : yield* Schema.decodeEffect(Cursor)(cursor);

@@ -317,8 +317,7 @@ describe("Client transport and device integration", () => {
     };
     const sent = client.sessionChats.prompt(input);
     sent.catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(client.outbox?.state(input.clientId)).toBe("waiting");
+    await vi.waitFor(() => expect(client.outbox?.state(input.clientId)).toBe("waiting"));
     expect(transport.requests()).toEqual([]);
     connection.connectionChanged(true);
     await expect(sent).rejects.toMatchObject({ kind: "rejected", message: "Model unavailable" });

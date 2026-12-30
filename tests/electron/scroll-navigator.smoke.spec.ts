@@ -603,6 +603,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect.poll(count).toBeGreaterThan(initial);
     const recent = await count();
     expect(recent).toBeLessThanOrEqual(initial + 202);
+    // test-time: measurement — Catch a second unsolicited page load after navigation.
     await page.waitForTimeout(500);
     expect(await count()).toBe(recent);
     await expectEdges(navigator, true, true);
@@ -647,6 +648,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     });
     const older = await count();
     expect(older).toBeLessThanOrEqual(202);
+    // test-time: measurement — Catch a second unsolicited page load after navigation.
     await page.waitForTimeout(500);
     expect(await count()).toBe(older);
     // The next page loads before the reader reaches the end of this one.
@@ -660,7 +662,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect
       .poll(async () => Number(await active.getAttribute("data-scroll-navigator-index")))
       .toBeGreaterThan(100);
-    await page.waitForTimeout(300);
+
     await ticks.last().press("Home");
     // Show both nearby A occurrences are independently addressable.
     await mark(3).click();
@@ -693,6 +695,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect(lastQuestion).toBeInViewport();
     await expect.poll(count).toBeGreaterThan(recent - 1);
     const landed = (await lastQuestion.boundingBox())!.y;
+    // test-time: measurement — Check for delayed anchor drift after async layout.
     await page.waitForTimeout(500);
     expect(Math.abs((await lastQuestion.boundingBox())!.y - landed)).toBeLessThanOrEqual(1);
     const live = await count();
@@ -725,7 +728,9 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     ).toBeInViewport();
     await transcript.press("Escape");
     // The window starts shortly before the heading, so reading up from it can already load a page.
-    await page.waitForTimeout(500);
+    await expect(
+      transcript.locator('[data-slot="transcript-item"][aria-current="true"]'),
+    ).toHaveCount(0);
     const middleParts = await count();
     // Rows measured on the way up can end the browser's animated Home early; press it again then.
     await expect
@@ -735,6 +740,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
         return parts;
       })
       .toBeGreaterThan(middleParts);
+    // test-time: measurement — Observe the upper bound on additional loads after rapid key input.
     await page.waitForTimeout(500);
     // One more page at most, if the last press came while the first page landed.
     expect(await count()).toBeLessThanOrEqual(middleParts + 402);
@@ -755,7 +761,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     });
     await expect(question).toBeInViewport();
     await expect.poll(count).toBe(older + 200);
-    await page.waitForTimeout(500);
+
     // Right under its heading, at the top of the screen.
     const top = (await question.boundingBox())!.y - (await transcript.boundingBox())!.y;
     expect(top).toBeGreaterThan(0);
@@ -788,6 +794,7 @@ test("a reader scrolls from the first message into the live chat without a click
     await transcript.hover({ position: { x: 80, y: 300 } });
     while ((await endDistance()) >= 1) {
       await page.mouse.wheel(0, 4_000);
+      // test-time: measurement — Space wheel events during a sustained scroll gesture.
       await page.waitForTimeout(30);
     }
     await expect(newerEdge.getByRole("status", { name: "Loading newer messages" })).toBeVisible();
@@ -796,6 +803,7 @@ test("a reader scrolls from the first message into the live chat without a click
     const held = await readingPosition(transcript);
     await release();
     await expect.poll(count).toBeGreaterThan(firstPage);
+    // test-time: measurement — Check for delayed anchor drift while virtualized rows are recycled.
     await page.waitForTimeout(300);
     expect(Math.abs((await rowY(transcript, held.id))! - held.y)).toBeLessThanOrEqual(1);
     await chat.screenshot({ path: info.outputPath("old-page-end-after.png") });
@@ -830,6 +838,7 @@ test("a reader scrolls from the first message into the live chat without a click
         }
       if (inWindow && !rejoined && (await newerEdge.count()) === 0) {
         rejoined = await readingPosition(transcript);
+        // test-time: measurement — Check for late movement once the reading anchor is restored.
         await page.waitForTimeout(300);
         expect(Math.abs((await rowY(transcript, rejoined.id))! - rejoined.y)).toBeLessThanOrEqual(
           1,
@@ -867,9 +876,15 @@ test("a reader scrolls from the first message into the live chat without a click
     await transcript.hover({ position: { x: 80, y: 300 } });
     while (Number(await active.getAttribute("data-scroll-navigator-index")) > 530) {
       await page.mouse.wheel(0, -4_000);
+      // test-time: measurement — Space wheel events during a sustained scroll gesture.
       await page.waitForTimeout(50);
     }
-    await page.waitForTimeout(500);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     const left = await readingPosition(transcript);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();

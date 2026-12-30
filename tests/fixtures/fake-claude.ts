@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  watch,
 } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -32,6 +33,7 @@ export interface FakeClaudeState {
   projectAccount?: AccountInfo;
   /** How long it takes to start, in milliseconds. */
   startsAfter?: number;
+  holdStart?: boolean;
   /** How long it takes to count its context, in milliseconds. */
   countsAfter?: number;
   /** Give the count only at the signal `count`, as it was when asked for, or refuse to count. Read
@@ -345,6 +347,11 @@ interface Turn {
   steered?: (text: string) => void;
 }
 let turn: Turn | undefined;
+let idle = Promise.withResolvers<void>();
+function turnEnded() {
+  idle.resolve();
+  idle = Promise.withResolvers<void>();
+}
 const queued: Fields[] = [];
 /** Every message ID it was given. It drops a second message with the same one without a word. */
 const seen = new Set<string>();
@@ -412,6 +419,7 @@ const event = (value: Fields) =>
     parent_tool_use_id: null,
     event: value,
   });
+// test-time: process — Pace SDK wire events and simulate caller-selected provider latency, never readiness.
 const pause = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 const messageId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
 
@@ -434,6 +442,7 @@ async function sayIn(id: string, stop: string, ...blocks: Fields[]) {
         index,
         delta: { type: thinking ? "thinking_delta" : "text_delta", [field]: word },
       });
+      // test-time: process — Pace each streamed word independently of the host renderer.
       await pause();
       own?.signal.throwIfAborted();
     }
@@ -537,6 +546,7 @@ async function afterStep(call: Fields) {
       });
     }
     if (answer.continue !== false) continue;
+    // test-time: process — Model the lifetime requested by the background job fixture.
     await pause(limits.leavesAfter ?? 0);
     throw new HookStopped(String(answer.stopReason));
   }
@@ -995,9 +1005,9 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
   /** They end after Claude's last request has gone out and before it answers, so that it can't
    * know. The turn that reads their report begins at the signal `tests-begin`. */
   async "Leave the tests running, and say so too late"() {
-    void backgroundTask("tests", "local_bash", undefined, true);
-    await signal("tests");
-    await pause(50);
+    const reported = Promise.withResolvers<void>();
+    void backgroundTask("tests", "local_bash", undefined, true, reported.resolve);
+    await reported.promise;
     await say(text("I’ll report when the tests finish."));
   },
   /** They end while a tool runs, and Claude reads that with the tool's result. */
@@ -1044,6 +1054,7 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
       index: 0,
       delta: { type: "text_delta", text: "Half a sent" },
     });
+    // test-time: process — Allow the OS pipe to carry the partial reply before killing this CLI mid-turn.
     await pause(80);
     process.exit(1);
   },
@@ -1094,8 +1105,18 @@ function backgroundTasks(...types: string[]) {
 /** Waits until the test writes the signal `name`, and returns what it says. */
 async function signal(name: string) {
   const path = join(process.env.CLAUDE_CONFIG_DIR ?? "", `signal-${name}`);
-  while (!existsSync(path) || !readFileSync(path, "utf8")) await pause();
-  return readFileSync(path, "utf8");
+  return new Promise<string>((resolve, reject) => {
+    const check = () => {
+      if (!existsSync(path)) return;
+      const value = readFileSync(path, "utf8");
+      if (!value) return;
+      watcher.close();
+      resolve(value);
+    };
+    const watcher = watch(process.env.CLAUDE_CONFIG_DIR ?? ".", { persistent: false }, check);
+    watcher.on("error", reject);
+    check();
+  });
 }
 
 /** Only hosts that ask for it are told. */
@@ -1134,6 +1155,7 @@ async function backgroundTask(
   type: string,
   answer?: (own: Turn) => Promise<void>,
   late = false,
+  reported?: () => void,
 ) {
   agentRuns = type === "local_agent";
   backgroundTasks(type);
@@ -1143,7 +1165,10 @@ async function backgroundTask(
   agentRuns = false;
   if (ended === "gone") return backgroundTasks();
   reportTask(type, ended === "limit" ? "stopped" : ended);
+  log({ event: "task-reported", name });
+  reported?.();
   if (ended === "stopped") {
+    // test-time: process — Model separate stop and idle messages from Claude Code.
     await pause(60);
     return rest(true);
   }
@@ -1152,8 +1177,9 @@ async function backgroundTask(
   });
   // The two are separate messages, and nothing says how soon the second one follows.
   const begins = (async () => {
+    // test-time: process — Model the CLI gap between the task report and the turn that consumes it.
     await (late ? signal(`${name}-begin`) : pause(100));
-    while (turn || ownTurn) await pause();
+    while (turn || ownTurn) await idle.promise;
   })();
   const next = await Promise.race([begins, dropped]);
   dropReport = undefined;
@@ -1192,6 +1218,7 @@ async function takeOwnTurn(
           };
   }
   ownTurn = undefined;
+  turnEnded();
   endTurn({ origin: { kind: "task-notification" }, ...broken });
 }
 /** A task leaves the list right after its report. */
@@ -1291,7 +1318,7 @@ async function runInShell({ command, background }: Fields) {
   await tool("Bash", input, "Command running in background with ID: shell.");
   void (async () => {
     const report = await ended;
-    while (turn) await pause();
+    while (turn) await idle.promise;
     reportTask("local_bash", report.startsWith("Exit code") ? "failed" : "completed");
     await takeOwnTurn("shell", () => say(text(report)));
     rest();
@@ -1366,16 +1393,13 @@ async function finishTask(current: Turn) {
     const late = pace !== "SLOW" && pace !== "STEERED" && !more;
     // Another message joins the turn before it ends.
     if (pace === "STEERED") await steered.promise;
-    void backgroundTask(tests, "local_bash", more ? runMore : readReport, late);
+    const reported = Promise.withResolvers<void>();
+    void backgroundTask(tests, "local_bash", more ? runMore : readReport, late, reported.resolve);
     await say(text(`The ${tests} tests are running; I’ll continue when they finish.`));
-    const reported = async () => {
-      await signal(tests);
-      await pause(50);
-    };
     // They end after Claude's last words but within its turn, so only another turn can tell it.
-    if (pace === "QUICK") await reported();
+    if (pace === "QUICK") await reported.promise;
     // Or once the turn has its result, and before Claude Code is idle.
-    if (pace === "SETTLING") beforeRest = reported;
+    if (pace === "SETTLING") beforeRest = () => reported.promise;
     return;
   }
   await declare(current);
@@ -1574,6 +1598,7 @@ async function run(message: Fields) {
     beginning = undefined;
     if (current.controller.signal.aborted) {
       turn = undefined;
+      turnEnded();
       const next = queued.shift();
       if (next) void run(next);
       else rest();
@@ -1655,6 +1680,7 @@ async function run(message: Fields) {
   if (stopped) save({ type: "user", message: { role: "user", content: [text(interruptedText)] } });
   queued.unshift(...(current.unread?.splice(0) ?? []));
   turn = undefined;
+  turnEnded();
   endTurn({
     ...(failure instanceof HookStopped
       ? { result: "", terminal_reason: "hook_stopped" }
@@ -1892,7 +1918,18 @@ input.on("line", (line) => {
           : { subtype: "success", request_id, response },
       };
       if (message.request.subtype === "apply_flag_settings" && state.ignoresSettings) return;
-      if (counts === "late") void signal("count").then(() => send(answer));
+      if (message.request.subtype === "initialize" && state.holdStart) {
+        log({ event: "initializing" });
+        void signal("initialize").then(() => {
+          send(answer);
+          log({ event: "initialized" });
+        });
+      } else if (counts === "late")
+        void signal("count").then(() => {
+          send(answer);
+          log({ event: "count-sent" });
+        });
+      // test-time: process — The CLI intentionally withholds a count response to exercise caller cancellation.
       else if (wait) setTimeout(() => send(answer), wait);
       else send(answer);
       // At once, so that nothing which arrives after an interrupt can still affect the turn.

@@ -12,6 +12,7 @@ import type { ConversationSnapshot } from "../../../src/contracts/conversations/
 
 export const makeRuntimeRecoveryStorageTestLayer = (
   initialRecords: ReadonlyArray<RuntimeRecoveryRecord> = [],
+  changed: () => void = () => {},
 ) =>
   Layer.effect(
     RuntimeRecoveryStorage,
@@ -28,10 +29,12 @@ export const makeRuntimeRecoveryStorageTestLayer = (
           Ref.update(records, (current) => [
             ...current.filter((item) => item.sessionId !== record.sessionId),
             record,
-          ]),
+          ]).pipe(Effect.tap(() => Effect.sync(changed))),
         ),
         remove: Effect.fn("RuntimeRecoveryStorage.Test.remove")((sessionId) =>
-          Ref.update(records, (current) => current.filter((item) => item.sessionId !== sessionId)),
+          Ref.update(records, (current) =>
+            current.filter((item) => item.sessionId !== sessionId),
+          ).pipe(Effect.tap(() => Effect.sync(changed))),
         ),
       });
     }),

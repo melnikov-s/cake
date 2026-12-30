@@ -148,6 +148,7 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
     for (let index = 0; index < 3; index += 1) {
       sendReasoning(`Collapsed reasoning update ${index}.\n\n`);
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+      // test-time: measurement — Check that delayed highlighting does not replace a still-streaming row.
       await page.waitForTimeout(100);
       expect(await reasoningAction?.evaluate((element) => element.isConnected)).toBe(true);
       await expect(action).toHaveText("Thinking…");
@@ -355,6 +356,7 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
         .toBeLessThanOrEqual(1);
       // Streaming code stays plain until settled, rather than alternating
       // between unhighlighted and asynchronously highlighted text every chunk.
+      // test-time: measurement — Check that delayed highlighting does not replace a still-streaming row.
       await page.waitForTimeout(200);
       await expect(diff.locator(".syntax-token")).toHaveCount(0);
       expect(await originalContent.evaluate((element) => element.isConnected)).toBe(true);

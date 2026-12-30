@@ -487,7 +487,7 @@ const catalogForState = Effect.fn("ProjectSessions.catalogForState")(function* (
   ).pipe(
     Stream.flatMap(
       (location) => {
-        const source: Stream.Stream<PiSessionSummary, unknown> = Stream.unwrap(
+        const source = Stream.unwrap(
           archive.resolvedIds(archiveLocation(location)).pipe(
             Effect.map((resolvedIds) =>
               sessions.catalog({
@@ -814,29 +814,26 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
           resolved: family ? resolved : true,
         });
       } else if (item) {
-        const projected = yield* runtimes.currentStatus({ ...location, sessionId }).pipe(
-          Effect.map((status) =>
-            summary(
-              item,
-              location,
-              resolved,
-              unread,
-              status?.streaming ?? false,
-              family,
-              spawns.get(sessionId),
-              status?.recoveryIssue,
-              status?.latestTurnOutcome,
-              status?.workingStartedAt,
-              relationships.get(sessionId),
-              status?.lastCompletedAt,
-              handoffs.get(sessionId),
-              status?.waitingForBackground,
-              status?.backgroundJobs,
-            ),
+        const status = yield* runtimes.currentStatus({ ...location, sessionId });
+        sessions.push(
+          summary(
+            item,
+            location,
+            resolved,
+            unread,
+            status?.streaming ?? false,
+            family,
+            spawns.get(sessionId),
+            status?.recoveryIssue,
+            status?.latestTurnOutcome,
+            status?.workingStartedAt,
+            relationships.get(sessionId),
+            status?.lastCompletedAt,
+            handoffs.get(sessionId),
+            status?.waitingForBackground,
+            status?.backgroundJobs,
           ),
-          Effect.catch(() => Effect.succeed(undefined)),
         );
-        if (projected) sessions.push(projected);
       }
     }
   }

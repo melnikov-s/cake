@@ -500,6 +500,7 @@ it.live(
     Effect.gen(function* () {
       const { stateDirectory, notices, logs, provide } = yield* profile();
       const { report, evidence, ranFreely } = yield* Effect.gen(function* () {
+        // test-time: measurement — The external freeze sampler must collect its healthy baseline before JS is blocked.
         yield* Effect.sleep("1500 millis");
         const { written, ranFreely } = yield* Effect.sync(() => {
           const before = process.cpuUsage();
@@ -526,6 +527,7 @@ it.live(
             /^(?:[\w.]+ )?(?:out\/main\/planted\.js|node_modules\/[\w@./+-]+|node:[\w/]+):\d+:\d+$/,
           );
         expect(written).not.toMatch(/token|secret|Users|private|notes|userCode|tests\//);
+        // test-time: measurement — Let the out-of-process freeze sampler record recovery after the planted main-thread stall.
         yield* Effect.sleep("2500 millis");
         yield* checkResourceUse(monitorOptions());
         const incidents = yield* ResourceIncidents;
@@ -669,6 +671,7 @@ test("tells a frozen window from one that waits, sleeps, crashes or closes", asy
   const seconds = async (count: number) => {
     for (let second = 0; second < count; second++) {
       await vi.advanceTimersByTimeAsync(1_000);
+      // test-time: virtual — Let the native sampler respond between fake one-second ticks.
       await new Promise((resolve) => setImmediate(resolve));
     }
   };

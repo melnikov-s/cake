@@ -68,13 +68,16 @@ test("scrolling and a waiting batch rewrite no state file, and an oversized one 
     expect((await stat(f.windowStatePath)).size).toBeLessThan(seededBytes / 10);
 
     // Let startup and the last keystroke settle, then outlast one retry of the waiting batch.
+    // test-time: measurement — Count actual persisted writes over the specified idle and editing windows.
     await page.waitForTimeout(6_000);
     const before = [await f.identity(f.windowStatePath), await f.identity(f.familiesPath)];
     await page.locator(".transcript:visible").hover();
     for (let turn = 0; turn < 10; turn++) {
       await page.mouse.wheel(0, turn % 2 ? 500 : -500);
+      // test-time: measurement — Count actual persisted writes over the specified idle and editing windows.
       await page.waitForTimeout(300);
     }
+    // test-time: measurement — Count actual persisted writes over the specified idle and editing windows.
     await page.waitForTimeout(65_000);
     expect([await f.identity(f.windowStatePath), await f.identity(f.familiesPath)]).toEqual(before);
   } finally {
@@ -91,6 +94,7 @@ for (const ending of ["quit", "window close", "reload", "crash"] as const) {
     try {
       const { page, composer } = await f.open(application, first.id);
       // Leave nothing pending, so only the text below decides the outcome.
+      // test-time: measurement — Count actual persisted writes over the specified idle and editing windows.
       await page.waitForTimeout(6_000);
       expect(await f.savedText()).not.toContain("Unsent before");
       await composer.fill(`Unsent before ${ending}`);
@@ -106,6 +110,7 @@ for (const ending of ["quit", "window close", "reload", "crash"] as const) {
         const reloaded = await f.open(application, first.id);
         await expect(reloaded.composer).toHaveValue("Unsent before reload");
       } else if (ending === "crash") {
+        // test-time: measurement — Count actual persisted writes over the specified idle and editing windows.
         await page.waitForTimeout(5_500);
         application.process().kill("SIGKILL");
       }

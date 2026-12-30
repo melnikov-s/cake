@@ -172,6 +172,7 @@ describe("WorktreeCommands", { timeout: 20_000 }, () => {
       script: `sleep 30 & child=$!; echo $child > '${childPidPath}'; wait $child`,
       timeout: "500 millis",
     });
+    // test-time: watchdog — Ensure the runaway shell process was killed before the outer test deadline.
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "timeout" } });
     const childPid = Number((await readFile(childPidPath, "utf8")).trim());

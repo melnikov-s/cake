@@ -1,9 +1,17 @@
-import { act } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 
-/**
- * Virtualized lists make their rows interactive after their first layout frame,
- * and settle rows into reading (DOM) order shortly after updates go idle.
- */
-export function settleListLayout() {
-  return act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
+/** Legend List disables pointer events on its positioned rows until measurement finishes. */
+export async function settleListLayout() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await waitFor(() => {
+    for (const wrapper of document.querySelectorAll<HTMLElement>(
+      '[style*="pointer-events: none"]',
+    )) {
+      if (
+        wrapper.style.position === "relative" &&
+        wrapper.querySelector(':scope > [style*="position: absolute"]')
+      )
+        throw new Error("List rows are not interactive yet");
+    }
+  });
 }

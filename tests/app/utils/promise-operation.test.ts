@@ -16,7 +16,7 @@ it.effect("what promise code starts belongs to the operation that called it", ()
       Effect.withSpan("openSession"),
     );
     const agent = (name: string) => async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await new Promise<void>((resolve) => setImmediate(resolve));
       return tool(Effect.withSpan(Setting, name));
     };
     const turn = (name: string) =>

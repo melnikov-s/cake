@@ -1,3 +1,4 @@
+import type { DurableArtifactScanError } from "./runtime/durable-artifact-references";
 import { sessionDigestReceiptIds } from "../../contracts/cake-chats/session-digest-reminder";
 import {
   RuntimeRecoveryStorage,
@@ -76,12 +77,12 @@ export interface CakeSessionRuntimesAdapter {
   readonly createRuntime: (
     options: CakeSessionRuntimeSetup,
   ) => Effect.Effect<CakeSessionRuntime, AdapterError>;
-  readonly changelog: () => Effect.Effect<string, unknown>;
+  readonly changelog: () => Effect.Effect<string, AdapterError>;
   readonly durableArtifactReferences?: (
     sessionRoots: ReadonlyArray<string>,
   ) => Effect.Effect<
     { readonly sessionIds: ReadonlyArray<string>; readonly lineageIds: ReadonlyArray<string> },
-    unknown
+    AdapterError | DurableArtifactScanError
   >;
 }
 

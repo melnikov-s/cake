@@ -96,8 +96,7 @@ await runtime.runPromise(
     const settling = updates.settle(sharing);
     if (mode === "lost") {
       // It works and says so, but no answer comes before it is killed.
-      yield* settling.pipe(Effect.forkScoped);
-      yield* Effect.sleep("500 millis");
+      yield* settling.pipe(Effect.forkScoped({ startImmediately: true }));
       yield* work("waiting");
       yield* report();
       process.kill(process.pid, "SIGKILL");

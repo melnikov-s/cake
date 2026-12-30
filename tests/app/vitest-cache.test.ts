@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { vitestCache } from "../../scripts/vitest-cache";
 
+const start = Date.now();
 const hour = 60 * 60_000;
 let checkout: string;
 beforeEach(() => {
@@ -29,7 +30,7 @@ describe("the Vitest module cache", () => {
   it("is reused by later runs until it is full", () => {
     expect(vitestCache(checkout)).toEqual(use(1));
     fill(1, 9_999);
-    expect(vitestCache(checkout, Date.now() + 100 * hour)).toEqual(use(1));
+    expect(vitestCache(checkout, start + 100 * hour)).toEqual(use(1));
     fill(1, 10_000);
     expect(vitestCache(checkout)).toEqual(use(2));
   });
@@ -37,9 +38,9 @@ describe("the Vitest module cache", () => {
   it("starts a new folder when full and keeps the old one for runs that still read it", () => {
     fill(1);
     expect(cache()).toEqual(use(2));
-    expect(cache(Date.now() + 2 * hour)).toEqual(use(2));
+    expect(cache(start + 2 * hour)).toEqual(use(2));
     expect(readdirSync(folder(1))).toHaveLength(limit);
-    expect(cache(Date.now() + 4 * hour)).toEqual(use(2));
+    expect(cache(start + 4 * hour)).toEqual(use(2));
     expect(existsSync(folder(1))).toBe(false);
   });
 
@@ -48,7 +49,7 @@ describe("the Vitest module cache", () => {
     cache();
     fill(2);
     expect(cache()).toEqual({ fsModuleCache: false });
-    expect(cache(Date.now() + 4 * hour)).toEqual(use(3));
+    expect(cache(start + 4 * hour)).toEqual(use(3));
     expect(readdirSync(join(checkout, ".vitest-cache")).sort()).toEqual(["2", "3"]);
   });
 

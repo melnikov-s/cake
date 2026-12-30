@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Stream } from "effect";
+import { milestones } from "../../helpers/milestones";
+import { processState } from "../helpers/process-state";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -85,6 +87,8 @@ interface SavedConversation {
 const scriptedAgent = ({ closes = Promise.resolve(), keepMessages = true } = {}) => {
   const saved: SavedConversation = { messages: [], receipts: {}, queue: [] };
   const calls = { opens: 0, nativeRefs: new Set<string>(), submits: [] as IntegrationInput[] };
+  const activity = milestones();
+  const completed = new Set<string>();
   let open = 0;
   let mostOpen = 0;
   const settled = Promise.withResolvers<void>();
@@ -122,6 +126,8 @@ const scriptedAgent = ({ closes = Promise.resolve(), keepMessages = true } = {})
           state.messages.push({ id: `${turnId}:a`, role: "assistant", turnId, text: result });
         emit({ type: "snapshot", snapshot: snapshot() });
         emit({ type: "settled", turnId, outcome, ...(result ? { result } : null) });
+        completed.add(turnId);
+        activity.changed();
         settled.resolve();
       };
       return {
@@ -130,6 +136,7 @@ const scriptedAgent = ({ closes = Promise.resolve(), keepMessages = true } = {})
         },
         async submit(input) {
           calls.submits.push(input);
+          activity.changed();
           const { turnId } = input;
           if (running) {
             state.queue.push({ ...input, delivery: "follow-up" });
@@ -169,9 +176,9 @@ const scriptedAgent = ({ closes = Promise.resolve(), keepMessages = true } = {})
         async close() {
           closing.resolve();
           await closes;
-          await new Promise((resolve) => setTimeout(resolve, 20));
           Object.assign(saved, structuredClone(state));
           open--;
+          activity.changed();
           closed.resolve();
         },
       };
@@ -181,6 +188,9 @@ const scriptedAgent = ({ closes = Promise.resolve(), keepMessages = true } = {})
     integration,
     saved,
     calls,
+    completed,
+    eventually: (done: () => boolean, what: string) =>
+      activity.until(Effect.sync(done), Boolean).pipe(Effect.withSpan(what)),
     open: () => open,
     mostOpen: () => mostOpen,
     settled: Effect.promise(() => settled.promise),
@@ -244,8 +254,7 @@ const fixture = Effect.fn("IntegrationMessagingTest.fixture")(function* (
   );
   const context = yield* Layer.build(IntegrationSessionsLive.pipe(Layer.provideMerge(base)));
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    // SAFETY: the operations under test only use services this fixture builds.
-    effect.pipe(Effect.scoped, Effect.provide(context)) as Effect.Effect<A, E>;
+    effect.pipe(Effect.scoped, Effect.provide(context));
   return {
     agent,
     piCreates,
@@ -278,17 +287,6 @@ const fixture = Effect.fn("IntegrationMessagingTest.fixture")(function* (
 
 const temporaryRoot = Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-});
-
-const eventually = Effect.fn("IntegrationMessagingTest.eventually")(function* (
-  done: () => boolean,
-  what: string,
-) {
-  for (let attempt = 0; attempt < 400; attempt++) {
-    if (done()) return;
-    yield* Effect.sleep("5 millis");
-  }
-  assert.fail(`Timed out waiting for: ${what}`);
 });
 
 describe("initial labels for a non-Pi Project Session", () => {
@@ -398,7 +396,7 @@ describe("messaging a custom-integration session after its turn ended, with no p
           });
           expect(sent).toMatchObject({ ok: true, delivery: "prompt" });
           if (stop) expect(yield* Fiber.join(stop)).toMatchObject({ ok: true });
-          yield* eventually(
+          yield* f.agent.eventually(
             () => f.agent.saved.messages.at(-1)?.text === "Answer to: Second question",
             "the answer",
           );
@@ -412,7 +410,7 @@ describe("messaging a custom-integration session after its turn ended, with no p
           expect([...f.agent.calls.nativeRefs]).toEqual([`scripted://${sessionId}`]);
           expect(f.agent.mostOpen()).toBe(1);
           // Nothing needs the session any more, and the sender was never opened.
-          yield* eventually(() => f.agent.open() === 0, "the runtime to close");
+          yield* f.agent.eventually(() => f.agent.open() === 0, "the runtime to close");
           expect(yield* f.live()).toBe(false);
           expect(f.piCreates).toEqual([]);
           expect(yield* f.journal()).toMatchObject({ state: "complete", inputs: [] });
@@ -432,7 +430,7 @@ it.effect("reopens a session whose integration never finishes closing, after 10 
     const sent = yield* f
       .fromCakeChat("sessions.send", { text: "Second question", delivery: "prompt" })
       .pipe(Effect.forkScoped);
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    yield* TestClock.adjust(0);
     yield* TestClock.adjust("9 seconds");
     expect(f.agent.calls.opens).toBe(1);
     yield* TestClock.adjust("1 second");
@@ -449,8 +447,8 @@ const queueFrom = (
 ): Record<
   "Cake Chat" | "a Project Session",
   {
-    readonly pending: Effect.Effect<unknown, unknown>;
-    readonly moveFirst: (itemId: string) => Effect.Effect<unknown, unknown>;
+    readonly pending: Effect.Effect<unknown, { readonly _tag: string }>;
+    readonly moveFirst: (itemId: string) => Effect.Effect<unknown, { readonly _tag: string }>;
   }
 > => {
   const { signal } = new AbortController();
@@ -495,7 +493,7 @@ describe("reading the queue of a custom-integration session with no pane open", 
         yield* f.launch("First question");
         yield* f.agent.closed;
         expect(yield* queueFrom(f)[caller].pending).toEqual({ items: [] });
-        yield* eventually(() => f.agent.open() === 0, "the runtime to close");
+        yield* f.agent.eventually(() => f.agent.open() === 0, "the runtime to close");
         expect(f.agent.calls.submits).toHaveLength(1);
       }).pipe(Effect.scoped, Effect.provide(platform)),
     );
@@ -529,7 +527,7 @@ describe("reading the queue of a custom-integration session with no pane open", 
         expect(yield* queue.pending).toMatchObject(items(second, third));
         yield* queue.moveFirst(third);
         expect(yield* queue.pending).toMatchObject(items(third, second));
-        yield* eventually(() => f.agent.open() === 0, "the runtime to close");
+        yield* f.agent.eventually(() => f.agent.open() === 0, "the runtime to close");
         expect(f.agent.mostOpen()).toBe(1);
         expect(f.agent.calls.submits).toHaveLength(1);
       }).pipe(Effect.scoped, Effect.provide(platform)),
@@ -555,7 +553,7 @@ describe("the other ways to reach a custom-integration session that has closed",
         yield* f.launch("First question");
         yield* f.agent.closed;
         yield* f.fromCakeChat("sessions.send", { text: "Second question", delivery });
-        yield* eventually(
+        yield* f.agent.eventually(
           () => f.agent.saved.messages.at(-1)?.text === "Answer to: Second question",
           "the answer",
         );
@@ -583,8 +581,12 @@ describe("the other ways to reach a custom-integration session that has closed",
         yield* scheduledMessages.initialize();
         yield* store.transact(() => Effect.succeed([message]));
         yield* scheduledMessages.runWorker.pipe(Effect.forkScoped);
-        yield* eventually(until, "the scheduled message");
-        yield* Effect.sleep("50 millis");
+        yield* f.agent.eventually(until, "the scheduled message");
+        if (message.id === "c1")
+          yield* store.changes().pipe(
+            Stream.filter((state) => !state.messages.length),
+            Stream.runHead,
+          );
         return store.snapshot().messages;
       }),
     );
@@ -637,13 +639,12 @@ describe("the other ways to reach a custom-integration session that has closed",
               "prompt",
               "human",
             );
-            yield* eventually(() => f.agent.calls.submits.length === index + 2, text);
-            yield* Effect.sleep("50 millis");
+            yield* f.agent.eventually(() => f.agent.completed.size === index + 2, text);
             expect(f.agent.open()).toBe(1);
           }
         }),
       );
-      yield* eventually(() => f.agent.open() === 0, "the runtime to close with its pane");
+      yield* f.agent.eventually(() => f.agent.open() === 0, "the runtime to close with its pane");
       expect(f.agent.saved.messages).toHaveLength(6);
     }).pipe(Effect.scoped, Effect.provide(platform)),
   );
@@ -665,7 +666,7 @@ describe("the other ways to reach a custom-integration session that has closed",
         yield* f.run(runtimeRecovery.initialize());
         expect(agent.calls.opens).toBe(1);
         yield* f.fromCakeChat("sessions.send", { text: "Second question", delivery: "prompt" });
-        yield* eventually(
+        yield* agent.eventually(
           () => agent.saved.messages.at(-1)?.text === "Answer to: Second question",
           "the answer",
         );
@@ -682,7 +683,10 @@ describe("the other ways to reach a custom-integration session that has closed",
           const f = yield* fixture(root, agent);
           yield* f.launch("Leave the tests running");
           yield* agent.settled;
-          yield* Effect.sleep("300 millis");
+          yield* processState(
+            f.journal(),
+            (record) => record?.state === "complete" && record.background === "running",
+          );
           // No window shows it, and its turn is over.
           expect(agent.open()).toBe(1);
           expect(yield* f.journal()).toMatchObject({ state: "complete", background: "running" });
@@ -723,7 +727,7 @@ describe("the other ways to reach a custom-integration session that has closed",
       ]);
       expect(yield* f.journal()).toMatchObject({ state: "failed", background: "lost" });
       // Nothing keeps it open, and nothing was sent to its agent.
-      yield* eventually(() => agent.open() === 0, "the runtime to close");
+      yield* agent.eventually(() => agent.open() === 0, "the runtime to close");
       expect(agent.calls.submits).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(platform)),
   );

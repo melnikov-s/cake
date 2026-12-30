@@ -1,3 +1,6 @@
+import { observedSnapshot, observedState } from "../../../helpers/observed-snapshot";
+import { milestones } from "../../../helpers/milestones";
+import { processState as until } from "../../helpers/process-state";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -40,20 +43,9 @@ const setup = Effect.fn("Test.setup")(function* (state?: FakeAgyState) {
 });
 type Fake = ReturnType<typeof installFakeAgy>;
 
-const until = Effect.fn("Test.until")(function* <A, R>(
-  read: Effect.Effect<A, unknown, R>,
-  accept: (value: A) => boolean,
-) {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
-    const value = yield* read;
-    if (accept(value)) return value;
-    yield* Effect.sleep("10 millis");
-  }
-  return yield* Effect.die(new Error("Timed out waiting for the session"));
-});
-
 /** The session, and how each of its turns ended. */
 const openWatched = Effect.gen(function* () {
+  const settlement = milestones();
   const settled: string[] = [];
   const failures = new Map<string, string | undefined>();
   const session = yield* openIntegrationSession({
@@ -62,9 +54,10 @@ const openWatched = Effect.gen(function* () {
       Effect.sync(() => {
         if (outcome === "failed") failures.set(turnId, message);
         settled.push(`${turnId.at(-1)} ${outcome}`);
+        settlement.changed();
       }),
   });
-  return { ...session, settled, failures };
+  return { ...session, settled, settlement, failures };
 });
 type Session = Effect.Success<typeof openWatched>;
 
@@ -104,7 +97,7 @@ const waiting = ({ handle }: Session) =>
     ),
   );
 const settles = (session: Session, ...expected: readonly string[]) =>
-  until(
+  session.settlement.until(
     Effect.sync(() => session.settled),
     (settled) => expected.every((entry) => settled.includes(entry)),
   );
@@ -120,7 +113,9 @@ const steerLongCommand = Effect.fn("Test.steerLongCommand")(function* (
   steering = message(2, "Hurry this up", "steer"),
 ) {
   yield* session.handle.submit(message(1, "WAIT_FOREVER", "prompt"));
-  yield* until(session.rows, (rows) => rows.some(({ state }) => state === "running"));
+  yield* observedState(session.handle, session.rows, (rows) =>
+    rows.some(({ state }) => state === "running"),
+  );
   yield* session.handle.submit(steering);
   yield* until(
     Effect.sync(() => prompts(fake)),
@@ -138,7 +133,6 @@ it.live("gives Antigravity the steering message that Stop came before, with the 
         yield* steerLongCommand(session, fake);
         yield* handle.abort({ by: "user" });
         yield* settles(session, "1 aborted");
-        yield* Effect.sleep("300 millis");
         const stopped = yield* handle.snapshot();
         expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
         expect(stopped).toMatchObject({ streaming: false, queuePaused: true });
@@ -202,7 +196,6 @@ const steered = <E, R>(
 const stop = Effect.fn("Test.stop")(function* (session: Session) {
   yield* session.handle.abort({ by: "user" });
   yield* settles(session, "1 aborted");
-  yield* Effect.sleep("200 millis");
 });
 const allRead = ["WAIT_FOREVER", "Hurry this up", "continue"];
 
@@ -238,7 +231,10 @@ it.live("answers what the user says while a Stop is under way, with the unread m
   steered({ onCancel: "hangs" }, (session, fake) =>
     Effect.gen(function* () {
       const stopping = yield* Effect.forkChild(session.handle.abort({ by: "user" }));
-      yield* Effect.sleep("300 millis");
+      yield* until(
+        Effect.sync(() => fake.log()),
+        (log) => log.some((row) => row.event === "cancel"),
+      );
       yield* session.handle.submit(typed(3, "continue"));
       yield* Fiber.join(stopping);
       yield* settles(session, "1 aborted", "2 complete", "3 complete");
@@ -250,7 +246,10 @@ it.live("answers what the user says while a Stop is under way, with the unread m
 it.live("returns a message that Antigravity only acknowledged", () =>
   steered({ acknowledgesSteering: true }, (session, fake) =>
     Effect.gen(function* () {
-      yield* Effect.sleep("200 millis");
+      yield* until(
+        Effect.sync(() => fake.log()),
+        (log) => log.some((row) => row.event === "acknowledged"),
+      );
       expect(session.settled).toEqual([]);
       yield* stop(session);
       expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
@@ -323,7 +322,9 @@ it.live("sends a returned message by itself, or not at all, as the user chooses"
       expect(answered(fake).slice(1)).toEqual([["WAIT_FOREVER", "Hurry this up"]]);
 
       yield* handle.submit(message(3, "WAIT_FOREVER again", "prompt"));
-      yield* until(session.rows, (rows) => rows.some(({ state }) => state === "running"));
+      yield* observedState(session.handle, session.rows, (rows) =>
+        rows.some(({ state }) => state === "running"),
+      );
       yield* handle.submit(message(4, "Never mind", "steer"));
       yield* until(
         Effect.sync(() => prompts(fake)),
@@ -360,7 +361,9 @@ it.live("keeps several unread messages in order, also when they are stopped agai
         "steering: And the docs",
       ]);
       yield* handle.submit(typed(4, "WAIT_FOREVER again"));
-      yield* until(session.rows, (rows) => rows.some(({ state }) => state === "running"));
+      yield* observedState(session.handle, session.rows, (rows) =>
+        rows.some(({ state }) => state === "running"),
+      );
       yield* handle.abort({ by: "user" });
       yield* settles(session, "2 aborted", "3 aborted", "4 aborted");
       expect(yield* waiting(session)).toEqual([]);
@@ -471,7 +474,7 @@ const steeredLate = <E, R>(
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.handle.submit(message(1, "REPLY_SLOWLY", "prompt"));
-        yield* until(session.handle.snapshot(), ({ parts }) =>
+        yield* observedSnapshot(session.handle, ({ parts }) =>
           conversation(parts).some((row) => row.startsWith("assistant: Here is")),
         );
         const given = steering.length ? steering : [message(2, "Hurry this up", "steer")];
@@ -497,7 +500,6 @@ for (const [when, savesSteering] of timings) {
       Effect.gen(function* () {
         fake.set({ savesSteering, finishes: true });
         yield* settles(session, "1 complete", "2 complete");
-        yield* Effect.sleep("400 millis");
         expect(prompts(fake)).toHaveLength(2);
         const { parts, queuePaused } = yield* session.handle.snapshot();
         expect(queuePaused).toBe(false);
@@ -513,7 +515,6 @@ for (const [when, savesSteering] of timings) {
         const late = { savesSteering, runsLateSteering: true, answersLate: 200 };
         fake.set({ ...late, finishes: true });
         yield* settles(session, "1 complete", "2 complete");
-        yield* Effect.sleep("400 millis");
         expect(prompts(fake)).toHaveLength(2);
         const { parts } = yield* session.handle.snapshot();
         expect(conversation(parts)).toEqual([
@@ -573,8 +574,7 @@ for (const [when, savesSteering] of timings) {
 const waitsUnsure = Effect.fn("Test.waitsUnsure")(function* (session: Session, fake: Fake) {
   const { handle } = session;
   yield* settles(session, "1 complete");
-  yield* until(waiting(session), (rows) => rows.length > 0);
-  yield* Effect.sleep("300 millis");
+  yield* observedState(session.handle, waiting(session), (rows) => rows.length > 0);
   expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
   const { parts, queuePaused, streaming } = yield* handle.snapshot();
   expect({ queuePaused, streaming }).toEqual({ queuePaused: true, streaming: false });
@@ -633,7 +633,7 @@ for (const answersLate of [undefined, 200])
         Effect.gen(function* () {
           const { handle } = session;
           fake.set({ noTranscript: true, saidAll: true });
-          yield* until(handle.snapshot(), ({ parts }) =>
+          yield* observedSnapshot(handle, ({ parts }) =>
             conversation(parts).includes("assistant: Here is the answer."),
           );
           yield* handle.submit(message(3, "And the docs", "steer"));
@@ -642,8 +642,7 @@ for (const answersLate of [undefined, 200])
             (all) => all.length === 3,
           );
           fake.set({ noTranscript: true, saidAll: true, answersLate, finishes: true });
-          yield* until(waiting(session), (rows) => rows.length === 2);
-          yield* Effect.sleep("300 millis");
+          yield* observedState(session.handle, waiting(session), (rows) => rows.length === 2);
           expect(yield* waiting(session)).toEqual([
             "steering: Hurry this up",
             "steering: And the docs",
@@ -698,7 +697,7 @@ it.live("stops as before while Cake waits for the transcript of a finished turn"
   steered({ savesSteering: longAfter }, (session, fake) =>
     Effect.gen(function* () {
       fake.set({ savesSteering: longAfter, finishes: true });
-      yield* until(session.handle.snapshot(), ({ parts }) =>
+      yield* observedSnapshot(session.handle, ({ parts }) =>
         conversation(parts).some((row) => row.startsWith("assistant: Read")),
       );
       yield* session.handle.abort({ by: "user" });
@@ -706,7 +705,7 @@ it.live("stops as before while Cake waits for the transcript of a finished turn"
         Effect.sync(() => session.settled),
         (settled) => settled.some((entry) => entry.startsWith("1 ")),
       );
-      yield* Effect.sleep("1200 millis");
+      yield* observedState(session.handle, waiting(session), (rows) => rows.length > 0);
       expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
       expect(yield* session.handle.snapshot()).toMatchObject({ streaming: false });
       yield* session.handle.submit(typed(3, "continue"));

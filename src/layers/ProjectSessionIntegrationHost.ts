@@ -1,3 +1,20 @@
+import type {
+  ArtifactNotFound,
+  ArtifactNotLinked,
+} from "../contracts/artifacts/artifact-workflow-errors";
+import type {
+  ArtifactStateError,
+  ArtifactStateConflict,
+} from "../contracts/artifacts/artifact-state";
+import type { ArtifactProjectionError } from "../contracts/artifacts/artifact-projection-data";
+import type { Schema } from "effect";
+import type {
+  ArtifactStorageError,
+  ArtifactPublicationConflict,
+} from "../contracts/storage/artifact-storage-errors";
+import type { ArtifactError } from "../contracts/artifacts/artifact-data";
+import type { SessionFamilyStorageError } from "../contracts/storage/session-family-storage-errors";
+import type { WidgetGenerationReviewError } from "../domain/widgets/widgetGenerationReview";
 import type { WidgetCaptureViewport } from "../contracts/widgets/widget-capture-viewport";
 import type { InterviewRecord } from "../contracts/interviews/interview";
 import { resolve } from "node:path";
@@ -67,54 +84,65 @@ import type {
   ArtifactStagedState,
 } from "../contracts/artifacts/artifact-state";
 
+type ArtifactRepositoryError =
+  | ArtifactNotFound
+  | ArtifactNotLinked
+  | ArtifactStateError
+  | ArtifactProjectionError
+  | Schema.SchemaError
+  | ArtifactStorageError
+  | ArtifactPublicationConflict
+  | ArtifactStateConflict
+  | ArtifactError
+  | SessionFamilyStorageError;
 interface ArtifactRepositoryPort {
   readonly readState: (
     sessionId: string,
     lineageId: string,
-  ) => Effect.Effect<ArtifactState, unknown, never>;
+  ) => Effect.Effect<ArtifactState, ArtifactRepositoryError>;
   readonly replaceState: (
     sessionId: string,
     input: ArtifactStateReplacement,
-  ) => Effect.Effect<ArtifactState, unknown, never>;
+  ) => Effect.Effect<ArtifactState, ArtifactRepositoryError>;
   readonly updateState: (
     sessionId: string,
     input: ArtifactStateUpdate,
-  ) => Effect.Effect<ArtifactState, unknown, never>;
+  ) => Effect.Effect<ArtifactState, ArtifactRepositoryError>;
   readonly upsert: (
     workingDirectory: string,
     artifact: CakeArtifactV1,
     stagedState?: ArtifactStagedState,
     inPlace?: boolean,
-  ) => Effect.Effect<ArtifactRecord, unknown, never>;
+  ) => Effect.Effect<ArtifactRecord, ArtifactRepositoryError>;
   readonly get: (
     workingDirectory: string,
     sessionId: string,
     artifactId: string,
-  ) => Effect.Effect<ArtifactRecord | undefined, unknown, never>;
+  ) => Effect.Effect<ArtifactRecord | undefined, ArtifactRepositoryError>;
   readonly listSession: (
     workingDirectory: string,
     sessionId: string,
-  ) => Effect.Effect<ReadonlyArray<ArtifactRecord>, unknown, never>;
+  ) => Effect.Effect<ReadonlyArray<ArtifactRecord>, ArtifactRepositoryError>;
   readonly linkSession: (
     record: ArtifactRecord,
     sessionId: string,
-  ) => Effect.Effect<void, unknown, never>;
+  ) => Effect.Effect<void, ArtifactRepositoryError>;
   readonly read: (
     sessionId: string,
     reference: string,
-  ) => Effect.Effect<ArtifactRecord, unknown, never>;
+  ) => Effect.Effect<ArtifactRecord, ArtifactRepositoryError>;
   readonly resolve: (
     sessionId: string,
     reference: string,
-  ) => Effect.Effect<ResolvedAgentArtifact, unknown, never>;
-  readonly hasAnyLinked: (sessionId: string) => Effect.Effect<boolean, unknown, never>;
+  ) => Effect.Effect<ResolvedAgentArtifact, ArtifactRepositoryError>;
+  readonly hasAnyLinked: (sessionId: string) => Effect.Effect<boolean, ArtifactRepositoryError>;
   readonly listMetadata: (
     sessionId: string,
-  ) => Effect.Effect<ReadonlyArray<ArtifactProjectionMetadata>, unknown, never>;
+  ) => Effect.Effect<ReadonlyArray<ArtifactProjectionMetadata>, ArtifactRepositoryError>;
   readonly history: (
     sessionId: string,
     reference: string,
-  ) => Effect.Effect<ReadonlyArray<ArtifactProjectionMetadata>, unknown, never>;
+  ) => Effect.Effect<ReadonlyArray<ArtifactProjectionMetadata>, ArtifactRepositoryError>;
   readonly restore: (
     workingDirectory: string,
     sessionId: string,
@@ -123,12 +151,15 @@ interface ArtifactRepositoryPort {
       readonly sourceRevision: number;
       readonly expectedRevision: number;
     },
-  ) => Effect.Effect<ResolvedAgentArtifact, unknown, never>;
+  ) => Effect.Effect<ResolvedAgentArtifact, ArtifactRepositoryError>;
   readonly link: (
     sessionId: string,
     reference: string,
-  ) => Effect.Effect<ArtifactProjectionMetadata, unknown, never>;
-  readonly unlink: (sessionId: string, lineageId: string) => Effect.Effect<void, unknown, never>;
+  ) => Effect.Effect<ArtifactProjectionMetadata, ArtifactRepositoryError>;
+  readonly unlink: (
+    sessionId: string,
+    lineageId: string,
+  ) => Effect.Effect<void, ArtifactRepositoryError>;
 }
 interface ReviewRepositoryPort {
   readonly reviewContextPath?: (workingDirectory: string, sessionId: string) => string;
@@ -171,12 +202,9 @@ export interface ProjectSessionIntegrationHostOptions {
   readonly runReviewedWidget: (
     input: WidgetReviewInput,
     dependencies: WidgetGenerationReviewDependencies,
-  ) => Effect.Effect<InlineWidgetGenerationResult, unknown, never>;
+  ) => Effect.Effect<InlineWidgetGenerationResult, WidgetGenerationReviewError>;
   /** Final Pi callback adapter. This is the only place this host executes Effects. */
-  readonly execute: <A>(
-    effect: Effect.Effect<A, unknown, never>,
-    signal?: AbortSignal,
-  ) => Promise<A>;
+  readonly execute: <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal) => Promise<A>;
   readonly captureWidget?: (
     sessionId: string,
     widget: { readonly token: string; readonly url: string },

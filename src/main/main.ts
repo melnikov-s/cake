@@ -322,8 +322,8 @@ function startMain() {
         void mainRuntime
           .runPromise(
             Effect.flatMap(ClientEvents, (clientEvents) =>
-              Effect.sync(() =>
-                clientEvents.broadcast(Schema.decodeUnknownSync(cakeEventSchema)(input)),
+              Schema.decodeUnknownEffect(cakeEventSchema)(input).pipe(
+                Effect.map((event) => clientEvents.broadcast(event)),
               ),
             ),
           )

@@ -185,6 +185,7 @@ createRoot(document.getElementById("root")!).render(
 
 const frame = () =>
   new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now())));
+// test-time: measurement — Include queued rendering microtasks and frame pacing in the benchmark.
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 function visible(marker: string) {
   for (const row of document.querySelectorAll('[data-slot="transcript-item"]')) {
@@ -212,7 +213,8 @@ function visible(marker: string) {
   return false;
 }
 async function run(count: number) {
-  await wait(400);
+  await document.fonts.ready;
+  while (!visible("The original message stays visible.")) await frame();
   const tasks: PerformanceEntry[] = [];
   const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries()));
   observer.observe({ type: "longtask" });
@@ -233,6 +235,7 @@ async function run(count: number) {
       }
     }
     const before = await frame();
+    // test-time: measurement — Offset the injected event from the frame boundary for each benchmark sample.
     await wait(1);
     const work: StreamingEvidence = {
       callbacks: 0,
@@ -254,9 +257,11 @@ async function run(count: number) {
       });
     for (const event of events) {
       applyConversationUpdate(session.model, { _tag: "Event", revision: ++revision, event });
+      // test-time: measurement — Include queued rendering microtasks and frame pacing in the benchmark.
       await Promise.resolve();
     }
     // Include synchronous rendering and queued microtasks, not frame wait or DOM probes.
+    // test-time: measurement — Include queued rendering microtasks and frame pacing in the benchmark.
     for (let k = 0; k < 6; k++) await Promise.resolve();
     const ms = performance.measure(label, label + ".start").duration;
     const next = await frame();

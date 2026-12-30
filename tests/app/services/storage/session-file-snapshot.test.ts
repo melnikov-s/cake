@@ -305,6 +305,7 @@ describe("generation-local session filename snapshots", () => {
       const cpu = process.cpuUsage();
       const start = performance.now();
       await run();
+      // test-time: measurement — Report actual disk scan time for this benchmark.
       const elapsedMs = performance.now() - start;
       const usage = process.cpuUsage(cpu);
       return {

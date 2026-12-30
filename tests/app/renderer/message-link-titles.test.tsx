@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { virtualTimers, restoreTimers } from "./virtual-timers";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -164,8 +165,17 @@ it.each([
   expect(isPill(link)).toBe(true);
   expect(link.querySelector("svg")).not.toBeNull();
   expect(link.outerHTML).not.toMatch(/truncate|line-clamp|max-w-/);
-  await fixture.user.hover(link);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  virtualTimers();
+  try {
+    await userEvent
+      .setup({ pointerEventsCheck: 0, advanceTimers: vi.advanceTimersByTimeAsync })
+      .hover(link);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+  } finally {
+    restoreTimers();
+  }
   expect(screen.queryByRole("tooltip")).toBeNull();
   expect(link.hasAttribute("aria-description")).toBe(false);
 });

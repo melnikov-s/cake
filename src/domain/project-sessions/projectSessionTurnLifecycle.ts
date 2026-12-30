@@ -199,131 +199,127 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     waitsForBackground: families
       .state()
       .pipe(Effect.map((state) => sessionPurpose(state, sessionId) === "delegated")),
-    onBackgroundLost: (text) =>
-      Effect.gen(function* () {
-        yield* markFinishedTurnUnread;
-        if (toldOfLoss) {
-          toldOfLoss = false;
-          return;
-        }
-        const owner = taskOwner(yield* families.state(), sessionId);
-        if (!owner) return;
-        // No request waits for an answer any more, so this is a report of its own. It wakes the
-        // owner, because nothing else would.
-        yield* families.recordTurn({
+    onBackgroundLost: Effect.fn("ProjectSessions.backgroundLost")(function* (text: string) {
+      yield* markFinishedTurnUnread;
+      if (toldOfLoss) {
+        toldOfLoss = false;
+        return;
+      }
+      const owner = taskOwner(yield* families.state(), sessionId);
+      if (!owner) return;
+      // No request waits for an answer any more, so this is a report of its own. It wakes the
+      // owner, because nothing else would.
+      yield* families.recordTurn({
+        sessionId,
+        senderSessionId: owner,
+        turnId: crypto.randomUUID(),
+        requestMessageId: sessionId,
+        threadId: sessionId,
+        reported: false,
+        resultDelivery: "reply",
+        outcome: "failed",
+        report: { outcome: "failed", text },
+      });
+    }),
+    onTurnSettled: Effect.fn("ProjectSessions.turnSettled")(function* (event) {
+      // A withdrawn input was not delivered. Record its actual outcome without
+      // reactivating the report, board, automation, or to-do delivery paths.
+      if (event.withdrawnByResolve) {
+        yield* coordination.settleTurn(event.turnId, event.outcome);
+        return;
+      }
+      const familyState = yield* families.state();
+      if (
+        !familyState.retainedResolution?.turns.some((turn) => turn.turnId === event.turnId) &&
+        Option.isSome(automationEvents) &&
+        event.outcome === "complete" &&
+        event.result?.stopReason === "stop" &&
+        event.result.entryId
+      )
+        yield* publishProjectAutomationEvent({
+          event: "assistant-response-completed",
+          eventId: `${sessionId}:${event.result.entryId}`,
           sessionId,
-          senderSessionId: owner,
-          turnId: crypto.randomUUID(),
-          requestMessageId: sessionId,
-          threadId: sessionId,
-          reported: false,
-          resultDelivery: "reply",
-          outcome: "failed",
-          report: { outcome: "failed", text },
-        });
-      }),
-    onTurnSettled: (event) =>
-      Effect.gen(function* () {
-        // A withdrawn input was not delivered. Record its actual outcome without
-        // reactivating the report, board, automation, or to-do delivery paths.
-        if (event.withdrawnByResolve) {
-          yield* coordination.settleTurn(event.turnId, event.outcome);
-          return;
-        }
-        const familyState = yield* families.state();
-        if (
-          !familyState.retainedResolution?.turns.some((turn) => turn.turnId === event.turnId) &&
-          Option.isSome(automationEvents) &&
-          event.outcome === "complete" &&
-          event.result?.stopReason === "stop" &&
-          event.result.entryId
-        )
-          yield* publishProjectAutomationEvent({
-            event: "assistant-response-completed",
-            eventId: `${sessionId}:${event.result.entryId}`,
-            sessionId,
-            projectPath: location.projectPath,
-            sourceMessageId: event.result.entryId,
-            text: event.result.text,
-          }).pipe(
-            Effect.provideService(AutomationEvents, automationEvents.value),
-            Effect.provideService(SessionFamilyStorage, families),
-            Effect.tapError((error) => Effect.logWarning("Automation source event failed", error)),
-            Effect.ignore,
-          );
-        const boardDeliveries = familyState.boardDeliveries ?? [];
-        if (boardDeliveries.some((item) => item.turnId === event.turnId))
-          yield* families.updateBoardDelivery(
-            event.turnId,
-            event.outcome === "complete"
-              ? "consumed"
-              : event.outcome === "aborted"
-                ? "canceled"
-                : "failed",
-            event.message,
-          );
-        if (
-          (event.outcome === "aborted" || event.outcome === "failed") &&
-          boardDeliveries.some((item) => item.recipientSessionId === sessionId)
-        )
-          yield* families.setBoardDeliveryPaused(sessionId, true);
-        // An independent receipt write must not discard the Pi answer's family evidence.
-        const receipt = yield* coordination
-          .settleTurn(event.turnId, event.outcome)
-          .pipe(Effect.result);
-        if (event.outcome !== "aborted") yield* markFinishedTurnUnread;
-        // The runtime owns settlement, not each observing window. Publish once,
-        // including headless/failed/aborted turns, after the recovery journal and unread flag.
-        yield* catalogs.publish({
-          _tag: "ProjectSessionTurnSettled",
-          ...identity,
-        });
-        const settlementState = yield* families.state();
-        const parked = settlementState.retainedResolution?.turns.find(
-          (turn) => turn.turnId === event.turnId,
+          projectPath: location.projectPath,
+          sourceMessageId: event.result.entryId,
+          text: event.result.text,
+        }).pipe(
+          Effect.provideService(AutomationEvents, automationEvents.value),
+          Effect.provideService(SessionFamilyStorage, families),
+          Effect.tapError((error) => Effect.logWarning("Automation source event failed", error)),
+          Effect.ignore,
         );
-        const familyTurn =
-          parked ?? settlementState.turns.find((turn) => turn.turnId === event.turnId);
-        // Retained answers are evidence, not another request to summarize or deliver.
-        const todoReport =
-          parked || familyTurn?.report ? undefined : substantiveTurnResult(event.result);
-        if (event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
-          yield* todoReports.value.offer({
-            projectPath: location.projectPath,
+      const boardDeliveries = familyState.boardDeliveries ?? [];
+      if (boardDeliveries.some((item) => item.turnId === event.turnId))
+        yield* families.updateBoardDelivery(
+          event.turnId,
+          event.outcome === "complete"
+            ? "consumed"
+            : event.outcome === "aborted"
+              ? "canceled"
+              : "failed",
+          event.message,
+        );
+      if (
+        (event.outcome === "aborted" || event.outcome === "failed") &&
+        boardDeliveries.some((item) => item.recipientSessionId === sessionId)
+      )
+        yield* families.setBoardDeliveryPaused(sessionId, true);
+      // An independent receipt write must not discard the Pi answer's family evidence.
+      const receipt = yield* coordination
+        .settleTurn(event.turnId, event.outcome)
+        .pipe(Effect.result);
+      if (event.outcome !== "aborted") yield* markFinishedTurnUnread;
+      // The runtime owns settlement, not each observing window. Publish once,
+      // including headless/failed/aborted turns, after the recovery journal and unread flag.
+      yield* catalogs.publish({
+        _tag: "ProjectSessionTurnSettled",
+        ...identity,
+      });
+      const settlementState = yield* families.state();
+      const parked = settlementState.retainedResolution?.turns.find(
+        (turn) => turn.turnId === event.turnId,
+      );
+      const familyTurn =
+        parked ?? settlementState.turns.find((turn) => turn.turnId === event.turnId);
+      // Retained answers are evidence, not another request to summarize or deliver.
+      const todoReport =
+        parked || familyTurn?.report ? undefined : substantiveTurnResult(event.result);
+      if (event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
+        yield* todoReports.value.offer({
+          projectPath: location.projectPath,
+          sessionId,
+          ...(event.result?.entryId ? { entryId: event.result.entryId } : null),
+          text: todoReport,
+        });
+      const lost = event.workLost === true && familyTurn !== undefined && !familyTurn.reported;
+      toldOfLoss = lost || (toldOfLoss && event.workLost === true);
+      const failed = event.outcome === "failed" || event.result?.stopReason === "error" || lost;
+      const outcome = event.outcome === "aborted" ? "aborted" : failed ? "failed" : "complete";
+      const turnReport = event.handedOver
+        ? stoppedTurnReport(familyTurn, event)
+        : projectSessionTurnReport(sessionId, familyTurn, outcome, event.result, event.message);
+      yield* families
+        .settleTurn(
+          event.turnId,
+          outcome,
+          lost && outcome === "failed" ? lostWorkReport(turnReport) : turnReport,
+          event.stop,
+          {
             sessionId,
-            ...(event.result?.entryId ? { entryId: event.result.entryId } : null),
-            text: todoReport,
-          });
-        const lost = event.workLost === true && familyTurn !== undefined && !familyTurn.reported;
-        toldOfLoss = lost || (toldOfLoss && event.workLost === true);
-        const failed = event.outcome === "failed" || event.result?.stopReason === "error" || lost;
-        const outcome = event.outcome === "aborted" ? "aborted" : failed ? "failed" : "complete";
-        const turnReport = event.handedOver
-          ? stoppedTurnReport(familyTurn, event)
-          : projectSessionTurnReport(sessionId, familyTurn, outcome, event.result, event.message);
-        yield* families
-          .settleTurn(
-            event.turnId,
-            outcome,
-            lost && outcome === "failed" ? lostWorkReport(turnReport) : turnReport,
-            event.stop,
-            {
-              sessionId,
-              workspacePath: location.workingDirectory,
-              mergeReady: !event.workLost && Boolean(substantiveTurnResult(event.result)),
-              ...(event.followed ? { followed: true } : null),
-              ...(lost ? { workLost: true } : null),
-            },
-            event.result?.answeredTurnIds,
-          )
-          .pipe(
-            Effect.tapError((error) =>
-              Effect.logError("Retrying durable session settlement", error),
-            ),
-            Effect.retry(Schedule.spaced("1 second")),
-          );
-        if (receipt._tag === "Failure") return yield* receipt.failure;
-      }),
+            workspacePath: location.workingDirectory,
+            mergeReady: !event.workLost && Boolean(substantiveTurnResult(event.result)),
+            ...(event.followed ? { followed: true } : null),
+            ...(lost ? { workLost: true } : null),
+          },
+          event.result?.answeredTurnIds,
+        )
+        .pipe(
+          Effect.tapError((error) => Effect.logError("Retrying durable session settlement", error)),
+          Effect.retry(Schedule.spaced("1 second")),
+        );
+      if (receipt._tag === "Failure") return yield* receipt.failure;
+    }),
   };
   const dialogue = sideChatSessionId
     ? undefined

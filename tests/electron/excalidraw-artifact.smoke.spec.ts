@@ -749,6 +749,7 @@ test("open copies and an agent draw together without losing anything or sharing 
   const settles = async () => {
     await expect(async () => {
       const { version } = await stored();
+      // test-time: measurement — Verify the embedded editor makes no further write across its autosave interval.
       await new Promise((resolve) => setTimeout(resolve, 1_200));
       expect((await stored()).version).toBe(version);
     }).toPass({ timeout: 15_000 });
@@ -776,7 +777,8 @@ test("open copies and an agent draw together without losing anything or sharing 
       ),
     );
     // A shape that was erased more than a day ago would not be kept.
-    for (const element of previous.elements) element.updated = Date.now() - 60_000;
+    const editedAt = Date.now() - 60_000;
+    for (const element of previous.elements) element.updated = editedAt;
     await cake.publish(source, { artifactState: previous });
 
     const chat = drawingCopy(page, chatCopy(page));
@@ -1026,6 +1028,7 @@ test("open copies drop shapes that were erased long ago and keep recently erased
   const settles = async () => {
     await expect(async () => {
       const { version } = await stored();
+      // test-time: measurement — Verify the embedded editor makes no further write across its autosave interval.
       await new Promise((resolve) => setTimeout(resolve, 1_200));
       expect((await stored()).version).toBe(version);
     }).toPass({ timeout: 15_000 });
@@ -1124,6 +1127,7 @@ test("a shape that was erased long ago can come back while another copy is open"
   const settles = async () => {
     await expect(async () => {
       const { version } = await stored();
+      // test-time: measurement — Verify the embedded editor makes no further write across its autosave interval.
       await new Promise((resolve) => setTimeout(resolve, 1_200));
       expect((await stored()).version).toBe(version);
     }).toPass({ timeout: 15_000 });

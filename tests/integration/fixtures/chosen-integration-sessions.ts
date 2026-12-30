@@ -52,6 +52,7 @@ export function chosenIntegrationSessions(home: string, project: string) {
   );
   const until = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
     read.pipe(
+      // test-time: process — Observe state produced by the selected integration in a separate backend.
       Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
       Effect.timeout("12 seconds"),
       Effect.tapError(() => Effect.sync(() => console.error({ results, piWork }))),

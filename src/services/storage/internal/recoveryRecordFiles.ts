@@ -12,11 +12,13 @@ export const recoveryRecordFileName = (id: string) =>
 export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(function* <
   A,
   E,
+  DecodeError,
+  EncodeError,
 >(options: {
   readonly directory: string;
   readonly idOf: (record: A) => string;
-  readonly decode: (content: string) => Effect.Effect<A, unknown>;
-  readonly encode: (record: A) => Effect.Effect<string, unknown>;
+  readonly decode: (content: string) => Effect.Effect<A, DecodeError>;
+  readonly encode: (record: A) => Effect.Effect<string, EncodeError>;
   readonly onError: (operation: string, file: string, cause: unknown) => E;
 }) {
   const fs = yield* FileSystem.FileSystem;

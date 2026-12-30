@@ -113,6 +113,7 @@ test("native RStateTree panel discovers Cake roots and rereads live navigation",
           () => false,
         );
       const deadline = Date.now() + 600_000;
+      // test-time: process — Manual devtools fixture watches for a restart or release file from the external driver.
       while (!(await exists("release")) && Date.now() < deadline) {
         if (await exists("restart")) {
           await rm(join(holdDirectory, "restart"));
@@ -125,6 +126,7 @@ test("native RStateTree panel discovers Cake roots and rereads live navigation",
           });
           await writeFile(join(holdDirectory, "reconnected"), "ready");
         }
+        // test-time: process — Manual devtools fixture watches for a restart or release file from the external driver.
         await new Promise((done) => setTimeout(done, 250));
       }
     }

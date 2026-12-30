@@ -43,8 +43,8 @@ interface CommitState<A> {
   readonly changes: () => Stream.Stream<Snapshot<A>>;
   readonly transact: <E>(
     transition: (current: A) => Effect.Effect<A, E>,
-  ) => Effect.Effect<A, unknown>;
-  readonly load: () => Effect.Effect<A, unknown>;
+  ) => Effect.Effect<A, E | { readonly _tag: string }>;
+  readonly load: () => Effect.Effect<A, { readonly _tag: string }>;
   readonly document: string;
 }
 
@@ -116,7 +116,7 @@ it.effect(
 const makeApplication = Effect.fn("StateCommitTest.makeApplication")(function* (
   directory: string,
   fs: FileSystem.FileSystem,
-): Effect.fn.Return<CommitState<ApplicationValue>, unknown, Scope.Scope> {
+): Effect.fn.Return<CommitState<ApplicationValue>, { readonly _tag: string }, Scope.Scope> {
   const context = yield* Layer.build(
     ApplicationState.layer.pipe(
       Layer.provideMerge(makeApplicationStorageLive(directory, `${directory}/prompts`)),
@@ -141,7 +141,11 @@ const makeApplication = Effect.fn("StateCommitTest.makeApplication")(function* (
 const makeScheduled = Effect.fn("StateCommitTest.makeScheduled")(function* (
   directory: string,
   fs: FileSystem.FileSystem,
-): Effect.fn.Return<CommitState<ReadonlyArray<ScheduledMessage>>, unknown, Scope.Scope> {
+): Effect.fn.Return<
+  CommitState<ReadonlyArray<ScheduledMessage>>,
+  { readonly _tag: string },
+  Scope.Scope
+> {
   const context = yield* Layer.build(
     ScheduledMessages.layer.pipe(
       Layer.provideMerge(makeScheduledMessageStorageLive(directory)),
@@ -171,7 +175,7 @@ const commitTests = <A>(
   makeState: (
     directory: string,
     fs: FileSystem.FileSystem,
-  ) => Effect.Effect<CommitState<A>, unknown, Scope.Scope>,
+  ) => Effect.Effect<CommitState<A>, { readonly _tag: string }, Scope.Scope>,
   first: (value: A) => A,
   unrelated: (value: A) => A,
 ) => {

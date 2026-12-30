@@ -737,6 +737,7 @@ it.effect(
           Effect.gen(function* () {
             const started = performance.now();
             applyWorktreeOperationCatalogUpdate(renderer.models.worktreeOperations, update);
+            // test-time: measurement — Measure CPU time inside the reducer, not a readiness deadline.
             reducerMs += performance.now() - started;
             projections++;
             operationSnapshots += update.operations.length;

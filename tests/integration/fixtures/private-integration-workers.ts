@@ -1,8 +1,9 @@
+import { observedSnapshot } from "../../helpers/observed-snapshot";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Schedule } from "effect";
+import { Effect } from "effect";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
@@ -76,15 +77,14 @@ export function privateWorkers(scenario: string, home: string, project: string) 
     ] as const) {
       const parent = yield* acquireAvailable(id);
       yield* parent.prompt(`Delegate ${label} work`);
-      const settled = yield* parent.snapshot().pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced("50 millis"),
-          until: (s) =>
-            !s.streaming &&
-            s.parts.some(
-              (p) => p.kind === "text" && p.role === "assistant" && p.text === answer(label),
-            ),
-        }),
+      const settled = yield* observedSnapshot(
+        parent,
+        (s) =>
+          !s.streaming &&
+          s.parts.some(
+            (p) => p.kind === "text" && p.role === "assistant" && p.text === answer(label),
+          ),
+      ).pipe(
         Effect.timeout("12 seconds"),
         Effect.tapError(() =>
           Effect.sync(() => console.error({ label, launches, completions, piTasks })),

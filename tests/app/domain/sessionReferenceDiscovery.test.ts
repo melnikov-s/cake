@@ -64,7 +64,7 @@ const withProfile = <A, E>(
     readonly bind: (
       workingDirectory: string,
       sessionId: string,
-    ) => Effect.Effect<void, unknown, SessionBindingStorage>;
+    ) => Effect.Effect<void, { readonly _tag: string }, SessionBindingStorage>;
     readonly archiveFile: string;
     readonly archiveReads: () => number;
   }) => Effect.Effect<

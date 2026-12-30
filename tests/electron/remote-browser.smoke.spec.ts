@@ -239,6 +239,7 @@ test("remote Pi Browser Mode controls desktop Chromium and previews backend loca
   backend.stderr.on("data", (chunk: Buffer) => {
     output += chunk.toString();
   });
+  // test-time: watchdog — Kill the remote browser backend if the renderer stops responding.
   const watchdog = setTimeout(() => backend.kill("SIGKILL"), 85_000);
   try {
     const url = await new Promise<string>((done, reject) => {

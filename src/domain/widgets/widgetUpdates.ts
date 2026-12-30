@@ -109,9 +109,9 @@ const pollSource = Effect.fn("WidgetUpdates.pollSource")(function* (
   );
   // Window-independent backend commands share a loop across windows too. Window/native
   // commands retain their real connection, so a result cannot leak another view's context.
-  const catalog = Schema.decodeUnknownSync(jsonObjectSchema)(
+  const catalog = yield* Schema.decodeUnknownEffect(jsonObjectSchema)(
     artifactCommands.describe(request.options.command),
-  );
+  ).pipe(Effect.orDie);
   const backend = Array.isArray(catalog.commands) && catalog.commands.length > 0;
   const key = canonical(toJsonValue({ ...request, connectionId: backend ? null : connectionId }));
   return polls.observe(key, request.options.intervalMs, read);

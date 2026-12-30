@@ -331,10 +331,12 @@ it.effect.each([
         state,
       });
       yield* yield* initialize();
-      while (
-        (yield* coordinator.storage.get(record.handleId))?.completionDisposition !== "notified"
-      )
-        yield* Effect.yieldNow;
+      yield* SubscriptionRef.changes(coordinator.state).pipe(
+        Stream.filter(
+          (state) => !(state.handles.get(record.handleId)?.completionDisposition !== "notified"),
+        ),
+        Stream.runHead,
+      );
       const reports = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
       assert.equal(reports.length, 1);
       assert.equal(reports[0]?.id, record.completionId);

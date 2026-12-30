@@ -39,9 +39,9 @@ const endpoint = Effect.fn("LocalMcp.endpoint")(function* () {
       {
         name: "cake",
         description: cakeToolDescription,
-        inputSchema: Schema.decodeUnknownSync(jsonObjectSchema)(
+        inputSchema: yield* Schema.decodeUnknownEffect(jsonObjectSchema)(
           toDraft07JsonSchema(cakeToolEnvelopeSchema),
-        ),
+        ).pipe(Effect.orDie),
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       },
     ],
