@@ -1,5 +1,6 @@
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import type { MessageBoxOptions } from "electron";
 import { dirname, join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Page } from "@playwright/test";
@@ -209,6 +210,16 @@ async function launchMinutes() {
       PI_CODING_AGENT_SESSION_DIR: "",
     },
   });
+  // A native question would wait for ever, also when a failed test closes Cake.
+  await app.evaluate(({ dialog }) => {
+    const asked: string[] = [];
+    Reflect.set(globalThis, "asked", asked);
+    Reflect.set(globalThis, "answer", 1);
+    Reflect.set(dialog, "showMessageBox", async (_window: unknown, question: MessageBoxOptions) => {
+      asked.push(question.message);
+      return { response: Reflect.get(globalThis, "answer") };
+    });
+  });
   return {
     app,
     page: await app.firstWindow(),
@@ -322,13 +333,69 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
   await tab.click();
   await expect(workspace.getByRole("button", { name: "Stop recording in Minutes" })).toBeVisible();
   await picture(page, "widgets-recording");
-  await workspace.getByRole("button", { name: "Stop recording in Minutes" }).click();
+
+  // Cake's sign stays in sight when something else covers the toolbar that has it.
+  const floating = page.locator('[data-slot="widget-recordings"]');
+  await expect(floating).toHaveCount(0);
+  const transcript = page.locator(".transcript").first();
+  await transcript.getByRole("button", { name: "View Minutes fullscreen" }).first().click();
+  await expect(floating.getByRole("button", { name: "Stop recording in Minutes" })).toBeVisible();
+  await picture(page, "covered-recording");
+  await page.keyboard.press("Escape");
+  await expect(floating).toHaveCount(0);
+  // The undocked terminal lies over the whole top of the window.
+  const toggleTerminal = () =>
+    app.evaluate(({ Menu }) => {
+      const menu = Menu.getApplicationMenu()!.items.find(({ label }) => label === "Window")!;
+      menu.submenu!.items.find(({ label }) => label === "Toggle Terminal")!.click();
+    });
+  await toggleTerminal();
+  await expect(page.getByRole("button", { name: "Hide terminal" })).toBeVisible();
+  const undock = page.getByRole("button", { name: "Move terminal to top" });
+  if (await undock.isVisible()) await undock.click();
+  await expect(page.getByRole("button", { name: "Pin terminal to bottom" })).toBeVisible();
+  await expect(floating.getByRole("button", { name: "Stop recording in Minutes" })).toBeVisible();
+  await picture(page, "terminal-recording");
+  await floating.getByRole("button", { name: "Stop recording in Minutes" }).click();
+  await expect(floating).toHaveCount(0);
+  await toggleTerminal();
   await workspace.getByRole("button", { name: "Discard the recording in Minutes" }).click();
   await expect(tab).toBeVisible();
 
+  // A pinned widget records on behind another tab. Beside it, the native page of the Browser paints
+  // over everything that Cake draws.
+  await workspace.getByRole("button", { name: "Pin Minutes" }).click();
+  await page.getByRole("button", { name: "Browser", exact: true }).click();
+  const companion = page.getByRole("complementary", { name: "Current conversation companion" });
+  await companion.getByRole("button", { name: "Widgets", exact: true }).click();
+  await page.getByRole("button", { name: "Take minutes" }).click();
+  await companion.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(floating.getByRole("button", { name: "Stop recording in Minutes" })).toBeVisible();
+  const nativeTop = () =>
+    app.evaluate(({ BrowserWindow, WebContentsView }) => {
+      const [window] = BrowserWindow.getAllWindows();
+      const native = window!.contentView.children.find(
+        (child) =>
+          child instanceof WebContentsView &&
+          child.webContents !== window!.webContents &&
+          child.getVisible(),
+      );
+      return native?.getBounds().y;
+    });
+  await expect.poll(nativeTop).toBeDefined();
+  const sign = (await floating.boundingBox())!;
+  await expect.poll(nativeTop).toBeGreaterThanOrEqual(Math.floor(sign.y + sign.height));
+  await picture(page, "browser-recording");
+  await floating.getByRole("button", { name: "Stop recording in Minutes" }).click();
+  await expect(floating).toHaveCount(0);
+  await companion.getByRole("button", { name: "Widgets", exact: true }).click();
+  await page.getByRole("button", { name: "Discard the recording in Minutes" }).click();
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Take minutes" })).toBeVisible();
+
   // Its own window has its own toolbar, and still sends to the chat it was opened from.
   const opening = app.waitForEvent("window");
-  await workspace.getByRole("button", { name: "Open Minutes in its own window" }).click();
+  await page.getByRole("button", { name: "Open Minutes in its own window" }).click();
   const own = await opening;
   await expect(own.getByRole("button", { name: "Take minutes" })).toBeVisible();
   await picture(own, "window");
@@ -342,6 +409,16 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
     },
   );
   await picture(own, "window-recording");
+  // Quitting destroys the windows without asking their pages, so Cake asks.
+  await app.evaluate(({ app: application }) => {
+    Reflect.set(globalThis, "answer", 0);
+    application.quit();
+  });
+  await expect(own.getByText("Minutes still has a recording")).toBeVisible();
+  await expect
+    .poll(() => app.evaluate(() => Reflect.get(globalThis, "asked")))
+    .toEqual(["Quit and lose the recording in “Minutes”?"]);
+  await expect(own.getByRole("button", { name: "Resume" })).toBeVisible();
   await app.evaluate(({ BrowserWindow }) => {
     for (const window of BrowserWindow.getAllWindows())
       if (window.webContents.getURL().includes("artifactWindow=")) window.setContentSize(420, 600);

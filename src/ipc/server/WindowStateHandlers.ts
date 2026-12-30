@@ -5,11 +5,11 @@ import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 
 export const windowStateHandlers = WindowStateRpc.of({
-  "windowState.respondFlush": ({ requestId, error }) =>
+  "windowState.respondFlush": ({ requestId, ...answer }) =>
     Effect.gen(function* () {
       const { connectionId } = yield* RendererConnection;
       yield* (yield* RendererRequestCoordinator)
-        .respondWindowStateFlush(connectionId, requestId, error)
+        .respondWindowStateFlush(connectionId, requestId, answer)
         .pipe(Effect.mapError((failure) => failure.message));
     }),
   "windowState.load": () => Effect.flatMap(WindowStateStorage, (storage) => storage.load()),

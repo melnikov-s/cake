@@ -1,33 +1,60 @@
+import type { WindowCloseAnswer } from "../../contracts/desktop/window-close-answer";
 import type { Runtime } from "../runtime";
 import type { RootStore } from "../stores/RootStore";
 
+/** Cake asks only before it closes the window or quits. */
+const answerClose = (root: RootStore, requestId: string, save: () => Promise<void>) =>
+  save()
+    .then(
+      (): WindowCloseAnswer => {
+        const recordings = root.widgetViewsStore.holdRecordings();
+        return recordings.length ? { recordings } : {};
+      },
+      (error: unknown): WindowCloseAnswer => ({
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    .then((answer) => root.props.client.windowState.respondFlush({ requestId, ...answer }));
+
+/** A window that shows one artifact saves nothing, but a widget in it can have a recording. */
+export const observeArtifactWindowClose = (runtime: Runtime, root: RootStore) =>
+  runtime.observe(
+    (client) => client.events.surfaces(),
+    (event) => {
+      if (event.type === "window-state-flush-requested")
+        void answerClose(root, event.requestId, async () => undefined).catch((error: unknown) =>
+          console.error("[cake] Artifact window could not answer before closing", error),
+        );
+    },
+    {
+      reportFailure: (error) => console.error("[cake] Artifact window close observation", error),
+    },
+  );
+
 /** Routes window-focused native surface events to their Store owner. */
-export const observeSurfaceEvents = (runtime: Runtime, root: RootStore) =>
+export const observeSurfaceEvents = (
+  runtime: Runtime,
+  root: RootStore,
+  /** The drop-down chat leaves saving to the main window. */
+  savesWindowState = true,
+) =>
   runtime.observe(
     (client) => client.events.surfaces(),
     (event) => {
       if (event.type === "screen-capture-attachment-requested")
         void root.screenCaptureStore.attach(event);
-      // Main requests this flush only before closing the window or quitting.
       if (event.type === "window-state-flush-requested")
-        void Promise.all([
-          root.projectWorkbenchStore.acknowledgeSelectedSession(),
-          root.dictationStore.voices.flush(),
-          root.settingsStore.modelPresets.flush(),
-          root.settingsStore.appearance.saved(),
-        ])
-          .then(() => root.props.flushWindowState())
-          .then(
-            () => root.props.client.windowState.respondFlush({ requestId: event.requestId }),
-            (error: unknown) =>
-              root.props.client.windowState.respondFlush({
-                requestId: event.requestId,
-                error: error instanceof Error ? error.message : String(error),
-              }),
-          )
-          .catch((error: unknown) =>
-            root.projectWorkbenchStore.setError(error, "Window close acknowledgement"),
-          );
+        void answerClose(root, event.requestId, async () => {
+          await Promise.all([
+            root.projectWorkbenchStore.acknowledgeSelectedSession(),
+            root.dictationStore.voices.flush(),
+            root.settingsStore.modelPresets.flush(),
+            root.settingsStore.appearance.saved(),
+          ]);
+          if (savesWindowState) await root.props.flushWindowState();
+        }).catch((error: unknown) =>
+          root.projectWorkbenchStore.setError(error, "Window close acknowledgement"),
+        );
       if (event.type === "fullscreen-surface-close-requested")
         root.fullscreenSurfaceStore.requestClose(event.surfaceId);
     },

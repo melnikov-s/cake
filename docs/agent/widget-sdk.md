@@ -62,26 +62,26 @@ useActions(
 - Icons: `check`, `copy`, `edit`, `erase`, `hand`, `info`, `link`, `microphone`, `move`, `pause`, `play`, `plus`, `refresh`, `remove`, `search`, `send`, `settings`, `star`, `undo`, `zoom-in`, `zoom-out`.
 - What does not fit goes into a More menu. `prominent` actions stay visible longest, then the first ones.
 - If `onSelect` throws or rejects, Cake shows the user its message.
-- Fullscreen, Open in its own window, and the recording status with Stop and Discard are Cake's. Don't imitate them.
+- Fullscreen, Open in its own window, and the recording status with Stop and Discard are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording” and “Discard” are refused; name what your button does, for example “Finish minutes”.
 
 ### Dictation
 
 `useDictation()` returns the snapshot and the controls. In HTML use `cake.dictation.getSnapshot()`, `subscribe(listener)` (returns its unsubscribe function synchronously) and the controls on `cake.dictation`.
 
 - Snapshot: `phase` (`idle`, `starting`, `recording`, `paused`, `finishing`, `stopped`), `words` as `{text,startMs,endMs}`, `untimed` (text without word times), `text`, `elapsedMs`, `error`, and `unavailable` (why this Cake can't record). Words appear and change while the user speaks.
-- `start()` and `resume()` work once, within 3 seconds after the user clicks one of this view's buttons on Cake's toolbar. Nothing inside the frame can start the microphone, so call them directly from `onSelect`.
+- `start()` and `resume()` work once, within 3 seconds after the user clicks one of this view's buttons on Cake's toolbar. The click counts only for the document and the chat in which it was made. Nothing inside the frame can start the microphone, so call them directly from `onSelect`.
 - `pause()` and `stop()` always work. `stop()` resolves with `{words,untimed,text,elapsedMs}` when the last words are written down. After that `resume()` continues the same recording.
 - `cancel()` drops the recording and returns to `idle`. Call it when its words are sent.
 - `timeAt(event.timeStamp)` is the recording time of something that happened in the frame, on the same clock as the words. Without an argument it is the time now. Pauses take no time.
 - Widgets get text and times, never sound.
 
-The recording can also end without you: the user presses Stop or Discard, something else in Cake starts to listen, the document reloads, or the view's chat changes. Follow `phase` instead of tracking your own state. After a reload the words are still in the snapshot. If the view closes, Cake offers the words to the user. While a recording exists, the view keeps its revision.
+The recording can also end without you: the user presses Stop or Discard, something else in Cake starts to listen, the document reloads, or the view's chat changes. Follow `phase` instead of tracking your own state. After a reload the words are still in the snapshot. If the view closes, Cake offers the words to the user, or a retry if it could not write them down. While a recording exists, the view keeps its revision.
 
 ### Messages
 
 `await cake.chat.send({id?,text?,images?})` delivers one message to `chat` as the user, and leaves the draft in that chat alone. It resolves when Cake has accepted the message. Cake adds a line that names the widget.
 
-- One click on a toolbar button allows one message, within a minute. Time that `dictation.stop()` needs is not counted.
+- One click on a toolbar button allows one message, within a minute, to the chat that the view had at the click. If `chat` changes before you send, the user must click again. While `dictation.stop()` ends a recording, the minute starts anew once; stopping again wins no time.
 - `id` makes a retry safe: Cake delivers each ID at most once to a chat, also from another view or after a restart. Keep the ID until the message was accepted, then use a new, globally unique one. A second message with a used ID is not delivered.
 - `images` are up to 20 `Blob`s or `File`s: PNG, JPEG, GIF or WebP, 8 MB each and 48 MB together. `text` has at most 100,000 characters.
 - Cake Chat and Project Chat get references to images and can hand them on. Put what matters into `text` too.
@@ -106,7 +106,7 @@ useViewTools([
 ```
 
 - `useViewTools(tools)` or `await cake.view.setTools(tools)` replaces all tools of this view. The handler gets the input and returns JSON or a promise of it. What it throws goes to the caller.
-- Limits: 32 tools with unique names (letters, digits and `._-`, starting with a letter, ≤128), descriptions ≤4096 characters, all definitions together ≤64 KiB, a result ≤1,000,000 characters of JSON. Invalid tools reject the call and keep the last ones. Schemas are JSON Schema without `$async`; Cake compiles them when a tool is called.
+- Limits: 32 tools with unique names (letters, digits and `._-`, starting with a letter, ≤128), descriptions ≤4096 characters, all definitions together ≤64 KiB, a result ≤1,000,000 characters of JSON. Invalid tools reject the call and keep the last ones. Schemas are JSON Schema without `$async`; Cake compiles them when a tool is called. A call fails if checking its input or its result takes longer than a second, for example because a `pattern` backtracks.
 - Agents find them with `artifacts.tools({lineageId})` under `views`: `{view,connectionId,surface,revision,sessionId,tools}` for each open view, also one that is scrolled away. `artifacts.call({lineageId,name,input,view?})` runs one. Cake validates input and result.
 - Without `view`, a tool of the backend runtime with that name comes first. Otherwise the call goes to the only open view that offers it. If several do, the call fails and lists them; repeat it with `view`. With `view`, only that view's tools count.
 - With no open view the call fails. It also fails if the view closes or reloads, its window goes, or no answer comes within 20 seconds. The tool may have run in these three cases, so make changes safe to repeat.

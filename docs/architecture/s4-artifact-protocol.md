@@ -381,15 +381,22 @@ the Excalidraw skill's template.
   announcement does the same.
 - **Clicks.** `WidgetViewStore.press` needs `isTrusted` on a button that Cake drew. One click starts or resumes the
   microphone once within 3 seconds, and sends one message within 60. A call, a synthetic event or a click in the frame
-  does neither.
+  does neither. The click belongs to the document and the chat in which it was made, and ends with either. `stop()` starts
+  the 60 seconds again only for an unused click, and only if it really waited for a recording to end.
 - **Recording.** Each recording is a `CaptureRecordingStore`, as for screenshots. The frame gets words, times and the
   phase. `RootStore` stops widget recordings when dictation, voice mode or another window takes the microphone, and a
-  widget that starts ends those. Cake draws the status with Stop and Discard itself. While that is out of sight,
-  `HiddenWidgetRecordings` shows it at the top of the window.
-- **End of a view.** Closing a view stops its recording. A notification then offers the recognized words. Closing the
-  window asks first. A newer revision waits until the recording is over.
+  widget that starts ends those. Voice mode takes a moment to end: a start that waits for it is dropped if the document
+  or chat changes, or if something else asks for the microphone later. Cake draws the status with Stop and Discard itself,
+  and refuses buttons with those names. While the status is scrolled away, hidden or covered, `HiddenWidgetRecordings`
+  shows it at the top of the window, and the native Code and Browser views start below it. A recording in the drop-down
+  chat pauses when that hides.
+- **End of a view.** Closing a view stops its recording. A notification then offers the recognized words. If recognition
+  failed, the sound stays until the user retries or discards it at the top of the window. Closing the window asks first.
+  Quitting destroys the windows without `beforeunload`, so each window names its open recordings in
+  `windowState.respondFlush`, and main asks. An unattended restart after an update does not ask. A newer revision waits
+  until the recording is over.
 - **Messages to a chat.** `chat.send` uses `sessionChats.prompt` with the view's own chat, never a chat that the widget
-  names. The client ID is a hash of artifact, chat and the widget's message ID, so the backend drops a repeated one. Image
+  names. The client ID is a hash of artifact, chat and the widget's message ID, so the backend drops a repeated one, also after a refusal, a restart or from another window. Image
   types come from the content.
 
 ### Tools of a view
@@ -405,6 +412,7 @@ A view registers tools with `view-tools`. `WidgetViewStore` keeps their definiti
 - **Call.** The backend validates the input, sends `widget-view-tool-requested` to the view's window on the artifact
   channel, and waits up to 20 seconds for `artifacts.respondViewTool`. Only that window can answer. The window posts
   `view-tool-call` into the frame and bounds the answer. The backend then validates it against the output schema.
+  Schema and value both come from a widget, so each validation ends after a second, as for backend tools.
 - **End of a view.** Closing or reloading the document, or losing the window, ends its calls with an error that says that
   the tool may have run.
 - **Authority.** A call never passes `press`, so it authorizes neither the microphone nor a message.

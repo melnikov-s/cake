@@ -1283,6 +1283,8 @@ function TalkAndDraw({
     if (active) return;
     layer.clear();
     session.current = null;
+    // The next recording is a new message, also when it says the same.
+    message.current = { id: "", content: "" };
     setFailed(false);
   }, [active, layer]);
 

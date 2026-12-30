@@ -122,6 +122,10 @@ it("reports a refusal once and does not repeat the message", async () => {
   await expect(outbox.deliver(message(A, "refused"))).rejects.toThrow("Model unavailable");
   await expect(outbox.deliver(message(B))).resolves.toBe(B);
   expect(attempts).toEqual([A, B]);
+  // Whoever sent it can try again under the same ID, so that Cake still recognises a copy.
+  await expect(outbox.deliver(message(A))).resolves.toBe(A);
+  await expect(outbox.deliver(message(A))).rejects.toBeInstanceOf(MessageDropped);
+  expect(attempts).toEqual([A, B, A]);
 });
 
 it("takes back a message that never left without asking Cake", async () => {

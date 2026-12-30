@@ -59,7 +59,7 @@ describe("native request correlation and deadlines", () => {
             throw new Error("Expected flush request");
           expect(
             Exit.isFailure(
-              yield* coordinator.respondWindowStateFlush(22, event.requestId).pipe(Effect.exit),
+              yield* coordinator.respondWindowStateFlush(22, event.requestId, {}).pipe(Effect.exit),
             ),
           ).toBe(true);
           if (outcome === "timeout") yield* TestClock.adjust(5_000);
@@ -68,12 +68,15 @@ describe("native request correlation and deadlines", () => {
             yield* coordinator.respondWindowStateFlush(
               11,
               event.requestId,
-              outcome === "failure" ? "Disk full" : undefined,
+              outcome === "failure"
+                ? { error: "Disk full" }
+                : { recordings: ["Minutes", "Agenda"] },
             );
           const result = yield* Fiber.await(flushing);
           expect(Exit.isSuccess(result)).toBe(outcome === "success");
+          if (Exit.isSuccess(result)) expect(result.value).toEqual(["Minutes", "Agenda"]);
           // A late receipt cannot satisfy the next close attempt.
-          yield* coordinator.respondWindowStateFlush(11, event.requestId);
+          yield* coordinator.respondWindowStateFlush(11, event.requestId, {});
         }
       }),
   );

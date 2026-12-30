@@ -17,9 +17,10 @@ type Success<Type extends keyof typeof cakeRpcSuccessSchemas> =
 
 export interface ElectronWindowLifecycle {
   readonly onWindowCloseRequested: (connectionId: number) => void;
+  /** Saves what the window shows. Returns the widgets whose recordings would end with it. */
   readonly flushWindowState: (
     connectionId: number,
-  ) => Effect.Effect<void, { readonly message: string }>;
+  ) => Effect.Effect<readonly string[] | void, { readonly message: string }>;
   readonly backToAgentForWindow: (ownerId: number) => boolean;
   readonly onWindowClosed: (
     ownerId: number,
@@ -132,7 +133,7 @@ export interface ElectronService {
   /** Brings the application window forward, recreating it when every window has been closed. */
   readonly focusOrCreateWindow: () => Effect.Effect<void>;
   /** Flush presentation state while the renderer transport is still running. */
-  /** `unattended`: quit without asking when the window state could not be saved. */
+  /** `unattended`: quit without asking about unsaved window state or an open recording. */
   readonly prepareToQuit: (options: { readonly unattended: boolean }) => Effect.Effect<boolean>;
   readonly closeWindow: (connectionId: number) => Effect.Effect<void>;
   readonly stop: () => Effect.Effect<void>;

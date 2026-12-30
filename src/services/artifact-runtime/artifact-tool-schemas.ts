@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import Ajv, { type ValidateFunction } from "ajv";
 import { Effect, type Schema } from "effect";
 import { ArtifactRuntimeError } from "../../contracts/artifacts/artifact-runtime";
@@ -8,6 +9,14 @@ interface CompiledArtifactTool {
   readonly input: ValidateFunction;
   readonly output: ValidateFunction;
 }
+
+/**
+ * Schema and value both come from a widget. A pattern that backtracks, or references that multiply,
+ * could otherwise keep the main process busy for hours.
+ */
+const VALIDATION_TIMEOUT_MS = 1_000;
+const withinTimeLimit = (check: () => boolean): boolean =>
+  runInNewContext("check()", { check }, { timeout: VALIDATION_TIMEOUT_MS });
 
 export const compileArtifactTools = Effect.fn("ArtifactTools.compile")(
   (tools: readonly ArtifactRuntimeTool[]) =>
@@ -39,7 +48,15 @@ export const validateArtifactToolValue = Effect.fn("ArtifactTools.validate")(fun
   value: Schema.Json,
   operation: string,
 ) {
-  if (!schema(value))
+  const valid = yield* Effect.try({
+    try: () => withinTimeLimit(() => schema(value)),
+    catch: (cause) =>
+      new ArtifactRuntimeError({
+        operation,
+        message: `The ${operation} could not be checked against its JSON schema. ${String(cause)}`,
+      }),
+  });
+  if (!valid)
     return yield* new ArtifactRuntimeError({
       operation,
       message: new Ajv().errorsText(schema.errors),

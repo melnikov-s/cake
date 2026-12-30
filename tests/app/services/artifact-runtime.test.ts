@@ -7,7 +7,10 @@ import {
   ArtifactRuntimeError,
   type ArtifactRuntimeTarget,
 } from "../../../src/contracts/artifacts/artifact-runtime";
-import { ArtifactRuntimeDescriptor } from "../../../src/contracts/artifacts/artifact-runtime-descriptor";
+import {
+  ArtifactRuntimeDescriptor,
+  type ArtifactRuntimeTool,
+} from "../../../src/contracts/artifacts/artifact-runtime-descriptor";
 import type { ArtifactState } from "../../../src/contracts/artifacts/artifact-state";
 import {
   ArtifactRuntime,
@@ -696,6 +699,35 @@ describe("Independent artifact runtime", () => {
       }).pipe(Effect.provide(f.layer));
     },
   );
+
+  it.effect.each<{
+    slow: string;
+    inputSchema: ArtifactRuntimeTool["inputSchema"];
+    input: Schema.Json;
+  }>([
+    {
+      slow: "a pattern",
+      inputSchema: { type: "string", pattern: "^(a+)+$" },
+      input: "a".repeat(40) + "!",
+    },
+    {
+      slow: "a comparison of every pair",
+      inputSchema: { type: "array", uniqueItems: true },
+      input: Array.from({ length: 100_000 }, (_, index) => ({ index })),
+    },
+  ])("gives up on a JSON schema with $slow that would block Cake", ({ inputSchema, input }) => {
+    const f = fixture();
+    const tools = [{ name: "refresh", description: "Slow", inputSchema, outputSchema: true }];
+    return Effect.gen(function* () {
+      const service = yield* ArtifactRuntime;
+      yield* service.setHost(f.host);
+      const failed = yield* service
+        .call({ target: { ...target, runtime: { ...runtime, tools } }, name: "refresh", input })
+        .pipe(Effect.flip);
+      expect(failed.message).toContain("could not be checked against its JSON schema");
+      expect(f.commands).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  });
 
   it.effect("keeps data across backend runtime disposal and reacquisition", () => {
     const f = fixture();

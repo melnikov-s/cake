@@ -5,7 +5,7 @@ For independent executable logic, not ordinary widget rendering or chat output.
 ## Identity and retention
 
 Use `artifacts.globals` for retained identities and `artifacts.viewing` for visible/active references in the correct window, including fullscreen. Do not assume the creator's artifact is what "this" means.
-Inspect with `artifacts.inspect`, discover typed handlers with `artifacts.tools`, invoke `artifacts.call({lineageId,name,input})`. Handlers work with the view closed. `artifacts.tools` also lists `views`: open views with [tools of their own](widget-sdk.md#tools-of-an-open-view) for live state. A runtime tool wins over a view's tool of the same name unless the call names a `view`. Private saved-state replacement is not a semantic API.
+Inspect with `artifacts.inspect`, discover typed handlers with `artifacts.tools`, invoke `artifacts.call({lineageId,name,input})`. A call fails if checking its input or result against the tool's JSON Schema takes longer than a second. Handlers work with the view closed. `artifacts.tools` also lists `views`: open views with [tools of their own](widget-sdk.md#tools-of-an-open-view) for live state. A runtime tool wins over a view's tool of the same name unless the call names a `view`. Private saved-state replacement is not a semantic API.
 `artifacts.set-global({lineageId,global:true})` retains any artifact kind independently of creator deletion. Global does not mean installed app: use Library, pinning and fullscreen.
 `artifacts.delete` stops execution, removes schedules and deletes Cake-owned artifact data, not arbitrary outside files. Titles/descriptions are metadata.
 

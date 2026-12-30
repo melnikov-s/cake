@@ -6,6 +6,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-contract";
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
+import { Queue, Effect, Schema, Stream } from "effect";
+import {
+  type applicationEventSchema,
+  type surfaceEventSchema,
+} from "../../../src/contracts/application/cake-rpc-contract";
+import { observeApplicationEvents } from "../../../src/renderer/observers/application-events";
+import {
+  observeArtifactWindowClose,
+  observeSurfaceEvents,
+} from "../../../src/renderer/observers/surface-events";
+import { observerClient, observerRuntime } from "./observers/observer-test-runtime";
 import type { Client } from "../../../src/renderer/client/Client";
 import { AppNotifications } from "../../../src/renderer/components/app-notifications";
 import { ArtifactHost } from "../../../src/renderer/components/artifact-host";
@@ -55,12 +66,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(options: { browserHost?: boolean; prompt?: Client["sessionChats"]["prompt"] } = {}) {
+function setup(
+  options: {
+    browserHost?: boolean;
+    prompt?: Client["sessionChats"]["prompt"];
+    flushWindowState?: () => Promise<void>;
+  } = {},
+) {
   const audio = spokenCapture([
     spoken("The budget is approved", 0),
     spoken("and the date is open", 0),
   ]);
   const widgets = runningWidgets(minutes);
+  const respondFlush = vi.fn<Client["windowState"]["respondFlush"]>(async () => undefined);
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(
     options.prompt ?? (async () => TurnId.make(crypto.randomUUID())),
   );
@@ -71,11 +89,13 @@ function setup(options: { browserHost?: boolean; prompt?: Client["sessionChats"]
       sessionSummary({ sessionId: "release", projectPath: "/project", title: "Release" }),
     ],
     browserHost: options.browserHost,
+    flushWindowState: options.flushWindowState,
     microphone: audio.speech.microphone,
     client: {
       dictation: audio.speech.dictation,
       inlineWidgets: { open: widgets.open },
       sessionChats: { prompt },
+      windowState: { respondFlush },
       electron: { setFullscreenSurfaceOpen: async () => undefined },
       artifacts: {
         stateRead: async () => ({ lineageId, version: 0, value: null }),
@@ -136,6 +156,22 @@ function setup(options: { browserHost?: boolean; prompt?: Client["sessionChats"]
     audio,
     widgets,
     prompt,
+    respondFlush,
+    /** Holds back the end of voice mode, which every start waits for. */
+    holdVoiceMode() {
+      const ended = Promise.withResolvers<void>();
+      vi.spyOn(root.conversationModeStore, "exit").mockReturnValue(ended.promise);
+      return () =>
+        act(async () => {
+          ended.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+    },
+    /** A button that does nothing by itself, so that the test decides what its click is used for. */
+    async click(view: { api: WidgetApi }) {
+      await act(() => view.api.actions.set([{ id: "go", label: "Go", onSelect() {} }]));
+      await press("Go");
+    },
     show,
     press,
     notifications,
@@ -257,6 +293,100 @@ it("starts the microphone only after a real click on the toolbar of the same vie
   expect(test.audio.listening).toBe(false);
 });
 
+it("lets a click act only in the chat in which it was made", async () => {
+  using test = setup();
+  const view = await test.show();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.click(view);
+  view.update({ openedFrom: "release" });
+  await expect(view.api.chat.send({ text: "For planning" })).rejects.toThrow("only after the user");
+  await expect(view.api.dictation.start()).rejects.toThrow("only right after the user clicks");
+  // Coming back doesn't bring the click back either.
+  view.update({ openedFrom: "planning" });
+  await expect(view.api.chat.send({ text: "For planning" })).rejects.toThrow("only after the user");
+  await test.click(view);
+  await act(() => view.api.chat.send({ text: "For planning" }));
+  expect(test.prompt).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ sessionId: "planning" }),
+    expect.anything(),
+  );
+});
+
+it("sends once for one click, however often the recording is stopped", async () => {
+  using test = setup();
+  const view = await test.show();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.press("Take minutes");
+  await test.audio.wait(1_000);
+  const heard = Promise.withResolvers<void>();
+  test.audio.transcribeWords.mockImplementation(async (input) => {
+    await heard.promise;
+    return test.audio.recognize(input);
+  });
+  await test.click(view);
+  const stops = [view.api.dictation.stop(), view.api.dictation.stop()];
+  await act(() => view.api.chat.send({ text: "First" }));
+  await act(async () => {
+    heard.resolve();
+    await Promise.all(stops);
+  });
+  await expect(view.api.chat.send({ text: "Second" })).rejects.toThrow("only after the user");
+
+  // Nothing waits anymore, so asking again wins no time.
+  await test.click(view);
+  await test.audio.wait(50_000);
+  await act(async () => void (await view.api.dictation.stop()));
+  await test.audio.wait(20_000);
+  await expect(view.api.chat.send({ text: "Late" })).rejects.toThrow("only after the user");
+  expect(test.prompt).toHaveBeenCalledOnce();
+});
+
+it("gives a click on Send more time while Cake writes down the last words", async () => {
+  using test = setup();
+  const view = await test.show();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.press("Take minutes");
+  await test.audio.wait(1_000);
+  const heard = Promise.withResolvers<void>();
+  test.audio.transcribeWords.mockImplementation(async (input) => {
+    await heard.promise;
+    return test.audio.recognize(input);
+  });
+  await test.click(view);
+  const stopped = view.api.dictation.stop();
+  await test.audio.wait(55_000);
+  await act(async () => {
+    heard.resolve();
+    await stopped;
+  });
+  await test.audio.wait(10_000);
+  await act(() => view.api.chat.send({ text: "Slow words" }));
+  expect(test.prompt).toHaveBeenCalledOnce();
+});
+
+it.each(["reload", "chat change", "another widget"] as const)(
+  "drops a start that waits for voice mode to end after a %s",
+  async (event) => {
+    using test = setup();
+    const view = await test.show();
+    const other = await test.show({ record: record("agenda") });
+    await waitFor(() =>
+      expect(other.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy(),
+    );
+    const voiceModeEnded = test.holdVoiceMode();
+    await test.press("Take minutes");
+    expect(test.audio.listening).toBe(false);
+    if (event === "reload") await test.widgets.load(view.frame);
+    else if (event === "chat change") view.update({ openedFrom: "release" });
+    else await test.press("Take minutes", 1);
+    await voiceModeEnded();
+    const [one, two] = test.root.widgetViewsStore.views;
+    expect(one!.recording).toBeFalsy();
+    expect(Boolean(two!.recording?.active)).toBe(event === "another widget");
+    expect(test.audio.listening).toBe(event === "another widget");
+  },
+);
+
 it("says why recording is impossible in the browser app", async () => {
   using test = setup({ browserHost: true });
   const view = await test.show();
@@ -356,6 +486,167 @@ it("hands over the words of a view that closes, and holds the window while a rec
   expect(leaves()).toBe(true);
 });
 
+it("keeps the sound of a closed widget until its words are written down", async () => {
+  using test = setup();
+  const view = await test.show();
+  test.notifications();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  test.audio.transcribeWords.mockRejectedValue(new Error("The engine crashed"));
+  await test.press("Take minutes");
+  await test.audio.wait(1_000);
+  view.unmount();
+  await screen.findByText("Cake could not write down all of it: The engine crashed");
+  expect(screen.queryByText("No words were recognized.")).toBeNull();
+  const leave = new Event("beforeunload", { cancelable: true });
+  act(() => void window.dispatchEvent(leave));
+  expect(leave.defaultPrevented).toBe(true);
+
+  const kept = within(screen.getByRole("group", { name: "Recording in Minutes" }));
+  await userEvent.click(kept.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(kept.getByText("Not written down")).toBeTruthy());
+  test.audio.transcribeWords.mockImplementation(test.audio.recognize);
+  await userEvent.click(
+    within(screen.getByRole("group", { name: "Recording in Minutes" })).getByRole("button", {
+      name: "Try again",
+    }),
+  );
+  await screen.findByText("Your words are kept here.");
+  const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await userEvent.click(screen.getByRole("button", { name: "Copy words" }));
+  expect(written).toHaveBeenCalledWith("The budget");
+  expect(test.root.widgetViewsStore.views).toHaveLength(0);
+});
+
+it("shows Cake's Stop button elsewhere while something covers the toolbar", async () => {
+  using test = setup();
+  const view = await test.show();
+  test.notifications();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  // jsdom has no layout, so it can't tell what is on top.
+  let cover: Element | undefined;
+  const toolbar = () =>
+    view.container.querySelector("[data-slot=widget-toolbar] [role=group]:last-child")!;
+  const floating = () => document.querySelector<HTMLElement>("[data-slot=widget-recordings]");
+  Object.defineProperty(document, "elementsFromPoint", {
+    configurable: true,
+    value: () => [floating(), cover, toolbar()].filter(Boolean),
+  });
+  try {
+    await test.press("Take minutes");
+    await test.audio.wait(300);
+    expect(floating()).toBeNull();
+    cover = document.body.appendChild(document.createElement("div"));
+    await waitFor(() => expect(floating()).not.toBeNull());
+    cover.remove();
+    cover = undefined;
+    await waitFor(() => expect(floating()).toBeNull());
+    cover = document.body.appendChild(document.createElement("div"));
+    await waitFor(() => expect(floating()).not.toBeNull());
+    await userEvent.click(
+      within(floating()!).getByRole("button", { name: "Stop recording in Minutes" }),
+    );
+    expect(test.audio.listening).toBe(false);
+  } finally {
+    cover?.remove();
+    Reflect.deleteProperty(document, "elementsFromPoint");
+  }
+});
+
+it.each([
+  { window: "a main window", observe: observeSurfaceEvents },
+  { window: "a window with one artifact", observe: observeArtifactWindowClose },
+])("tells Cake about an open recording before it quits, in $window", async ({ observe }) => {
+  using test = setup();
+  const view = await test.show();
+  test.notifications();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  const events = Effect.runSync(Queue.unbounded<Schema.Schema.Type<typeof surfaceEventSchema>>());
+  const cancel = observe(
+    observerRuntime(observerClient({ events: { surfaces: () => Stream.fromQueue(events) } })),
+    test.root,
+  );
+  try {
+    const quit = async (requestId: string) => {
+      act(
+        () => void Queue.offerUnsafe(events, { type: "window-state-flush-requested", requestId }),
+      );
+      await waitFor(() =>
+        expect(test.respondFlush).toHaveBeenLastCalledWith(expect.objectContaining({ requestId })),
+      );
+    };
+    await quit("nothing open");
+    expect(test.respondFlush).toHaveBeenLastCalledWith({ requestId: "nothing open" });
+    await test.press("Take minutes");
+    await test.audio.wait(300);
+    await quit("recording");
+    expect(test.respondFlush).toHaveBeenLastCalledWith({
+      requestId: "recording",
+      recordings: ["Minutes"],
+    });
+    expect(test.audio.listening).toBe(false);
+    expect(await screen.findByText("Minutes still has a recording")).toBeTruthy();
+    // A second one, for which the first had to stop, is named as well.
+    const other = await test.show({ record: record("agenda") });
+    await waitFor(() =>
+      expect(other.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy(),
+    );
+    await test.press("Take minutes");
+    await test.audio.wait(300);
+    await quit("two recordings");
+    expect(test.respondFlush).toHaveBeenLastCalledWith({
+      requestId: "two recordings",
+      recordings: ["Minutes", "Minutes"],
+    });
+    expect(await screen.findByText("Minutes and Minutes still have recordings")).toBeTruthy();
+  } finally {
+    cancel();
+  }
+});
+
+it("lets Cake quit without asking for the window state of the drop-down chat", async () => {
+  using test = setup({ flushWindowState: () => Promise.reject(new Error("Saving is disabled")) });
+  const answer = async (savesWindowState: boolean) => {
+    test.respondFlush.mockClear();
+    const surfaces = () =>
+      Stream.make({ type: "window-state-flush-requested" as const, requestId: "quit" });
+    const cancel = observeSurfaceEvents(
+      observerRuntime(observerClient({ events: { surfaces } })),
+      test.root,
+      savesWindowState,
+    );
+    await waitFor(() => expect(test.respondFlush).toHaveBeenCalled());
+    cancel();
+    return test.respondFlush.mock.calls[0]![0];
+  };
+  expect(await answer(true)).toEqual({ requestId: "quit", error: "Saving is disabled" });
+  expect(await answer(false)).toEqual({ requestId: "quit" });
+});
+
+it("pauses a recording when the drop-down chat that shows it hides", async () => {
+  using test = setup();
+  const view = await test.show();
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  await test.press("Take minutes");
+  await test.audio.wait(300);
+  const events = Effect.runSync(
+    Queue.unbounded<Schema.Schema.Type<typeof applicationEventSchema>>(),
+  );
+  const cancel = observeApplicationEvents(
+    observerRuntime(observerClient({ events: { application: () => Stream.fromQueue(events) } })),
+    test.root,
+  );
+  try {
+    act(
+      () =>
+        void Queue.offerUnsafe(events, { type: "voice-stop-requested", cause: "window-hidden" }),
+    );
+    await waitFor(() => expect(test.audio.listening).toBe(false));
+    expect(test.root.widgetViewsStore.views[0]!.recording?.paused).toBe(true);
+  } finally {
+    cancel();
+  }
+});
+
 it("keeps the revision with the unsent recording until it is over", async () => {
   using test = setup();
   const view = await test.show();
@@ -383,6 +674,10 @@ it("rejects what a widget may not put on the toolbar or into a chat", async () =
     [{ ...action, label: "x".repeat(41) }],
     [{ ...action, label: "Two\nlines" }],
     [{ ...action, label: "\u202Egnidrocer potS" }],
+    [{ ...action, label: "■ Stop" }],
+    [{ ...action, label: "ＳＴＯＰ" }],
+    [{ ...action, label: "Stop the recording" }],
+    [{ ...action, label: "Discard" }],
     [{ ...action, icon: "stop" }],
     [{ ...action, icon: "<svg>" }],
     [{ ...action, disabled: "y".repeat(201) }],

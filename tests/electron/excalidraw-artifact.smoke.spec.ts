@@ -1636,6 +1636,30 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     await expect
       .poll(async () => (await reopened.element(stroke!.id))?.points)
       .toEqual(stroke!.points);
+
+    if (process.platform === "darwin" && process.arch === "arm64") {
+      // Last, because these messages push the drawing out of the chat's visible rows.
+      await installCaptureMicrophone(again);
+      const talk = again.getByRole("button", talkButton);
+      // Two recordings with the same words are two messages.
+      for (const count of [2, 3]) {
+        await again.evaluate(() => Reflect.deleteProperty(globalThis, "captureDictationProcessor"));
+        await talk.click();
+        await speakToCapture(again);
+        await expect
+          .poll(() =>
+            reopened.frame
+              .locator("body")
+              .evaluate(() => Reflect.get(globalThis, "cake").dictation.getSnapshot().text),
+          )
+          .toContain("buttons");
+        await reopened.frame.getByLabel(/^Temporary marks/).focus();
+        await again.keyboard.press("p");
+        await again.getByRole("button", { name: "Send", exact: true }).click();
+        await expect(talk).toBeVisible();
+        await expect.poll(() => cake.requests.length).toBe(count);
+      }
+    }
   } finally {
     await cake.remove();
   }

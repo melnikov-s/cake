@@ -37,7 +37,7 @@ const messageKey = (origin: WidgetItemOrigin, chat: WidgetViewChat, id: string) 
 
 /** Every widget that this window shows. They share one microphone and one way into a chat. */
 export class WidgetViewsStore extends Store<{
-  client: Pick<Client, "sessionChats" | "outbox" | "artifacts">;
+  client: Pick<Client, "sessionChats" | "artifacts">;
   dictation(): DictationStore;
   /** Ends dictation and voice mode in this window. */
   silence(): Promise<void>;
@@ -50,27 +50,36 @@ export class WidgetViewsStore extends Store<{
   private readonly sources = observable(new Map<string, WidgetViewSource>());
   private readonly closed = observable(new Set<string>());
   private readonly sends = observable(new Map<string, Promise<void>>());
-  private readonly refusals = observable(new Map<string, number>());
+  private claims = 0;
 
   constructor(props: WidgetViewsStore["props"]) {
     super(props);
     this.effect(() => {
       const closing = (event: BeforeUnloadEvent) => {
-        const view = this.open.find(({ recording }) => recording);
-        if (!view) return;
+        if (!this.holdRecordings().length) return;
         event.preventDefault();
         event.returnValue = "";
-        view.recording?.pause();
-        this.props.toasts.show({
-          tone: "warning",
-          title: `${view.title} still has a recording`,
-          message: "Send or discard it before you close this window.",
-          coalesceKey: "widget-recording-open",
-        });
       };
       window.addEventListener("beforeunload", closing);
       return () => window.removeEventListener("beforeunload", closing);
     });
+  }
+
+  /** The window is about to close. Pauses the recordings that would be lost and says whose they are. */
+  holdRecordings() {
+    const titles = this.views.filter(({ recording }) => recording).map(({ title }) => title);
+    if (!titles.length) return titles;
+    this.pauseRecordings();
+    const several = titles.length > 1;
+    this.props.toasts.show({
+      tone: "warning",
+      title: several
+        ? `${new Intl.ListFormat("en").format(titles)} still have recordings`
+        : `${titles[0]} still has a recording`,
+      message: `Send or discard ${several ? "them" : "it"} before you close this window.`,
+      coalesceKey: "widget-recording-open",
+    });
+    return titles;
   }
 
   get dictationUnavailable() {
@@ -94,6 +103,12 @@ export class WidgetViewsStore extends Store<{
       ({ recording, toolbarVisible }) => recording?.active && !toolbarVisible,
     );
   }
+  /** Recordings of closed widgets that Cake could not write down. Their sound is kept. */
+  get unwrittenRecordings() {
+    return this.views.filter(
+      ({ recording, props: { id } }) => this.closed.has(id) && recording?.recognitionError,
+    );
+  }
 
   show(id: string, source: WidgetViewSource) {
     this.closed.delete(id);
@@ -109,20 +124,47 @@ export class WidgetViewsStore extends Store<{
       return;
     }
     this.closed.add(id);
-    const { title } = view;
-    void view.leave().then((text) => {
-      if (this.signal.aborted || !this.closed.delete(id)) return;
-      this.sources.delete(id);
+    void this.handOver(view);
+  }
+  private async handOver(view: WidgetViewStore) {
+    const { text, error } = await view.heard();
+    // It can be shown again, or its recording discarded, in the meantime.
+    if (this.signal.aborted || !this.closed.has(view.props.id)) return;
+    const words = text && {
+      details: text,
+      action: { label: "Copy words", run: () => navigator.clipboard.writeText(text) },
+    };
+    const toast = {
+      title: `Recording in ${view.title} ended because the widget was closed`,
+      coalesceKey: `widget-recording-ended:${view.props.id}`,
+    };
+    if (error !== undefined) {
       this.props.toasts.show({
-        tone: "warning",
-        title: `Recording in ${title} ended because the widget was closed`,
-        message: text ? "Your words are kept here." : "No words were recognized.",
-        ...(text && {
-          details: text,
-          action: { label: "Copy words", run: () => navigator.clipboard.writeText(text) },
-        }),
+        ...toast,
+        ...words,
+        tone: "error",
+        message: `Cake could not write down all of it: ${error}`,
       });
+      return;
+    }
+    this.forget(view);
+    this.props.toasts.show({
+      ...toast,
+      ...words,
+      tone: "warning",
+      message: text ? "Your words are kept here." : "No words were recognized.",
     });
+  }
+  /** Reads the recording of a closed widget again. */
+  async writeDown(view: WidgetViewStore) {
+    // Something else may take the speech engine first. The recording then stays as it is.
+    await view.readAgain().catch(() => undefined);
+    await this.handOver(view);
+  }
+  /** Drops a closed widget with its recording. */
+  forget({ props: { id } }: WidgetViewStore) {
+    this.closed.delete(id);
+    this.sources.delete(id);
   }
 
   /** What agents can call in this window. */
@@ -154,10 +196,18 @@ export class WidgetViewsStore extends Store<{
   /** Only one thing in Cake listens at a time. Other windows notice the claim by themselves. */
   async claimMicrophone(owner: WidgetViewStore) {
     this.stopRecordings("Another widget", owner);
+    const { claims } = this;
     await this.props.silence();
+    // Voice mode takes a moment to end. Whatever asked for the microphone last gets it.
+    if (this.claims !== claims) throw new Error("Something else started listening.");
   }
   stopRecordings(taker?: string, except?: WidgetViewStore) {
+    this.claims++;
     for (const view of this.views) if (view !== except) view.recording?.yieldEngine(taker);
+  }
+  pauseRecordings() {
+    this.claims++;
+    for (const { recording } of this.views) recording?.pause();
   }
 
   /** The delivery of this message, if it is on its way or done. */
@@ -181,24 +231,16 @@ export class WidgetViewsStore extends Store<{
     const { client, toasts } = this.props;
     const attachments = await readWidgetImages(message.images);
     const title = origin.title?.replace(/\s+/g, " ").trim() || origin.lineageId;
-    const refusals = this.refusals.get(key) ?? 0;
-    try {
-      await client.sessionChats.prompt(
-        {
-          sessionId: chat.sessionId,
-          clientId: await messageId(key, refusals),
-          text: `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${message.text}`.trim(),
-          attachments,
-          renderUserMessageAsMarkdown: false,
-        },
-        { signal: this.signal },
-      );
-    } catch (error) {
-      // An outbox fails only once Cake refused the message, and then never uses its ID again.
-      // Without one the answer may just have been lost, so the retry must repeat the ID.
-      if (client.outbox) this.refusals.set(key, refusals + 1);
-      throw error;
-    }
+    await client.sessionChats.prompt(
+      {
+        sessionId: chat.sessionId,
+        clientId: await messageId(key),
+        text: `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${message.text}`.trim(),
+        attachments,
+        renderUserMessageAsMarkdown: false,
+      },
+      { signal: this.signal },
+    );
     toasts.show({ title: `Sent to “${chat.title}”`, message: `From the widget ${title}.` });
   }
 }

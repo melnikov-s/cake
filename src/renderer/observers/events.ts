@@ -8,13 +8,18 @@ import { observeTerminalEvents } from "./terminal-events";
 import { observeVsCodeEvents } from "./vscode-events";
 
 /** Observes every fixed event channel for one renderer window. */
-export const observeEvents = (runtime: Runtime, projection: RootProjection, root: RootStore) => {
+export const observeEvents = (
+  runtime: Runtime,
+  projection: RootProjection,
+  root: RootStore,
+  savesWindowState: boolean,
+) => {
   const stop = [
     observeApplicationEvents(runtime, root),
     observeArtifactEvents(runtime, root),
     observeTerminalEvents(runtime, root),
     observeVsCodeEvents(runtime, root),
-    observeSurfaceEvents(runtime, root),
+    observeSurfaceEvents(runtime, root, savesWindowState),
   ];
   return () => {
     for (const cancel of stop) cancel();

@@ -61,6 +61,10 @@ export class ArtifactWindows {
     return { alreadyOpen: false };
   }
 
+  get all() {
+    return [...this.windows.values()].map(({ window }) => window);
+  }
+
   stop() {
     this.stopped = true;
     for (const { window } of this.windows.values()) {

@@ -213,7 +213,7 @@ async function mountDesktop(
   rendererStartupTiming("capture-overlays-setup-end");
   rendererStartupTiming("model-observers-start");
   const stopObservingModels = observeModels(runtime, projection, rootStore);
-  const stopObservingEvents = observeEvents(runtime, projection, rootStore);
+  const stopObservingEvents = observeEvents(runtime, projection, rootStore, !overlay);
   rendererStartupTiming("model-observers-end");
   rendererStartupTiming("app-controls-start");
   void (overlay ? startCakeChatOverlay(rootStore) : rootStore.initialize())

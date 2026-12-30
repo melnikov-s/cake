@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { WindowCloseAnswer } from "../../contracts/desktop/window-close-answer";
 import {
   WindowStateEncodeError,
   WindowStateMalformedDocumentError,
@@ -11,7 +12,7 @@ import {
 /** Desktop-local presentation persistence, never shared backend state. */
 export const WindowStateRpc = RpcGroup.make(
   Rpc.make("windowState.respondFlush", {
-    payload: { requestId: Schema.String, error: Schema.optionalKey(Schema.String) },
+    payload: { requestId: Schema.String, ...WindowCloseAnswer.fields },
     error: Schema.String,
   }),
   Rpc.make("windowState.load", {

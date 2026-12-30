@@ -90,7 +90,8 @@ export interface MessageOutboxStoreProps {
  */
 export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private readonly entries: Entry[] = observable([]);
-  /** Every ID this page has kept. One that is gone was sent, taken back or forgotten. */
+  /** Every ID this page has kept. One that is gone was sent, taken back or forgotten. One that Cake
+   * refused is not here, so that whoever sent it can try again without a second copy arriving. */
   private readonly known = observable(new Set<string>());
   /** Those that must not be kept again: the person signed out, or another page has them. */
   private readonly forgotten = observable(new Set<string>());
@@ -388,7 +389,10 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       if (!this.signal.aborted && answer) this.settle(entry, () => entry.resolve(answer));
     } catch (error) {
       if (this.signal.aborted || !this.sending(entry)) return;
-      if (!entry.unattended) return this.settle(entry, () => entry.reject(error));
+      if (!entry.unattended) {
+        this.known.delete(entry.id);
+        return this.settle(entry, () => entry.reject(error));
+      }
       // Nobody is looking at this chat. Keep the message until it opens.
       entry.refusal = error instanceof Error ? error.message : String(error);
       this.save(entry);

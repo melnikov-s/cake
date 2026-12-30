@@ -11,6 +11,7 @@ import {
   cakeRpcSuccessSchemas,
   type CakeEvent,
 } from "../../../../src/contracts/application/cake-rpc-contract";
+import { decodeArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-lineage";
 import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
 import { ClientWorkspaces } from "../../../../src/services/clients/ClientWorkspaces";
@@ -26,6 +27,8 @@ const native = vi.hoisted(() => ({
   template: [] as MenuItemConstructorOptions[],
   applicationMenu: null as Menu | null,
   destroyed: false,
+  /** Of the next window. */
+  ids: { window: 1, contents: 42 },
   windowShows: [] as (boolean | undefined)[],
   activations: [] as string[],
   confirm: vi.fn(async () => ({ response: 0 })),
@@ -45,9 +48,9 @@ const native = vi.hoisted(() => ({
 }));
 vi.mock("electron", () => ({
   BrowserWindow: class extends EventEmitter {
-    id = 1;
+    id = native.ids.window;
     webContents = Object.assign(new EventEmitter(), {
-      id: 42,
+      id: native.ids.contents,
       setWindowOpenHandler: native.openHandler,
       replaceMisspelling: native.replaceMisspelling,
       getURL: () => "file:///index.html",
@@ -973,6 +976,55 @@ describe("ElectronLive client state", () => {
         yield* electron.closeWindow(1);
         expect(native.destroyed).toBe(true);
       }),
+  );
+
+  it.effect("asks before quitting ends a widget's recording, in every kind of window", () =>
+    Effect.gen(function* () {
+      vi.stubEnv("CAKE_ELECTRON_SMOKE", "1");
+      native.destroyed = false;
+      native.confirm.mockClear();
+      native.confirm.mockResolvedValue({ response: 0 });
+      const context = yield* Layer.build(live);
+      const electron = Context.get(context, Electron);
+      const recording = new Map<number, string[]>();
+      yield* electron.start({
+        ...windowLifecycle,
+        flushWindowState: (id) => Effect.succeed(recording.get(id)),
+      });
+      native.fromId.mockReturnValue({ isDestroyed: () => false });
+      native.ids = { window: 2, contents: 43 };
+      yield* electron.openArtifactWindow(1, { lineageId: decodeArtifactLineageId("minutes") });
+      native.ids = { window: 1, contents: 42 };
+      expect(yield* electron.prepareToQuit({ unattended: false })).toBe(true);
+      expect(native.confirm).not.toHaveBeenCalled();
+      const connections = Context.get(context, ClientConnections);
+      for (const contents of [42, 43]) {
+        recording.clear();
+        recording.set(
+          connections.forNative(contents)!,
+          contents === 42 ? ["Minutes", "Agenda"] : ["Minutes"],
+        );
+        native.confirm.mockResolvedValue({ response: 0 });
+        expect(yield* electron.prepareToQuit({ unattended: false })).toBe(false);
+        expect(native.confirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ webContents: expect.objectContaining({ id: contents }) }),
+          expect.objectContaining({
+            message:
+              contents === 42
+                ? "Quit and lose the recordings in “Minutes” and “Agenda”?"
+                : "Quit and lose the recording in “Minutes”?",
+            buttons: ["Keep open", "Quit and discard"],
+            cancelId: 0,
+          }),
+        );
+        native.confirm.mockResolvedValue({ response: 1 });
+        expect(yield* electron.prepareToQuit({ unattended: false })).toBe(true);
+      }
+      // Nobody may be there to answer when Cake restarts itself.
+      expect(yield* electron.prepareToQuit({ unattended: true })).toBe(true);
+      expect(native.confirm).toHaveBeenCalledTimes(4);
+      yield* electron.stop();
+    }),
   );
 
   it.effect("native window closure reads and releases the shared workspace authority", () =>

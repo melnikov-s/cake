@@ -55,9 +55,26 @@ const line = (maximum: number) =>
     ),
   );
 
+/** What Cake's own recording controls say. Beside them, the same words would pass for Cake's. */
+const cakeControl = /^(stop|discard)$|\b(stop|discard|end)\b.*\brecording\b/;
+const actionLabel = line(40).check(
+  Schema.makeFilter(
+    (value) =>
+      // Compatibility forms cover look-alikes such as full-width letters. Symbols imitate icons.
+      !cakeControl.test(
+        value
+          .normalize("NFKD")
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}]+/gu, " ")
+          .trim(),
+      ) ||
+      "is the name of a Cake control; name what this widget does, for example “Finish minutes”",
+  ),
+);
+
 const WidgetAction = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[\w.:-]{1,64}$/)),
-  label: line(40),
+  label: actionLabel,
   description: Schema.optional(line(200)),
   icon: Schema.optional(Schema.Literals(widgetActionIcons)),
   /** A text says why. */

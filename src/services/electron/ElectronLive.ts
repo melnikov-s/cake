@@ -14,6 +14,7 @@ import {
   webContents,
   type App,
   type MenuItemConstructorOptions,
+  type MessageBoxOptions,
   type WebContents,
 } from "electron";
 import { createModifierTapTracker } from "../../contracts/application/modifier-tap";
@@ -653,6 +654,30 @@ const makeElectronService = (
     }
   };
 
+  /** The first button keeps the window. */
+  const confirmLoss = Effect.fn("Electron.confirmLoss")(function* (
+    window: BrowserWindow,
+    question: Pick<MessageBoxOptions, "title" | "message" | "detail" | "buttons">,
+  ) {
+    const options = { ...question, type: "warning", defaultId: 0, cancelId: 0 } as const;
+    const inOverlay = overlay.owns(window);
+    const lose = yield* Effect.tryPromise({
+      try: () => {
+        // The drop-down hides once it loses the keyboard, and would take the question with it.
+        return inOverlay ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options);
+      },
+      catch: electronError,
+    }).pipe(
+      Effect.map(({ response }) => response === 1),
+      Effect.catch((failure) =>
+        Effect.logError("Could not confirm the loss of unsaved work", failure).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+    if (!lose && inOverlay) overlay.show();
+    return lose;
+  });
   const prepareWindowClose = Effect.fn("Electron.prepareWindowClose")(function* (
     window: BrowserWindow,
     quitting: boolean,
@@ -662,35 +687,40 @@ const makeElectronService = (
     return yield* lifecycle()
       .flushWindowState(connectionForWindow(window))
       .pipe(
-        Effect.as(true),
+        Effect.flatMap((recordings) => {
+          // Closing one window asks in its page. Quitting destroys the windows without that.
+          if (!recordings?.length || !quitting) return Effect.succeed(true);
+          if (unattended)
+            return Effect.logWarning("An open widget recording ended with the restart").pipe(
+              Effect.as(true),
+            );
+          if (!overlay.owns(window)) bringForward(window);
+          const widgets = recordings.map((title) => `“${title.slice(0, 80)}”`);
+          const [only] = widgets;
+          return confirmLoss(window, {
+            title: "Recording not sent",
+            message:
+              widgets.length === 1
+                ? `Quit and lose the recording in ${only}?`
+                : `Quit and lose the recordings in ${new Intl.ListFormat("en").format(widgets)}?`,
+            detail: "Keep Cake open to send what was recorded.",
+            buttons: ["Keep open", "Quit and discard"],
+          });
+        }),
         Effect.catch((error) => {
           if (unattended)
             return Effect.logWarning(
               "Window state could not be saved before the restart",
               error,
             ).pipe(Effect.as(true));
-          return Effect.tryPromise({
-            try: () =>
-              dialog.showMessageBox(window, {
-                type: "warning",
-                title: "Window state could not be saved",
-                message: quitting
-                  ? "Quit without saving the latest window settings?"
-                  : "Close without saving the latest window settings?",
-                detail: error.message,
-                buttons: ["Keep open", quitting ? "Quit without saving" : "Close without saving"],
-                defaultId: 0,
-                cancelId: 0,
-              }),
-            catch: electronError,
-          }).pipe(
-            Effect.map(({ response }) => response === 1),
-            Effect.catch((failure) =>
-              Effect.logError("Could not confirm unsaved window close", failure).pipe(
-                Effect.as(false),
-              ),
-            ),
-          );
+          return confirmLoss(window, {
+            title: "Window state could not be saved",
+            message: quitting
+              ? "Quit without saving the latest window settings?"
+              : "Close without saving the latest window settings?",
+            detail: error.message,
+            buttons: ["Keep open", quitting ? "Quit without saving" : "Close without saving"],
+          });
         }),
       );
   });
@@ -992,7 +1022,12 @@ const makeElectronService = (
       }
     }),
     prepareToQuit: Effect.fn("Electron.prepareToQuit")(function* ({ unattended }) {
-      for (const window of windows.values())
+      const dropDown = overlay.existingWindow;
+      for (const window of [
+        ...windows.values(),
+        ...artifactWindows.all,
+        ...(dropDown ? [dropDown] : []),
+      ])
         if (!(yield* prepareWindowClose(window, true, unattended))) return false;
       return true;
     }),

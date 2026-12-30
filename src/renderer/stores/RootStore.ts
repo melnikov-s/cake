@@ -435,10 +435,14 @@ export class RootStore extends Store<{
     return this.projectRailStore.overlayRight;
   }
 
+  /** Bottom edge of Cake's own controls for widget recordings, while they float over the window. */
+  widgetRecordingsBottom = 0;
+
   [NativeViewTopInsetContext.provide]() {
     return Math.max(
       this.terminalStore.editorTopInset,
       this.projectWorkbenchStore.presentationStore.headerMenuBottom,
+      this.widgetRecordingsBottom,
     );
   }
 

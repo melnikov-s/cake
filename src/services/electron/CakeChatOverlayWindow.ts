@@ -101,6 +101,11 @@ export class CakeChatOverlayWindow {
     return this.visible && this.window && !this.window.isDestroyed() ? this.window : undefined;
   }
 
+  /** Also while it is hidden. */
+  get existingWindow() {
+    return this.window;
+  }
+
   owns(window: BrowserWindow) {
     return this.window === window;
   }

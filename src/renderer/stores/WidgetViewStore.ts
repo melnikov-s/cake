@@ -28,6 +28,13 @@ export interface WidgetViewSource {
 }
 export type WidgetDictationControl = "start" | "pause" | "resume" | "stop" | "cancel";
 
+/** What one real click on Cake's toolbar allows, in the chat that the toolbar belonged to then. */
+interface Click {
+  readonly chat: string | undefined;
+  readonly mayListenUntil: number;
+  readonly maySendUntil: number;
+}
+
 /** A click on Cake's toolbar can start the microphone once, for the view that it belongs to. */
 const CLICK_LASTS_MS = 3_000;
 /** The same click also lets the view send one message. Preparing it takes a widget longer. */
@@ -49,13 +56,15 @@ export class WidgetViewStore extends Store<{
   readonly viewId = crypto.randomUUID();
   actions: readonly WidgetAction[] = [];
   tools: readonly ArtifactRuntimeTool[] = [];
-  /** False while the toolbar with Cake's Stop button is scrolled away or in a hidden tab. */
+  /** False while the toolbar with Cake's Stop button is scrolled away, hidden or covered. */
   toolbarVisible = true;
   /** One recording from start to cancel. */
   private recordingId?: string;
   private recordingChat?: string;
-  private clickedAt = Number.NEGATIVE_INFINITY;
-  private maySendUntil = Number.NEGATIVE_INFINITY;
+  /** Replaced by each use, so that whoever waited can tell whether it is still the same. */
+  private click?: Click;
+  /** Changes when a start that still waits for the microphone must not open it anymore. */
+  private startsCancelled = 0;
   private readonly calls = observable(new Map<string, (result: WidgetViewToolResult) => void>());
   private post?: (type: string, value: JsonValue) => void;
 
@@ -64,6 +73,7 @@ export class WidgetViewStore extends Store<{
     this.reaction(
       () => this.chat?.sessionId,
       (sessionId) => {
+        this.revokeClick();
         if (this.recording?.active && sessionId !== this.recordingChat)
           void this.recording.stop("This view now belongs to another chat, so recording stopped.");
       },
@@ -114,8 +124,7 @@ export class WidgetViewStore extends Store<{
     this.actions = [];
     this.tools = [];
     this.endCalls();
-    this.clickedAt = Number.NEGATIVE_INFINITY;
-    this.maySendUntil = Number.NEGATIVE_INFINITY;
+    this.revokeClick();
     if (this.recording?.active)
       void this.recording.stop("The widget reloaded, so recording stopped.");
   }
@@ -128,8 +137,12 @@ export class WidgetViewStore extends Store<{
     const action = this.actions.find((candidate) => candidate.id === id);
     if (!action || action.disabled) return;
     if (trusted) {
-      this.clickedAt = performance.now();
-      this.maySendUntil = this.clickedAt + CLICK_SENDS_MS;
+      const now = performance.now();
+      this.click = {
+        chat: this.chat?.sessionId,
+        mayListenUntil: now + CLICK_LASTS_MS,
+        maySendUntil: now + CLICK_SENDS_MS,
+      };
     }
     this.post?.("view-action", { id });
   }
@@ -142,13 +155,19 @@ export class WidgetViewStore extends Store<{
       coalesceKey: `widget-action:${this.props.id}`,
     });
   }
-  private get maySend() {
-    return performance.now() < this.maySendUntil;
+  private revokeClick() {
+    this.click = undefined;
+    this.startsCancelled++;
   }
-  private useClick() {
-    const recent = performance.now() - this.clickedAt < CLICK_LASTS_MS;
-    this.clickedAt = Number.NEGATIVE_INFINITY;
-    return recent;
+  /** The view may show another chat before the reaction above runs. */
+  private get currentClick() {
+    return this.click?.chat === this.chat?.sessionId ? this.click : undefined;
+  }
+  private useClick(kind: "mayListenUntil" | "maySendUntil") {
+    const click = this.currentClick;
+    if (!click || performance.now() >= click[kind]) return false;
+    this.click = { ...click, [kind]: Number.NEGATIVE_INFINITY };
+    return true;
   }
 
   setTools(tools: readonly ArtifactRuntimeTool[]) {
@@ -257,15 +276,18 @@ export class WidgetViewStore extends Store<{
   private authorizeMicrophone() {
     const { dictationUnavailable } = this.props.views;
     if (dictationUnavailable) throw new Error(dictationUnavailable);
-    if (!this.useClick()) throw new Error(needsClick);
+    if (!this.useClick("mayListenUntil")) throw new Error(needsClick);
   }
   private async start() {
     if (this.recording?.active) throw new Error("This widget is recording already.");
     this.authorizeMicrophone();
     this.recordingId = crypto.randomUUID();
     const recording = this.recording!;
-    await this.listen(recording, () => recording.start());
-    if (this.recording === recording && !recording.active && !recording.elapsedMs) this.discard();
+    try {
+      await this.listen(recording, () => recording.start());
+    } finally {
+      if (this.recording === recording && !recording.active && !recording.elapsedMs) this.discard();
+    }
   }
   private async resume() {
     const { recording } = this;
@@ -281,10 +303,17 @@ export class WidgetViewStore extends Store<{
     });
   }
   private async listen(recording: CaptureRecordingStore, open: () => Promise<void>) {
-    this.recordingChat = this.chat?.sessionId;
+    const { startsCancelled } = this;
+    const chat = this.chat?.sessionId;
+    this.recordingChat = chat;
     await this.props.views.claimMicrophone(this);
-    // It can be cancelled, closed or taken over in the meantime.
-    if (this.recording !== recording || !this.post) throw new Error("The recording was cancelled.");
+    // The user clicked for this document in this chat.
+    if (
+      this.recording !== recording ||
+      this.startsCancelled !== startsCancelled ||
+      this.chat?.sessionId !== chat
+    )
+      throw new Error("The recording was cancelled.");
     await open();
     if (recording.error && (recording.paused || !recording.active))
       throw new Error(recording.error);
@@ -294,29 +323,40 @@ export class WidgetViewStore extends Store<{
     if (!recording) throw new Error("There is no recording to stop.");
     if (!recording.active && recording.recognitionError) {
       // Reading the sound again takes the speech engine from whatever uses it now.
-      if (!this.useClick()) throw new Error(recording.recognitionError);
-      await this.props.views.claimMicrophone(this);
-      recording.retry();
+      if (!this.useClick("mayListenUntil")) throw new Error(recording.recognitionError);
+      await this.readAgain();
     }
-    const { maySend } = this;
+    const click = this.currentClick;
+    const waits = recording.active || recording.recognizing;
+    const maySend = click !== undefined && performance.now() < click.maySendUntil;
     await recording.stop();
     if (this.recording !== recording) throw new Error("The recording was cancelled.");
-    // The user's click on Send waits for Cake to write down the last words.
-    if (maySend) this.maySendUntil = performance.now() + CLICK_SENDS_MS;
+    // The user's click on Send waits for Cake to write down the last words. A click that was used
+    // or extended in the meantime stays as it is.
+    if (waits && maySend && this.click === click)
+      this.click = { ...click, maySendUntil: performance.now() + CLICK_SENDS_MS };
     if (recording.recognitionError) throw new Error(recording.recognitionError);
     return { ...this.speech, elapsedMs: recording.elapsedMs };
+  }
+  /** Reads the kept sound again after recognition failed. */
+  async readAgain() {
+    const { recording } = this;
+    await this.props.views.claimMicrophone(this);
+    if (!recording || this.recording !== recording) throw new Error("The recording was cancelled.");
+    recording.retry();
   }
   /** Also the user's Discard in Cake's toolbar. */
   discard() {
     this.recordingId = undefined;
     this.recordingChat = undefined;
   }
-  /** The view closed. Returns what was said, once all of it is written down. */
-  async leave() {
+  /** What was said, once all of it is written down or recognition gave up. */
+  async heard() {
     const { recording } = this;
-    if (!recording) return "";
-    await recording.stop();
-    return this.signal.aborted ? "" : this.speech.text;
+    await recording?.stop();
+    // The window can end in the meantime.
+    if (this.signal.aborted) return { text: "", error: undefined };
+    return { text: this.speech.text, error: recording?.recognitionError };
   }
 
   send(message: WidgetChatMessage) {
@@ -325,8 +365,7 @@ export class WidgetViewStore extends Store<{
     const { views } = this.props;
     const known = views.sent(this.source.origin, this.chat, message.id);
     if (known) return known;
-    if (!this.maySend) throw new Error(sendNeedsClick);
-    this.maySendUntil = Number.NEGATIVE_INFINITY;
+    if (!this.useClick("maySendUntil")) throw new Error(sendNeedsClick);
     return views.send(this.source.origin, this.chat, message);
   }
 }

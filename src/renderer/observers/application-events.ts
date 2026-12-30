@@ -57,6 +57,8 @@ export const observeApplicationEvents = (
       }
       if (event.type === "voice-stop-requested") {
         void root.conversationModeStore.exit(event.cause);
+        // Nobody could see that a widget in the hidden window still listens.
+        if (event.cause === "window-hidden") root.widgetViewsStore.pauseRecordings();
         return;
       }
       if (event.type === "integration-plugins-changed") {

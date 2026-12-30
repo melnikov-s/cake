@@ -24,6 +24,7 @@ import {
   observeCakeAppearance,
 } from "../observers";
 import { observeDictation } from "../observers/dictation";
+import { observeArtifactWindowClose } from "../observers/surface-events";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
 import type { Runtime } from "../runtime";
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
@@ -111,6 +112,7 @@ export async function mountArtifactWindow(
     observeApplicationState(runtime, rootStore),
     observeArtifactEvents(runtime, rootStore),
     observeDictation(runtime, rootStore.dictationStore),
+    observeArtifactWindowClose(runtime, rootStore),
   ];
   const showError = (error: unknown) =>
     rootStore.toastStore.show({

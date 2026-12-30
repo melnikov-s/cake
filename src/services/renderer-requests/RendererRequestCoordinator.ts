@@ -1,4 +1,5 @@
 import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
+import { WindowCloseAnswer } from "../../contracts/desktop/window-close-answer";
 import {
   Clock,
   Context,
@@ -99,13 +100,14 @@ export interface RendererRequestCoordinatorService {
     callId: string,
     result: WidgetViewToolResult,
   ) => Effect.Effect<void, RendererRequestCoordinatorError>;
+  /** Returns the widgets whose recordings would end with the window. */
   readonly requestWindowStateFlush: (
     connectionId: number,
-  ) => Effect.Effect<void, RendererRequestCoordinatorError>;
+  ) => Effect.Effect<readonly string[], RendererRequestCoordinatorError>;
   readonly respondWindowStateFlush: (
     connectionId: number,
     requestId: string,
-    error?: string,
+    answer: WindowCloseAnswer,
   ) => Effect.Effect<void, RendererRequestCoordinatorError>;
   /** Best-effort presentation only; never creates a pending request or controls admission. */
   readonly presentAgentAction: (notice: AgentActionNotice) => Effect.Effect<void>;
@@ -1220,7 +1222,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       requestWindowStateFlush: Effect.fn("RendererRequestCoordinator.requestWindowStateFlush")(
         function* (connectionId) {
           // A window that is still loading has nothing to save, and nobody to answer.
-          if (!clientEvents.hasListenedForSurfaces(connectionId)) return;
+          if (!clientEvents.hasListenedForSurfaces(connectionId)) return [];
           const requestId = crypto.randomUUID();
           const completion = yield* Deferred.make<JsonValue | undefined>();
           const entry: PendingRequest = {
@@ -1240,17 +1242,15 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
               ).pipe(Effect.ensuring(removePending(requestId)));
             }),
           );
-          if (result !== null)
-            return yield* coordinatorError(
-              "requestWindowStateFlush",
-              Schema.is(Schema.String)(result)
-                ? result
-                : "The window did not finish saving its settings",
-            );
+          const { error, recordings = [] }: WindowCloseAnswer = Schema.is(WindowCloseAnswer)(result)
+            ? result
+            : { error: "The window did not finish saving its settings" };
+          if (error !== undefined) return yield* coordinatorError("requestWindowStateFlush", error);
+          return recordings;
         },
       ),
       respondWindowStateFlush: Effect.fn("RendererRequestCoordinator.respondWindowStateFlush")(
-        function* (connectionId, requestId, error) {
+        function* (connectionId, requestId, answer) {
           const request = yield* Effect.try({
             try: () =>
               validateResponse(
@@ -1264,7 +1264,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
                 ? cause
                 : coordinatorError("respondWindowStateFlush", String(cause)),
           });
-          if (request) yield* complete(requestId, error ?? null);
+          if (request) yield* complete(requestId, { ...answer });
         },
       ),
       pendingUserInputs: requests.pendingUserInputs,

@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { WidgetAction, WidgetActionIcon } from "../../contracts/widgets/widget-view";
 import { captureTime } from "../../contracts/desktop/capture-text";
@@ -234,6 +241,17 @@ const RecordingStatus = observer(function RecordingStatus({ view }: { view: Widg
   );
 });
 
+const COVER_CHECK_MS = 250;
+/** False while the element is scrolled away, hidden, or under something else that Cake draws. */
+function uncovered(element: HTMLElement) {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  const top = document
+    .elementsFromPoint(x + width / 2, y + height / 2)
+    // The controls below stand in for this element, so they must not keep themselves alive.
+    .find((candidate) => !candidate.closest("[data-slot=widget-recordings]"));
+  return top !== undefined && element.contains(top);
+}
+
 /** What Cake shows for one widget view: the widget's buttons, and beside them Cake's own state. */
 export const WidgetToolbar = observer(function WidgetToolbar({
   view,
@@ -247,13 +265,15 @@ export const WidgetToolbar = observer(function WidgetToolbar({
   const recording = Boolean(view.recording);
   useEffect(() => {
     const element = status.current;
-    if (!recording || !element || !window.IntersectionObserver) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      view.toolbarVisible = entry?.isIntersecting ?? true;
-    });
-    observer.observe(element);
+    if (!recording || !element || !document.elementsFromPoint) return;
+    // No event tells that something covers the toolbar, such as a fullscreen message.
+    const check = () => {
+      view.toolbarVisible = uncovered(element);
+    };
+    check();
+    const timer = setInterval(check, COVER_CHECK_MS);
     return () => {
-      observer.disconnect();
+      clearInterval(timer);
       view.toolbarVisible = true;
     };
   }, [recording, view]);
@@ -281,22 +301,69 @@ export const WidgetToolbar = observer(function WidgetToolbar({
   );
 });
 
-/** Stop stays in reach while the widget that listens is scrolled away or behind another tab. */
-export const HiddenWidgetRecordings = observer(function HiddenWidgetRecordings() {
-  const { hiddenRecordings } = useStore(RootStore).widgetViewsStore;
-  if (!hiddenRecordings.length) return null;
+function RecordingCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="fixed top-[calc(60px+var(--safe-top))] left-1/2 z-50 flex -translate-x-1/2 flex-col gap-2">
+    <div
+      role="group"
+      aria-label={`Recording in ${title}`}
+      className="flex max-w-96 items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-3 text-popover-foreground shadow-md"
+    >
+      <span className="min-w-0 truncate text-xs">{title}</span>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Stop stays in reach while the widget that listens is scrolled away, covered or behind another tab.
+ * A recording that outlived its widget because Cake could not write it down is here as well.
+ */
+export const HiddenWidgetRecordings = observer(function HiddenWidgetRecordings() {
+  const root = useStore(RootStore);
+  const views = root.widgetViewsStore;
+  const { hiddenRecordings, unwrittenRecordings } = views;
+  const count = hiddenRecordings.length + unwrittenRecordings.length;
+  const controls = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    root.widgetRecordingsBottom = controls.current?.getBoundingClientRect().bottom ?? 0;
+    return () => {
+      root.widgetRecordingsBottom = 0;
+    };
+  }, [count, root]);
+  if (!count) return null;
+  return (
+    <div
+      ref={controls}
+      data-slot="widget-recordings"
+      // Above the undocked terminal and everything that opens over it.
+      className="fixed top-[calc(60px+var(--safe-top))] left-1/2 z-[120] flex -translate-x-1/2 flex-col gap-2"
+    >
+      {unwrittenRecordings.map((view) => (
+        <RecordingCard key={view.props.id} title={view.title}>
+          <span className="shrink-0 text-xs font-medium text-destructive">Not written down</span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => void views.writeDown(view)}
+          >
+            Try again
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            aria-label={`Discard the recording in ${view.title}`}
+            onClick={() => views.forget(view)}
+          >
+            Discard
+          </Button>
+        </RecordingCard>
+      ))}
       {hiddenRecordings.map((view) => (
-        <div
-          key={view.props.id}
-          role="group"
-          aria-label={`Recording in ${view.title}`}
-          className="flex max-w-96 items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-3 text-popover-foreground shadow-md"
-        >
-          <span className="min-w-0 truncate text-xs">{view.title}</span>
+        <RecordingCard key={view.props.id} title={view.title}>
           <RecordingStatus view={view} />
-        </div>
+        </RecordingCard>
       ))}
     </div>
   );
