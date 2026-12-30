@@ -9,7 +9,6 @@ import type { VisualCaptureScenario } from "./scenarios";
 
 const states = [
   "default",
-  "default-later",
   "long-title",
   "attention",
   "attention-long-title",
@@ -85,7 +84,7 @@ export function createTodoRecommendationScenario(
   return {
     name: "todo-recommendation",
     description:
-      "The next to-do above the message box: one that needs the user, else a suggested one, with their menus, long titles and after two skips",
+      "The next to-do above the message box: one that needs the user, else a suggested one, with the menu of Later, long titles and after two skips",
     states,
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
@@ -135,42 +134,43 @@ export function createTodoRecommendationScenario(
       await openProjectChat(page);
       const bar = page.getByRole("group", { name: "Next to-do" });
       const later = bar.getByRole("button", { name: "Later", exact: true });
-      const putAside = async (action: "Clear attention" | "Skip for now") => {
+      const skip = bar.getByRole("button", { name: "Skip", exact: true });
+      const clearAttention = async () => {
         await later.click({ timeout: 1_000 });
-        await page.getByRole("menuitem", { name: action }).click({ timeout: 1_000 });
+        await page.getByRole("menuitem", { name: "Clear attention" }).click({ timeout: 1_000 });
       };
       await expect(bar).toContainText("Needs you");
       await expect(bar).toContainText(waiting[0][0]);
       if (state === "attention-long-title") {
-        await putAside("Clear attention");
+        await clearAttention();
         await expect(bar).toContainText(waiting[1][0]);
       }
       if (!state.startsWith("attention")) {
         for (const [title] of waiting) {
           await expect(bar).toContainText(title);
           await expect(later).not.toHaveAttribute("aria-disabled");
-          await putAside("Clear attention");
+          await clearAttention();
           await expect(bar).not.toContainText(title);
         }
         await expect(bar).toContainText("Suggested");
         await expect(bar).toContainText(search.title);
       }
       if (state === "long-title") {
-        await expect(later).not.toHaveAttribute("aria-disabled");
-        await putAside("Skip for now");
+        await expect(skip).not.toHaveAttribute("aria-disabled");
+        await skip.click();
         await expect(bar).toContainText(long.title);
       }
       if (state === "asks-to-close") {
         const keep = bar.getByRole("button", { name: "Keep" });
-        // Every to-do once, then the first one again.
+        // Every to-do twice, then the first one again.
         await expect(async () => {
-          if (!(await keep.isVisible())) await putAside("Skip for now");
+          if (!(await keep.isVisible())) await skip.click({ timeout: 1_000 });
           await expect(keep).toBeVisible({ timeout: 300 });
         }).toPass({ timeout: 20_000 });
         await expect(bar).toContainText(search.title);
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
-      if (state.endsWith("later")) {
+      if (state === "attention-later") {
         await later.click();
         await expect(page.getByRole("menuitem", { name: "15 minutes" })).toBeVisible();
       }

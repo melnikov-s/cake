@@ -761,9 +761,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 scope !== "side-chat" &&
                 [
                   "## Composer recommendation",
-                  "While no to-do needs attention, the user sees one open to-do above the message box, labelled “Suggested”, and opens, skips, snoozes or closes it there; the <cake-subject> note names it. While one needs attention, they see only that there, labelled “Needs you”.",
+                  "While no to-do needs attention, the user sees one open to-do above the message box, labelled “Suggested”, and opens, skips or closes it there; the <cake-subject> note names it. While one needs attention, they see only that there, labelled “Needs you”.",
                   'You set the order: cake {command:"todos.recommend", input:{items:[{id, reason, nextStep}], replace?}}, best first. input:{} only reads it.',
                   "Unless the user told you otherwise: first what they said is urgent; then what only waits for them, a finished design that needs a yes before an open question; then confirmed problems, most harmful first; then what can be closed.",
+                  "A to-do the user skipped stays last, also when you rank it. Only if they ask for it again, rank it with bringBack:true.",
                   "nextStep is something the user can do or say, never agent work described as theirs.",
                   "If the result has mayBeOld for a to-do, its Latest update can be out of date. Check those sessions before you tell the user that it waits for them, and correct or close the to-do first.",
                   "Update it during a turn you are already in, after your to-do edits, when something changes what the user should do next, such as a to-do that starts or stops waiting for them. When a ranked to-do changes, your reason for it is outdated and no longer shown. After your list, Cake goes on with the oldest.",

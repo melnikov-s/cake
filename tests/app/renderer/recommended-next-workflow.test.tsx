@@ -185,7 +185,7 @@ async function backend(items: ProjectTodo[]) {
   };
 }
 
-it("always recommends one, goes on with X, and shows the same in every window", async () => {
+it("always recommends one, goes on with Skip, and shows the same in every window", async () => {
   const cake = await backend([todo(11, "Icons"), todo(12, "Search"), todo(13, "Build")]);
   const first = await cake.openWindow();
   const second = await cake.openWindow();
@@ -195,32 +195,79 @@ it("always recommends one, goes on with X, and shows the same in every window", 
   };
   await both("Icons");
   expect(first.pill()?.textContent).toContain("Open since Nov 1, 2026.");
-  await first.press("Skip for now");
-  await both("Search");
-  await second.press("Skip for now");
-  await both("Build");
-  await first.press("Skip for now");
-  // Each was skipped once, so they come around again. A second X asks whether to close it.
-  await both("Icons");
-  await second.press("Skip for now");
-  await waitFor(() => expect(first.ui.getByRole("button", { name: "Keep" })).toBeTruthy());
+  // One button, and no menu behind it.
+  expect(
+    within(first.pill()!)
+      .getAllByRole("button")
+      .map((button) => button.ariaLabel ?? button.textContent),
+  ).toEqual(["Suggested: Icons", "Skip"]);
+  // The second skip puts each last too. Nothing asks before its turn comes again.
+  for (const turn of ["Icons", "Search", "Build", "Icons", "Search", "Build"]) {
+    await both(`Suggested${turn}Open since`);
+    await first.press("Skip");
+  }
   await both("IconsClose it?");
-  expect(first.ui.queryByRole("button", { name: "Skip for now" })).toBeNull();
-  await first.press("Keep");
-  await both("Search");
-  await first.press("Skip for now");
+  expect(first.ui.queryByRole("button", { name: "Skip" })).toBeNull();
+  await second.press("Keep");
   await both("SearchClose it?");
   await second.press("Close");
-  await both("Build");
-  // Kept, so it takes two skips again.
-  await first.press("Skip for now");
   await both("BuildClose it?");
   await first.press("Close");
-  await both("Icons");
-  await first.press("Skip for now");
-  await waitFor(() => expect(first.ui.getByRole("button", { name: "Skip for now" })).toBeTruthy());
-  await both("SuggestedIcons");
+  // The only one left. Skipping it could show nothing else.
+  await both("SuggestedIconsOpen since");
+  const skip = first.ui.getByRole("button", { name: "Skip" });
+  await waitFor(() =>
+    expect(first.ui.getByRole("button", { name: "Suggested: Icons" }).ariaDisabled).not.toBe(
+      "true",
+    ),
+  );
+  expect(skip.ariaDisabled).toBe("true");
+  expect(skip.title).toBe("There is no other to-do to suggest");
+  fireEvent.click(skip);
+  expect(first.session.recommendationBusy).toBe(false);
+  expect(first.fixture.models.projects.find(scope)?.todoRecommendations.skips).toEqual({});
   expect(cake.submit).not.toHaveBeenCalled();
+});
+
+it("keeps a skipped to-do last when the chat's agent ranks it, until the user asks for it", async () => {
+  const cake = await backend([todo(11, "Icons"), todo(12, "Search"), todo(13, "Build")]);
+  const window = await cake.openWindow();
+  const entry = (index: number) => ({ id: id(index), reason: "Asked.", nextStep: "Try it." });
+  const rank = (...items: (ReturnType<typeof entry> & { bringBack?: boolean })[]) =>
+    act(() => cake.run(recommend(scope, { items })));
+  await window.shows("Icons");
+  await window.press("Skip");
+  await window.shows("Search");
+
+  const ranked = await rank(entry(11), entry(13));
+  expect(ranked.order.map(({ title }) => title)).toEqual(["Build", "Search", "Icons"]);
+  expect(ranked).toMatchObject({
+    shown: id(13),
+    skippedByUser: [{ id: id(11), title: "Icons" }],
+  });
+  await window.shows("Build");
+
+  const back = await rank({ ...entry(11), bringBack: true });
+  expect(back.shown).toBe(id(11));
+  expect(back).not.toHaveProperty("skippedByUser");
+  await window.shows("IconsAsked. Try it.");
+  // It is saved like any other entry.
+  expect(window.fixture.models.projects.find(scope)?.todoRecommendations).toEqual({
+    ranked: [11, 13].map((index) => ({ ...entry(index), revision: 0 })),
+    later: [],
+    skips: {},
+  });
+
+  // Once its turn came and the user discussed it, the agent can rank it again.
+  for (const title of ["Icons", "Build", "Search"]) {
+    await window.shows(title);
+    await window.press("Skip");
+  }
+  await window.press("Suggested: Icons");
+  await window.shows("Build");
+  await act(() => cake.runQueue());
+  expect((await rank(entry(11))).shown).toBe(id(11));
+  await window.shows("Icons");
 });
 
 it.each(["the rule", "the chat's agent"])(
@@ -297,7 +344,7 @@ it("shows only Needs attention while there is some, then the same recommendation
 
   await window.press("Clear attention: Decide");
   await window.shows("Icons");
-  await window.press("Skip for now");
+  await window.press("Skip");
   await window.shows("Search");
   const order = saved();
   expect(order).toMatchObject({ later: [id(11)], skips: { [id(11)]: 1 } });
@@ -362,8 +409,8 @@ it("dismisses one after another in the same place, but not one the user has not 
   await window.press("Clear attention: Build");
   // The recommendation takes the place, and is protected in the same way.
   await window.shows("Icons");
-  fireEvent.click(window.ui.getByRole("button", { name: "Skip for now" }));
-  await window.press("Skip for now");
+  fireEvent.click(window.ui.getByRole("button", { name: "Skip" }));
+  await window.press("Skip");
   await window.shows("Search");
   expect(window.fixture.models.projects.find(scope)?.todoRecommendations.skips).toEqual({
     [id(11)]: 1,
@@ -412,10 +459,9 @@ it("snoozes to the next one; the request returns behind the one that shows", asy
   await window.attends("Decide about Icons");
   await snooze("1 day");
 
-  // Then the recommendation, with the same choice.
+  // Then the recommendation, which has no Later. The to-do list still snoozes it.
   await window.shows("Build");
-  await snooze("1 week");
-  await window.shows("Later");
+  expect(window.ui.queryByRole("button", { name: "Later" })).toBeNull();
   expect(window.fixture.models.projects.find(scope)?.todoRecommendations).toMatchObject({
     later: [],
     skips: {},
@@ -491,8 +537,8 @@ it("brings back what the user removes from the queue, in every window, until it 
   await third.shows(pick);
   expect(saved()).toMatchObject({ later: [], skips: {} });
 
-  // X in the pill skips it, also after that.
-  await first.press("Skip for now");
+  // Skip puts it last, also after that.
+  await first.press("Skip");
   await both("Icons");
   expect(saved()).toMatchObject({ later: [id(12)], skips: { [id(12)]: 1 } });
 

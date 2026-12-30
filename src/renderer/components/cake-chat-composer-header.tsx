@@ -152,95 +152,50 @@ const rowClassName =
 const textClassName =
   "flex min-h-10 min-w-0 flex-1 items-center justify-start gap-2 px-1.5 py-1 text-left text-xs @max-[30rem]/next-todo:py-0 touch:min-h-11";
 
-/** One to-do to open or put aside. The controls keep their place above the message box from one
+const focusMessageBox = (session: CakeChatSessionStore) =>
+  session.conversationSessionStore.composerStore.draftStore.requestFocus();
+
+/** One to-do to open, before its controls. They keep their place above the message box from one
  * item to the next, however long the text is. */
-const NextLine = observer(function NextLine({
-  session,
+const NextLine = ({
   item,
   name,
   text,
   description,
-  list,
-  dismissLabel,
-  dismissMenuLabel,
   ready,
   opening = false,
   onOpen,
-  onDismiss,
+  children,
 }: {
-  session: CakeChatSessionStore;
   item: ProjectTodo;
   name: string;
   text: ReactNode;
   description: string | undefined;
-  list?: ReactNode;
-  dismissLabel: string;
-  dismissMenuLabel: string;
   ready: boolean;
   opening?: boolean;
   onOpen(): void;
-  onDismiss(): void;
-}) {
-  const toMessageBox = () =>
-    session.conversationSessionStore.composerStore.draftStore.requestFocus();
-  // Unlike disabled, this keeps keyboard focus.
-  const disabled = !ready || undefined;
-  const dismiss = () => {
-    onDismiss();
-    toMessageBox();
-  };
-  return (
-    <div className={rowClassName}>
-      <Button
-        variant="ghost"
-        iconSize="inline"
-        className={cn(textClassName, "h-auto rounded-sm whitespace-normal")}
-        aria-label={name}
-        aria-description={description}
-        aria-busy={opening || undefined}
-        aria-disabled={disabled}
-        title={description ? `${item.title} — ${description}` : item.title}
-        onClick={() => {
-          if (ready) onOpen();
-        }}
-      >
-        {text}
-      </Button>
-      {list}
-      <MenuButton
-        // Another item closes the menu of this one.
-        key={item.id}
-        tooltip="Show it again later"
-        ariaLabel="Later"
-        menuLabel={`Show later: ${textPreview(item.title)}`}
-        side="top"
-        items={[
-          ...snoozeMenuItems(item, session.todos, { onLeave: toMessageBox, notifyOnError: true }),
-          // Where there is no room for the button.
-          { label: dismissMenuLabel, onSelect: dismiss },
-        ]}
-        aria-disabled={disabled}
-        className="w-auto px-2 text-xs font-medium @max-[30rem]/next-todo:px-1.5"
-        onClick={(event) => {
-          if (!ready) event.preventDefault();
-        }}
-      >
-        Later
-      </MenuButton>
-      <IconButton
-        iconSize="inline"
-        tooltip={dismissLabel}
-        aria-disabled={disabled}
-        className="@max-[30rem]/next-todo:hidden"
-        onClick={() => {
-          if (ready) dismiss();
-        }}
-      >
-        <CloseIcon size={12} />
-      </IconButton>
-    </div>
-  );
-});
+  children: ReactNode;
+}) => (
+  <div className={rowClassName}>
+    <Button
+      variant="ghost"
+      iconSize="inline"
+      className={cn(textClassName, "h-auto rounded-sm whitespace-normal")}
+      aria-label={name}
+      aria-description={description}
+      aria-busy={opening || undefined}
+      // Unlike disabled, this keeps keyboard focus.
+      aria-disabled={!ready || undefined}
+      title={description ? `${item.title} — ${description}` : item.title}
+      onClick={() => {
+        if (ready) onOpen();
+      }}
+    >
+      {text}
+    </Button>
+    {children}
+  </div>
+);
 
 const NeedsYou = observer(function NeedsYou({
   session,
@@ -256,9 +211,14 @@ const NeedsYou = observer(function NeedsYou({
   const count = attentionItems.length;
   const reason = projectTodoAttentionDetail(item);
   const label = "Needs you";
+  const disabled = !ready || undefined;
+  const toMessageBox = () => focusMessageBox(session);
+  const clear = () => {
+    void todos.dismissAttention(item, { notifyOnError: true });
+    toMessageBox();
+  };
   return (
     <NextLine
-      session={session}
       item={item}
       name={`Open attention: ${item.title}`}
       description={reason}
@@ -270,51 +230,78 @@ const NeedsYou = observer(function NeedsYou({
           details={reason && textPreview(reason, 480)}
         />
       }
-      list={
-        count > 1 && (
-          <InsetSheet
-            name={`1 of ${count} to-dos that need you`}
-            className="border border-hairline @max-[30rem]/next-todo:px-1.5"
-            label={label}
-            busy={busy}
-            trigger={
-              <span className="flex whitespace-pre">
-                <span className="@max-[18rem]/next-todo:hidden">1 of </span>
-                <RollingCount
-                  count={count}
-                  changeKey={JSON.stringify(
-                    attentionItems.map((todo) => [
-                      todo.id,
-                      todo.title,
-                      projectTodoAttentionDetail(todo),
-                    ]),
-                  )}
-                />
-              </span>
-            }
-          >
-            {(close) => (
-              <>
-                <InsetSheetHeading label={label} count={count} />
-                <ConversationAttention
-                  todos={todos}
-                  activate={(todo) => {
-                    close();
-                    return session.activateAttention(todo);
-                  }}
-                />
-              </>
-            )}
-          </InsetSheet>
-        )
-      }
-      dismissLabel={`Clear attention: ${item.title}`}
-      dismissMenuLabel="Clear attention"
       ready={ready}
       opening={busy}
       onOpen={() => void session.activateAttention(item)}
-      onDismiss={() => void todos.dismissAttention(item, { notifyOnError: true })}
-    />
+    >
+      {count > 1 && (
+        <InsetSheet
+          name={`1 of ${count} to-dos that need you`}
+          className="border border-hairline @max-[30rem]/next-todo:px-1.5"
+          label={label}
+          busy={busy}
+          trigger={
+            <span className="flex whitespace-pre">
+              <span className="@max-[18rem]/next-todo:hidden">1 of </span>
+              <RollingCount
+                count={count}
+                changeKey={JSON.stringify(
+                  attentionItems.map((todo) => [
+                    todo.id,
+                    todo.title,
+                    projectTodoAttentionDetail(todo),
+                  ]),
+                )}
+              />
+            </span>
+          }
+        >
+          {(close) => (
+            <>
+              <InsetSheetHeading label={label} count={count} />
+              <ConversationAttention
+                todos={todos}
+                activate={(todo) => {
+                  close();
+                  return session.activateAttention(todo);
+                }}
+              />
+            </>
+          )}
+        </InsetSheet>
+      )}
+      <MenuButton
+        // Another item closes the menu of this one.
+        key={item.id}
+        tooltip="Show it again later"
+        ariaLabel="Later"
+        menuLabel={`Show later: ${textPreview(item.title)}`}
+        side="top"
+        items={[
+          ...snoozeMenuItems(item, todos, { onLeave: toMessageBox, notifyOnError: true }),
+          // Where there is no room for the button.
+          { label: "Clear attention", onSelect: clear },
+        ]}
+        aria-disabled={disabled}
+        className="w-auto px-2 text-xs font-medium @max-[30rem]/next-todo:px-1.5"
+        onClick={(event) => {
+          if (!ready) event.preventDefault();
+        }}
+      >
+        Later
+      </MenuButton>
+      <IconButton
+        iconSize="inline"
+        tooltip={`Clear attention: ${item.title}`}
+        aria-disabled={disabled}
+        className="@max-[30rem]/next-todo:hidden"
+        onClick={() => {
+          if (ready) clear();
+        }}
+      >
+        <CloseIcon size={12} />
+      </IconButton>
+    </NextLine>
   );
 });
 
@@ -328,7 +315,7 @@ const Suggested = observer(function Suggested({
   ready: boolean;
 }) {
   const { todos } = session;
-  const { item, reason, nextStep, asksToClose } = recommendation;
+  const { item, reason, nextStep, asksToClose, canSkip } = recommendation;
   const title = textPreview(item.title);
   if (asksToClose)
     return (
@@ -355,7 +342,7 @@ const Suggested = observer(function Suggested({
           onClick={() => {
             if (!ready) return;
             void session.answerRecommendation(recommendation, "keep");
-            session.conversationSessionStore.composerStore.draftStore.requestFocus();
+            focusMessageBox(session);
           }}
         >
           Keep
@@ -365,16 +352,27 @@ const Suggested = observer(function Suggested({
   const details = textPreview(`${reason} ${nextStep}`, 480);
   return (
     <NextLine
-      session={session}
       item={item}
       name={`Suggested: ${title}`}
       description={details}
       text={<NextText title={title} details={details} />}
-      dismissLabel="Skip for now"
-      dismissMenuLabel="Skip for now"
       ready={ready}
       onOpen={() => void session.openRecommendedTodo(item.id)}
-      onDismiss={() => void session.answerRecommendation(recommendation, "skip")}
-    />
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        className={cn("shrink-0 px-2 @max-[30rem]/next-todo:px-1.5", !canSkip && "opacity-45")}
+        aria-disabled={!ready || !canSkip || undefined}
+        title={canSkip ? "Show it again after all others" : "There is no other to-do to suggest"}
+        onClick={() => {
+          if (!ready || !canSkip) return;
+          void session.answerRecommendation(recommendation, "skip");
+          focusMessageBox(session);
+        }}
+      >
+        Skip
+      </Button>
+    </NextLine>
   );
 });

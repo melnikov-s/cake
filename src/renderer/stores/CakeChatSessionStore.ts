@@ -8,7 +8,7 @@ import {
 import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
   recommendedNext,
-  SKIPS_BEFORE_ASKING,
+  type RecommendedNext,
   type RecommendedTodo,
 } from "../../contracts/projects/todo-recommendations";
 import { ProjectTodosStore } from "./ProjectTodosStore";
@@ -363,17 +363,16 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
 
   /** The to-do to finish next. The backend derives the same one from the same saved order. */
   @computed
-  get composerRecommendation(): (RecommendedTodo & { readonly asksToClose: boolean }) | undefined {
+  get composerRecommendation(): RecommendedNext | undefined {
     const project = this.isProjectChat ? this.props.project?.() : undefined;
     const catalog = ProjectCatalogContext.consume(this);
     if (!project || !catalog) return undefined;
-    const next = recommendedNext(
+    return recommendedNext(
       project.todos.items,
       project.todoRecommendations,
       catalog.linkedWork,
       new Set([...this.openedTodoIds, ...(this.openedTodoId ? [this.openedTodoId] : [])]),
     );
-    return next && { ...next, asksToClose: next.skips >= SKIPS_BEFORE_ASKING };
   }
 
   async answerRecommendation({ id, skips }: RecommendedTodo, choice: "skip" | "keep") {

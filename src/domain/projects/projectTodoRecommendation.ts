@@ -5,9 +5,9 @@ import { ProjectError } from "../../contracts/projects/project-error";
 import { projectTodoSessionIds, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
   emptyTodoRecommendations,
+  isSkipped,
   keepTodo,
   putFirst,
-  putOff,
   RANKING_LIMIT,
   recommendedNext,
   recommendTodos,
@@ -131,12 +131,13 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
           item.state === "open" && !item.snoozedUntil ? [[item.id, item.revision] as const] : [],
         ),
       );
-      const judged = items.flatMap((entry) => {
-        const revision = revisions.get(entry.id);
-        return revision === undefined ? [] : [{ ...entry, revision }];
+      const judged = items.flatMap(({ id, reason, nextStep }) => {
+        const revision = revisions.get(id);
+        return revision === undefined ? [] : [{ id, reason, nextStep, revision }];
       });
+      const bringBack = items.flatMap((entry) => (entry.bringBack ? [entry.id] : []));
       return judged.length === items.length
-        ? Effect.succeed(putFirst(saved, judged, replace))
+        ? Effect.succeed(putFirst(saved, judged, { replace, bringBack }))
         : Effect.fail(
             fail("recommendTodo")("Choose open to-dos of this project that are not snoozed"),
           );
@@ -144,6 +145,11 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
   const now = yield* inputs(scope);
   const [todos, saved, work] = now;
   const all = recommendTodos(todos, saved, work);
+  const titles = new Map(todos.map(({ id, title }) => [id, title]));
+  const skippedByUser = saved.ranked.flatMap(({ id }) => {
+    const title = titles.get(id);
+    return title !== undefined && isSkipped(saved, id) ? [{ id, title }] : [];
+  });
   return {
     shown: recommendedNext(...now)?.id ?? null,
     order: yield* Effect.forEach(
@@ -160,10 +166,11 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
       { concurrency: 4 },
     ),
     more: Math.max(0, all.length - ORDER_SHOWN),
+    ...(skippedByUser.length ? { skippedByUser } : null),
   } satisfies TodoRecommendationOrder;
 });
 
-/** The user's X or Keep. `skips` is what their window showed, so that a second click on a pill that
+/** The user's Skip or Keep. `skips` is what their window showed, so that a second click on a pill that
  * is about to change, here or in another window, does not count as another skip. */
 export const answer = Effect.fn("TodoRecommendation.answer")(function* (
   scope: string,
@@ -189,7 +196,7 @@ export const discussed = Effect.fn("TodoRecommendation.discussed")((scope: strin
   reorder(scope, (saved, { todos }) =>
     Effect.succeed(
       todos?.items.some((item) => item.id === id && item.state === "open")
-        ? putOff(saved, id)
+        ? keepTodo(saved, id)
         : saved,
     ),
   ),

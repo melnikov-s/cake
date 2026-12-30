@@ -49,7 +49,7 @@ it("leads the user through every open to-do, also after a restart, without the a
   });
   await openProjectChat(cake);
   await recommends("Icons");
-  await press(cake, "Skip for now");
+  await press(cake, "Skip");
   await recommends("Search");
 
   // Opening it starts a discussion in the chat. The next one shows meanwhile.
@@ -61,15 +61,19 @@ it("leads the user through every open to-do, also after a restart, without the a
   await recommends("Build");
   turn.say("Search works. I suggest closing it.").end();
   await shows("Search works. I suggest closing it.");
-  await press(cake, "Skip for now");
+  await press(cake, "Skip");
   await recommends("Icons");
 
   await cake.restart();
   await openProjectChat(cake);
   await recommends("Icons");
-  // Its second skip, the first one was before the restart.
-  await press(cake, "Skip for now");
+  // Its second skip, the first one was before the restart. The others come before the question.
+  for (const title of ["Icons", "Search", "Build"]) {
+    await recommends(title);
+    await press(cake, "Skip");
+  }
   await waitFor(() => pill().getByText(/^Close it\?/));
+  expect(pill().getByText("Icons")).toBeTruthy();
   await press(cake, "Close");
   await recommends("Search");
   await waitFor(async () => {
@@ -81,7 +85,7 @@ it("leads the user through every open to-do, also after a restart, without the a
   // Closed in the list: replaced at once, until nothing is left.
   const todos = await showTodos(cake);
   await cake.user.click(todos.getByRole("button", { name: "Mark done: Search" }));
-  await recommends("Build");
+  await waitFor(() => pill().getByText("Build"));
   await cake.user.click(todos.getByRole("button", { name: "Mark done: Build" }));
   await waitFor(() => expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull());
 });

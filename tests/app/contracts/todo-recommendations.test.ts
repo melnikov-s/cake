@@ -5,6 +5,7 @@ import {
   forgetClosed,
   keepTodo,
   putFirst,
+  recommendedNext,
   recommendTodos,
   skipTodo,
   type LinkedWork,
@@ -144,28 +145,65 @@ describe("with a ranking", () => {
     ).toEqual(["b", "a", "d"]);
   });
 
-  it("goes through every to-do before a skipped one comes back, then asks about it", () => {
+  const next = (saved: TodoRecommendations, all = items) =>
+    recommendedNext(all, saved, idle, new Set());
+
+  it("puts a to-do last on the first and the second skip, and asks when its turn comes again", () => {
     let saved = ranking("c");
     const seen: string[] = [];
     const skip = () => {
-      const [next] = recommendTodos(items, saved, idle);
-      seen.push(next!.id);
-      saved = skipTodo(saved, next!.id);
+      const { id, asksToClose } = next(saved)!;
+      expect(asksToClose).toBe(false);
+      seen.push(id);
+      saved = skipTodo(saved, id);
+      expect(order(items, saved).at(-1)).toBe(id);
     };
-    for (let turn = 0; turn < 5; turn++) skip();
-    expect(seen).toEqual(["c", "a", "b", "d", "c"]);
-    // Two skips: it stays until the user answers.
-    expect(recommendTodos(items, saved, idle)[0]).toMatchObject({ id: "c", skips: 2 });
+    for (let turn = 0; turn < 8; turn++) skip();
+    expect(seen).toEqual(["c", "a", "b", "d", "c", "a", "b", "d"]);
+    expect(next(saved)).toMatchObject({ id: "c", skips: 2, asksToClose: true });
+    // One the user has not seen yet goes before it.
+    expect(next(saved, [...items, todo("new")])).toMatchObject({ id: "new", asksToClose: false });
     saved = keepTodo(saved, "c");
     expect(order(items, saved)).toEqual(["a", "b", "d", "c"]);
     expect(recommendTodos(items, saved, idle).at(-1)).toMatchObject({ id: "c", skips: 0 });
   });
 
-  it("puts what the chat's agent chose first, or in place of the rest", () => {
-    const saved = skipTodo(ranking("a", "b"), "d");
-    const chosen = [{ id: "d", reason: "Urgent.", nextStep: "Fix it.", revision: 0 }];
-    expect(order(items, putFirst(saved, chosen))).toEqual(["d", "a", "b", "c"]);
-    expect(putFirst(saved, chosen, true).ranked).toEqual(chosen);
+  it("can skip only while another to-do would take the place", () => {
+    const two = items.slice(0, 2);
+    expect(next(ranking(), two)).toMatchObject({ id: "a", canSkip: true });
+    expect(recommendedNext(two, ranking(), idle, new Set(["b"]))).toMatchObject({
+      id: "a",
+      canSkip: false,
+    });
+  });
+
+  const chosen = (...ids: string[]) =>
+    ids.map((id) => ({ id, reason: "Urgent.", nextStep: "Fix it.", revision: 0 }));
+
+  it("puts what the chat's agent chose first, or in place of the rest, also if it was kept", () => {
+    const saved = keepTodo(skipTodo(ranking("a", "b"), "d"), "d");
+    expect(order(items, saved)).toEqual(["a", "b", "c", "d"]);
+    expect(order(items, putFirst(saved, chosen("d")))).toEqual(["d", "a", "b", "c"]);
+    expect(putFirst(saved, chosen("d"), { replace: true }).ranked).toEqual(chosen("d"));
+  });
+
+  it.each([{ replace: false }, { replace: true }])(
+    "keeps skipped to-dos last in the order of their skips when the agent ranks them (%o)",
+    (options) => {
+      const saved = skipTodo(skipTodo(skipTodo(ranking("b"), "b"), "a"), "b");
+      const ranked = putFirst(saved, chosen("b", "a", "d"), options);
+      expect(order(items, ranked)).toEqual(["d", "c", "a", "b"]);
+      expect(ranked.skips).toEqual({ a: 1, b: 2 });
+      expect(recommendTodos(items, ranked, idle).at(-1)).toMatchObject({ reason: "Urgent." });
+    },
+  );
+
+  it("brings back only the skipped to-do the user asked for, and doesn't ask to close it", () => {
+    const saved = skipTodo(skipTodo(skipTodo(ranking(), "a"), "b"), "b");
+    const back = putFirst(saved, chosen("a", "b"), { bringBack: ["b"] });
+    expect(order(items, back)).toEqual(["b", "c", "d", "a"]);
+    expect(next(back)).toMatchObject({ id: "b", asksToClose: false });
+    expect(back.skips).toEqual({ a: 1 });
   });
 
   it.each([

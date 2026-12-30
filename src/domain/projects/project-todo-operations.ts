@@ -47,6 +47,7 @@ export function createProjectTodoRecommendationOperation(
     guidance: [
       `Pass up to ${RANKING_LIMIT} open, non-snoozed to-dos of this Project Chat, best first, each with a short reason and a nextStep that the user can do or say. They go before the current order; replace: true drops the rest of it.`,
       "Call it with {} to only read the order. An entry holds for the to-do as it is when you rank it. After any later change to that to-do, the entry keeps its place but is outdated: the user sees a plain fact instead of your reason. So edit to-dos first, then rank, and judge outdated entries again.",
+      "A to-do that the user skipped stays at the end, also when you rank it: only its reason is saved. skippedByUser in the result names those. If the user asks for one again, rank it with bringBack: true; never set that on your own.",
       "While any to-do needs attention, the bar above the message box shows only that, as “Needs you”; the order is saved and applies after that, as “Suggested”. To-dos being worked on right now are passed over until that ends, and so are those whose finished work Cake is about to merge, unless you rank them: do not. This never edits a to-do, sends a notification or starts work.",
     ],
     inputSchema: TodoRecommendInput,
@@ -66,7 +67,7 @@ export function createProjectTodoRecommendationOperation(
       },
     ],
     result:
-      "`shown` is the to-do the composer recommends now: null while any needs attention, or if there is none to act on. `order` has those the user can act on, first to last, and `more` counts the rest. `from` says whose reason it is: you, outdated (you ranked it, but the to-do changed since) or rule (Cake's fallback, not ranked). `updatedAt` is when Latest update was last written. `mayBeOld` lists linked sessions that were active after that or are resolved: check them before you say that the to-do waits for the user, then correct or close it, and rank again.",
+      "`shown` is the to-do the composer recommends now: null while any needs attention, or if there is none to act on. `order` has those the user can act on, first to last, and `more` counts the rest. `from` says whose reason it is: you, outdated (you ranked it, but the to-do changed since) or rule (Cake's fallback, not ranked). `updatedAt` is when Latest update was last written. `mayBeOld` lists linked sessions that were active after that or are resolved: check them before you say that the to-do waits for the user, then correct or close it, and rank again. `skippedByUser`, if present, lists the ranked to-dos that stay at the end because the user skipped them.",
     async execute(input, { signal }) {
       return recommend(await Schema.decodeUnknownPromise(TodoRecommendInput)(input), signal);
     },

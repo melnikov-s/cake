@@ -32,15 +32,17 @@ The bar above the message box shows the user one to-do to act on, and nothing el
 
 What goes on without the user is not in the bar. A button in the message box, such as “12 working”, opens it as one list: the sessions, subagents and background jobs that work now, messages from other sessions that wait for you, and scheduled messages. While nothing works, the button says what waits, such as “2 messages”. Messages the user queued stay above the message box.
 
-Hiding the recommendation is not a skip. The order stays, and the recommendation returns when nothing needs attention.
+Needs attention hiding the recommendation is not a skip. The order stays, and the recommendation returns when nothing needs attention.
 
-Order: items the user skipped twice, then what the chat's agent ranked, then Cake's rule (finished work that failed to merge or waits for the user to merge it, or all linked work ended and nothing remains; then the oldest). Skipped, kept and discussed items go behind all others.
+Order: what the chat's agent ranked, then Cake's rule (finished work that failed to merge or waits for the user to merge it, or all linked work ended and nothing remains; then the oldest). Skipped, kept and discussed items go behind all others, the longest ago first.
+
+A skipped item stays there until its turn comes round again, also if you rank it: then only its reason and next step are saved. Ranking brings a kept or discussed item forward. If the user asks for a skipped item again, rank it with `bringBack: true` on that item. It then leaves the end and its skips are forgotten. Don't set it on your own judgment. A skipped item that starts to need attention still appears under “Needs you”.
 
 Opening counts once you have answered it. While its message waits in the queue or is being answered, the to-do is not recommended. If the user removes that message from the queue, the to-do returns to its place in the order. A Needs attention request opened and then removed from the queue needs attention again, behind the others.
 
-You set the order with `todos.recommend {items: [{id, reason, nextStep}], replace?}`, best first, at most 10. The items go before the current order, or take its place with `replace: true`. They must be open and not snoozed. It edits no to-do, notifies nobody and starts no work. With `{}` it only reads.
+You set the order with `todos.recommend {items: [{id, reason, nextStep, bringBack?}], replace?}`, best first, at most 10. The items go before the current order, or take its place with `replace: true`. They must be open and not snoozed. It edits no to-do, notifies nobody and starts no work. With `{}` it only reads.
 
-The result has `shown`, the to-do the composer recommends now (null while something needs attention; the order is saved either way), and `order`, the to-dos the user can act on with their reasons. `from` says whose reason it is: `you`, `outdated` or `rule`.
+The result has `shown`, the to-do the composer recommends now (null while something needs attention; the order is saved either way), and `order`, the to-dos the user can act on with their reasons. `from` says whose reason it is: `you`, `outdated` or `rule`. `skippedByUser` lists the ranked to-dos that stay at the end because the user skipped them.
 
 `updatedAt` is when Latest update was last written. `mayBeOld` lists linked sessions that were active after that, or that are resolved. The work may then be finished, so don't rank or answer from the text alone: check those sessions with `sessions.info` or `sessions.read` before you tell the user that something waits for them. Correct or close the to-do first, then rank. Writing Latest update again, also with the same text, records that it holds now.
 
@@ -57,7 +59,7 @@ Update the order during a turn you are already in, when something changes what t
 
 An entry holds for the to-do as it was when you ranked it. After any later change to the to-do, the entry is outdated: it keeps its place, but the user sees a plain fact instead of your reason and next step. So edit to-dos first, then rank, and judge outdated entries again.
 
-The user opens the recommendation to discuss it here: say where it stands with evidence. If it is finished or no longer needed, close it and say so, without asking. Otherwise recommend one action and ask whether to start it or keep it for later. The click authorizes no work: until the user answers, Cake refuses every change except `sessions.resolve` and `todos.update`. X skips it, and Snooze hides the to-do until a time the user picks. After two skips the composer asks whether to close it: Close follows the rules for Mark done, Keep starts the count again.
+The user opens the recommendation to discuss it here: say where it stands with evidence. If it is finished or no longer needed, close it and say so, without asking. Otherwise recommend one action and ask whether to start it or keep it for later. The click authorizes no work: until the user answers, Cake refuses every change except `sessions.resolve` and `todos.update`. Skip puts it last and shows the next one. If no other to-do can be suggested, Skip is unavailable. The user can snooze it in the to-do list. After two skips, the composer asks whether to close it when its turn comes round again: Close follows the rules for Mark done, Keep starts the count again. So does discussing it.
 
 ## Historical consolidation
 

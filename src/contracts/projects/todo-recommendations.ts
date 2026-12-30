@@ -33,11 +33,15 @@ const uniqueIds = Schema.makeFilter(
 );
 
 export const RANKING_LIMIT = 10;
-const TodoRanking = Schema.Array(TodoRecommendation).check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(RANKING_LIMIT),
-  uniqueIds,
-);
+const TodoRanking = Schema.Array(
+  Schema.Struct({
+    ...TodoRecommendation.fields,
+    bringBack: Schema.optionalKey(Schema.Boolean).annotate({
+      description:
+        "Only if the user asked for this to-do again after skipping it: it leaves the end and its skips are forgotten.",
+    }),
+  }),
+).check(Schema.isMinLength(1), Schema.isMaxLength(RANKING_LIMIT), uniqueIds);
 
 /** What the agent of a Project Chat passes to change the order, or to read it. */
 export const TodoRecommendInput = Schema.Struct({
@@ -77,6 +81,12 @@ export const TodoRecommendationOrder = Schema.Struct({
     }),
   ),
   more: Schema.Int,
+  /** Ranked, but still at the end, because the user skipped them. Left out if there are none. */
+  skippedByUser: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ id: TodoRecommendation.fields.id, title: ProjectTodo.fields.title }),
+    ),
+  ),
 });
 export interface TodoRecommendationOrder extends Schema.Schema.Type<
   typeof TodoRecommendationOrder
@@ -98,7 +108,7 @@ export const TodoRecommendations = Schema.Struct({
   ).check(uniqueIds),
   /** Skipped, kept or discussed, the longest ago first. These come after every other to-do. */
   later: Schema.Array(ProjectTodo.fields.id).check(Schema.isUnique()),
-  /** How often the user skipped a to-do since they last chose to keep it. */
+  /** How often the user skipped a to-do since they last kept or discussed it. */
   skips: Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0))),
 });
 export interface TodoRecommendations extends Schema.Schema.Type<typeof TodoRecommendations> {}
@@ -108,7 +118,7 @@ export const emptyTodoRecommendations = (): TodoRecommendations => ({
   skips: {},
 });
 
-/** After this many skips the user is asked whether to close the to-do. */
+/** After this many skips the user is asked whether to close the to-do, once its turn comes again. */
 export const SKIPS_BEFORE_ASKING = 2;
 
 /** What the sessions and subagents that to-dos link do now. */
@@ -230,9 +240,9 @@ export interface RecommendedTodo extends TodoRecommendation {
 }
 
 /**
- * Every to-do the user could act on, the one to show first: one they skipped too often, then the
- * ranked ones, then those that only the rule knows, then those put off. While Cake lands finished
- * work of a to-do, only the reason of the chat's agent can recommend it.
+ * Every to-do the user could act on, the one to show first: the ranked ones, then those that only
+ * the rule knows, then those put off. While Cake lands finished work of a to-do, only the reason of
+ * the chat's agent can recommend it.
  */
 export function recommendTodos(
   items: readonly ProjectTodo[],
@@ -257,14 +267,19 @@ export function recommendTodos(
       const from: RecommendedTodo["from"] = !entry ? "rule" : current ? "you" : "outdated";
       return { id: item.id, reason, nextStep, item, skips: saved.skips[item.id] ?? 0, from };
     })
-    .toSorted((left, right) => {
-      const asks = (entry: RecommendedTodo) => (entry.skips >= SKIPS_BEFORE_ASKING ? 0 : 1);
-      return (
-        asks(left) - asks(right) ||
+    .toSorted(
+      (left, right) =>
         (later.get(left.id) ?? -1) - (later.get(right.id) ?? -1) ||
-        (ranked.get(left.id)?.index ?? items.length) - (ranked.get(right.id)?.index ?? items.length)
-      );
-    });
+        (ranked.get(left.id)?.index ?? items.length) -
+          (ranked.get(right.id)?.index ?? items.length),
+    );
+}
+
+export interface RecommendedNext extends RecommendedTodo {
+  /** Its turn came again after enough skips, so the user is asked whether to close it. */
+  readonly asksToClose: boolean;
+  /** Another to-do would take its place. */
+  readonly canSkip: boolean;
 }
 
 /**
@@ -277,13 +292,20 @@ export const recommendedNext = (
   saved: TodoRecommendations,
   work: LinkedWork,
   opened: ReadonlySet<string>,
-): RecommendedTodo | undefined =>
-  attentionTodos(items).length
-    ? undefined
-    : recommendTodos(items, saved, work).find(({ id }) => !opened.has(id));
+): RecommendedNext | undefined => {
+  if (attentionTodos(items).length) return undefined;
+  const [next, ...others] = recommendTodos(items, saved, work).filter(({ id }) => !opened.has(id));
+  return (
+    next && {
+      ...next,
+      asksToClose: next.skips >= SKIPS_BEFORE_ASKING,
+      canSkip: others.length > 0,
+    }
+  );
+};
 
 /** Moves a to-do behind all others. */
-export const putOff = (saved: TodoRecommendations, id: string): TodoRecommendations => ({
+const putOff = (saved: TodoRecommendations, id: string): TodoRecommendations => ({
   ...saved,
   later: [...saved.later.filter((other) => other !== id), id],
 });
@@ -292,22 +314,32 @@ export function skipTodo(saved: TodoRecommendations, id: string): TodoRecommenda
   return { ...putOff(saved, id), skips: { ...saved.skips, [id]: (saved.skips[id] ?? 0) + 1 } };
 }
 
-/** The user wants it to stay open. It takes as many skips again before they are asked. */
+/** The user chose to keep it or discussed it. It goes last, but no longer counts as skipped: the
+ * chat's agent can rank it first, and it takes as many skips again before the user is asked. */
 export function keepTodo(saved: TodoRecommendations, id: string): TodoRecommendations {
   return { ...putOff(saved, id), skips: Struct.omit(saved.skips, [id]) };
 }
 
-/** What the chat's agent puts first is shown again, also if the user had put it off. */
+/** The user put it off by a skip, so only they can bring it forward. */
+export const isSkipped = ({ later, skips }: TodoRecommendations, id: string) =>
+  later.includes(id) && skips[id] !== undefined;
+
+/** What the chat's agent puts first is shown again, also if the user had kept or discussed it. A
+ * skipped one stays at the end with its new reason, unless the user asked to bring it back. */
 export function putFirst(
   saved: TodoRecommendations,
   items: TodoRecommendations["ranked"],
-  replace = false,
+  {
+    replace = false,
+    bringBack = [],
+  }: { readonly replace?: boolean | undefined; readonly bringBack?: readonly string[] } = {},
 ): TodoRecommendations {
   const ids = new Set(items.map(({ id }) => id));
+  const kept = { ...saved, skips: Struct.omit(saved.skips, bringBack) };
   return {
-    ...saved,
+    ...kept,
     ranked: [...items, ...(replace ? [] : saved.ranked.filter(({ id }) => !ids.has(id)))],
-    later: saved.later.filter((id) => !ids.has(id)),
+    later: saved.later.filter((id) => !ids.has(id) || isSkipped(kept, id)),
   };
 }
 
