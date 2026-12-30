@@ -128,6 +128,25 @@ it("gives a window opened without a chat the chat it is opened from later", () =
   ]);
 });
 
+it("carries how a widget from the Widgets tab reads its saved state", () => {
+  const { windows } = setup();
+  windows.open({ lineageId: plan, sessionId: "chat", stateSessionId: "other" }, 7);
+  windows.open({ lineageId: sketch }, 7);
+  windows.open({ lineageId: sketch, attachmentId: "pinned" }, 7);
+  windows.open({ lineageId: sketch, attachmentId: "pinned" }, 7);
+  windows.open({ lineageId: sketch, sessionId: "chat" }, 7);
+  expect(
+    native.state.windows.map((window) => window.loadFile.mock.calls.map(([, { query }]) => query)),
+  ).toEqual([
+    [{ artifactWindow: "plan", openedFrom: "chat", stateFrom: "other" }],
+    [
+      { artifactWindow: "sketch" },
+      { artifactWindow: "sketch", attachment: "pinned" },
+      { artifactWindow: "sketch", openedFrom: "chat", attachment: "pinned" },
+    ],
+  ]);
+});
+
 it("opens a new window after the user closed the last one, and none while Cake quits", () => {
   const { windows } = setup();
   windows.open({ lineageId: plan }, 7);

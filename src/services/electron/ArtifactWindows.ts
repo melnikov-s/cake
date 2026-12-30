@@ -1,7 +1,9 @@
 import { BrowserWindow } from "electron";
 import {
+  ARTIFACT_WINDOW_ATTACHMENT_QUERY,
   ARTIFACT_WINDOW_CHAT_QUERY,
   ARTIFACT_WINDOW_QUERY,
+  ARTIFACT_WINDOW_STATE_QUERY,
   type ArtifactWindowTarget,
 } from "../../contracts/artifacts/artifact-window";
 import { disposeWindowResponsivenessDiagnostics } from "./window-responsiveness-diagnostics";
@@ -40,12 +42,15 @@ export class ArtifactWindows {
     const unbound = windowKey({ lineageId: target.lineageId });
     const existing = this.windows.get(key) ?? this.windows.get(unbound);
     if (existing) {
-      // Saved state is read through a chat. A window that was opened without one gets it now.
-      if (!existing.target.sessionId && target.sessionId) {
+      // Saved state is read through a chat or a pinned widget. A window without either gets it now.
+      if (
+        !existing.target.sessionId &&
+        (target.sessionId || (target.attachmentId && !existing.target.attachmentId))
+      ) {
         this.windows.delete(unbound);
         this.windows.set(key, existing);
-        existing.target = target;
-        this.load(existing.window, target);
+        existing.target = { ...existing.target, ...target };
+        this.load(existing.window, existing.target);
       }
       this.bringToFront(existing.window);
       return { alreadyOpen: true };
@@ -109,10 +114,15 @@ export class ArtifactWindows {
     return window;
   }
 
-  private load(window: BrowserWindow, { lineageId, sessionId }: ArtifactWindowTarget) {
+  private load(
+    window: BrowserWindow,
+    { lineageId, sessionId, stateSessionId, attachmentId }: ArtifactWindowTarget,
+  ) {
     const query = {
       [ARTIFACT_WINDOW_QUERY]: lineageId,
       ...(sessionId ? { [ARTIFACT_WINDOW_CHAT_QUERY]: sessionId } : null),
+      ...(stateSessionId ? { [ARTIFACT_WINDOW_STATE_QUERY]: stateSessionId } : null),
+      ...(attachmentId ? { [ARTIFACT_WINDOW_ATTACHMENT_QUERY]: attachmentId } : null),
     };
     const url = this.options.rendererUrl ? new URL(this.options.rendererUrl) : undefined;
     for (const [name, value] of Object.entries(query)) url?.searchParams.set(name, value);

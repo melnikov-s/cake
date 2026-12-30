@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { ArtifactRecord } from "../../contracts/artifacts/artifact-contract";
+import type { ArtifactWindowState } from "../../contracts/artifacts/artifact-window";
 import { RootStore } from "../stores/RootStore";
 import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior";
 import { cakeChatTranscriptBehaviorFor } from "../lib/cake-chat-transcript-behavior";
@@ -26,12 +27,17 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
   record,
   sessionId,
   openedFrom,
+  windowState,
+  fromWidgetsTab = false,
   children,
   onClose,
 }: {
-  record: ArtifactRecord;
+  record: Pick<ArtifactRecord, "artifact">;
   sessionId?: string;
   openedFrom: string | null | undefined;
+  windowState?: ArtifactWindowState;
+  /** The Widgets tab keeps its selection, so the chat opens without the tabs that would change it. */
+  fromWidgetsTab?: boolean;
   children: ReactNode;
   onClose(): void;
 }) {
@@ -119,10 +125,14 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
       onClose={onClose}
       toolbar={
         <>
-          <ArtifactAttachmentMenu artifact={artifact} sessionId={ownerId ?? artifact.sessionId} />
+          <ArtifactAttachmentMenu
+            artifact={artifact}
+            sessionId={ownerId ?? openedFrom ?? artifact.sessionId}
+          />
           <OpenArtifactWindowButton
             artifact={artifact}
             sessionId={inline ? ownerId : (openedFrom ?? undefined)}
+            state={windowState}
             onOpened={onClose}
           />
           {chat && (
@@ -131,7 +141,8 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
               visible={store.chatVisible}
               onToggle={() => {
                 // "Open chat" shows the chat, not whichever companion tab was last used.
-                if (!store.chatVisible) root.workspaceNavigatorStore.selectCompanionChat();
+                if (!store.chatVisible && !fromWidgetsTab)
+                  root.workspaceNavigatorStore.selectCompanionChat();
                 store.toggleChat();
               }}
             />
@@ -141,6 +152,9 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
       chatSidebar={{
         chatSidebarVisible: Boolean(chat && store.chatVisible),
         chatSidebarWidth: store.chatWidth,
+        dedicatedChatSidebar: fromWidgetsTab
+          ? { label: "Conversation", minWorkspaceWidth: 240 }
+          : undefined,
         onChatSidebarWidthChange: (width) => store.setChatWidth(width),
         chatSidebar: (
           <ArtifactPresentationChatContext value={artifact.id}>

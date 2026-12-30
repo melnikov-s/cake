@@ -43,6 +43,9 @@ references follow latest. The pane header’s fullscreen action expands the same
 content, preserving scroll and iframe/editor state; exiting fullscreen returns it to
 the pane. Both views retain the existing conversation and artifact context. The global
 artifact menu outside a conversation still opens selections in fullscreen.
+A widget selected in the Widgets tab, pinned or only linked, has the same fullscreen and
+own-window actions in its header. Its fullscreen chat opens without the companion tabs, so
+the tab keeps its selection, and only if the conversation has a link to the widget.
 The presentation belongs to its conversation and closes on navigation.
 A message sent from an artifact sets that conversation's artifact target for the
 message and subsequent messages until a new user message is sent outside that
@@ -353,7 +356,9 @@ Cake and don't come back after a restart.
 The window opens no conversation, so commands for a session's window still go to the main window. Commands from a
 widget in the artifact window go there too (`ClientConnections.commandWindow`). Its address carries the chat that the
 artifact was opened from. Saved widget state is read through that chat. Without one, nothing takes its place, not even
-the creating session. A widget that isn't global then has no saved state in the window.
+the creating session. A widget that isn't global then has no saved state in the window. A widget opened from the
+Widgets tab that the chat has no link to also carries its attachment or the linked session (`ArtifactWindowState`), so
+the window reads the same saved state as the tab. That session never becomes the caller of the widget's commands.
 
 Excalidraw windows opened from a chat offer **Talk & Draw**. The host keeps the numbered strokes in scene coordinates, separate from the editor, and records speech only from its own controls. A private channel to that frame carries view geometry and bounded regional exports with element IDs, never audio, speech or chat commands. The frame uses its own Excalidraw library, including for retained templates without a package installation. While recording or retrying, the window keeps that source revision mounted. Send submits one message directly to the opening chat without using its draft. Only success or Cancel clears the temporary layer.
 

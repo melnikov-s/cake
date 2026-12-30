@@ -34,7 +34,11 @@ export function FullscreenSurface({
   toolbar?: ReactNode;
   chatSidebar?: Pick<
     ComponentProps<typeof WorkspaceChatLayout>,
-    "chatSidebar" | "chatSidebarVisible" | "chatSidebarWidth" | "onChatSidebarWidthChange"
+    | "chatSidebar"
+    | "chatSidebarVisible"
+    | "chatSidebarWidth"
+    | "dedicatedChatSidebar"
+    | "onChatSidebarWidthChange"
   >;
 }) {
   const fullscreenSurfaces = useStore(FullscreenSurfaceStore);

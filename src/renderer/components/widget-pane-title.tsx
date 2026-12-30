@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import type { WidgetAttachment } from "../../contracts/widgets/widget-attachment";
@@ -13,10 +13,12 @@ export const WidgetPaneTitle = observer(function WidgetPaneTitle({
   lineageId,
   title,
   attachment,
+  actions,
 }: {
   lineageId: ArtifactLineageId;
   title: string;
   attachment?: WidgetAttachment;
+  actions?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const root = useStore(RootStore);
@@ -84,6 +86,7 @@ export const WidgetPaneTitle = observer(function WidgetPaneTitle({
         </PopoverContent>
       </Popover>
       <WidgetPin lineageId={lineageId} title={title} attachment={attachment} />
+      {actions}
     </div>
   );
 });

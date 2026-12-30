@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
@@ -75,6 +75,15 @@ function setup(snapshot?: StoreSnapshot) {
   const detach = vi.fn<Client["application"]["detachWidget"]>(async ({ id }) => {
     publish(fixture.root.widgetAttachmentStore.attachments.filter((widget) => widget.id !== id));
   });
+  const openArtifactWindow = vi.fn<Client["electron"]["openArtifactWindow"]>(async () => ({
+    alreadyOpen: false,
+  }));
+  const referenceMetadata: Client["artifacts"]["referenceMetadata"] = async (stableRef) => {
+    const { detail, revision } = records.find((item) =>
+      stableRef.endsWith(item.revision.lineageId),
+    )!;
+    return { ...detail, revision: revision.metadata, exactRef: stableRef };
+  };
   const saved = new Map<string, Awaited<ReturnType<Client["artifacts"]["stateRead"]>>>();
   const replace = vi.fn<Client["artifacts"]["stateReplace"]>(
     async ({ lineageId, expectedVersion, value }) => {
@@ -89,8 +98,10 @@ function setup(snapshot?: StoreSnapshot) {
     sessions: [sessionSummary({ sessionId: "mine", projectPath: "/project" })],
     client: {
       application: { attachWidget: attach, detachWidget: detach },
+      electron: { setFullscreenSurfaceOpen: async () => undefined, openArtifactWindow },
       artifacts: {
         projectWidgets,
+        referenceMetadata,
         stateReplace: replace,
         detail: async (id) => records.find((item) => item.revision.lineageId === id)!.detail,
         readExact: async (id) => records.find((item) => item.revision.lineageId === id)!.revision,
@@ -133,6 +144,7 @@ function setup(snapshot?: StoreSnapshot) {
     attach,
     detach,
     replace,
+    openArtifactWindow,
   };
 }
 
@@ -412,9 +424,11 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
 function renderNavigator(fixture: ReturnType<typeof setup>["fixture"]) {
   return render(
     <StoreProvider store={fixture.root}>
-      <WidgetTabHost>
-        <WorkspaceNavigator />
-      </WidgetTabHost>
+      <StoreProvider store={fixture.root.fullscreenSurfaceStore}>
+        <WidgetTabHost>
+          <WorkspaceNavigator />
+        </WidgetTabHost>
+      </StoreProvider>
     </StoreProvider>,
   );
 }
@@ -724,3 +738,135 @@ it("selects the pressed tab even when the strip collapses before the mouse butto
   expect(sessions().getAttribute("aria-pressed")).toBe("true");
   view.unmount();
 });
+
+const projectChat = `project-chat:${"a".repeat(64)}`;
+
+/** Clicks a widget in the Widgets tab of a Project Chat, as the user does. */
+async function openFromDirectory(
+  f: ReturnType<typeof setup>,
+  options: { pinned: boolean; linkedTo: string },
+) {
+  const { root, models } = f.fixture;
+  applySnapshot(models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [
+      {
+        sessionId: projectChat,
+        projectPath: "/project",
+        title: "project",
+        createdAt: "2026-01-01T00:00:00Z",
+        modifiedAt: "2026-01-01T00:00:00Z",
+        messageCount: 2,
+        resolved: false,
+        unread: false,
+      },
+    ],
+  });
+  const { revision } = f.records[0]!;
+  f.projectWidgets.mockResolvedValue([
+    {
+      sessionId: options.linkedTo,
+      lineageId: revision.lineageId,
+      revision: revision.metadata.revision,
+      latestRevision: revision.metadata.revision,
+      publishedAt: revision.metadata.publishedAt,
+      title: revision.snapshot.title!,
+    },
+  ]);
+  f.publish(options.pinned ? [f.entries[0]!] : []);
+  root.navigationStore.selectCakeChat(projectChat);
+  const view = renderNavigator(f.fixture);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Widgets" }));
+  await user.click(await screen.findByRole("button", { name: "Activity monitor" }));
+  const frame = await waitFor(() => {
+    const found = view.container.querySelector("iframe");
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  await waitFor(() => expect(root.widgetDirectoryStore.find(revision.lineageId)).toBeTruthy());
+  return { user, view, frame };
+}
+
+it.each([
+  { pinned: false, linkedTo: projectChat },
+  { pinned: false, linkedTo: "mine" },
+  { pinned: true, linkedTo: projectChat },
+  { pinned: true, linkedTo: "mine" },
+])("shows the selected widget fullscreen and returns the same live view (%o)", async (options) => {
+  const f = setup();
+  using fixture = f.fixture;
+  const { user, view, frame } = await openFromDirectory(f, options);
+  const navigator = fixture.root.workspaceNavigatorStore;
+  act(() =>
+    request(frame, "widget-subscribe", {
+      id: "poll",
+      subscriptionId: "poll",
+      kind: "poll",
+      options: { key: "sessions", command: "sessions.list", input: {}, intervalMs: 1000 },
+    }),
+  );
+  const opened = f.open.mock.calls.length;
+  const open = screen.getByRole("button", { name: "View Activity monitor fullscreen" });
+  for (const exit of ["Escape", "button"]) {
+    await user.click(open);
+    const viewer = screen.getByRole("dialog", { name: "Activity monitor" });
+    // jsdom has no moveBefore, so the live frame is shown in place.
+    expect(viewer.contains(frame) || frame.closest("[data-shown-in-place]") !== null).toBe(true);
+    // The chat can only discuss a widget that it has a link to.
+    const chat = within(viewer).queryByRole("button", { name: "Open chat" });
+    expect(Boolean(chat)).toBe(options.linkedTo === projectChat);
+    if (chat) {
+      await user.click(chat);
+      expect(within(viewer).getByRole("complementary", { name: "Conversation" })).toBeTruthy();
+      expect(within(viewer).queryByRole("button", { name: "Widgets" })).toBeNull();
+    }
+    if (exit === "Escape") {
+      act(() =>
+        within(viewer)
+          .getByRole("button", { name: /^Exit fullscreen/ })
+          .focus(),
+      );
+      await user.keyboard("{Escape}");
+    } else await user.click(within(viewer).getByRole("button", { name: /^Exit fullscreen/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(open);
+    expect(navigator.showingWidget).toBe(true);
+    expect(
+      navigator.selectedWidget?.lineageId ?? navigator.props.directory().selected?.lineageId,
+    ).toBe("first");
+    expect(view.container.querySelector("iframe")).toBe(frame);
+    expect(frame.closest("[data-shown-in-place]")).toBeNull();
+  }
+  expect(f.open).toHaveBeenCalledTimes(opened);
+  expect(f.stops[0]).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it.each([
+  { pinned: false, linkedTo: projectChat, state: {} },
+  { pinned: false, linkedTo: "mine", state: { stateSessionId: "mine" } },
+  { pinned: true, linkedTo: projectChat, state: {} },
+  { pinned: true, linkedTo: "mine", state: { attachmentId: "first" } },
+])(
+  "opens the selected widget in its own window with the tab's state access (%o)",
+  async ({ state, ...options }) => {
+    const f = setup();
+    using _fixture = f.fixture;
+    const { user, view, frame } = await openFromDirectory(f, options);
+    const name = "Open Activity monitor in its own window";
+    const target = { lineageId: "first", sessionId: projectChat, ...state };
+    await user.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(f.openArtifactWindow).toHaveBeenCalledTimes(1));
+    expect(f.openArtifactWindow.mock.lastCall?.[0]).toEqual(target);
+    expect(frame.isConnected).toBe(true);
+
+    // The same action inside fullscreen opens the same instance and leaves fullscreen.
+    await user.click(screen.getByRole("button", { name: "View Activity monitor fullscreen" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(f.openArtifactWindow.mock.lastCall?.[0]).toEqual(target);
+    expect(view.container.querySelector("iframe")).toBe(frame);
+    view.unmount();
+  },
+);

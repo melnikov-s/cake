@@ -127,7 +127,10 @@ import {
   type ArtifactLineageId,
 } from "../../contracts/artifacts/artifact-lineage";
 import { ArtifactTalkStore } from "./ArtifactTalkStore";
-import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
+import type {
+  ArtifactWindowState,
+  ArtifactWindowTarget,
+} from "../../contracts/artifacts/artifact-window";
 import type { ArtifactNavigationContext as NavigationContext } from "../../contracts/artifacts/artifact-navigation-context";
 
 export class RootStore extends Store<{
@@ -719,14 +722,18 @@ export class RootStore extends Store<{
   }
 
   /** `sessionId` is the chat that the artifact is opened from, never its creator. */
-  async openArtifactWindow(lineageId: ArtifactLineageId, sessionId?: string) {
+  async openArtifactWindow(
+    lineageId: ArtifactLineageId,
+    sessionId?: string,
+    state?: ArtifactWindowState,
+  ) {
     if (!this.canOpenArtifactWindow)
       throw new Error("Cake's browser version can't open windows. Use the desktop app.");
     const options = { signal: this.signal };
     // Rejects an unknown artifact here, not in an empty window.
     await this.client.artifacts.referenceMetadata(formatArtifactRef({ lineageId }), options);
     return this.client.electron.openArtifactWindow(
-      { lineageId, ...(sessionId ? { sessionId } : null) },
+      { ...state, lineageId, ...(sessionId ? { sessionId } : null) },
       options,
     );
   }

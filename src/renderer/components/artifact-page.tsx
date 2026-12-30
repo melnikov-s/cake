@@ -21,6 +21,7 @@ export const ArtifactPage = observer(function ArtifactPage() {
     sessionId === root.props.artifactPage?.sessionId
       ? root.artifactTalk
       : undefined;
+  const target = root.props.artifactPage;
   const error = talk?.error ?? talk?.recording?.error;
   useAppDocument(root, record?.artifact.title);
   return (
@@ -55,7 +56,14 @@ export const ArtifactPage = observer(function ArtifactPage() {
               key={record.artifact.id}
               record={record}
               presentation="page"
-              stateSessionId={sessionId}
+              // A widget from the Widgets tab keeps the state access that it had there.
+              stateSessionId={
+                target?.attachmentId || target?.stateSessionId ? target.stateSessionId : sessionId
+              }
+              linkedStateOnly={
+                target?.stateSessionId !== undefined && target.stateSessionId !== sessionId
+              }
+              attachmentId={target?.attachmentId}
               inlineWidgets={root.inlineWidgetStore}
               messageBoard={detail.messageBoardStore}
             />

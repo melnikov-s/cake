@@ -3,8 +3,10 @@ import type { Root } from "react-dom/client";
 import { Option, Schema } from "effect";
 import type { StoreSnapshot } from "r-state-tree";
 import {
+  ARTIFACT_WINDOW_ATTACHMENT_QUERY,
   ARTIFACT_WINDOW_CHAT_QUERY,
   ARTIFACT_WINDOW_QUERY,
+  ARTIFACT_WINDOW_STATE_QUERY,
   ArtifactWindowTarget,
 } from "../../contracts/artifacts/artifact-window";
 import { decodeArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
@@ -33,6 +35,12 @@ export const artifactWindowTarget = (query: URLSearchParams) =>
       lineageId: query.get(ARTIFACT_WINDOW_QUERY),
       ...(query.has(ARTIFACT_WINDOW_CHAT_QUERY)
         ? { sessionId: query.get(ARTIFACT_WINDOW_CHAT_QUERY) }
+        : null),
+      ...(query.has(ARTIFACT_WINDOW_STATE_QUERY)
+        ? { stateSessionId: query.get(ARTIFACT_WINDOW_STATE_QUERY) }
+        : null),
+      ...(query.has(ARTIFACT_WINDOW_ATTACHMENT_QUERY)
+        ? { attachmentId: query.get(ARTIFACT_WINDOW_ATTACHMENT_QUERY) }
         : null),
     }),
   );

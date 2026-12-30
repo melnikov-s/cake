@@ -13,7 +13,10 @@ import {
 import type { ArtifactState } from "../../../src/contracts/artifacts/artifact-state";
 import type { ArtifactWindowTarget } from "../../../src/contracts/artifacts/artifact-window";
 import type { JsonValue } from "../../../src/contracts/serialization/json-contract";
-import { artifactWindowSnapshot } from "../../../src/renderer/bootstrap/start-artifact-window";
+import {
+  artifactWindowSnapshot,
+  artifactWindowTarget,
+} from "../../../src/renderer/bootstrap/start-artifact-window";
 import type { Client } from "../../../src/renderer/client/Client";
 import { RendererRoot } from "../../../src/renderer/components/renderer-root";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
@@ -323,6 +326,54 @@ it("passes saved changes both ways between the chat and the window, which can cl
   expect(inChat.frame.isConnected).toBe(true);
   expect(own.openChat).not.toHaveBeenCalled();
   mainView.unmount();
+});
+
+it.each([
+  [{ stateSessionId: "other" }, { sessionId: "other" }],
+  [{ attachmentId: "pinned" }, { attachmentId: "pinned" }],
+])("reads the saved state of a widget from the Widgets tab with %o", async (state, access) => {
+  const backend = artifactBackend("widget");
+  const target = artifactWindowTarget(
+    new URLSearchParams({
+      artifactWindow: lineageId,
+      openedFrom: "calling",
+      ...("attachmentId" in state
+        ? { attachment: state.attachmentId }
+        : { stateFrom: state.stateSessionId }),
+    }),
+  );
+  expect(target).toEqual({ lineageId, sessionId: "calling", ...state });
+  const stateRead = vi.fn(backend.client.artifacts!.stateRead!);
+  const callTool = vi.fn<Client["artifacts"]["callTool"]>(async () => null);
+  using own = artifactWindow(
+    { ...backend.client, artifacts: { ...backend.client.artifacts, stateRead, callTool } },
+    target!,
+  );
+  const view = mount(own.root, "artifact");
+  await waitFor(() => expect(stateRead).toHaveBeenCalled());
+  expect(stateRead.mock.lastCall?.[0]).toEqual({ lineageId, ...access });
+  // State access through another session's link does not make that session the caller.
+  const frame = await waitFor(() => {
+    const found = view.container.querySelector("iframe");
+    expect(found?.src).toMatch(/00000000-/);
+    return found!;
+  });
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: {
+          source: "cake-inline-widget",
+          token: /00000000-0000-4000-8000-\d{12}/.exec(frame.src)![0],
+          type: "artifact-tool-call",
+          value: { id: "call", name: "refresh", input: {} },
+        },
+      }),
+    );
+  });
+  await waitFor(() => expect(callTool).toHaveBeenCalled());
+  expect(callTool.mock.lastCall?.[0]).toEqual({ lineageId, name: "refresh", input: {} });
+  view.unmount();
 });
 
 it("never guesses a Talk & Draw destination from the creator or the widget", async () => {

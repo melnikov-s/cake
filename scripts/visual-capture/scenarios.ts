@@ -9817,8 +9817,9 @@ export default function Dashboard() {
 /** Workspace pane widths for the tab strip's collapse stages. */
 const projectWidgetsScenario: VisualCaptureScenario = {
   name: "project-widgets",
-  description: "Project Chat with the Widgets directory and an interactive palette",
-  states: ["list", "open"],
+  description:
+    "Project Chat with the Widgets directory and an interactive palette, pinned or linked, in its pane and fullscreen",
+  states: ["list", "open", "linked", "fullscreen"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
     const sessionId = `project-chat:${sha256(paths.project)}`;
@@ -9901,17 +9902,54 @@ const projectWidgetsScenario: VisualCaptureScenario = {
     ];
     await writeFile(path, JSON.stringify(application));
   },
-  async prepare(page, state) {
+  async prepare(page, state, application) {
     await openSeededProjectChat(page);
     const pane = page.getByRole("complementary", { name: "Workspace", exact: true });
     await pane.getByRole("button", { name: "Widgets", exact: true }).click();
     await expect(pane.getByRole("heading", { name: "Recent in this project" })).toBeVisible();
     await expect(pane.locator('[data-slot="widget-thumbnail"]')).toHaveCount(3);
-    if (state === "open") {
-      await pane.getByRole("button", { name: "Orchard", exact: true }).click();
-      const frame = page.locator('[data-widget-attachment="palette"] iframe').contentFrame();
-      await frame.getByRole("button", { name: "#75C8AE" }).click();
-      await expect(frame.locator("output")).toHaveText("#75C8AE");
+    if (state !== "list") {
+      const linked = state === "linked";
+      const title = linked ? "Tide pool" : "Orchard";
+      const color = linked ? "#88CEB3" : "#75C8AE";
+      await pane.getByRole("button", { name: title, exact: true }).click();
+      const inPane = linked
+        ? pane.locator("iframe")
+        : page.locator('[data-widget-attachment="palette"] iframe');
+      const frame = inPane.contentFrame();
+      const swatch = frame.getByRole("button", { name: color });
+      await pointAtWidgetControl(swatch);
+      await swatch.click();
+      await expect(frame.locator("output")).toHaveText(color);
+      const width = await inPane.evaluate((node) => node.clientWidth);
+      const open = page.getByRole("button", { name: `View ${title} fullscreen`, exact: true });
+      const viewer = page.getByRole("dialog", { name: title, exact: true });
+      const expanded = viewer.locator("iframe");
+      for (const exit of ["Escape", "button"]) {
+        await open.click();
+        await expect(expanded.contentFrame().locator("output")).toHaveText(color);
+        await expect
+          .poll(() => expanded.evaluate((node) => node.clientWidth))
+          .toBeGreaterThan(width);
+        if (state === "fullscreen") break;
+        if (exit === "Escape")
+          await expanded.contentFrame().getByRole("button", { name: color }).press("Escape");
+        else await viewer.getByRole("button", { name: `Exit fullscreen ${title}` }).click();
+        await expect(viewer).not.toBeAttached();
+        await expect(open).toBeFocused();
+        await expect(frame.locator("output")).toHaveText(color);
+        await expect.poll(() => inPane.evaluate((node) => node.clientWidth)).toBe(width);
+      }
+      if (application && state !== "fullscreen") {
+        const [own] = await Promise.all([
+          application.waitForEvent("window"),
+          page.getByRole("button", { name: `Open ${title} in its own window` }).click(),
+        ]);
+        const palette = own.locator("iframe").contentFrame();
+        await expect(palette.getByRole("button", { name: color })).toBeVisible();
+        await own.close();
+        await expect(frame.locator("output")).toHaveText(color);
+      }
     }
     await page.mouse.move(520, 240);
   },
@@ -9924,7 +9962,7 @@ export const widgetTabsScenario: VisualCaptureScenario = {
   name: "widget-tabs",
   description:
     "Global widget panes with persistent view state and background polling; width states collapse the tab strip",
-  states: ["default", "menu", "switched", ...Object.keys(widgetTabStripWidths)],
+  states: ["default", "menu", "switched", "own-window", ...Object.keys(widgetTabStripWidths)],
   async seed(paths, theme) {
     const source = `import { useState } from "react";
 import { useArtifactState, useCurrentSession, usePolling } from "@cake/artifact-sdk";
@@ -10067,6 +10105,26 @@ export default function Monitor() {
     ).toBeEnabled();
     if (state === "menu")
       await page.getByRole("button", { name: "Widget tabs", exact: true }).click();
+    if (state === "own-window" && application) {
+      const pane = page.locator('[data-widget-attachment="activity-tab"]');
+      const frame = pane.locator("iframe").contentFrame();
+      await frame.getByRole("button", { name: "Save count" }).click();
+      await expect(frame.getByText("Saved count: 1", { exact: true })).toBeVisible();
+      // This chat has no link to the widget: only the pinned placement can read its saved state.
+      await page
+        .getByRole("button", { name: "Open Project Chat for Other widget workspace", exact: true })
+        .click();
+      await expect(frame.getByText(/^Current session: project-chat:/)).toBeVisible();
+      const [own] = await Promise.all([
+        application.waitForEvent("window"),
+        pane.getByRole("button", { name: "Open Activity monitor in its own window" }).click(),
+      ]);
+      const inWindow = own.locator("iframe").contentFrame();
+      await expect(inWindow.getByText("Saved count: 1", { exact: true })).toBeVisible();
+      await inWindow.getByRole("button", { name: "Save count" }).click();
+      await expect(frame.getByText("Saved count: 2", { exact: true })).toBeVisible();
+      await own.close();
+    }
     if (state === "switched")
       await page
         .getByRole("complementary", { name: "Workspace", exact: true })

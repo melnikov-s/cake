@@ -69,6 +69,11 @@ export const WidgetTabHost = observer(function WidgetTabHost({
                 store={root.widgetAttachmentStore}
                 widgets={root.inlineWidgetStore}
                 session={session}
+                linked={
+                  session !== null &&
+                  root.widgetDirectoryStore.find(attachment.lineageId)?.sessionId ===
+                    session.sessionId
+                }
               />
             </div>
           ))}

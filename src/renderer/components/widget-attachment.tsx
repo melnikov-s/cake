@@ -11,6 +11,7 @@ import { Callout } from "./ui/callout";
 import { LoadingState } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
 import { GripIcon, SettingsIcon } from "./ui/icons";
+import { WidgetPaneActions, WidgetPaneView, type WidgetPaneSource } from "./widget-pane-view";
 import { WidgetPaneTitle } from "./widget-pane-title";
 import { cn } from "../lib/utils";
 
@@ -19,15 +20,19 @@ export const WidgetAttachment = observer(function WidgetAttachment({
   store,
   widgets,
   session,
+  linked = false,
 }: {
   attachment: Attachment;
   store: WidgetAttachmentStore;
   widgets: InlineWidgetStore;
   session: ArtifactNavigationContext["session"];
+  /** Whether that conversation has its own link to the widget. Only the Widgets tab needs it. */
+  linked?: boolean;
 }) {
   const placement = useWidgetPlacement();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [fullscreen, setFullscreen] = useState(false);
   const artifact = store.artifacts.get(attachment.lineageId);
   const loadError = store.errors.get(attachment.lineageId);
   useEffect(() => {
@@ -41,6 +46,13 @@ export const WidgetAttachment = observer(function WidgetAttachment({
       .finally(() => setPending(false));
   };
   const title = artifact?.title ?? attachment.id;
+  const source: WidgetPaneSource | undefined = artifact && {
+    artifact,
+    attachmentId: attachment.id,
+    stateSessionId: attachment.target.kind === "session" ? attachment.target.sessionId : undefined,
+    viewSession: session,
+    linked,
+  };
   return (
     <section
       className={
@@ -65,7 +77,18 @@ export const WidgetAttachment = observer(function WidgetAttachment({
         }}
       >
         {attachment.slot === "tab" && (
-          <WidgetPaneTitle attachment={attachment} title={title} lineageId={attachment.lineageId} />
+          <WidgetPaneTitle
+            attachment={attachment}
+            title={title}
+            lineageId={attachment.lineageId}
+            actions={
+              source &&
+              !attachment.hidden &&
+              !loadError && (
+                <WidgetPaneActions source={source} onFullscreen={() => setFullscreen(true)} />
+              )
+            }
+          />
         )}
         <Button
           variant="ghost"
@@ -132,17 +155,22 @@ export const WidgetAttachment = observer(function WidgetAttachment({
               Retry
             </Button>
           </Callout>
-        ) : artifact ? (
-          <WidgetArtifact
-            artifact={artifact}
-            fill={attachment.slot === "tab"}
-            inlineWidgets={widgets}
-            attachmentId={attachment.id}
-            stateSessionId={
-              attachment.target.kind === "session" ? attachment.target.sessionId : undefined
-            }
-            viewSession={session}
-          />
+        ) : source ? (
+          attachment.slot === "tab" ? (
+            <WidgetPaneView
+              source={source}
+              fullscreen={fullscreen}
+              onExitFullscreen={() => setFullscreen(false)}
+            />
+          ) : (
+            <WidgetArtifact
+              artifact={source.artifact}
+              inlineWidgets={widgets}
+              attachmentId={source.attachmentId}
+              stateSessionId={source.stateSessionId}
+              viewSession={session}
+            />
+          )
         ) : (
           <LoadingState label={`Loading ${title}`} />
         ))}

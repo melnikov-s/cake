@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { CommandPane } from "@/components/command-pane";
@@ -14,6 +21,7 @@ import { MenuIcon } from "./ui/icons";
 import { SourceUpdateButton } from "./source-update-button";
 import { SourceUpdateDialog } from "./source-update-dialog";
 import { SidebarNavigationControls } from "./sidebar-navigation-controls";
+import { WidgetTabHost } from "./widget-tab-host";
 import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
@@ -26,13 +34,29 @@ import {
   mainWorkspacePanelMaxWidth,
 } from "../lib/workspace-panel-geometry";
 
-export const AppShellLayout = observer(function AppShellLayout({
+/** Every pane, also one that the widget host lays over the shell, presents in the same viewport. */
+export function AppShellLayout(
+  props: Omit<ComponentProps<typeof AppShellPanes>, "fullscreenViewportRef">,
+) {
+  const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
+  return (
+    <FullscreenViewportContext value={fullscreenViewport}>
+      <WidgetTabHost>
+        <AppShellPanes {...props} fullscreenViewportRef={setFullscreenViewport} />
+      </WidgetTabHost>
+    </FullscreenViewportContext>
+  );
+}
+
+const AppShellPanes = observer(function AppShellPanes({
+  fullscreenViewportRef,
   children,
   overlays,
   workspaceMode,
   commandPaneWidth,
   onCommandPaneWidthChange,
 }: {
+  fullscreenViewportRef(element: HTMLDivElement | null): void;
   children: ReactNode;
   overlays: ReactNode;
   workspaceMode?: "browser" | "vscode";
@@ -63,7 +87,6 @@ export const AppShellLayout = observer(function AppShellLayout({
   const [low, setLow] = useState(false);
   const titleInBar = phone && low && conversationPaneVisible;
   const measureRef = useRef<HTMLDivElement>(null);
-  const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
   // This row spans the center and accessory, excluding the actual rail width.
   // Protect readable chat with full/slim/hidden rails without changing the saved preference.
@@ -189,24 +212,22 @@ export const AppShellLayout = observer(function AppShellLayout({
           data-session-id={shell.activeConversation?.sessionId}
         >
           {!conversationPaneVisible && <AppSurfaceHeader />}
-          <FullscreenViewportContext value={fullscreenViewport}>
-            <ConversationFocusContext.Provider value={true}>
-              <div
-                data-slot="workspace-surface"
-                className={cn(
-                  "safe-x flex h-full min-h-0 min-w-0 flex-col",
-                  !applicationView &&
-                    !workspaceMode &&
-                    "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
-                )}
-              >
-                <div className="relative min-h-0 min-w-0 flex-1">
-                  {children}
-                  <PlaceLoading />
-                </div>
+          <ConversationFocusContext.Provider value={true}>
+            <div
+              data-slot="workspace-surface"
+              className={cn(
+                "safe-x flex h-full min-h-0 min-w-0 flex-col",
+                !applicationView &&
+                  !workspaceMode &&
+                  "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
+              )}
+            >
+              <div className="relative min-h-0 min-w-0 flex-1">
+                {children}
+                <PlaceLoading />
               </div>
-            </ConversationFocusContext.Provider>
-          </FullscreenViewportContext>
+            </div>
+          </ConversationFocusContext.Provider>
           {terminal.docked && (
             <QuakeTerminal store={terminal} retirement={root.workingDirectoryRetirementStore} />
           )}
@@ -285,7 +306,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           Expanded navigation labels remain an overlay in ordinary workspaces,
           but presentations must also fit to their currently visible edge. */}
         <div
-          ref={setFullscreenViewport}
+          ref={fullscreenViewportRef}
           data-slot="fullscreen-viewport"
           className="pointer-events-none absolute inset-0 col-start-2 col-end-5 row-start-1 row-end-3 z-45 [&>*]:pointer-events-auto"
           style={{
@@ -295,11 +316,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           }}
         />
         {/* Overlays have their own headers and are not panes of this window's chrome. */}
-        <WorkspaceChromeContext value={undefined}>
-          <FullscreenViewportContext value={fullscreenViewport}>
-            {overlays}
-          </FullscreenViewportContext>
-        </WorkspaceChromeContext>
+        <WorkspaceChromeContext value={undefined}>{overlays}</WorkspaceChromeContext>
       </main>
     </WorkspaceChromeContext>
   );

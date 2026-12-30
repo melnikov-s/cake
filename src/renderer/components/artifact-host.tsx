@@ -40,6 +40,9 @@ interface ArtifactHostProps {
   wrapContent?(content: ReactNode): ReactNode;
   inlineWidgets?: InlineWidgetStore;
   stateSessionId?: string;
+  /** For a window that was opened from the Widgets tab. */
+  linkedStateOnly?: boolean;
+  attachmentId?: string;
   onOpenInWidgets?(): void;
   /** The chat that shows the artifact, where `stateSessionId` can be its creator. */
   openedFrom?: string | null;
@@ -57,6 +60,8 @@ export const ArtifactHost = observer(function ArtifactHost({
   wrapContent,
   inlineWidgets,
   stateSessionId,
+  linkedStateOnly,
+  attachmentId,
   openedFrom = stateSessionId,
   onOpenInWidgets,
   messageBoard,
@@ -133,6 +138,8 @@ export const ArtifactHost = observer(function ArtifactHost({
             artifact={artifact}
             talk={talk}
             stateSessionId={stateSessionId}
+            linkedStateOnly={linkedStateOnly}
+            attachmentId={attachmentId}
             inlineWidgets={inlineWidgets}
             onInteraction={viewing.onPointerDownCapture}
             fill

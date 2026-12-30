@@ -1,4 +1,3 @@
-import { WidgetTabHost } from "./widget-tab-host";
 import { useState } from "react";
 import { usePhoneLayout } from "../lib/phone-layout";
 import { observer, useStore } from "r-state-tree/react";
@@ -51,23 +50,21 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
   );
 
   return (
-    <WidgetTabHost>
-      <AppShellLayout
-        overlays={overlays}
-        workspaceMode={mode}
-        commandPaneWidth={commandPaneWidth}
-        onCommandPaneWidthChange={setCommandPaneWidth}
-      >
-        {mode && session ? (
-          cakeChat ? (
-            <CakeChatWorkspaceSurface session={cakeChat} mode={mode} />
-          ) : (
-            <ProjectWorkspaceSurface session={workbench.activeSession!} mode={mode} />
-          )
+    <AppShellLayout
+      overlays={overlays}
+      workspaceMode={mode}
+      commandPaneWidth={commandPaneWidth}
+      onCommandPaneWidthChange={setCommandPaneWidth}
+    >
+      {mode && session ? (
+        cakeChat ? (
+          <CakeChatWorkspaceSurface session={cakeChat} mode={mode} />
         ) : (
-          <AppSurface browserMode={browserMode} />
-        )}
-      </AppShellLayout>
-    </WidgetTabHost>
+          <ProjectWorkspaceSurface session={workbench.activeSession!} mode={mode} />
+        )
+      ) : (
+        <AppSurface browserMode={browserMode} />
+      )}
+    </AppShellLayout>
   );
 });
