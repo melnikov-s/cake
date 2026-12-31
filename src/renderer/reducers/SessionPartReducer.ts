@@ -61,7 +61,7 @@ export function messageSnapshots(
       partKey: part.id,
     };
     if (part.kind === "text") {
-      const { entryId, subagentReport, ...fields } = part;
+      const { entryId, subagentReport, widgetMessage, ...fields } = part;
       return {
         ...fields,
         ...identity,
@@ -90,8 +90,13 @@ export function messageSnapshots(
         subagentReport: subagentReport as Snapshot<Message>["subagentReport"],
         // SAFETY: as above; queued widget-item attachments carry heterogeneous JSON data.
         queuedInput: part.queuedInput as Snapshot<Message>["queuedInput"],
-        // SAFETY: Snapshot maps the branded lineage ID as an object, but it is a plain string.
-        widgetMessage: part.widgetMessage as Snapshot<Message>["widgetMessage"],
+        // Few messages come from a widget, so cold rows get the field only when it is present.
+        ...(widgetMessage || resetPresentation
+          ? {
+              // SAFETY: Snapshot maps the branded lineage ID as an object, but it is a plain string.
+              widgetMessage: widgetMessage as Snapshot<Message>["widgetMessage"],
+            }
+          : null),
       };
     }
     if (part.kind === "context") {

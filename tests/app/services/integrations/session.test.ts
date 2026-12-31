@@ -367,6 +367,51 @@ it.effect(
   },
 );
 
+it.effect.each(["streaming", "snapshot"] as const)(
+  "tells windows that work ended, even if the session was read before its %s event",
+  (type) =>
+    Effect.gen(function* () {
+      let state: IntegrationSnapshot = { messages: [], streaming: true };
+      let emit: (event: IntegrationEvent) => void = () => {};
+      const { handle } = yield* openIntegrationSession({
+        integration: {
+          id: "independent",
+          name: "Example",
+          async open(request) {
+            emit = request.emit;
+            return {
+              snapshot: async () => state,
+              async submit() {},
+              async stop() {},
+              async close() {},
+            };
+          },
+        },
+        binding,
+        storage: yield* SessionBindingStorage,
+        cleanupScope: yield* Scope.Scope,
+        host,
+        retain: () => Effect.void,
+        options: options(),
+      });
+      const subscribed = yield* Deferred.make<void>();
+      const window = yield* handle.lifecycle.pipe(
+        Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+        Stream.takeUntil((event) => "streaming" in event && !event.streaming),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(subscribed);
+      state = { messages: [], streaming: false };
+      expect((yield* handle.snapshot()).streaming).toBe(false);
+      emit(type === "snapshot" ? { type, snapshot: state } : { type, streaming: false });
+      expect(yield* Fiber.join(window)).toMatchObject([
+        { _tag: "Runtime", streaming: true },
+        { _tag: "StreamingChanged", streaming: false },
+      ]);
+    }).pipe(Effect.provide(metadata)),
+);
+
 it.effect(
   "a public-only queued owner publishes edits and delivers queued and direct steering through updates",
   () =>

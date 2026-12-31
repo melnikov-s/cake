@@ -537,6 +537,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     noteWork();
     return value;
   };
+  /** Also without a change of `status`: a read can have changed that before the event came, and no
+   * window would hear that the work ended. */
+  const tellStreaming = (streaming: boolean) =>
+    PubSub.publish(lifecycle, { _tag: "StreamingChanged", sessionId, streaming });
   const changed = options.onSessionChanged ?? Effect.void;
   // Pi delivers original entries directly at append. For other adapters consume the
   // newly committed tail, revisiting the streaming end when the next snapshot arrives.
@@ -1051,12 +1055,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         running.clear();
         trackRunning(snapshot.parts);
         const switched = status.streaming !== snapshot.streaming;
-        if (switched)
-          yield* PubSub.publish(lifecycle, {
-            _tag: "StreamingChanged",
-            sessionId,
-            streaming: snapshot.streaming,
-          });
+        yield* tellStreaming(snapshot.streaming);
         hydrate(event.snapshot);
         yield* captureDialogue(event.snapshot);
         // Work can end without a settlement, when an unread message goes back to the queue.
@@ -1111,12 +1110,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             backgroundCommand,
             ...(reportedJobs ? { backgroundJobs: reportedJobs } : null),
           });
-          yield* PubSub.publish(lifecycle, {
-            _tag: "StreamingChanged",
-            sessionId,
-            streaming: value.streaming,
-          });
         }
+        if (value.type === "streaming") yield* tellStreaming(value.streaming);
         if (value.type === "part-updated") {
           if (
             options.dialogue &&

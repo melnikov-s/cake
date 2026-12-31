@@ -127,6 +127,7 @@ import { expect, type ElectronApplication, type Locator, type Page } from "@play
 import type { VisualCaptureTheme } from "./arguments.ts";
 import type { CakeArtifactV1 } from "../../src/contracts/artifacts/artifact-contract.ts";
 import { INITIAL_WIDGET_PREVIEW_LABEL } from "../../src/contracts/widgets/widget-view-evidence.ts";
+import { widgetMessageText } from "../../src/contracts/widgets/widget-message.ts";
 import { Effect, Layer, Schema } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
@@ -5714,6 +5715,58 @@ const widgetSentMessageScenario: VisualCaptureScenario = {
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
     if (state === "hover") await card.locator('[data-slot="session-message-card"]').hover();
+  },
+  region: (page) => page.locator(".transcript").last(),
+};
+
+const widgetMarkdownMessage: VisualCaptureScenario = {
+  ...assistantMarkdownCode,
+  name: "widget-markdown-message",
+  description: "A Markdown message that the user sent from a widget, with numbered footnotes",
+  states: ["default", "footnote"],
+  async seed(paths, theme) {
+    await assistantMarkdownCode.seed(paths, theme);
+    const widget = {
+      lineageId: ArtifactLineageId.make("architecture-drawing"),
+      revision: 3,
+      title: "Learn Anything · Proposed architecture",
+    };
+    const text = widgetMessageText({
+      widget,
+      markdown:
+        "Move the scheduler[^1] next to the queue[^2], and keep both out of the renderer.\n\n- The retry arrow[^12] is not needed any more.\n\n[^1]: The box “Scheduler”, at the top right.\n[^2]: The box “Queue”, which the workers read.\n[^12]: The dashed arrow from “Worker” back to “Queue”.",
+      userImages: [],
+    });
+    await seedPermanentChat(
+      paths.cakeHome,
+      [
+        {
+          ...asked(text, 0),
+          origin: {
+            _tag: "UserWithReminders",
+            text,
+            userText: text,
+            notices: [],
+            widgetMessage: { widget, sessionId: "visual-widget-message", pictures: [] },
+          },
+        },
+        replied("I moved both boxes and removed the arrow.", 1),
+      ],
+      { project: paths.project },
+    );
+  },
+  async prepare(page, state) {
+    await page
+      .getByRole("button", { name: /^Open Project Chat for / })
+      .first()
+      .click();
+    const footnote = page.getByRole("button", { name: "Footnote 12", exact: true });
+    await expect(footnote).toBeVisible({ timeout: 20_000 });
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    if (state === "footnote") {
+      await footnote.click();
+      await expect(page.getByRole("dialog", { name: "Footnote 12", exact: true })).toBeVisible();
+    } else await page.mouse.move(1, 1);
   },
   region: (page) => page.locator(".transcript").last(),
 };
@@ -11366,6 +11419,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   inlineLinks,
   assistantWebUrls,
   widgetSentMessageScenario,
+  widgetMarkdownMessage,
   fileOpenFailureToast,
   sessionReferencePills,
   requestExplanationScenario,

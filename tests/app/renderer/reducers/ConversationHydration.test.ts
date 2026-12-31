@@ -110,6 +110,11 @@ it("hydrates voice boundaries on cold rows and clears absent metadata on reused 
     backgroundInputId: "report",
     incompleteResponse: true,
     topicTitle: null,
+    widgetMessage: {
+      widget: { lineageId: "widget", revision: 1 },
+      sessionId: "hydration",
+      pictures: [],
+    },
   };
   applyConversationSnapshot(model, { ...initial, parts: [...initial.parts.slice(0, 3), metadata] });
   const row = model.parts[3];

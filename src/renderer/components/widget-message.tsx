@@ -79,7 +79,7 @@ function Footnote({ id, children }: { id: string; children: ComponentProps<"a">[
   const message = useContext(WidgetMessageContext)!;
   const context = useMemo(() => ({ ...message, inPopover: true }), [message]);
   const number =
-    "mx-0.5 inline-flex h-[1.4em] min-w-[1.4em] items-center justify-center rounded-full border border-accent px-[0.3em] align-[0.08em] text-[0.75em] font-semibold leading-none text-accent tabular-nums";
+    "mx-0.5 inline-flex h-[1.2em] min-w-[1.2em] items-center justify-center rounded-full border border-accent px-[0.25em] align-[0.04em] text-xs font-semibold leading-none text-accent tabular-nums";
   // A waiting message is itself in a pop-up, which a second one would close.
   if (message.inPopover) return <span className={number}>{children}</span>;
   return (
