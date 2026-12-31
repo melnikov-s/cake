@@ -587,11 +587,16 @@ export const createModelObserver = (
           replacementGroup: group,
           clear: query.resolved
             ? () =>
-                applySessionCatalogGroupUpdate(input.sessionCatalog, query, {
-                  _tag: "Snapshot",
-                  revision: 0,
-                  sessions: [],
-                })
+                // Dropping list demand clears its page, not a conversation being read.
+                applySessionCatalogGroupUpdate(
+                  input.sessionCatalog,
+                  { ...query, limit: 0 },
+                  {
+                    _tag: "Snapshot",
+                    revision: 0,
+                    sessions: [],
+                  },
+                )
             : undefined,
         },
       );

@@ -264,6 +264,10 @@ export class SessionCatalogStore extends Store<{
     return this.find(sessionId)?.resolved;
   }
 
+  retainArchiveSummary(sessionId: string) {
+    return this.props.model.retainArchiveSummary(sessionId);
+  }
+
   /** Reconcile one explicit identity without reloading the Project catalog or a transcript. */
   async lookup(sessionId: string) {
     const existing = this.find(sessionId);

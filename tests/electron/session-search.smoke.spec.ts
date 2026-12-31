@@ -80,9 +80,17 @@ for (const theme of ["light", "dark"] as const) {
       await dialog.getByRole("switch", { name: "Include resolved" }).click();
       await expect(dialog.getByRole("option")).toHaveCount(1);
       await expect(dialog.getByRole("img", { name: "Resolved session" })).toBeVisible();
-      await dialog.getByRole("option").click();
+      await dialog.getByRole("option", { name: /Search dialog keyboard/ }).click();
       await expect(dialog).toBeHidden();
+      await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
+        "Search dialog keyboard",
+      );
       await expect(page.getByTestId("resolved-session-notice")).toBeVisible();
+      if (theme === "light")
+        await page.screenshot({
+          path: test.info().outputPath("resolved-search-result.png"),
+          animations: "disabled",
+        });
 
       await trigger.click();
       await expect(filter).toHaveValue("");

@@ -1,4 +1,11 @@
-import { Store, batch, child, createStore, effect as reactiveEffect } from "r-state-tree";
+import {
+  Store,
+  batch,
+  child,
+  createStore,
+  effect as reactiveEffect,
+  untracked,
+} from "r-state-tree";
 import type { StoreEvent } from "../events/StoreEvent";
 import type {
   AgentAvailabilitySnapshot,
@@ -79,6 +86,10 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
 
   constructor(props: ProjectWorkbenchStore["props"]) {
     super(props);
+    this.effect(() => {
+      const id = this.activeSessionId;
+      if (id) return untracked(() => this.props.catalog.retainArchiveSummary(id));
+    });
     // A turn that finishes while its session stays selected was seen, so clear the
     // backend's finished-turn unread mark; a reminder the user set stays. Selecting an
     // already-unread session acknowledges nothing until the user leaves it.
@@ -594,6 +605,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
   ) {
     const revision = ++this.sessionOpenRevision;
     this.pendingNavigationRevision = restoring ? undefined : revision;
+    const release = this.props.catalog.retainArchiveSummary(sessionId);
     const phase = beginSessionSwitchMeasurement(
       sessionId,
       revision,
@@ -620,6 +632,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       }
       throw error;
     } finally {
+      release();
       if (this.pendingNavigationRevision === revision) this.pendingNavigationRevision = undefined;
       phase(
         this.signal.aborted || revision !== this.sessionOpenRevision ? "superseded" : "finished",

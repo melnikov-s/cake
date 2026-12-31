@@ -336,6 +336,8 @@ describe("Catalog projection resource integration", () => {
       const catalog = fixture.models.sessionCatalog;
       const sessions = catalog.sessions;
       const [active, , other] = sessions;
+      // A complete archive still has authority to remove a previewed session.
+      const release = catalog.retainArchiveSummary("archive");
       catalog.resolvedHasMoreByProject["/one"] = true;
       catalog.resolvedHasMoreByProject["/two"] = true;
       const update =
@@ -350,6 +352,7 @@ describe("Catalog projection resource integration", () => {
         applySessionCatalogGroupUpdate(catalog, { projectPath: "/one", resolved: true }, update);
       expect(catalog.sessions).toBe(sessions);
       expect(catalog.sessions).toEqual([active, other]);
+      release();
       expect(catalog.resolvedHasMoreByProject).toEqual({
         "/one": tag === "Replaced",
         "/two": true,

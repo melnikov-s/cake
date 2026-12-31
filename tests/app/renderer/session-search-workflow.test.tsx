@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "../../../src/renderer/client/Client";
+import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { renderSidebarNavigation, sidebarSummary } from "./sidebar-navigation-fixture";
 import { openSessionFromSearch, showSessions } from "./workspace-navigation-actions";
@@ -124,6 +125,54 @@ describe("Session search workflow", () => {
       ),
     );
     expect(screen.queryByRole("dialog", { name: "Search sessions" })).toBeNull();
+  });
+
+  it("keeps the chosen archive through count-only and paged results without restoring it", async () => {
+    const target = sidebarSummary("archived", 1, { title: "Archived decision", resolved: true });
+    const newer = sidebarSummary("newer", 2, { resolved: true });
+    const result = Promise.withResolvers<typeof target>();
+    const lookup = vi.fn<Client["projectSessions"]["lookup"]>(() => result.promise);
+    const open = vi.fn<Client["projectSessions"]["open"]>(async () => undefined);
+    const restore = vi.fn<Client["projectSessions"]["restore"]>();
+    using fixture = renderSidebarNavigation({
+      projects,
+      sessions: [target, newer],
+      client: { projectSessions: { lookup, open, restore } },
+    });
+    const catalog = fixture.models.sessionCatalog;
+    await fixture.selectSession(target.sessionId);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog", { name: "Search sessions" })).toBeNull();
+    // The picker closes before the exact lookup returns. The collapsed archive only sends its count.
+    act(() =>
+      applySessionCatalogGroupUpdate(
+        catalog,
+        { projectPath: "/cake", resolved: true, limit: 0 },
+        { _tag: "Snapshot", revision: 1, sessions: [], total: 2 },
+      ),
+    );
+    expect(catalog.find(newer.sessionId)).toBeUndefined();
+    await act(async () => result.resolve(target));
+    await waitFor(() =>
+      expect(fixture.root.projectWorkbenchStore.activeSessionId).toBe(target.sessionId),
+    );
+    expect(open).toHaveBeenCalledWith(
+      { sessionId: target.sessionId, workingDirectory: "/cake" },
+      expect.anything(),
+    );
+    // Revealing the archive need not put an older result on its first page.
+    act(() =>
+      applySessionCatalogGroupUpdate(
+        catalog,
+        { projectPath: "/cake", resolved: true, limit: 1 },
+        { _tag: "Snapshot", revision: 1, sessions: [newer], total: 2, hasMore: true },
+      ),
+    );
+    expect(fixture.root.projectWorkbenchStore.activeSessionResolved).toBe(true);
+    expect(restore).not.toHaveBeenCalled();
+    await fixture.user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
+    expect(catalog.find(target.sessionId)).toBeUndefined();
+    expect(catalog.find(newer.sessionId)?.resolved).toBe(true);
   });
 
   it("keeps a thousand-session catalog bounded without losing matches outside the initial page", async () => {

@@ -123,6 +123,12 @@ export function applySessionCatalogGroupUpdate(
     // when the arriving lane supersedes an opposite-lane pre-transition summary.
     // Consumers own ordering; metadata-only snapshots must not rewrite membership.
     batch(() => {
+      // Closing search can replace the full archive with just a count or a page.
+      // Omission there isn't a deletion and must not cancel the destination's exact lookup.
+      const partialArchive =
+        query.resolved &&
+        change._tag === "Snapshot" &&
+        (change.hasMore || (query.limit === 0 && change.total !== 0));
       const originalLength = model.sessions.length;
       const updated: Array<{
         session: SessionSummary;
@@ -139,7 +145,11 @@ export function applySessionCatalogGroupUpdate(
         }
         for (let index = originalLength - 1; index >= 0; index -= 1) {
           const session = model.sessions[index]!;
-          if (belongsToGroup(session) && !incomingIds.has(session.sessionId)) {
+          if (!belongsToGroup(session)) continue;
+          const included = incomingIds.has(session.sessionId);
+          if (query.resolved && model.keepArchiveSummary(session, partialArchive && !included))
+            continue;
+          if (!included) {
             removed.push({ index, session });
             model.sessions.splice(index, 1);
           }
