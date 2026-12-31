@@ -260,7 +260,7 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await signOut.click();
       const warning = page.getByRole("alertdialog", { name: "Delete 1 unsent message?" });
       await browserExpect(warning).toBeVisible();
-      await page.screenshot({ path: `${shots}/sign-out.png` });
+      await page.screenshot({ animations: "disabled", path: `${shots}/sign-out.png` });
       await warning.getByRole("button", { name: "Cancel" }).click();
       expect(await page.evaluate(() => JSON.stringify(localStorage))).toContain("Question deleted");
       await signOut.click();
@@ -515,13 +515,16 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       const { network, page, model } = setup;
       network.conditions.offline = true;
       network.cut();
-      // Before the page notices, the message already left for the dead connection.
+      // Wait until the page knows it is offline, so the message stays local.
+      const reconnecting = page.getByText("Reconnecting…");
+      await browserExpect(reconnecting).toBeVisible({ timeout: 15_000 });
       await send(page, "unsent");
       await page.getByRole("button", { name: "Take back" }).click();
       await browserExpect(composerOf(page)).toHaveValue("Question unsent");
       await composerOf(page).fill("");
       network.conditions.offline = false;
       await browserExpect.poll(() => network.current(), { timeout: 15_000 }).toBeTruthy();
+      await browserExpect(reconnecting).toHaveCount(0, { timeout: 15_000 });
       network.conditions.silentDown = true;
       await send(page, "had");
       await browserExpect.poll(() => model.questions.includes("had")).toBe(true);
@@ -534,7 +537,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await answered(page, "had");
       await expectOnce(setup, ["had"]);
       expect(model.questions).not.toContain("unsent");
-      const reconnecting = page.getByText("Reconnecting…");
       await browserExpect(reconnecting).toHaveCount(0);
       network.conditions.offline = true;
       network.cut();
@@ -574,6 +576,8 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
           .click();
         await browserExpect(page.getByText("What should we build in")).toBeVisible();
         breakNetwork();
+        if (network.conditions.offline)
+          await browserExpect(page.getByText("Reconnecting…")).toBeVisible({ timeout: 15_000 });
         await send(page, question);
         const workspace = page.locator('[data-slot="workspace"]');
         return (await workspace.getAttribute("data-session-id")) ?? "";
@@ -630,11 +634,14 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       const rail = await browserRail(page);
       await rail.getByRole("button", { name: "Open Project Chat for Project" }).first().click();
       await browserExpect(page.getByText("Earlier answer 299")).toBeVisible({ timeout: 60_000 });
+      // test-time: measurement — Include the tail of the throttled first load in its byte budget.
+      await pause(2_000);
       const loading = network.current();
       expect(loading?.closedAt).toBeUndefined();
       const transcript = page.locator(".transcript").first();
       await transcript.evaluate((element) => element.scrollBy(0, -3_000));
-      await page.evaluate(() => new Promise(requestAnimationFrame));
+      // test-time: measurement — Include the bytes fetched by the scroll before sampling the reconnect.
+      await pause(1_000);
       /** The first message on the screen, and where it is. */
       const reading = () =>
         transcript.evaluate((element) => {

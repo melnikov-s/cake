@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { devices, expect as browserExpect, webkit, type Page } from "@playwright/test";
 import { Effect, Layer, Stream } from "effect";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeArtifactLineageId } from "../../src/contracts/artifacts/artifact-lineage";
 import { Dictation } from "../../src/services/dictation/Dictation";
 import { makeDictationLive } from "../../src/services/dictation/DictationLive";
@@ -72,18 +72,21 @@ beforeAll(async () => {
   await writeFile(join(root, "tone.wav"), wav(samples));
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
+// The slow model helper must not delay the next test's recordings.
+afterEach(() => void vi.unstubAllEnvs());
 
 /** WebKit cannot play a file as the microphone, so the page does. Everything after it is real. */
 const playAsMicrophone = async (page: Page, path: string) => {
   const file = (await readFile(path)).toString("base64");
   await page.addInitScript((sound) => {
+    if (window !== window.top) return;
+    // Decode once before capture, not at the start of each resumed recording.
+    const bytes = Uint8Array.from(atob(sound), (character) => character.charCodeAt(0));
+    const decoded = new OfflineAudioContext(1, 1, 48_000).decodeAudioData(bytes.buffer);
     // WebKit can recreate `navigator.mediaDevices` and forget what was set on it.
     MediaDevices.prototype.getUserMedia = async () => {
       const context = new AudioContext();
-      const bytes = Uint8Array.from(atob(sound), (character) => character.charCodeAt(0));
-      const source = new AudioBufferSourceNode(context, {
-        buffer: await context.decodeAudioData(bytes.buffer),
-      });
+      const source = new AudioBufferSourceNode(context, { buffer: await decoded });
       const output = context.createMediaStreamDestination();
       source.connect(output);
       Object.assign(window, { testTrack: output.stream.getAudioTracks()[0] });
@@ -327,16 +330,28 @@ describe("dictation on a phone", () => {
     90_000,
   );
 
-  it(
-    "does not open the microphone when Cake has no speech engine",
-    () =>
-      onPhone({ microphone: "tone.wav" }, async ({ page, microphones }) => {
+  it("does not open the microphone when Cake has no speech engine", async () => {
+    // Before the availability report arrives the page intentionally starts recording right away.
+    let received = false;
+    await onPhone(
+      {
+        microphone: "tone.wav",
+        prepare: async (page) => {
+          page.on("websocket", (socket) =>
+            socket.on("framereceived", ({ payload }) => {
+              if (payload.toString().includes("This Cake can't transcribe speech")) received = true;
+            }),
+          );
+        },
+      },
+      async ({ page, microphones }) => {
+        await browserExpect.poll(() => received).toBe(true);
         await button(page, "Dictate").tap();
         await browserExpect(page.getByText(/This Cake can't transcribe speech/)).toBeVisible();
         expect(await microphones()).toBe(0);
-      }),
-    60_000,
-  );
+      },
+    );
+  }, 60_000);
 });
 
 /** Playwright's WebKit is the closest engine to iOS Safari. It is a separate download. */
@@ -446,7 +461,9 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
         await button(page, "Mark this moment").tap();
         await page.screenshot({ path: `${shots}/webkit-tablet-widget.png` });
         await button(page, "Pause").tap();
+        await browserExpect.poll(spoken).toMatchObject({ phase: "paused" });
         const pausedAt = await elapsed();
+        // test-time: measurement — Verify that a real two-second pause adds no recording time.
         await pause(2_000);
         expect(await elapsed()).toBe(pausedAt);
         await button(page, "Resume").tap();
@@ -468,7 +485,8 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
         await browserExpect.poll(elapsed).toBeGreaterThan(before + 1_400);
         await button(page, "Mark this moment").tap();
         // The scripted engine says a word only for a whole second.
-        await pause(1_200);
+        const markedAt = await elapsed();
+        await browserExpect.poll(elapsed).toBeGreaterThan(markedAt + 1_200);
         await button(page, "Send minutes").tap();
         await browserExpect(page.getByText("Sent to “", { exact: false })).toBeVisible();
         const sent = /s0 s1 [^|]*\| (\d+):(\w+), (\d+):(\w+)/.exec(chat.requests.at(-1)!)!;
@@ -830,10 +848,12 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
               { word: /^move/i, at: await recordingTime(started + onset.move) },
               { word: /^over/i, at: await recordingTime(started + onset.over) },
             );
+            // test-time: measurement — Record the rest of the real speech after the last stroke.
             await pause(1_200);
             if (round === 0) {
               await page.screenshot({ path: `${shots}/webkit-talk-and-draw.png` });
               await button(page, "Pause").tap();
+              // test-time: measurement — A real pause must not shift the next round's word times.
               await pause(3_000);
             }
           }

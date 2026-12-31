@@ -1374,7 +1374,8 @@ it.live("counts the steps of Claude's background agent as signs of life", () =>
           ([live]) => live!.lastEventAt,
         );
         const before = yield* lastEventAt;
-        yield* session.handle.snapshot();
+        // test-time: measurement — Check that the idle CLI reports no progress across distinct clock ticks.
+        yield* Effect.sleep("100 millis");
         expect(yield* lastEventAt).toBe(before);
         fake.signal("step", "now");
         yield* until(lastEventAt, (at) => at > before);

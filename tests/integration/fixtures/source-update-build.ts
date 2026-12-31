@@ -36,8 +36,18 @@ const backend = makeBackendLive(
   { paths, homeDirectory: home, builtinIntegrations: [], previousBuildMayReturn },
   () => Layer.empty,
 );
+const announced = Promise.withResolvers<void>();
 const runtime = ManagedRuntime.make(
-  makeSourceUpdatesLive({ ...launch, quit: () => {}, abandon: () => process.exit(1) }).pipe(
+  makeSourceUpdatesLive({
+    ...launch,
+    started: () => {
+      const accepted = launch.started();
+      announced.resolve();
+      return accepted;
+    },
+    quit: () => {},
+    abandon: () => process.exit(1),
+  }).pipe(
     Layer.provide(makeSourceBuildsLive(launch).pipe(Layer.provide(BootstrapLive))),
     Layer.provideMerge(backend),
   ),
@@ -96,7 +106,8 @@ await runtime.runPromise(
     const settling = updates.settle(sharing);
     if (mode === "lost") {
       // It works and says so, but no answer comes before it is killed.
-      yield* settling.pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* settling.pipe(Effect.forkScoped);
+      yield* Effect.promise(() => announced.promise);
       yield* work("waiting");
       yield* report();
       process.kill(process.pid, "SIGKILL");

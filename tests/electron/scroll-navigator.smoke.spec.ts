@@ -765,9 +765,11 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect.poll(count).toBe(older + 200);
 
     // Right under its heading, at the top of the screen.
-    const top = (await question.boundingBox())!.y - (await transcript.boundingBox())!.y;
-    expect(top).toBeGreaterThan(0);
-    expect(top).toBeLessThan(150);
+    await expect(async () => {
+      const top = (await question.boundingBox())!.y - (await transcript.boundingBox())!.y;
+      expect(top).toBeGreaterThan(0);
+      expect(top).toBeLessThan(150);
+    }).toPass({ timeout: 5_000 });
   });
 });
 

@@ -513,7 +513,8 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
           document.dispatchEvent(new Event("visibilitychange"));
         });
         network.cut();
-
+        // test-time: measurement — Simulate a brief visit to another app while WebKit loses its socket.
+        await page.waitForTimeout(300);
         await page.evaluate(() => {
           Object.defineProperty(document, "visibilityState", {
             value: "visible",
@@ -551,7 +552,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         const opening = next.goto(address);
         const label = (text: string) => next.getByText(text, { exact: true }).first();
         await browserExpect(label("Loading Cake")).toBeVisible();
-
+        await browserExpect.poll(async () => (await seenOn(next)).at(-1)?.what).toBe("loading");
         await shot(next, `${name}-first-paint`);
         await opening;
         await browserExpect(label("Connecting")).toBeVisible();
@@ -561,6 +562,8 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         await browserExpect(label("Opening session")).toBeVisible();
         await shot(next, `${name}-loading`);
         await browserExpect(answer(next)).toBeVisible();
+        // Playwright can see a mounted row while the list still draws it at zero opacity.
+        await browserExpect.poll(async () => (await seenOn(next)).at(-1)?.what).toBe("messages");
         await shot(next, `${name}-restored`);
         // Up to two frames between other states is not something a person sees. Counted in frames,
         // because a busy machine draws each of them for longer.

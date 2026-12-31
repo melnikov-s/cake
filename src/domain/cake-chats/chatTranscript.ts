@@ -427,7 +427,7 @@ const Cursor = Schema.fromJsonString(
 );
 export const historyCursor = Schema.encodeSync(Cursor);
 
-export interface TranscriptPage {
+interface TranscriptPage {
   readonly parts: UiPart[];
   readonly cursor?: string;
   /** The page after this one. Only for a page that is read on its own. */

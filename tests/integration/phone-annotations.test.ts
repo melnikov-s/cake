@@ -162,6 +162,17 @@ const onPhone =
             await openBrowserSession(page, controlled.existingId, {
               tap: options.touch !== false,
             });
+            // A mounted row is still transparent while the list measures it. Its initial
+            // scroll would dismiss the actions of a mouse selection.
+            await page.waitForFunction(() => {
+              const list = document.querySelector('[data-slot="workspace"] .transcript');
+              return (
+                list
+                  ?.querySelector('[data-part-id="answer-7"] [data-slot="message"]')
+                  ?.checkVisibility({ opacityProperty: true }) &&
+                Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) <= 1
+              );
+            });
             await use(page).catch(async (error: unknown) => {
               await page.screenshot({ path: `${shots}/failure.png` }).catch(() => undefined);
               throw error;

@@ -249,9 +249,11 @@ test("Quake terminal runs a shell and retains tabs when a Project Session is res
 
     await panel.getByRole("tab").last().click();
     await panel.locator(".xterm-screen:visible").click();
-    await page.keyboard.type("sleep 60");
+    // The terminal echoes the command before the shell runs it. Wait for its output too.
+    await page.keyboard.type("printf 'CAKE_%s\\n' RUNNING; sleep 60");
     await page.keyboard.press("Enter");
     await expect(panel.locator(".xterm-rows:visible")).toContainText("sleep 60");
+    await expect(panel.locator(".xterm-rows:visible")).toContainText("CAKE_RUNNING");
 
     await toggleTerminalViaMenu();
     await expect(panel).toHaveAttribute("aria-hidden", "true");

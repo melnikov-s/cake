@@ -51,7 +51,7 @@ const cake = (directory: string) =>
     ),
   );
 
-/** Lets the saving fiber and the log's batch finish real file access. */
+/** Advance the save and flush deadlines. Real disk writes still need their own completion check. */
 const settle = TestClock.adjust("1 second").pipe(Effect.repeat({ times: 2 }));
 const temporary = Effect.gen(function* () {
   yield* TestClock.setTime(START);
@@ -73,12 +73,6 @@ const savedFiles = Effect.fn(function* (directory: string) {
     .readDirectory(path.join(directory, "traces"))
     .pipe(Effect.orElseSucceed((): string[] => []));
 });
-/** Waits for real file access only until there are this many files. */
-const savedCount = (directory: string, count: number) =>
-  TestClock.adjust("1 second").pipe(
-    Effect.andThen(savedFiles(directory)),
-    Effect.repeat({ until: (files) => files.length >= count, times: 200 }),
-  );
 const fail = (operation: string) =>
   Effect.fail(new ThingStorageError({ operation: "save", message: SECRET })).pipe(
     Effect.withSpan(operation),
@@ -90,21 +84,33 @@ const page = Effect.fn(function* (input: DiagnosticsSearchInput) {
   return found;
 });
 
+/** The batch timer is virtual, but the log's writes and rotation run on the real filesystem. */
+const writtenPage = (input: DiagnosticsSearchInput, count = 1) =>
+  TestClock.adjust("1 second").pipe(
+    Effect.andThen(page(input)),
+    Effect.repeat({ until: (result) => result.total >= count, times: 100 }),
+  );
+
+/** The saver logs after closing the trace file, not when its name first appears. */
+const savedCount = (directory: string, count: number) =>
+  writtenPage({ since: "1d", kinds: ["log"], operation: "Saved an operation trace" }, count).pipe(
+    Effect.tap(({ total }) => Effect.sync(() => expect(total).toBeGreaterThanOrEqual(count))),
+    Effect.andThen(savedFiles(directory)),
+  );
+
 it.effect("saves a repeated failure once an hour with a count, also across restarts", () =>
   Effect.gen(function* () {
     const directory = yield* temporary;
     yield* Effect.gen(function* () {
       yield* fail("Things.save").pipe(Effect.repeat({ times: 999 }));
-      yield* settle;
-      expect(yield* savedFiles(directory)).toHaveLength(1);
+      expect(yield* savedCount(directory, 1)).toHaveLength(1);
       yield* TestClock.adjust("50 minutes");
       yield* fail("Things.save");
       yield* settle;
       expect(yield* savedFiles(directory)).toHaveLength(1);
       yield* TestClock.adjust("11 minutes");
       yield* fail("Things.save");
-      yield* settle;
-      expect(yield* savedFiles(directory)).toHaveLength(2);
+      expect(yield* savedCount(directory, 2)).toHaveLength(2);
       const { entries } = yield* page({ since: "2h", kinds: ["trace"] });
       expect(entries[0]!.summary).toMatch(/repeated \d+ times before/);
     }).pipe(Effect.provide(cake(directory)));
@@ -137,11 +143,6 @@ it.effect(
   60_000,
 );
 
-const logBatch = TestClock.adjust("1 second").pipe(
-  Effect.andThen(page({ kinds: ["log"] })),
-  Effect.repeat({ until: (result) => result.entries.length >= 2, times: 100 }),
-);
-
 it.effect("never writes or shows what attributes, errors and log data say", () =>
   Effect.gen(function* () {
     const directory = yield* temporary;
@@ -172,8 +173,7 @@ it.effect("never writes or shows what attributes, errors and log data say", () =
       // Even the raw operational file now withholds unknown payloads.
       yield* Effect.logWarning("Could not send", { prompt: SECRET, note: "SECRET", tries: 2 });
       yield* Effect.logWarning(new Error(SECRET));
-      yield* settle;
-      const { entries } = yield* logBatch;
+      const { entries } = yield* writtenPage({ kinds: ["log"] }, 2);
       expect(entries.map(({ summary }) => summary)).toEqual([
         expect.stringMatching(/^warning: \(no fixed text\) Error/),
         "warning: Could not send tries=2",
@@ -413,8 +413,7 @@ it.effect("a directory that cannot be written costs nothing but the trace", () =
     yield* fs.writeFileString(path.join(directory, "traces"), "a file, not a directory");
     yield* Effect.gen(function* () {
       expect(yield* fail("Things.save")).toMatchObject({ _tag: "Failure" });
-      yield* settle;
-      expect((yield* page({ kinds: ["log"] })).entries[0]!.summary).toContain(
+      expect((yield* writtenPage({ kinds: ["log"] })).entries[0]!.summary).toContain(
         "Could not save an operation trace",
       );
     }).pipe(Effect.provide(cake(directory)));
@@ -485,11 +484,9 @@ it.effect("limits what a browser can write, apart from what a desktop window can
       yield* reports.record(browser, report).pipe(Effect.repeat({ times: 499 }));
       // A new connection does not get a new allowance.
       yield* reports.record(connections.socket(), report);
-      yield* settle;
-      expect((yield* page({ operation: "Window error" })).total).toBe(20);
+      expect((yield* writtenPage({ operation: "Window error" }, 20)).total).toBe(20);
       yield* reports.record(connections.desktop(1), report);
-      yield* settle;
-      const { total, entries } = yield* page({ operation: "Window error" });
+      const { total, entries } = yield* writtenPage({ operation: "Window error" }, 21);
       expect(total).toBe(21);
       expect(entries[0]!.summary).toContain("Window error TypeError source=desktop");
       yield* reports.record(connections.desktop(1), {
@@ -498,8 +495,7 @@ it.effect("limits what a browser can write, apart from what a desktop window can
         artifactId: "drawing",
         phase: "downloading",
       });
-      yield* settle;
-      const [widget] = (yield* page({ operation: "Widget stopped" })).entries;
+      const [widget] = (yield* writtenPage({ operation: "Widget stopped" })).entries;
       expect(widget!.summary).toContain("artifactId=drawing");
       expect(widget!.summary).toContain("phase=downloading");
     }).pipe(Effect.provide(cake(directory)));
@@ -539,7 +535,7 @@ it.effect("a number that JSON cannot hold does not make the whole trace unreadab
         Effect.withSpan("Things.save"),
         Effect.exit,
       );
-      yield* settle;
+      yield* savedCount(directory, 1);
       const [saved] = yield* (yield* OperationTraces).saved(0);
       expect(saved).toMatchObject({ operation: "Things.save", fields: { attempts: 3 } });
     }).pipe(Effect.provide(cake(directory)));
@@ -556,8 +552,7 @@ it.effect("logs a saved trace that it cannot read", () =>
     yield* fs.writeFileString(path.join(directory, "traces", `${id}.json`), "{}");
     yield* Effect.gen(function* () {
       expect(yield* (yield* OperationTraces).saved(0)).toEqual([]);
-      yield* settle;
-      const { entries } = yield* page({ kinds: ["log"] });
+      const { entries } = yield* writtenPage({ kinds: ["log"] });
       expect(entries[0]!.summary).toMatch(
         new RegExp(`Could not read a saved trace SchemaError .*savedTrace=${id}`),
       );
