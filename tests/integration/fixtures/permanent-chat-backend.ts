@@ -3948,6 +3948,86 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   yield* idle;
   step("stop and pause");
 
+  // The user's own reply stops after its step. What waits stays, and a new message goes past it.
+  const goOn = join(project, "go-on");
+  const command = `until [ -f "${goOn}" ]; do sleep 0.05; done; echo finished`;
+  const takesStep = Effect.fnUntraced(function* () {
+    yield* Effect.promise(() => rm(goOn, { force: true }));
+    if (onClaude) return yield* begins(ask(works));
+    script.push({ reply: fixtureToolCall("step", "bash", { command }) });
+    const turnId = yield* ask(works);
+    yield* until("the command runs", chat.snapshot(), ({ parts }) =>
+      parts.some((part) => part.kind === "tool" && part.state === "running"),
+    );
+    return turnId;
+  });
+  const endCommand = Effect.promise(async () =>
+    onClaude ? fake.signal("command", "go") : await writeFile(goOn, "now"),
+  );
+  const direct = (text: string) =>
+    chat.submit({
+      turnId: crypto.randomUUID(),
+      text,
+      delivery: "prompt",
+      attachments: [],
+      markdown: false,
+      human: true,
+      skipPausedQueue: true,
+    });
+  const cut = yield* takesStep();
+  const afterStep = yield* ask("Held by the step");
+  assert.equal((yield* chat.snapshot()).stopsAfterStep, false);
+  assert.ok(chat.stopAfterStep);
+  yield* chat.stopAfterStep(true);
+  assert.equal((yield* chat.snapshot()).stopsAfterStep, true);
+  const requestsBefore = onClaude ? given().length : server.assistantRequests.length;
+  yield* endCommand;
+  yield* settled(cut, "aborted");
+  yield* quiet;
+  const cutSnapshot = yield* chat.snapshot();
+  assert.equal(cutSnapshot.queuePaused, true);
+  assert.equal(cutSnapshot.streaming, false);
+  assert.equal(cutSnapshot.stopsAfterStep, undefined);
+  const result = cutSnapshot.parts.findLast((part) => part.kind === "tool");
+  assert.ok(result?.kind === "tool" && result.state === "success", JSON.stringify(result));
+  assert.match(result.output ?? "", onClaude ? /128 passed/ : /finished/);
+  assert.equal(onClaude ? given().length : server.assistantRequests.length, requestsBefore);
+  const stillHeld = [["Held by the step", "follow-up"]];
+  assert.deepEqual(yield* waiting, stillHeld);
+  yield* answered(yield* direct("Past the queue"), "Past the queue");
+  yield* quiet;
+  assert.deepEqual(yield* waiting, stillHeld);
+  assert.equal((yield* chat.snapshot()).queuePaused, true);
+
+  // While the agent works, a new message steers it.
+  const busy = yield* takesStep();
+  const joins = yield* direct("Into this turn");
+  assert.deepEqual(yield* waiting, [["Into this turn", "steering"], ...stillHeld]);
+  yield* endCommand;
+  yield* settled(joins, "complete");
+  yield* settled(busy, "complete");
+  yield* quiet;
+  assert.equal(timesGiven("Into this turn"), 1);
+  assert.deepEqual(yield* waiting, stillHeld);
+  assert.equal((yield* chat.snapshot()).queuePaused, true);
+  yield* chat.setQueuePaused(false);
+  yield* answered(afterStep, "Held by the step");
+  yield* idle;
+
+  // Taken back, it changes nothing. The pause ends with the last message that waits.
+  const whole = yield* takesStep();
+  yield* chat.stopAfterStep(true);
+  yield* chat.stopAfterStep(false);
+  const only = yield* ask("Never mind");
+  yield* chat.setQueuePaused(true);
+  yield* chat.removeQueuedMessage((yield* chat.pendingMessages()).items[0]?.partId ?? "");
+  yield* settled(only, "aborted");
+  assert.equal((yield* chat.snapshot()).queuePaused, false);
+  yield* endCommand;
+  yield* settled(whole, "complete");
+  yield* idle;
+  step("stop after the step");
+
   // The background turn fails.
   if (onClaude) {
     const crashes = Effect.fnUntraced(function* (text: string, steers: boolean) {

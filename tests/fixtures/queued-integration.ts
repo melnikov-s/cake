@@ -40,13 +40,12 @@ const queued: CakeIntegration = {
     return {
       async submit(input) {
         // Steering interrupts now. While busy, a prompt joins the follow-up lane in arrival
-        // order; a prompt that resumes a paused queue goes ahead of the held inputs.
+        // order; one that the user sends past a paused queue goes ahead of the held inputs.
         if (input.delivery === "steer") return consume(input);
         const row: IntegrationInput = { ...input, delivery: "follow-up" };
-        if (input.delivery === "prompt" && input.metadata?.resumeQueue === true && paused) {
-          paused = false;
+        if (input.delivery === "prompt" && input.metadata?.skipPausedQueue === true && paused)
           pending.unshift(row);
-        } else pending.push(row);
+        else pending.push(row);
       },
       async snapshot() {
         return snapshot();

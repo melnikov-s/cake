@@ -74,7 +74,7 @@ const message = (index: number, text: string, delivery: "prompt" | "steer" | "fo
   ({ turnId: turnId(index), delivery, text, attachments: [], markdown: false }) as const;
 /** What the composer sends when the user types and presses Enter. */
 const typed = (index: number, text: string) =>
-  ({ ...message(index, text, "prompt"), human: true, resumeQueue: true }) as const;
+  ({ ...message(index, text, "prompt"), human: true, skipPausedQueue: true }) as const;
 const delegated = (index: number, text: string) => ({
   ...message(index, "", "steer"),
   text: encodeCrossSessionMessage(text, {
@@ -263,9 +263,13 @@ it.live("returns several unread messages in order, and gives them to Claude in o
         expect(yield* waiting(session)).toEqual(all);
         expect(session.settled).toEqual(["1 aborted"]);
 
-        // What was queued on purpose resumes after it, as it always did.
+        // What was queued on purpose waits until the user resumes the queue.
         yield* handle.submit(typed(5, "continue"));
-        yield* settles(session, "2 complete", "3 complete", "5 complete", "4 complete");
+        yield* settles(session, "2 complete", "3 complete", "5 complete");
+        expect(yield* waiting(session)).toEqual(["queued: Queued"]);
+        expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+        yield* handle.setQueuePaused(false);
+        yield* settles(session, "4 complete");
         const before = ["Run the long command", "Hurry this up", "And be careful", "continue"];
         expect(answered(fake).slice(1)).toEqual([before, [...before, "Queued"]]);
         settledOnce(session);
@@ -532,7 +536,10 @@ it.live("still has the message after Cake restarts, and shows the same conversat
         });
         expect(answered(fake)).toHaveLength(1);
         yield* session.handle.submit(typed(3, "continue"));
-        yield* settles(session, "2 complete", "3 complete", "4 complete");
+        yield* settles(session, "2 complete", "3 complete");
+        expect(yield* waiting(session)).toEqual(["queued: Queued"]);
+        yield* session.handle.setQueuePaused(false);
+        yield* settles(session, "4 complete");
         expect(answered(fake)[1]).toEqual(["Run the long command", "Hurry this up", "continue"]);
         const { parts } = yield* session.handle.snapshot();
         return parts.flatMap((part) =>
@@ -629,7 +636,10 @@ it.live("gives Claude the steering message that a crash came before, with the ne
         expect(yield* waiting(session)).toEqual(["steering: Hurry this up", "queued: Queued"]);
         expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
         yield* handle.submit(typed(3, "continue"));
-        yield* settles(session, "2 complete", "3 complete", "4 complete");
+        yield* settles(session, "2 complete", "3 complete");
+        expect(yield* waiting(session)).toEqual(["queued: Queued"]);
+        yield* handle.setQueuePaused(false);
+        yield* settles(session, "4 complete");
         const next = ["Run the long command", "Hurry this up", "continue"];
         expect(answered(fake).slice(1)).toEqual([next, [...next, "Queued"]]);
         settledOnce(session);

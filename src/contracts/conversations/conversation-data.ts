@@ -79,8 +79,8 @@ export const SessionChatPromptInput = Schema.Struct({
   /** Sender-chosen identity for a person's message: it becomes the turn id, so the
    * composer's optimistic row matches its queue item and transcript row by id. */
   clientId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
-  /** An explicit composer submission may resume a paused queue at its head. */
-  resumeQueue: Schema.optionalKey(Schema.Boolean),
+  /** The user sent it from the composer. A paused queue doesn’t hold it, and stays paused. */
+  skipPausedQueue: Schema.optionalKey(Schema.Boolean),
 });
 export interface SessionChatPromptInput extends Schema.Schema.Type<typeof SessionChatPromptInput> {}
 
@@ -134,6 +134,8 @@ export const ConversationSnapshot = Schema.Struct({
   piSettings: Schema.optionalKey(Schema.Json),
   streaming: Schema.Boolean,
   queuePaused: Schema.optionalKey(Schema.Boolean),
+  /** Whether the user asked to stop after this step. Absent if the runtime can’t do that. */
+  stopsAfterStep: Schema.optionalKey(Schema.Boolean),
   diagnostics: Schema.Array(Schema.String),
   commands: Schema.Array(Schema.Json),
   usage: Schema.optionalKey(Schema.Json),

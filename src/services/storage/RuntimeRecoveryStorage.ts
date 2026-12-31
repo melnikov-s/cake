@@ -42,6 +42,8 @@ export const RuntimeRecoveryRecord = Schema.Struct({
   inputs: Schema.Array(RuntimeRecoveryInput),
   state: Schema.Literals(["active", "blocked", "complete", "failed", "stopped"]),
   issue: Schema.optionalKey(Schema.String),
+  /** The user paused Pi's queue while it worked. What had not started by then waits after a restart. */
+  queuePaused: Schema.optionalKey(Schema.Literal(true)),
   /** What the agent left running after its turn. It is lost if the program ended first. */
   background: Schema.optionalKey(Schema.Literals(["running", "lost"])),
   lastCompletedAt: Schema.optionalKey(Schema.Number),

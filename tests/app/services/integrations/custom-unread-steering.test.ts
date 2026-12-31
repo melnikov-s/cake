@@ -179,7 +179,7 @@ const message = (index: number, text: string, delivery: "prompt" | "steer" | "fo
   ({ turnId: turnId(index), delivery, text, attachments: [], markdown: false }) as const;
 /** What the composer sends when the user types and presses Enter. */
 const typed = (index: number, text: string) =>
-  ({ ...message(index, text, "prompt"), human: true, resumeQueue: true }) as const;
+  ({ ...message(index, text, "prompt"), human: true, skipPausedQueue: true }) as const;
 const delegated = (index: number, text: string) => ({
   ...message(index, "", "steer"),
   text: encodeCrossSessionMessage(text, {

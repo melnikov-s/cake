@@ -12,6 +12,8 @@ import {
   EditIcon,
   ForkIcon,
   InboxIcon,
+  PauseIcon,
+  PlayIcon,
   RemoveIcon,
 } from "@/components/ui/icons";
 import { IconIndicator } from "@/components/ui/icon-indicator";
@@ -322,14 +324,38 @@ const laneCount = (prompts: readonly QueuedPrompt[]) =>
 export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store: ChatStore }) {
   const prompts = store.ownQueuedPrompts;
   const opened = useOpenedPrompt(prompts);
-  if (opened.entries.length === 0) return null;
+  // Also when only messages from others wait: they are listed elsewhere, and a pause always
+  // needs a visible way to end it.
+  const paused = store.queuePaused && store.canChangeQueuePause;
+  if (opened.entries.length === 0 && !paused) return null;
   return (
-    <div
-      className="@container/queue flex max-h-[min(15rem,25dvh)] flex-col gap-2 overflow-y-auto overscroll-contain border-b border-border px-1.5 py-1"
-      role="list"
-      aria-label="Queued prompts"
-    >
-      <QueuedPromptLanes store={store} {...opened} showHeaders={laneCount(prompts) > 1} />
+    <div className="flex flex-col border-b border-border px-1.5 py-1">
+      {paused && (
+        <div className="flex items-center justify-between gap-2 pl-2 text-xs text-muted-foreground">
+          <span role="status" className="flex items-center gap-1.5">
+            <PauseIcon />
+            Queue paused
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 px-2 font-normal"
+            onClick={() => void store.setQueuePaused(false)}
+          >
+            <PlayIcon />
+            Resume queue
+          </Button>
+        </div>
+      )}
+      {opened.entries.length > 0 && (
+        <div
+          className="@container/queue flex max-h-[min(15rem,25dvh)] flex-col gap-2 overflow-y-auto overscroll-contain"
+          role="list"
+          aria-label="Queued prompts"
+        >
+          <QueuedPromptLanes store={store} {...opened} showHeaders={laneCount(prompts) > 1} />
+        </div>
+      )}
     </div>
   );
 });

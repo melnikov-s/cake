@@ -69,7 +69,7 @@ export interface CakeSessionRuntimeTurnController {
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
     internal?: InternalInput,
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     /** The model gets the text as it is, also when it looks like a command. */
     asText?: boolean,
   ) => Promise<void>;
@@ -116,6 +116,14 @@ export interface CakeSessionRuntimeTurnController {
     presentationMode?: ProjectSessionPresentationMode;
     responseMode?: ConversationResponseMode;
   }) => Promise<void>;
+  /** Undefined unless a run goes on that could stop between two steps. */
+  readonly stopsAfterStep: () => boolean | undefined;
+  readonly stopAfterStep: (stop: boolean) => Promise<void>;
+  /** Called when a response and all its tools are saved. True ends the run there. Pi can still
+   * retry a `failed` response, but goes on with nothing else. */
+  readonly endStep: (step: "tools" | "answer" | "failed") => boolean;
+  /** Whether the user had asked for that when this turn ended. Tells it once. */
+  readonly takeStoppedAfterStep: (turnId: string) => boolean;
   readonly settleTurn: () => void;
   readonly compactionEnded: (willRetry: boolean) => void;
   readonly abort: () => Promise<void>;
@@ -167,7 +175,8 @@ export function createCakeSessionRuntimeTurnController(input: {
   const turnCompletions = new RuntimeTurnCompletion();
   const commandCompletions = new RuntimeTurnCompletion();
   type QueueLane = "steering" | "follow-up";
-  type TrackedQueueItem = QueuedInputPayload;
+  /** `direct` input was sent past a paused queue, which doesn’t hold it. */
+  type TrackedQueueItem = QueuedInputPayload & { direct?: true };
   interface TrackedQueue {
     steering: TrackedQueueItem[];
     "follow-up": TrackedQueueItem[];
@@ -186,17 +195,23 @@ export function createCakeSessionRuntimeTurnController(input: {
     renderUserMessageAsMarkdown: boolean;
     presentationMode?: ProjectSessionPresentationMode;
     command?: string;
+    direct?: true;
   }[] = [];
   let flushingHeldQueue = false;
   let queuePaused = false;
-  // A paused queue drains at response boundaries after Play or a priority Send.
+  // A paused queue drains at response boundaries once it is resumed.
   let drainBetweenResponses = false;
-  let priorityItemId: string | undefined;
   const claimedInputs: TrackedQueueItem[] = [];
   // A Pi input hook can be awaiting when Pause inspects the display queue.
   const preparingNativeInputs = new Map<TrackedQueueItem, QueueLane>();
   let restoringRun = false;
+  // A stop or a restart holds what waits, like a pause.
   let pausedAfterRestart = false;
+  let stopRequested = false;
+  // The step has ended the run, and Pi is winding it down.
+  let stepEnded: PromiseWithResolvers<void> | undefined;
+  let endedBeforeAnswer = false;
+  const stoppedAfterStep = new Set<string>();
   let commandRunning = false;
   let queuedCommand: Promise<void> | undefined;
   let promptOperations = 0;
@@ -214,6 +229,21 @@ export function createCakeSessionRuntimeTurnController(input: {
   let bashPart: Extract<UiPart, { kind: "command" }> | undefined;
   let queueGeneration = 0;
   let steeringWaiters: Array<() => void> = [];
+
+  const waiting = () =>
+    [...trackedQueue.steering, ...trackedQueue["follow-up"], ...compactionQueue].some(
+      (item) => !item.direct,
+    );
+  const isPaused = () => queuePaused || (pausedAfterRestart && waiting());
+  /** A pause ends with the last message that it holds: an empty queue has nothing to resume. */
+  const syncQueuedParts = () => {
+    if (queuePaused && !waiting()) {
+      queuePaused = false;
+      if (compactionQueue.length === 0) drainBetweenResponses = false;
+      input.emitSnapshotInBackground();
+    }
+    input.syncQueuedParts();
+  };
 
   const notifySteeringQueued = () => {
     const waiters = steeringWaiters;
@@ -282,14 +312,17 @@ export function createCakeSessionRuntimeTurnController(input: {
       flushAfterResolutionReservation = true;
       return;
     }
+    const direct = compactionQueue.some((item) => item.direct);
     if (
       input.isDisposed() ||
-      pausedAfterRestart ||
       handingOff ||
-      queuePaused ||
-      (drainBetweenResponses && session.isStreaming) ||
+      (!direct &&
+        (pausedAfterRestart ||
+          queuePaused ||
+          (drainBetweenResponses && session.isStreaming) ||
+          (session.isStreaming && compactionQueue.some((item) => item.command)))) ||
       abortCleanup !== undefined ||
-      (session.isStreaming && compactionQueue.some((item) => item.command)) ||
+      stepEnded !== undefined ||
       isCompacting() ||
       flushingHeldQueue ||
       commandRunning ||
@@ -299,21 +332,20 @@ export function createCakeSessionRuntimeTurnController(input: {
     flushingHeldQueue = true;
     const generation = queueGeneration;
     try {
-      while (
-        !input.isDisposed() &&
-        generation === queueGeneration &&
-        !queuePaused &&
-        !(drainBetweenResponses && session.isStreaming)
-      ) {
-        const priorityIndex = compactionQueue.findIndex((item) => item.itemId === priorityItemId);
+      while (!input.isDisposed() && generation === queueGeneration) {
+        const directIndex = compactionQueue.findIndex((item) => item.direct);
+        if (
+          directIndex < 0 &&
+          (queuePaused || pausedAfterRestart || (drainBetweenResponses && session.isStreaming))
+        )
+          break;
         const steeringIndex = compactionQueue.findIndex((item) => item.delivery === "steer");
         const [item] = compactionQueue.splice(
-          priorityIndex >= 0 ? priorityIndex : Math.max(0, steeringIndex),
+          directIndex >= 0 ? directIndex : Math.max(0, steeringIndex),
           1,
         );
-        if (item?.itemId === priorityItemId) priorityItemId = undefined;
         if (!item) break;
-        input.syncQueuedParts();
+        syncQueuedParts();
         try {
           if (drainBetweenResponses) input.onTurnStarted?.();
           if (item.command) {
@@ -342,6 +374,7 @@ export function createCakeSessionRuntimeTurnController(input: {
             content,
             attachments: item.attachments,
             renderUserMessageAsMarkdown: item.renderUserMessageAsMarkdown,
+            ...(item.direct ? { direct: true } : null),
           });
           await input.deliverTrackedUserMessage(content, item.renderUserMessageAsMarkdown, () =>
             input.withResponseRetries(() => {
@@ -397,21 +430,22 @@ export function createCakeSessionRuntimeTurnController(input: {
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
     internal?: InternalInput,
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     asText = false,
   ) => {
     assertActive();
     assertScheduledInput(turnId);
     assertImageSupport(attachments);
     const generation = abortGeneration;
-    if (abortCleanup) {
-      await abortCleanup;
+    if (abortCleanup || stepEnded) {
+      await (abortCleanup ?? stepEnded?.promise);
       assertNotAborted(generation);
     }
     input.onTurnStarted?.();
     input.recovery.onUserInput();
+    if (skipPausedQueue && pausedAfterRestart && !queuePaused && waiting()) await holdFollowUps();
     // Only a person's input resumes work held after a restart; sender and Cake inputs wait.
-    if (
+    else if (
       !parseCrossSessionMessage(text) &&
       !parseScheduledMessage(text) &&
       !isAutomaticInput(internal)
@@ -469,23 +503,25 @@ export function createCakeSessionRuntimeTurnController(input: {
       assertNotAborted(generation);
     }
     assertScheduledInput(turnId);
-    const priority = queuePaused && resumeQueue;
+    // Anything that waits stays where it is. This steers, or starts the next turn.
+    const direct = queuePaused && skipPausedQueue === true;
+    if (direct) delivery = "steer";
     const content = contentForPresentation(
       text,
       attachments,
-      priority ? "prompt" : delivery,
+      direct && !session.isStreaming ? "prompt" : delivery,
       presentationMode,
       responseMode,
       internal,
-      priority,
+      direct,
     );
     const completion = turnId ? turnCompletions.track(turnId, content, true, internal) : undefined;
     try {
       if (
-        queuePaused ||
-        drainBetweenResponses ||
+        (!direct && (isPaused() || drainBetweenResponses)) ||
         isCompacting() ||
         commandRunning ||
+        (direct && flushingHeldQueue && !session.isStreaming) ||
         ((flushingHeldQueue || compactionQueue.length > 0) && delivery !== "steer")
       ) {
         const item = {
@@ -494,19 +530,14 @@ export function createCakeSessionRuntimeTurnController(input: {
           text,
           content,
           attachments,
-          delivery: !priority && delivery === "steer" ? ("steer" as const) : ("follow-up" as const),
+          delivery: delivery === "steer" ? ("steer" as const) : ("follow-up" as const),
           renderUserMessageAsMarkdown,
           ...(presentationMode === undefined ? null : { presentationMode }),
+          ...(direct ? { direct } : null),
         };
-        if (priority) {
-          compactionQueue.unshift(item);
-          priorityItemId = item.itemId;
-          queuePaused = false;
-          pausedAfterRestart = false;
-          input.emitSnapshotInBackground();
-        } else compactionQueue.push(item);
+        compactionQueue.push(item);
         if (item.delivery === "steer") notifySteeringQueued();
-        input.syncQueuedParts();
+        syncQueuedParts();
         void flushCompactionQueue();
         admitted();
         await completion;
@@ -523,6 +554,7 @@ export function createCakeSessionRuntimeTurnController(input: {
             content,
             attachments: [...attachments],
             renderUserMessageAsMarkdown,
+            ...(direct ? { direct } : null),
           }
         : undefined;
       if (preparing) {
@@ -547,7 +579,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       }
       if (wasStreaming) {
         if (lane === "steering") notifySteeringQueued();
-        input.syncQueuedParts();
+        syncQueuedParts();
       }
       // Pi extensions may handle input without creating a user message or run.
       if (
@@ -792,7 +824,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     }
   };
 
-  const holdUndispatched = (late = false) => {
+  const holdUndispatched = async (late = false) => {
     const queues = queuedForStop();
     const { steering, followUps } = inspectUndispatched();
     for (const [lane, count] of [
@@ -806,12 +838,39 @@ export function createCakeSessionRuntimeTurnController(input: {
       // later. Keep those arrivals behind the inputs we already held.
       if (late) queues[lane].push(...queues[lane].splice(0, visible - claimed));
     }
-    holdQueues(queues);
+    const given = trackedQueue.steering.filter(
+      (item) => item.direct && queues.steering.includes(item),
+    );
+    holdQueues({
+      steering: queues.steering.filter((item) => !given.includes(item)),
+      "follow-up": queues["follow-up"],
+    });
+    if (given.length) await requeue({ steering: given, "follow-up": [] });
+  };
+
+  /** After a stop, what Pi never read still goes out with the user's next message. */
+  const holdFollowUps = async () => {
+    const queues = queuedForStop();
+    queuePaused = drainBetweenResponses = true;
+    pausedAfterRestart = false;
+    holdQueues({ steering: [], "follow-up": queues["follow-up"] });
+    await requeue({
+      steering: queues.steering.map((item) => ({ ...item, direct: true })),
+      "follow-up": [],
+    });
+    syncQueuedParts();
+  };
+
+  const endStop = () => {
+    stopRequested = endedBeforeAnswer = false;
+    stepEnded?.resolve();
+    stepEnded = undefined;
   };
 
   const replacePendingQueues = async (queues: TrackedQueue) => {
-    if (queuePaused || drainBetweenResponses) {
+    if (queuePaused || drainBetweenResponses || stepEnded) {
       holdQueues(queues);
+      if (compactionQueue.some((item) => item.direct)) void flushCompactionQueue();
       return;
     }
     if (
@@ -860,6 +919,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     preparation.abort();
     preparation = new AbortController();
     queueGeneration += 1;
+    endStop();
     const abortedTurnIds = turnCompletions.cancelExecuting();
     input.recovery.onAbort();
     input.cancelResponseRetries();
@@ -960,10 +1020,10 @@ export function createCakeSessionRuntimeTurnController(input: {
         turnCompletions.internalInputById(turnId),
       ),
     executingTurnIds: () => turnCompletions.executingIds(),
-    queuePaused: () => queuePaused,
+    queuePaused: isPaused,
     async setQueuePaused(paused) {
       assertActive();
-      if (queuePaused === paused) return;
+      if (isPaused() === paused) return;
       if (paused) {
         if (
           !trackedQueue.steering.length &&
@@ -973,12 +1033,15 @@ export function createCakeSessionRuntimeTurnController(input: {
         )
           return;
         queuePaused = drainBetweenResponses = true;
-        holdUndispatched();
+        await holdUndispatched();
       } else {
+        // Pi starts nothing by itself that it was given while idle.
+        if (!queuePaused && !session.isStreaming) holdQueues(queuedForStop());
+        drainBetweenResponses = true;
         queuePaused = pausedAfterRestart = false;
         void flushCompactionQueue();
       }
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
     },
     queueChanged() {
@@ -989,12 +1052,17 @@ export function createCakeSessionRuntimeTurnController(input: {
       }
       // Pi emits queue_update synchronously, just before inserting into its agent
       // queue. Recheck after insertion for an admission whose input hook was in flight.
-      if (!rebuildingQueue && (queuePaused || (drainBetweenResponses && session.isStreaming)))
+      const holds = () => queuePaused || drainBetweenResponses || stepEnded;
+      if (
+        !rebuildingQueue &&
+        (queuePaused || stepEnded || (drainBetweenResponses && session.isStreaming))
+      )
         queueMicrotask(() => {
-          if ((queuePaused || drainBetweenResponses) && session.pendingMessageCount > 0) {
-            holdUndispatched(true);
-            input.syncQueuedParts();
-          }
+          const undirected = [...trackedQueue.steering, ...trackedQueue["follow-up"]].some(
+            (item) => !item.direct,
+          );
+          if (holds() && undirected && session.pendingMessageCount > 0)
+            void holdUndispatched(true).then(syncQueuedParts);
         });
     },
     async prompt(...args) {
@@ -1059,7 +1127,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         renderUserMessageAsMarkdown: false,
       });
       await replacePendingQueues(queues);
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
       void flushCompactionQueue();
       return { itemId, status: "queued" };
@@ -1082,7 +1150,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       const [item] = source.splice(index, 1);
       source.splice(position - 1, 0, item!);
       await replacePendingQueues(queues);
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
       return pendingMessages();
     },
@@ -1150,7 +1218,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       queues[lane][location.index] = { ...item, text: updatedText, content: updatedContent };
       if (item.turnId) turnCompletions.updateQueued(item.turnId, updatedContent, updatedInternal);
       await replacePendingQueues(queues);
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
       return listQueuedMessages();
     },
@@ -1195,7 +1263,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         );
       else if (item.turnId) turnCompletions.cancelQueued(item.turnId);
       if (held < 0) await requeue(trackedQueue);
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
       return listQueuedMessages();
     },
@@ -1215,7 +1283,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         queues.steering.push(item!);
         await replacePendingQueues(queues);
         notifySteeringQueued();
-        input.syncQueuedParts();
+        syncQueuedParts();
         await input.emitSnapshot();
       }
       return listQueuedMessages();
@@ -1223,8 +1291,8 @@ export function createCakeSessionRuntimeTurnController(input: {
     async sendQueuedMessageNow(partId) {
       assertActive();
       const generation = abortGeneration;
-      if (abortCleanup) {
-        await abortCleanup;
+      if (abortCleanup || stepEnded) {
+        await (abortCleanup ?? stepEnded?.promise);
         assertNotAborted(generation);
       }
       input.onTurnStarted?.();
@@ -1285,7 +1353,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         commandCompletions.consume(selected.itemId);
         try {
           await replacePendingQueues(queues);
-          input.syncQueuedParts();
+          syncQueuedParts();
           await input.emitSnapshot();
           assertNotAborted(handoffGeneration);
           await input.executeQueuedCommand(selected.command, preparation.signal);
@@ -1298,7 +1366,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       }
       try {
         await replacePendingQueues(queues);
-        input.syncQueuedParts();
+        syncQueuedParts();
         await input.emitSnapshot();
         assertNotAborted(handoffGeneration);
         await input.beforeIdleTurn(preparation.signal);
@@ -1345,7 +1413,7 @@ export function createCakeSessionRuntimeTurnController(input: {
           .map((message) => message.text),
       ];
       compactionQueue = [];
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
       return { steering, followUp };
     },
@@ -1362,7 +1430,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       compactionQueue = compactionQueue.map((message) =>
         message.delivery === "steer" ? { ...message, delivery: "follow-up" } : message,
       );
-      input.syncQueuedParts();
+      syncQueuedParts();
       await input.emitSnapshot();
       return {
         steering: [],
@@ -1438,7 +1506,7 @@ export function createCakeSessionRuntimeTurnController(input: {
           ? null
           : { presentationMode: restored.presentationMode }),
       });
-      input.syncQueuedParts();
+      syncQueuedParts();
       await completion;
     },
     async resume(turnId, content) {
@@ -1507,8 +1575,37 @@ export function createCakeSessionRuntimeTurnController(input: {
       }
       return turnCompletions.consume(content, turnId);
     },
+    stopsAfterStep: () =>
+      session.isStreaming && abortCleanup === undefined ? stopRequested : undefined,
+    async stopAfterStep(stop) {
+      assertActive();
+      if (stepEnded) {
+        if (stop) return;
+        throw new Error("Pi has finished the step and is stopping.");
+      }
+      if (stop && (!session.isStreaming || abortCleanup)) throw new Error("Pi isn’t working now.");
+      stopRequested = stop;
+      await input.emitSnapshot();
+    },
+    endStep(step) {
+      if (!stopRequested) return false;
+      // Pi would go on with anything that it still holds.
+      pausedAfterRestart = true;
+      holdQueues(queuedForStop());
+      compactionQueue = compactionQueue.map(({ direct: _direct, ...item }) => item);
+      syncQueuedParts();
+      if (step === "failed") return false;
+      stepEnded ??= Promise.withResolvers<void>();
+      endedBeforeAnswer = step === "tools";
+      return true;
+    },
+    takeStoppedAfterStep: (turnId) => stoppedAfterStep.delete(turnId),
     settleTurn: () => {
-      turnCompletions.settle();
+      if (stopRequested) for (const id of turnCompletions.executingIds()) stoppedAfterStep.add(id);
+      if (endedBeforeAnswer)
+        turnCompletions.cancelExecuting("The user asked to stop after this step");
+      else turnCompletions.settle();
+      endStop();
       queueMicrotask(() => {
         void flushCompactionQueue();
       });
@@ -1536,7 +1633,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       trackedQueue = { steering: [], "follow-up": [] };
       session.clearQueue();
       compactionQueue = (["steering", "follow-up"] as const).flatMap((lane) =>
-        queues[lane].map((item) => ({
+        queues[lane].map(({ direct: _direct, ...item }) => ({
           ...item,
           delivery: lane === "steering" ? ("steer" as const) : ("follow-up" as const),
         })),
@@ -1560,7 +1657,7 @@ export function createCakeSessionRuntimeTurnController(input: {
             input.onAbortSettled?.();
             release();
             if (drainBetweenResponses) void flushCompactionQueue();
-            input.syncQueuedParts();
+            syncQueuedParts();
             input.emitSnapshotInBackground();
           },
           (error: unknown) => {
@@ -1570,10 +1667,11 @@ export function createCakeSessionRuntimeTurnController(input: {
             input.emitSnapshotInBackground();
           },
         );
-      input.syncQueuedParts();
+      syncQueuedParts();
       input.emitSnapshotInBackground();
     },
     dispose() {
+      endStop();
       abortGeneration += 1;
       preparation.abort();
       queueGeneration += 1;

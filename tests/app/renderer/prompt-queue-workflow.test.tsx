@@ -39,7 +39,7 @@ afterEach(cleanup);
 // Real Root/Models/Chat and delivery policy, with typed SessionChats authority
 // snapshots. Pi queue execution/abort/command semantics stay in service tests.
 describe("Prompt queue workflow", () => {
-  it("reveals Pause by holding Stop without stopping, and Play leaves a draft untouched", async () => {
+  it("reveals Pause by holding Stop without stopping, and resuming in the queue leaves a draft untouched", async () => {
     const first = queuePart(1, "First waiting");
     const second = queuePart(2, "Second waiting");
     const parts = [first, second];
@@ -69,7 +69,7 @@ describe("Prompt queue workflow", () => {
     }
     expect(abort).not.toHaveBeenCalled();
     expect(setQueuePaused).not.toHaveBeenCalled();
-    await fixture.user.click(await screen.findByRole("button", { name: "Pause queue" }));
+    await fixture.user.click(await screen.findByRole("menuitem", { name: "Pause queue" }));
     expect(setQueuePaused).toHaveBeenCalledWith(
       { sessionId: queueSessionId, paused: true },
       commandOptions,
@@ -103,7 +103,7 @@ describe("Prompt queue workflow", () => {
     const stop = screen.getByRole("button", { name: "Stop" });
     act(() => stop.focus());
     await fixture.user.keyboard("{ArrowUp}");
-    const pause = await screen.findByRole("button", { name: "Pause queue" });
+    const pause = await screen.findByRole("menuitem", { name: "Pause queue" });
     await waitFor(() => expect(document.activeElement).toBe(pause));
     await fixture.user.keyboard("{Enter}");
     expect(abort).not.toHaveBeenCalled();
@@ -129,11 +129,13 @@ describe("Prompt queue workflow", () => {
     await fixture.user.type(screen.getByRole("combobox"), "New input here");
     await fixture.user.keyboard("{Enter}");
     expect(screen.getByText("Processing…")).toBeTruthy();
+    // Past a paused queue it is steering, which has its own lane.
     expect(queuedTexts()).toEqual(
       paused
         ? ["New input here", "First waiting", "Second waiting"]
         : ["First waiting", "Second waiting", "New input here"],
     );
+    expect(screen.queryByRole("group", { name: "Steering" }) !== null).toBe(paused);
     expect(prompt).not.toHaveBeenCalled();
     await fixture.user.click(screen.getByRole("button", { name: "Move up: Second waiting" }));
     expect(reorderQueuedMessage).toHaveBeenCalledExactlyOnceWith(
@@ -144,7 +146,7 @@ describe("Prompt queue workflow", () => {
     await act(async () => result.resolve({ text: "Processed input", comments: [] }));
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
     expect(prompt.mock.calls[0]?.[0]).toMatchObject({ text: "Processed input" });
-    expect(prompt.mock.calls[0]?.[0].resumeQueue).toBe(paused ? true : undefined);
+    expect(prompt.mock.calls[0]?.[0].skipPausedQueue).toBe(paused ? true : undefined);
   });
 
   it.each(["Enter", "Send"] as const)(
@@ -170,17 +172,135 @@ describe("Prompt queue workflow", () => {
         expect.objectContaining({
           sessionId: queueSessionId,
           text: "New priority",
-          resumeQueue: true,
+          skipPausedQueue: true,
         }),
         commandOptions,
       );
-      fixture.publish([queuePart(2, "New priority", { turnId }), ...parts], true);
+      fixture.publish(
+        [queuePart(2, "New priority", { turnId, lane: "steering" }), ...parts],
+        true,
+        true,
+      );
+      expect(queuedTexts()).toEqual(["New priority", "Waiting"]);
       await fixture.user.click(input);
       await fixture.user.keyboard("{Enter}{Enter}");
       expect(steer).not.toHaveBeenCalled();
       expect(sendNow).not.toHaveBeenCalled();
     },
   );
+
+  it("turns Pause into Resume in the Stop options, and says why it can't pause without messages", async () => {
+    const setQueuePaused = vi.fn<Client["sessionChats"]["setQueuePaused"]>(async ({ paused }) =>
+      fixture.publish([queuePart(1, "Waiting")], true, paused),
+    );
+    using fixture = renderChatSurface({
+      parts: [],
+      snapshot: { streaming: true },
+      client: { sessionChats: { setQueuePaused } },
+    });
+    const stop = screen.getByRole("button", { name: "Stop" });
+    act(() => stop.focus());
+    await fixture.user.keyboard("{ArrowUp}");
+    const options = within(await screen.findByRole("menu", { name: "Stop options" }));
+    const pause = options.getByRole("menuitem", { name: "Pause queue" });
+    await waitFor(() => expect(document.activeElement).toBe(pause));
+    expect(pause.getAttribute("aria-disabled")).toBe("true");
+    expect(pause.getAttribute("aria-description")).toBe("No messages waiting");
+    await fixture.user.hover(pause);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("No messages waiting");
+    await fixture.user.click(pause);
+    expect(setQueuePaused).not.toHaveBeenCalled();
+
+    // The options stay open while the first message arrives.
+    fixture.publish([queuePart(1, "Waiting")], true);
+    expect(pause.getAttribute("aria-disabled")).toBeNull();
+    expect(pause.getAttribute("aria-description")).toBeNull();
+    await fixture.user.click(pause);
+    expect(setQueuePaused).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: true }),
+      commandOptions,
+    );
+    expect(document.activeElement).toBe(stop);
+    await fixture.user.keyboard("{ArrowUp}");
+    expect(screen.queryByRole("menuitem", { name: "Pause queue" })).toBeNull();
+    await fixture.user.click(await screen.findByRole("menuitem", { name: "Resume queue" }));
+    expect(setQueuePaused).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: false }),
+      commandOptions,
+    );
+    expect(screen.queryByText("Queue paused")).toBeNull();
+  });
+
+  it("offers one Resume for a paused queue, also when only messages from others wait", async () => {
+    const setQueuePaused = vi.fn<Client["sessionChats"]["setQueuePaused"]>().mockResolvedValue();
+    using fixture = renderChatSurface({
+      parts: [queuePart(1, "Mine"), queuePart(2, "Agent follow-up", { agent: true })],
+      snapshot: { queuePaused: true },
+      client: { sessionChats: { setQueuePaused } },
+    });
+    expect(screen.getByText("Queue paused")).toBeDefined();
+    expect(queuedTexts()).toEqual(["Mine"]);
+    expect(screen.getAllByRole("button", { name: "Resume queue" })).toHaveLength(1);
+    fixture.publish([queuePart(2, "Agent follow-up", { agent: true })], false, true);
+    expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
+    expect(messageTexts()).toEqual(["Agent follow-up"]);
+    expect(screen.getByText("Queue paused")).toBeDefined();
+    await fixture.user.click(screen.getByRole("button", { name: "Resume queue" }));
+    expect(setQueuePaused).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: queueSessionId, paused: false },
+      commandOptions,
+    );
+    fixture.publish([], false, false);
+    expect(screen.queryByText("Queue paused")).toBeNull();
+  });
+
+  it("stops after the step from the Stop options, shows it, and takes it back", async () => {
+    const abort = vi.fn<Client["sessionChats"]["abort"]>().mockResolvedValue(undefined);
+    const stopAfterStep = vi.fn<Client["sessionChats"]["stopAfterStep"]>(async ({ stop }) =>
+      fixture.publish([], true, false, { stopsAfterStep: stop }),
+    );
+    using fixture = renderChatSurface({
+      snapshot: { streaming: true, stopsAfterStep: false },
+      client: { sessionChats: { abort, stopAfterStep } },
+    });
+    const stop = () => screen.getByRole("button", { name: "Stop" });
+    const choose = async (name: string) => {
+      fireEvent.contextMenu(stop());
+      await fixture.user.click(await screen.findByRole("menuitem", { name }));
+    };
+    await choose("Stop after this step");
+    expect(stopAfterStep).toHaveBeenLastCalledWith(
+      { sessionId: queueSessionId, stop: true },
+      commandOptions,
+    );
+    expect(screen.getByRole("status", { name: "" }).textContent).toBe("Stops after this step");
+    await fixture.user.click(screen.getByRole("button", { name: "Keep going" }));
+    expect(stopAfterStep).toHaveBeenLastCalledWith(
+      { sessionId: queueSessionId, stop: false },
+      commandOptions,
+    );
+    expect(screen.queryByText("Stops after this step")).toBeNull();
+
+    await choose("Stop after this step");
+    fireEvent.contextMenu(stop());
+    expect(await screen.findByRole("menuitem", { name: "Keep going" })).toBeDefined();
+    await fixture.user.keyboard("{Escape}");
+    // A draft doesn't take away the way to stop at once.
+    await fixture.user.type(screen.getByRole("combobox"), "Next");
+    expect(abort).not.toHaveBeenCalled();
+    await fixture.user.click(stop());
+    expect(abort).toHaveBeenCalledOnce();
+    fixture.publish([], false, false, { stopsAfterStep: false });
+    expect(screen.queryByText("Stops after this step")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("doesn't offer to stop after the step when the agent can't do that", async () => {
+    using _ = renderChatSurface({ snapshot: { streaming: true } });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByRole("menuitem", { name: "Pause queue" })).toBeDefined();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  });
 
   it("keeps the list open while its only message moves to the steering lane", async () => {
     const waiting = queuePart(1, "Agent follow-up", { agent: true });

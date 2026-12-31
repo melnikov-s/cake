@@ -98,6 +98,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         shared: SharedRuntime,
         input: RuntimeRecoveryInput,
         paused = false,
+        skipPausedQueue = false,
       ) {
         const profile = shared.profile;
         if (profile === "DiscussionSession") return;
@@ -139,7 +140,15 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
                   ...sessionDigestReceiptIds(input.text),
                 ]),
               ],
-              state: previous?.state === "blocked" ? "blocked" : paused ? "stopped" : "active",
+              state:
+                previous?.state === "blocked"
+                  ? "blocked"
+                  : paused && !(previous?.queuePaused && previous.state === "active")
+                    ? "stopped"
+                    : "active",
+              ...(previous?.queuePaused || (skipPausedQueue && shared.runtime.queuePaused?.())
+                ? { queuePaused: true as const }
+                : null),
               ...(previous?.state === "blocked" && previous.issue
                 ? { issue: previous.issue }
                 : null),

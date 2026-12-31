@@ -66,7 +66,7 @@ export interface ConversationDeliveryInput {
   signal?: AbortSignal;
   /** The optimistic row's id, which becomes the turn id of the stored input and its row. */
   clientId?: string;
-  resumeQueue?: boolean;
+  skipPausedQueue?: boolean;
 }
 
 /** Settles with the cleaned message. The attachments keep their number and order. */
@@ -85,6 +85,7 @@ export interface ConversationDeliveryStoreProps {
   isStreaming(): boolean;
   hasQueuedOrActiveInput(): boolean;
   queuePaused(): boolean;
+  canSteer(): boolean;
   deliver(input: ConversationDeliveryInput): Promise<boolean | void | { turnId: string }>;
   /** What the outbox keeps of a message while `deliver` and its preparation still run. */
   outgoing(input: ConversationDeliveryInput): {
@@ -277,7 +278,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     delivery: ConversationDelivery,
     restoreOnError: boolean,
     renderUserMessageAsMarkdown: boolean,
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     postProcessPrompt?: MessageCleanup,
     subject?: MessageSubject,
   ): Promise<boolean | { turnId: string }> {
@@ -293,14 +294,16 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     const previous = this.preparingAdmission;
     const preparing = Boolean(postProcessPrompt || previous);
     const paused = this.props.queuePaused();
-    // A send accepted before a Pause must not undo it when cleanup completes.
-    const resumeOnAdmission = Boolean(resumeQueue && (!preparing || paused));
+    // A send accepted before a Pause waits with the others when cleanup completes.
+    const skipOnAdmission = Boolean(skipPausedQueue && (!preparing || paused));
     const state =
       delivery === "steer"
         ? "steering"
-        : preparing && (paused || previous || this.props.hasQueuedOrActiveInput())
-          ? "queued"
-          : this.deliveryState(delivery);
+        : skipOnAdmission && paused
+          ? this.pastPauseState()
+          : preparing && (paused || previous || this.props.hasQueuedOrActiveInput())
+            ? "queued"
+            : this.deliveryState(delivery);
     // Slash input can complete without creating any Pi transcript message.
     if (subject?.selectedTodoId || subject?.open || !text.startsWith("/")) {
       this.optimisticUserMessages.add(
@@ -313,7 +316,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         preparing
           ? {
               preparation: postProcessPrompt ? "processing" : "waiting",
-              resumeQueue: resumeOnAdmission,
+              skipPausedQueue: skipOnAdmission,
             }
           : undefined,
         subject,
@@ -332,7 +335,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       openSubjectId: subject?.open?.id,
       signal: controller.signal,
       clientId: operationId,
-      ...(resumeOnAdmission ? { resumeQueue: true } : null),
+      ...(skipOnAdmission ? { skipPausedQueue: true } : null),
       presentationMode: this.props.presentationMode?.(),
     };
     const outgoing = this.outbox && this.props.outgoing(input);
@@ -642,6 +645,12 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       renderUserMessageAsMarkdown,
       replacingEntryId,
     );
+  }
+
+  /** A paused queue doesn't hold what the user sends, so only a busy agent makes it wait. */
+  private pastPauseState() {
+    if (!this.props.isStreaming()) return "sending";
+    return this.props.canSteer() ? "steering" : "queued";
   }
 
   private deliveryState(delivery: ConversationDelivery) {

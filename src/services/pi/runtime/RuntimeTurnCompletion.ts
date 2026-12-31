@@ -118,13 +118,13 @@ export class RuntimeTurnCompletion {
   }
 
   /** Rejects only input already consumed by the active run, preserving held queue work. */
-  cancelExecuting() {
+  cancelExecuting(reason = "Session was aborted") {
     const ids = this.executingIds();
     for (const id of ids) {
       const item = this.pending.get(id);
       if (!item) continue;
       this.pending.delete(id);
-      item.reject(new TurnCanceledError("Session was aborted"));
+      item.reject(new TurnCanceledError(reason));
     }
     return ids;
   }

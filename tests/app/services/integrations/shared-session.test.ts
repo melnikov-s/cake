@@ -100,6 +100,31 @@ it.effect("a run someone else started stops only with its own confirmation", () 
   }).pipe(Effect.provide(metadata)),
 );
 
+it.effect("asks before it stops someone else's run after the step, but not to take that back", () =>
+  Effect.gen(function* () {
+    const room = new Room();
+    const asked: [boolean, string | undefined][] = [];
+    const { stopAfterStep } = yield* open({
+      ...room.integration,
+      open: async (request) =>
+        Object.assign(await room.integration.open(request), {
+          stopAfterStep: async (stop: boolean, run?: { id: string }) => {
+            asked.push([stop, run?.id]);
+          },
+        }),
+    });
+    room.say(bob, "Fix the build");
+    const run = question(yield* Effect.flip(stopAfterStep!(true)));
+    expect(asked).toEqual([]);
+    yield* stopAfterStep!(true, run.confirmation);
+    yield* stopAfterStep!(false);
+    expect(asked).toEqual([
+      [true, "run-1"],
+      [false, undefined],
+    ]);
+  }).pipe(Effect.provide(metadata)),
+);
+
 it.effect("a run becomes shared when someone joins it, also while the user is deciding", () =>
   Effect.gen(function* () {
     const room = new Room();

@@ -966,7 +966,7 @@ const input = (turnId: string, delivery: IntegrationInput["delivery"], text: str
 });
 
 it.effect(
-  "a busy queue owner projects a queued prompt, and a paused-queue resume prompt runs ahead of held input",
+  "a busy queue owner projects a queued prompt, and a prompt sent past a paused queue goes ahead of held input",
   () =>
     Effect.gen(function* () {
       const { handle } = yield* openIntegrationSession({
@@ -979,7 +979,7 @@ it.effect(
         options: options(),
       });
       const held = crypto.randomUUID();
-      const resume = crypto.randomUUID();
+      const direct = crypto.randomUUID();
       const subscribed = yield* Deferred.make<void>();
       const projected = yield* handle.updates.pipe(
         Stream.tap((update) =>
@@ -994,12 +994,12 @@ it.effect(
       yield* handle.submit(input(held, "prompt", "held"));
       expect((yield* Fiber.join(projected))._tag).toBe("Some");
       yield* handle.setQueuePaused(true);
-      yield* handle.submit({ ...input(resume, "prompt", "resume"), resumeQueue: true });
+      yield* handle.submit({ ...input(direct, "prompt", "direct"), skipPausedQueue: true });
       expect(yield* handle.listQueuedMessages()).toEqual({
-        followUp: ["resume", "held"],
+        followUp: ["direct", "held"],
         steering: [],
       });
-      expect((yield* handle.snapshot()).queuePaused).toBe(false);
+      expect((yield* handle.snapshot()).queuePaused).toBe(true);
     }).pipe(Effect.provide(metadata)),
 );
 

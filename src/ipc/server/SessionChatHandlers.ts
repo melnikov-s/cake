@@ -42,6 +42,7 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.checkMessage": messageDelivery.checkMessage,
   "sessionChats.withdrawMessage": messageDelivery.withdrawMessage,
   "sessionChats.abort": sessionChats.abort,
+  "sessionChats.stopAfterStep": sessionChats.stopAfterStep,
   "sessionChats.history": sessionChats.history,
   "sessionChats.chatSections": sessionChats.chatSections,
   "sessionChats.chatSubjects": sessionChats.chatSubjects,

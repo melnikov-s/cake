@@ -122,6 +122,9 @@ type SessionQueueHooks<Prepared = void> = SessionQueueDispatch<Prepared> & {
  * A waiting message with the delivery `steer` is one that the agent was given but never read. It
  * goes out with whatever the user sends next, ahead of it. One that the user queued does not.
  * If the agent finished its turn normally, it goes out by itself (`sendUnread`).
+ *
+ * A pause holds what waits, never what the user sends then: that steers, or goes out next. It ends
+ * with the last message that it holds, because an empty queue has nothing to resume.
  */
 export class SessionQueue<Prepared = void> {
   readonly #hooks: SessionQueueHooks<Prepared>;
@@ -148,6 +151,7 @@ export class SessionQueue<Prepared = void> {
         await this.#recall(turnId);
         this.#take(turnId);
         this.#canceled.add(turnId);
+        this.#endEmptyPause();
         await this.#hooks.publish();
         this.#hooks.emit({ type: "settled", turnId, outcome: "aborted" });
       },
@@ -176,8 +180,9 @@ export class SessionQueue<Prepared = void> {
         this.#pending.splice(index < 0 ? this.#pending.length : index, 0, item);
       },
       pause: async (paused) => {
+        if (paused && !this.#paused) this.#released = new Set();
         this.#paused = paused;
-        if (paused) this.#released = new Set();
+        this.#endEmptyPause();
         await this.#hooks.publish();
         // Not awaited so callers can pause or reorder again while the agent starts.
         if (!paused) void this.advance();
@@ -197,6 +202,7 @@ export class SessionQueue<Prepared = void> {
                 );
               this.#take(turnId);
               await this.#steer(item, index);
+              this.#endEmptyPause();
             },
           }
         : null),
@@ -264,6 +270,11 @@ export class SessionQueue<Prepared = void> {
     if (!item) throw new Error("That message is no longer queued");
     this.#released = new Set([...this.#released].filter((id) => id !== turnId));
     return item;
+  }
+
+  /** One that is still being sent can turn out to wait. */
+  #endEmptyPause() {
+    if (!this.#pending.length && !this.#sending) this.#paused = false;
   }
 
   #canSteer() {
@@ -349,6 +360,16 @@ export class SessionQueue<Prepared = void> {
       await this.#hooks.steer(input, signal);
       return;
     }
+    const direct = this.#paused && input.metadata?.skipPausedQueue === true;
+    if (direct && !prunes && this.#hooks.steer && this.#canSteer()) {
+      try {
+        await this.#hooks.steer({ ...input, delivery: "steer" }, signal);
+        return;
+      } catch (error) {
+        // It can't be steering, or the turn has just ended. Then it goes out next.
+        if (signal?.aborted || (await this.receipt(turnId)) !== undefined) throw error;
+      }
+    }
 
     const busy = this.#hooks.hasActive() || this.#sending;
     if (busy && !prunes && isFromUser(input)) this.#sentWhileStopping?.push(turnId);
@@ -362,8 +383,7 @@ export class SessionQueue<Prepared = void> {
       this.#pending.push({ ...input, delivery: "follow-up" });
       this.#release([turnId]);
       // Without anything else that waits, there is no queue left to hold.
-      if (input.metadata?.resumeQueue === true || this.#released.size === this.#pending.length)
-        this.#paused = false;
+      if (this.#released.size === this.#pending.length) this.#paused = false;
       await this.#hooks.publish();
       void this.advance();
       return;
@@ -371,8 +391,9 @@ export class SessionQueue<Prepared = void> {
 
     if (busy || prunes || (this.#paused && delivery !== "prompt")) {
       this.#pending.push({ ...input, delivery: "follow-up" });
+      if (direct) this.#release([...this.#released, turnId]);
       await this.#hooks.publish();
-      if (prunes) void this.advance();
+      if (prunes || direct) void this.advance();
       return;
     }
 
@@ -392,12 +413,12 @@ export class SessionQueue<Prepared = void> {
         this.#hooks.onUnsentNotice?.(undefined);
         await this.#hooks.send({ input, signal });
       }
-      if (input.metadata?.resumeQueue === true && this.#paused) {
-        this.#paused = false;
-        await this.#hooks.publish();
-      }
     } finally {
       this.#sending = false;
+      if (this.#paused) {
+        this.#endEmptyPause();
+        if (!this.#paused) await this.#hooks.publish();
+      }
       void this.advance();
     }
   }
@@ -446,6 +467,10 @@ export class SessionQueue<Prepared = void> {
     } finally {
       this.#sending = false;
     }
+    if (this.#paused) {
+      this.#endEmptyPause();
+      if (!this.#paused) await this.#hooks.publish();
+    }
     // The agent can finish a turn before `send` returns. Nothing else goes on with the queue then.
     if (next) await this.advance();
   }
@@ -466,6 +491,7 @@ export class SessionQueue<Prepared = void> {
     }
     if (this.#closed) return;
     this.#take(input.turnId);
+    this.#endEmptyPause();
     await this.#hooks.publish();
     this.#hooks.emit({ type: "settled", turnId: input.turnId, ...settled });
     await this.advance();
@@ -527,7 +553,7 @@ export class SessionQueue<Prepared = void> {
     this.#pending.splice(older, 0, ...human);
     if (human.length) {
       const next = this.#sentWhileStopping?.slice(0, 1) ?? [];
-      if (this.#interrupting) this.#release(this.#released);
+      if (this.#interrupting || this.#released.size) this.#release(this.#released);
       else if (next.length) this.#release(next);
       else this.#paused = true;
     }
@@ -550,6 +576,21 @@ export class SessionQueue<Prepared = void> {
       ...inputs.map((input) => ({ ...input, delivery: "steer" as const })),
     );
     this.#released = new Set([...this.#released, ...inputs.map(({ turnId }) => turnId)]);
+  }
+
+  /**
+   * The user asked to stop after this step, and the turn has ended. Nothing starts the next one.
+   * `unread` steering waits like after a stop, also that from other sessions, because it is not lost.
+   */
+  holdAfterStep(unread: readonly IntegrationInput[] = []) {
+    const older = this.#pending.findLastIndex((item) => item.delivery === "steer") + 1;
+    this.#pending.splice(
+      older,
+      0,
+      ...unread.map((item) => ({ ...item, delivery: "steer" as const })),
+    );
+    this.#released = new Set();
+    this.#paused = this.#pending.length > 0;
   }
 
   /** Whether steering among these waits for what the user sends next. */

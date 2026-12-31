@@ -130,8 +130,8 @@ export const selection = ({
     : { options: object({ thinkingLevel, fastMode, preset, ...options }) }),
 });
 
-type Admission = RuntimeRecoveryInput & { human?: boolean; resumeQueue?: boolean };
-const recoveryInput = ({ human: _human, resumeQueue: _resume, ...input }: Admission) => input;
+type Admission = RuntimeRecoveryInput & { human?: boolean; skipPausedQueue?: boolean };
+const recoveryInput = ({ human: _human, skipPausedQueue: _skip, ...input }: Admission) => input;
 function sdkInput(input: Admission): IntegrationInput {
   const { turnId, delivery, text, attachments, ...metadata } = input;
   return {
@@ -818,12 +818,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     changeJournal(journal, (previous) =>
       Effect.gen(function* () {
         // Only the user resumes a queue. A message that joins it, or that goes out past it, does not.
-        const waits =
-          input.resumeQueue !== true &&
-          (yield* run("queue", readPause).pipe(
-            Effect.map(({ paused, holds }) => (input.delivery === "follow-up" ? paused : holds)),
-            Effect.orElseSucceed(() => previous?.state === "stopped"),
-          ));
+        const waits = yield* run("queue", readPause).pipe(
+          Effect.map(({ paused, holds }) => (input.delivery === "follow-up" ? paused : holds)),
+          Effect.orElseSucceed(() => previous?.state === "stopped"),
+        );
         return withState(
           {
             canceledInputIds: [],
@@ -889,7 +887,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
    * that is still being accepted is in neither, and keeps its place.
    *
    * An integration can also pause the queue by itself, for example when its agent crashed. What
-   * waits then must not run after a restart either. Resuming is only ever saved by the user's act.
+   * waits then must not run after a restart either. That it goes on is saved when the pause ends.
    */
   const journalQueue = Effect.fn("Integrations.journalQueue")(function* () {
     let edits: ReadonlyMap<string, string> = new Map();
@@ -943,6 +941,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let queuedLanes = "";
   /** Running and queued messages, and the pause, when they were last saved. */
   let journaledOrder = "";
+  let wasPaused = false;
   /** The row the warning follows: the last one shown when this session opened. */
   let warnAfter: string | undefined;
   const projectLive = async (value: IntegrationSnapshot) => {
@@ -1073,10 +1072,18 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           },
         });
         // An integration can also change the order by itself.
-        const pause = event.snapshot.queuePaused === true ? "paused" : "";
+        const paused = event.snapshot.queuePaused === true;
+        const pause = paused ? "paused" : "";
         const order = [...executingIds, pause, ...queuedIds, queuedLanes].join("\n");
         if (order !== journaledOrder) {
           journaledOrder = order;
+          // The last waiting message left, or the user resumed. What runs then outlives a restart.
+          if (wasPaused && !paused)
+            yield* journalSafely(
+              journalPause(false),
+              "Could not save the end of the pause for restart",
+            );
+          wasPaused = paused;
           yield* journalSafely(journalQueue(), "Could not save the queue order for restart");
         }
         yield* syncWebUrl(event.snapshot);
@@ -1201,7 +1208,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         const { stopping, guidance, tellsViews } = turn;
         if (outcome === "aborted" && stopping)
           yield* Effect.promise(() => stopping).pipe(Effect.timeoutOption(stopAnswerTimeout));
-        const stop = outcome === "aborted" ? turn.stop : undefined;
+        const stoppedAfterStep = event.type === "settled" && event.stoppedAfterStep === true;
+        const stop =
+          outcome !== "aborted"
+            ? undefined
+            : (turn.stop ?? (stoppedAfterStep ? { by: "user" as const } : undefined));
         yield* Effect.logInfo("Session turn settled", {
           ...identity(),
           turnId,
@@ -1240,6 +1251,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           journalSettled(turnId, outcome),
           "Could not persist integration settlement for restart",
         );
+        if (stoppedAfterStep && outcome === "aborted")
+          yield* journalSafely(journalState("stopped"), "Could not persist the stop for restart");
         // Settlement is one transition even if the user closed every pane after sending.
         const finish = Effect.gen(function* () {
           yield* activity;
@@ -1261,6 +1274,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               turnId,
               ...details,
               ...(stop ? { stop } : null),
+              ...(stoppedAfterStep ? { stoppedAfterStep } : null),
               ...(outcome === "aborted" && (message || result) ? { handedOver: true } : null),
               ...(outcome === "aborted" && withdrawing.delete(turnId)
                 ? { withdrawnByResolve: true }
@@ -1648,8 +1662,6 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                   journalSettled(turnId, "rejected"),
                   "Could not remove a rejected input from the restart journal",
                 );
-                // A message that was refused did not resume the queue it was meant to resume.
-                yield* journalSafely(journalQueue(), "Could not save the queue for restart");
               }
               yield* Scope.close(lease, Exit.void);
             })
@@ -1697,7 +1709,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ...(responseMode ? { responseMode } : null),
     });
   };
-  const { configure, history, receipt, recover, fork } = session;
+  const { configure, history, receipt, recover, fork, stopAfterStep } = session;
   /** Restart replay for an explicitly opened owner. Recovered inputs settle like admitted ones. */
   const recoverInputs = Effect.fn("Integrations.recover")(function* (
     inputs: ReadonlyArray<RuntimeRecoveryInput>,
@@ -1890,22 +1902,28 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     removeQueuedMessage: (id) => edited(commands.removeQueuedMessage(id)),
     setQueuePaused: (paused) =>
       guarded(
-        commands
-          .setQueuePaused(paused)
-          .pipe(
-            Effect.tap(() =>
-              journalPause(paused).pipe(
-                Effect.mapError((cause) =>
-                  runtimeError(
-                    "pause",
-                    new Error(
-                      `The queue ${paused ? "is paused" : "goes on"}, but Cake could not save that for a restart. ${runtimeError("pause", cause).message}`,
-                    ),
+        commands.setQueuePaused(paused).pipe(
+          Effect.andThen(() =>
+            // An empty queue isn't paused.
+            (!journal
+              ? Effect.void
+              : paused
+                ? run("queue", readPause).pipe(
+                    Effect.andThen(({ holds }) => (holds ? journalPause(true) : Effect.void)),
+                  )
+                : journalPause(false)
+            ).pipe(
+              Effect.mapError((cause) =>
+                runtimeError(
+                  "pause",
+                  new Error(
+                    `The queue ${paused ? "is paused" : "goes on"}, but Cake could not save that for a restart. ${runtimeError("pause", cause).message}`,
                   ),
                 ),
               ),
             ),
           ),
+        ),
       ),
     steerQueuedMessage: (id) => edited(commands.steerQueuedMessage(id)),
     sendQueuedMessageNow: (...args) => edited(commands.sendQueuedMessageNow(...args)),
@@ -2042,6 +2060,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           journalSafely(journalState("stopped"), "Could not persist the stop for restart"),
         ),
       ),
+    ...(stopAfterStep
+      ? {
+          stopAfterStep: (stop: boolean, confirmSharedRun?: string) =>
+            run("stopAfterStep", () =>
+              // Taking it back ends nobody's work.
+              stop
+                ? endRun(confirmSharedRun, (target) =>
+                    target
+                      ? stopAfterStep.call(session, true, target)
+                      : stopAfterStep.call(session, true),
+                  )
+                : stopAfterStep.call(session, false),
+            ),
+        }
+      : null),
     ...(receipt
       ? { inputReceipt: (id: string) => run("receipt", () => receipt.call(session, id)) }
       : null),

@@ -298,7 +298,7 @@ const isFromUser = (input: IntegrationInput) => {
   const internal = internalOf(input);
   return isOpenedSubject(internal) || isTopicHumanInput(input.text, internal);
 };
-const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
+const skipsPause = (input: IntegrationInput) => input.metadata?.skipPausedQueue === true;
 /** The reminders sent with a message repeat its old text. What the user said first stays, and so
  * does the to-do or topic they said it about. */
 const withText = (input: IntegrationInput, text: string): IntegrationInput => {
@@ -438,6 +438,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
   const takenBack = new Set<string>();
   let stopping = false;
+  /** The user had asked to stop after the step that ends now. Nothing that waits may follow. */
+  let stoppedAfterStep = false;
   let continuing: Continuation | undefined;
   /** Turns that were stopped on their way to a new session. The old one reports them as complete. */
   let abandoned: ReadonlySet<string> = new Set();
@@ -1241,6 +1243,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // The reply left this session just now. The message waits for the one that finishes it.
     if (steers && continuing) {
       queue = [{ ...item, delivery: "follow-up" }, ...queue];
+      if (paused) released = new Set([...released, item.turnId]);
       return yield* publish;
     }
     if (running.size === 0) lookups.startTurn();
@@ -1342,6 +1345,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         )
       : Effect.void,
   );
+  /** A pause ends with the last message that it holds: an empty queue has nothing to resume. */
+  const endEmptyPause = () => {
+    if (!queue.length) paused = false;
+  };
   const next: Effect.Effect<void, never, Services> = gate.withPermit(
     Effect.gen(function* () {
       // The end of the turn that runs asks again. Waiting for it here would hold up a steer.
@@ -1351,6 +1358,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       if (paused && !released.has(queue[0]?.turnId ?? "")) return;
       const item = queue.shift();
       if (!item) return;
+      endEmptyPause();
       yield* begin(item, true).pipe(
         Effect.catch((cause) =>
           Effect.gen(function* () {
@@ -1458,6 +1466,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       outcome,
       ...(message === undefined ? null : { message }),
       ...(result === undefined ? null : { result }),
+      ...(stoppedAfterStep ? { stoppedAfterStep } : null),
     });
   };
   /** The native ID of a message and of the reply, which links to them use. */
@@ -1571,7 +1580,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   const settled = Effect.fn("PermanentChat.settled")(function* (event: Settled) {
     const { turnId, message } = event;
-    const outcome = abandoned.has(turnId) ? "aborted" : event.outcome;
+    // The reply was about to go on in a new session, so it had not finished.
+    const cut = event.stoppedAfterStep && continuing?.open.has(turnId);
+    const outcome = abandoned.has(turnId) || cut ? "aborted" : event.outcome;
     if (takenBack.delete(turnId)) return;
     const owner = current;
     const turn = running.get(turnId);
@@ -1619,6 +1630,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         links: broken,
       });
     }
+    if (event.stoppedAfterStep) {
+      stoppedAfterStep = true;
+      yield* takeBackSteers(true).pipe(
+        Effect.catch((cause) =>
+          Effect.logError("Could not take back what the agent had not read", cause),
+        ),
+      );
+      paused = queue.length > 0;
+      released = new Set();
+    }
     const joined = [...running].flatMap(([id, item]) => (item.with === turnId ? [id] : []));
     const answered = [...(result?.answeredTurnIds ?? [turnId]), ...joined];
     for (const id of [turnId, ...joined]) {
@@ -1627,7 +1648,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       finish(id, outcome, message, result?.text || undefined);
     }
     yield* publish;
-    if (running.size === 0) spawn(next);
+    if (running.size > 0) return;
+    stoppedAfterStep = false;
+    spawn(next);
   });
 
   const configure = Effect.fn("PermanentChat.configure")(function* (value: ChatConfiguration) {
@@ -1673,12 +1696,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     waitingSteers().pipe(
       Effect.map((steers) => steers.find(({ input }) => input.turnId === turnId)),
     );
-  const takeBackSteers = Effect.fn("PermanentChat.takeBackSteers")(function* () {
+  const takeBackSteers = Effect.fn("PermanentChat.takeBackSteers")(function* (
+    fromOthersToo = false,
+  ) {
     if (!current) return;
     const { handle, source } = current;
     for (const { removal, input: item } of (yield* waitingSteers()).toReversed()) {
       // Pi would go on with one after the stop. Other integrations tell its sender that it failed.
-      if (source.integration !== "pi" && isCrossSessionInput(item)) continue;
+      if (!fromOthersToo && source.integration !== "pi" && isCrossSessionInput(item)) continue;
       takenBack.add(item.turnId);
       const removed = yield* handle.removeQueuedMessage(removal).pipe(
         Effect.as(true),
@@ -1700,7 +1725,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const takeBackAfterCrash = Effect.fn("PermanentChat.takeBackAfterCrash")(function* () {
     if (!current || !running.size || stopping || current.source.integration === "pi") return;
     const { streaming, queuePaused } = yield* current.handle.snapshot();
-    if (streaming || !queuePaused || stopping) return;
+    if (streaming || !queuePaused || stopping || stoppedAfterStep) return;
     const before = new Map(running);
     yield* takeBackSteers();
     const returned = [...before].filter(([id]) => queue.some(({ turnId }) => turnId === id));
@@ -1719,8 +1744,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* takeBackAfterCrash();
     if (input.delivery === "steer" && running.size > 0 && current && !continuing)
       return yield* give(input, true);
-    const resumed = paused && wantsResume(input);
-    if (resumed) paused = false;
+    const direct = paused && skipsPause(input);
+    if (direct && running.size > 0 && current && !continuing) {
+      const steered = yield* give({ ...input, delivery: "steer" }, true).pipe(Effect.result);
+      if (steered._tag === "Success") return;
+      // It can't be steering, or the turn has just ended. Then it goes out next.
+      if (yield* hasReceived(input.turnId)) return yield* steered.failure;
+    }
     // The agent stopped before it read these. They are older than what the user says now.
     const unread = queue.filter(({ delivery }) => delivery === "steer");
     if (
@@ -1739,22 +1769,18 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       return yield* publish;
     }
     // Between two turns nothing overtakes what waits already.
-    const waits = queue.length > 0 && !paused && !resumed;
+    const waits = queue.length > 0 && !paused;
     if (running.size > 0 || waits || (input.delivery === "follow-up" && paused)) {
       const item = { ...input, delivery: "follow-up" as const };
       const behind = isFromUser(item) ? queue.findLastIndex(isFromUser) + 1 : queue.length;
-      queue.splice(resumed ? 0 : behind, 0, item);
+      const front = queue.findIndex(({ turnId }) => !released.has(turnId));
+      queue.splice(direct && front >= 0 ? front : behind, 0, item);
+      if (direct) released = new Set([...released, item.turnId]);
       if (running.size === 0) spawn(next);
       return yield* publish;
     }
     yield* untilIdle;
-    yield* begin(input, false).pipe(
-      Effect.onError(() =>
-        Effect.sync(() => {
-          if (resumed) paused = true;
-        }),
-      ),
-    );
+    yield* begin(input, false);
   }, gate.withPermit);
 
   const interrupt = Effect.fn("PermanentChat.interrupt")(
@@ -1838,6 +1864,17 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     submit: (input, signal) => promise(submit(input), signal),
     stop: (reason) =>
       promise(stop(Option.getOrUndefined(Schema.decodeUnknownOption(TurnStop)(reason)))),
+    stopAfterStep: (stop) =>
+      promise(
+        Effect.gen(function* () {
+          const ask = current?.handle.stopAfterStep;
+          if (!ask)
+            return yield* chatError("stopAfterStep", "This chat’s agent can’t stop between steps.");
+          yield* ask(stop).pipe(
+            Effect.mapError(({ message }) => chatError("stopAfterStep", message)),
+          );
+        }),
+      ),
     close: async () => {
       closed = true;
     },
@@ -1850,7 +1887,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             pause && input.delivery === "steer" ? ("steer" as const) : ("follow-up" as const),
         })),
       );
-      paused = pause;
+      paused = pause && queue.length > 0;
       if (!pause) spawn(next);
     },
     history: (cursor) =>
@@ -1878,12 +1915,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
               return;
             }
             take(turnId);
+            endEmptyPause();
             withdrawn.add(turnId);
             emit({ type: "settled", turnId, outcome: "aborted" });
           }),
         ),
       pause: async (value) => {
-        paused = value;
+        if (value && !paused) released = new Set();
+        paused = value && queue.length > 0;
         if (!value) {
           problem = undefined;
           spawn(next);
@@ -1926,6 +1965,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
                   ? whileStarting(item, true, give({ ...item, delivery: "steer" }, true))
                   : begin(item, true);
               yield* run.pipe(Effect.onError(() => Effect.sync(() => queue.unshift(item))));
+              endEmptyPause();
             }),
           ),
         ),

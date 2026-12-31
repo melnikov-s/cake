@@ -301,6 +301,10 @@ export class ClaudeSession implements IntegrationSession {
   #stopping: PromiseWithResolvers<Ended> | undefined;
   /** The chat finishes the running reply in another session. */
   #leaving = false;
+  /** The user asked to stop after this step. It ends with the run. */
+  #stopsAfterStep = false;
+  /** The step is over, and Claude Code is ending the turn for that. */
+  #endsAfterStep = false;
   /** A steering message was sent that Claude reads after the step it is in. */
   #steered = false;
   /** Skills that Claude ran, by call, whose text comes next. */
@@ -443,6 +447,7 @@ export class ClaudeSession implements IntegrationSession {
       backgroundCommand: this.#backgroundCommands || (this.#goesOn && !this.#backgroundAgents),
       backgroundJobs: this.#jobs.list,
       queuePaused: this.#queue.paused,
+      ...(running && !this.#stopping ? { stopsAfterStep: this.#stopsAfterStep } : null),
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
       model: {
@@ -527,7 +532,8 @@ export class ClaudeSession implements IntegrationSession {
 
   /** The running turn, if it can still read a message. It never needs instructions again. */
   #steerable(): Ready | undefined {
-    const live = this.#active.size && !this.#stopping && !this.#leaving ? this.#live : undefined;
+    const ending = this.#stopping || this.#leaving || this.#endsAfterStep;
+    const live = this.#active.size && !ending ? this.#live : undefined;
     return live && { live, instructions: "" };
   }
 
@@ -756,9 +762,7 @@ export class ClaudeSession implements IntegrationSession {
       ...(onlyHostTools ? await withoutOwnTools() : null),
       hooks: {
         ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
-        ...(this.#request.continueElsewhere || this.#request.afterTool
-          ? { PostToolBatch: [{ hooks: [(input) => this.#afterStep(input)] }] }
-          : null),
+        PostToolBatch: [{ hooks: [(input) => this.#afterStep(input)] }],
       },
       includePartialMessages: true,
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
@@ -840,6 +844,8 @@ export class ClaudeSession implements IntegrationSession {
     live.inbox.end();
     live.query.close();
     this.#leaving = false;
+    this.#stopsAfterStep = false;
+    this.#endsAfterStep = false;
     this.#autonomous = false;
     this.#backgroundAgents = false;
     this.#backgroundCommands = false;
@@ -1171,12 +1177,18 @@ export class ClaudeSession implements IntegrationSession {
 
   /**
    * Claude Code calls this when every tool of a step has finished and the results are saved, but
-   * before it sends them. The program stops there if the chat goes on in another session.
+   * before it sends them. The program stops there if the user asked for that, or if the chat goes on
+   * in another session.
    */
   async #afterStep(input: HookInput): Promise<HookJSONOutput> {
     const live = this.#live;
     // A subagent has a context of its own.
     if (!live || input.agent_id !== undefined) return {};
+    if (this.#stopsAfterStep && !this.#stopping) {
+      this.#endsAfterStep = true;
+      await this.#holdUnread(live);
+      return { continue: false, stopReason: "The user asked to stop after this step." };
+    }
     if (await this.#leaves(live)) {
       this.#leaving = true;
       return { continue: false, stopReason: "Cake continues this reply in a new session." };
@@ -1192,7 +1204,27 @@ export class ClaudeSession implements IntegrationSession {
       : {};
   }
 
+  /** Claude Code would start another turn for a message that it still holds. */
+  async #holdUnread({ query }: Live) {
+    if (!canRecall(query)) return;
+    const given = [...this.#active].flatMap(([uuid, { input }]) =>
+      input && this.#tellsReads && !this.#read.has(uuid) ? [{ uuid, input }] : [],
+    );
+    const recalled = await Promise.all(
+      given.map(({ uuid }) => query.cancelAsyncMessage(uuid).catch(() => false)),
+    );
+    const held = given.filter(({ uuid }, index) => recalled[index] && this.#active.has(uuid));
+    if (!held.length) return;
+    for (const { uuid, input } of held) {
+      this.#forget(uuid);
+      this.#conversation.withdraw(uuid, input.turnId);
+    }
+    this.#queue.holdAfterStep(held.map(({ input }) => input));
+    this.#publish();
+  }
+
   async #leaves({ query }: Live) {
+    if (!this.#request.continueElsewhere) return false;
     const context = await within(measureTimeout, contextIn(query));
     // A waiting message would start the next step anyway, so it goes first.
     const steered = this.#steered;
@@ -1238,6 +1270,8 @@ export class ClaudeSession implements IntegrationSession {
     this.#refusedByPlan = false;
     const refusal = this.#refusal;
     this.#refusal = undefined;
+    const cut = this.#endsAfterStep;
+    this.#endsAfterStep = false;
     this.#count(live, message);
     void this.#readInUse(live);
     const succeeded = message.subtype === "success" && !message.is_error;
@@ -1250,7 +1284,9 @@ export class ClaudeSession implements IntegrationSession {
     if (this.#stopping) {
       this.#autonomous = false;
       return this.#stopping.resolve({
-        ...(succeeded ? { outcome: "complete", text: message.result } : { outcome: "aborted" }),
+        ...(succeeded && !cut
+          ? { outcome: "complete", text: message.result }
+          : { outcome: "aborted" }),
         read: named ?? [],
       });
     }
@@ -1260,17 +1296,17 @@ export class ClaudeSession implements IntegrationSession {
         : [...this.#active].flatMap(([uuid, { together = uuid }]) =>
             all?.includes(uuid) || all?.includes(together) ? [uuid] : [],
           );
-    const aborted = message.terminal_reason?.startsWith("aborted") === true;
-    if ((other || this.#autonomous) && !succeeded)
+    const aborted = (succeeded && cut) || message.terminal_reason?.startsWith("aborted") === true;
+    if ((other || this.#autonomous) && (!succeeded || cut))
       this.#request.emit({
         type: "own-turn-ended",
         outcome: aborted ? "aborted" : "failed",
-        message: failure(message),
+        ...(cut ? null : { message: failure(message) }),
         ...(refusedByPlan ? { refusedByPlan: true } : null),
       });
     this.#autonomous = false;
     this.#received(finished);
-    if (message.subtype === "success" && succeeded)
+    if (message.subtype === "success" && succeeded && !cut)
       return this.#settle(finished, "complete", message.result);
     if (aborted) return this.#settle(finished, "aborted");
     if (finished.length && this.#leavesFull(message, refusal))
@@ -1313,7 +1349,13 @@ export class ClaudeSession implements IntegrationSession {
     const last = turnIds.at(-1);
     if (last !== undefined) this.#note({ turn: { uuid: this.#givenId(last), complete } });
     for (const uuid of finished) this.#forget(uuid);
-    if (!this.#active.size && !this.#autonomous) this.#show(this.#conversation.interrupt());
+    const over = !this.#active.size && !this.#autonomous;
+    if (over) this.#show(this.#conversation.interrupt());
+    const stoppedAfterStep = over && this.#stopsAfterStep;
+    if (stoppedAfterStep) {
+      this.#stopsAfterStep = false;
+      this.#queue.holdAfterStep();
+    }
     this.#publish();
     for (const turnId of turnIds)
       this.#request.emit({
@@ -1322,6 +1364,7 @@ export class ClaudeSession implements IntegrationSession {
         outcome,
         ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
         ...(refusedByPlan ? { refusedByPlan: true } : null),
+        ...(stoppedAfterStep ? { stoppedAfterStep } : null),
       });
     this.#noteOver();
     if (!this.#active.size) void this.#queue.advance();
@@ -1412,6 +1455,17 @@ export class ClaudeSession implements IntegrationSession {
 
   // Stopping
 
+  async stopAfterStep(stop: boolean) {
+    if (this.#endsAfterStep) {
+      if (stop) return;
+      throw new Error("Claude has finished the step and is stopping.");
+    }
+    if (stop && ((!this.#active.size && !this.#autonomous) || this.#stopping))
+      throw new Error("Claude isn’t working now.");
+    this.#stopsAfterStep = stop;
+    this.#publish();
+  }
+
   async stop() {
     await this.#queue.stop();
     await this.#stopBackground();
@@ -1457,6 +1511,8 @@ export class ClaudeSession implements IntegrationSession {
     this.#calls = new AbortController();
     const live = this.#live;
     if (!live || (!this.#active.size && !this.#autonomous)) return;
+    // This stop replaces the one that waits for the step.
+    this.#stopsAfterStep = false;
     // A message that goes out now, ahead of what Claude was doing, ends that too.
     if (this.#autonomous) this.#request.emit({ type: "own-turn-ended", outcome: "aborted" });
     const stopping = Promise.withResolvers<Ended>();

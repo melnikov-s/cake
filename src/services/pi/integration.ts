@@ -151,7 +151,7 @@ function piSession(
       return run(
         handle.submit({
           ...nativeInput(input),
-          resumeQueue: input.metadata?.resumeQueue === true,
+          skipPausedQueue: input.metadata?.skipPausedQueue === true,
           human: input.metadata?.human === true,
         }),
         { signal },
@@ -162,6 +162,9 @@ function piSession(
         handle.abort(reason === undefined ? undefined : Schema.decodeUnknownSync(TurnStop)(reason)),
       );
     },
+    ...(handle.stopAfterStep
+      ? { stopAfterStep: (stop: boolean) => run(handle.stopAfterStep!(stop)) }
+      : null),
     close: () => run(Scope.close(lease, Exit.void)),
     queue: piQueue(handle, run),
     async receipt(turnId) {

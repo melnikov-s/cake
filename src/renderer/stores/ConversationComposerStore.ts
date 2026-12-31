@@ -44,6 +44,7 @@ export interface ConversationComposerStoreProps extends Pick<
   isStreaming(): boolean;
   hasQueuedOrActiveInput(): boolean;
   queuePaused(): boolean;
+  canSteer(): boolean;
   openCommandPane?(pane: "changelog" | "tree" | "resources"): Promise<void>;
   createSideChat?(prompt: string): Promise<boolean>;
   selectModel(value: string): Promise<boolean | void>;
@@ -85,6 +86,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       isStreaming: this.props.isStreaming,
       hasQueuedOrActiveInput: this.props.hasQueuedOrActiveInput,
       queuePaused: this.props.queuePaused,
+      canSteer: this.props.canSteer,
       deliver: this.props.deliver,
       outgoing: this.props.outgoing,
       editMessage: this.props.editMessage,
@@ -125,7 +127,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     deliveryOverride?: "steer",
     renderUserMessageAsMarkdown = false,
     onSubmitted?: () => void,
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     postProcessPrompt = false,
     subject?: MessageSubject,
     unselected?: boolean,
@@ -168,7 +170,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         deliveryOverride ?? "prompt",
         true,
         renderUserMessageAsMarkdown,
-        resumeQueue,
+        skipPausedQueue,
         postProcessPrompt && PromptPostProcessingContext.consume(this)?.()
           ? this.messageCleanup(sessionId, text, attachments)
           : undefined,

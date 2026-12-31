@@ -257,7 +257,7 @@ describe("Integration settings and project sessions", () => {
       keys: "[MouseRight]",
       target: screen.getByRole("button", { name: "Stop" }),
     });
-    await click("Pause queue");
+    await f.user.click(screen.getByRole("menuitem", { name: "Pause queue" }));
     expect(pause).toHaveBeenCalledWith(
       { sessionId: chatSessionId, paused: true },
       expect.anything(),
@@ -875,7 +875,7 @@ describe("Integration settings and project sessions", () => {
     expect(screen.queryByLabelText("Integration path")).toBeNull();
   });
 
-  it("queues input sent while a queue owner is busy as a native follow-up, but resumes a paused queue with a prompt", async () => {
+  it("queues input sent while a queue owner is busy as a native follow-up, but past a paused queue as a prompt", async () => {
     const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
     const followUp = vi.fn<Client["sessionChats"]["followUp"]>(async () => turnId);
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => turnId);
@@ -888,13 +888,16 @@ describe("Integration settings and project sessions", () => {
     await send("Later");
     await waitFor(() => expect(followUp).toHaveBeenCalledOnce());
     expect(followUp.mock.calls[0]?.[0]).toMatchObject({ text: "Later" });
-    expect(followUp.mock.calls[0]?.[0].resumeQueue).toBeUndefined();
+    expect(followUp.mock.calls[0]?.[0].skipPausedQueue).toBeUndefined();
     expect(prompt).not.toHaveBeenCalled();
 
     f.publish([...snapshot.parts], true, true);
     await send("Ahead of held");
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
-    expect(prompt.mock.calls[0]?.[0]).toMatchObject({ text: "Ahead of held", resumeQueue: true });
+    expect(prompt.mock.calls[0]?.[0]).toMatchObject({
+      text: "Ahead of held",
+      skipPausedQueue: true,
+    });
 
     f.publish([], false);
     await send("Idle");

@@ -33,6 +33,7 @@ import type { ProjectSessionPresentationMode } from "../../contracts/project-ses
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type {
   RuntimeRecoveryInput,
+  RuntimeRecoveryRecord,
   RuntimeRecoveryStorage,
 } from "../storage/RuntimeRecoveryStorage";
 import { type CakeSessionRuntimesAdapter } from "./CakeSessionRuntimes";
@@ -88,6 +89,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
     shared: SharedRuntime,
     input: RuntimeRecoveryInput,
     paused?: boolean,
+    skipPausedQueue?: boolean,
   ) => Effect.Effect<void, SessionRuntimeError | RuntimeRecoveryStorageError>;
   readonly removeRecoveryInput: (
     sessionId: string,
@@ -173,6 +175,10 @@ export function createSessionRuntimeHandle<RetainError>(input: {
       ],
     };
   });
+  const withPause = (record: RuntimeRecoveryRecord): RuntimeRecoveryRecord => ({
+    ...Struct.omit(record, ["queuePaused"]),
+    ...(record.queuePaused && shared.runtime.queuePaused?.() ? { queuePaused: true } : null),
+  });
   // Whole-queue replacements from every acquired handle share one runtime gate.
   // Never hold this gate for an executing prompt or send-now's new turn.
   const editQueue = Effect.fn("CakeSessionRuntimes.editQueue")(function* <A>(
@@ -215,7 +221,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
               }),
             ];
             yield* recoveryStorage.update({
-              ...record,
+              ...withPause(record),
               inputs,
               state: inputs.length === 0 && record.state === "active" ? "complete" : record.state,
               canceledInputIds: [...new Set([...(record.canceledInputIds ?? []), ...cancelled])],
@@ -308,6 +314,16 @@ export function createSessionRuntimeHandle<RetainError>(input: {
   const nativeReceipt = (turnId: string) =>
     Effect.succeed(shared.runtime.hasConsumedInput?.(turnId) ? ("consumed" as const) : undefined);
 
+  /** What waits stays held after a restart. */
+  const holdAfterStop = (onlyIfWaiting = false) =>
+    recoveryGate.withPermit(
+      Effect.gen(function* () {
+        const record = yield* recoveryStorage.get(shared.runtime.sessionId);
+        if (record && (record.inputs.length || !onlyIfWaiting))
+          yield* recoveryStorage.update({ ...record, state: "stopped" });
+      }),
+    );
+
   const startTurnUnlocked = Effect.fn("CakeSessionRuntimes.startTurnUnlocked")(function* (
     delivery: "prompt" | "steer" | "follow-up",
     text: string,
@@ -320,7 +336,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
     paused = false,
     admissionId?: string,
     internal = recovered?.internal,
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     human = false,
     asText = false,
   ) {
@@ -408,8 +424,12 @@ export function createSessionRuntimeHandle<RetainError>(input: {
             : result?.stopReason === "aborted"
               ? "aborted"
               : "complete";
-      const settledMessage =
-        message ?? (outcome === "complete" && unfinished ? result.errorMessage : undefined);
+      const stoppedAfterStep = retained.runtime.takeStoppedAfterStep?.(turnId) === true;
+      const stop: TurnStop | undefined =
+        stoppedAfterStep && settledOutcome === "aborted" ? { by: "user" } : undefined;
+      const settledMessage = stop
+        ? undefined
+        : (message ?? (outcome === "complete" && unfinished ? result.errorMessage : undefined));
       if (active) {
         yield* Effect.annotateCurrentSpan({ ...identity, outcome: settledOutcome });
         yield* Effect.logInfo("Session turn settled", { ...identity, outcome: settledOutcome });
@@ -418,6 +438,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
           sessionId: retained.runtime.sessionId,
           turnId,
           outcome: settledOutcome,
+          ...(stop ? { stopped: true } : null),
         };
         if (settledMessage !== undefined) Object.assign(event, { message: settledMessage });
         // Settle the authoritative journal before callbacks can wait on
@@ -447,6 +468,12 @@ export function createSessionRuntimeHandle<RetainError>(input: {
             });
           }),
         );
+        if (stoppedAfterStep)
+          yield* holdAfterStop(stop === undefined).pipe(
+            Effect.catch((error) =>
+              Effect.logError("Could not save the stop for a restart", { ...identity, error }),
+            ),
+          );
         yield* publishTurnEvent(retained, event);
         yield* options.onTurnActivityChanged ?? Effect.void;
         // Publish the outcome only after settlement hooks.
@@ -458,7 +485,9 @@ export function createSessionRuntimeHandle<RetainError>(input: {
             sessionId: retained.runtime.sessionId,
             turnId,
             outcome: settledOutcome,
-            ...(result ? { result } : null),
+            ...(result && !stop ? { result } : null),
+            ...(stop ? { stop } : null),
+            ...(stoppedAfterStep ? { stoppedAfterStep } : null),
             ...(withdrawnByResolve ? { withdrawnByResolve: true } : null),
             ...(settledMessage ? { message: settledMessage } : null),
           }) ?? Effect.void
@@ -510,7 +539,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
               automaticTitle,
               responseMode,
               internal,
-              resumeQueue,
+              skipPausedQueue,
               asText,
             );
     };
@@ -578,6 +607,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
             ...(automaticTitle === undefined ? null : { automaticTitle }),
           },
           paused,
+          skipPausedQueue,
         ).pipe(sessionError(delivery));
         retained.activityTiming.lastEventAt = clock.currentTimeMillisUnsafe();
         if (delivery !== "follow-up") {
@@ -737,14 +767,16 @@ export function createSessionRuntimeHandle<RetainError>(input: {
               ...Struct.omit(record, ["issue"]),
               state: paused ? "stopped" : "active",
             });
-          return new Set(record?.canceledInputIds);
+          return { ids: new Set(record?.canceledInputIds), holds: record?.queuePaused === true };
         }),
       )
       .pipe(sessionError("recover"));
     for (const input of inputs) {
-      if (canceled.has(input.turnId)) continue;
+      if (canceled.ids.has(input.turnId)) continue;
+      // A queue that was paused stays so, but the turn that ran past it goes on.
+      const waits = paused || (canceled.holds && !(yield* nativeReceipt(input.turnId)));
       yield* startTurn(
-        paused ? "follow-up" : input.delivery,
+        waits ? "follow-up" : input.delivery,
         input.text,
         input.attachments,
         input.markdown,
@@ -752,7 +784,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
         input.automaticTitle,
         input.responseMode,
         input,
-        paused,
+        waits,
       );
     }
   });
@@ -767,7 +799,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
     responseMode?: ConversationResponseMode,
     admissionId?: string,
     internal?: RuntimeRecoveryInput["internal"],
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     human = false,
   ) {
     const record = yield* recoveryStorage
@@ -795,7 +827,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
       false,
       admissionId,
       internal,
-      resumeQueue,
+      skipPausedQueue,
       human,
     );
   }, shared.queueEdits.withPermit);
@@ -967,7 +999,7 @@ export function createSessionRuntimeHandle<RetainError>(input: {
         input.responseMode,
         input.turnId,
         input.internal,
-        input.resumeQueue,
+        input.skipPausedQueue,
         input.human,
       ),
     recover: (inputs, paused = false) =>
@@ -1127,6 +1159,38 @@ export function createSessionRuntimeHandle<RetainError>(input: {
       shared.queueEdits.withPermit(
         checkExecution.pipe(
           Effect.andThen(call("setQueuePaused", (runtime) => runtime.setQueuePaused(paused))),
+          Effect.andThen(
+            recoveryGate
+              .withPermit(
+                Effect.gen(function* () {
+                  const record = yield* recoveryStorage.get(shared.runtime.sessionId);
+                  if (!record?.inputs.length) return;
+                  const holds = shared.runtime.queuePaused?.() === true;
+                  if (
+                    holds === (record.queuePaused === true) &&
+                    (holds || record.state !== "stopped")
+                  )
+                    return;
+                  yield* recoveryStorage.update({
+                    ...Struct.omit(record, ["queuePaused"]),
+                    ...(holds
+                      ? { queuePaused: true }
+                      : record.state === "stopped"
+                        ? { state: "active" as const }
+                        : null),
+                  });
+                }),
+              )
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new SessionRuntimeError({
+                      operation: "setQueuePaused",
+                      message: `The queue ${paused ? "is paused" : "goes on"}, but Cake could not save that for a restart. ${messageOf(cause)}`,
+                    }),
+                ),
+              ),
+          ),
         ),
       ),
     removeQueuedMessage: (partId) =>
@@ -1194,18 +1258,17 @@ export function createSessionRuntimeHandle<RetainError>(input: {
       const claimed = yield* claimAbortedTurns(shared.runtime.executingTurnIds?.() ?? []);
       // Cancellation must not queue behind recovery-file writes or turn admission.
       yield* call("abort", (runtime) => runtime.abort(stop));
-      yield* recoveryGate
-        .withPermit(
-          Effect.gen(function* () {
-            const record = yield* recoveryStorage.get(shared.runtime.sessionId);
-            if (record) yield* recoveryStorage.update({ ...record, state: "stopped" });
-          }),
-        )
-        .pipe(sessionError("abort"));
+      yield* holdAfterStop().pipe(sessionError("abort"));
       // This settles accepted work, not provider/tool cleanup. The adapter fences
       // the stopped run and keeps the runtime reserved until cleanup actually ends.
       yield* settleAbortedTurns(claimed, stop);
     }, shared.stops.withPermit),
+    ...(shared.runtime.stopAfterStep
+      ? {
+          stopAfterStep: (stop: boolean) =>
+            call("stopAfterStep", (runtime) => runtime.stopAfterStep?.(stop) ?? Promise.resolve()),
+        }
+      : null),
     executeCommand: (command, arguments_) =>
       command === "changelog"
         ? changelog().pipe(

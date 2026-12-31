@@ -175,7 +175,7 @@ export interface ChatStoreProps {
       steer?: boolean;
       /** The Store consumed and projected this input, before asynchronous delivery. */
       onSubmitted?(): void;
-      resumeQueue?: boolean;
+      skipPausedQueue?: boolean;
       postProcessPrompt?: boolean;
       subject?: MessageSubject;
       unselected?: boolean;
@@ -187,6 +187,10 @@ export interface ChatStoreProps {
   editingMessage?(): boolean;
   /** Throws only the backend's refusal to end other people's work; see SharedRunPromptStore. */
   abort?(confirmSharedRun?: string): Promise<void>;
+  /** Whether the run ends after its current step; undefined if the agent can't do that. */
+  stopsAfterStep?(): boolean | undefined;
+  /** Refuses like `abort`. */
+  stopAfterStep?(stop: boolean, confirmSharedRun?: string): Promise<void>;
   attachments?(): Attachment[];
   addPastedImages?(files: readonly File[]): Promise<void>;
   /** Explains why pasted images were refused by the active model. */
@@ -619,6 +623,16 @@ export class ChatStore extends Store<ChatStoreProps> {
   get canStop() {
     return this.canAbort && (this.liveWorkPossible || this.waitsForBackground);
   }
+  get canStopAfterStep() {
+    return (
+      this.canStop &&
+      Boolean(this.props.stopAfterStep) &&
+      this.props.stopsAfterStep?.() !== undefined
+    );
+  }
+  get stopsAfterStep() {
+    return this.canStopAfterStep && this.props.stopsAfterStep?.() === true;
+  }
   get waitsForBackground() {
     return !this.loading && (this.props.waitsForBackground?.() ?? false);
   }
@@ -801,7 +815,10 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
 
   get canPauseQueue() {
-    return this.canChangeQueuePause && this.queuedPrompts.some((entry) => !entry.pending);
+    return (
+      this.canChangeQueuePause &&
+      this.queuedPrompts.some((entry) => entry.state === "queued" && !entry.pending)
+    );
   }
 
   async setQueuePaused(paused: boolean) {
@@ -1260,7 +1277,7 @@ export class ChatStore extends Store<ChatStoreProps> {
         onSubmitted: revealSubmission,
         ...(subject ? { subject } : null),
         postProcessPrompt: Boolean(composerSubmission && options?.composer !== "voice"),
-        ...(composerSubmission ? { resumeQueue: true } : null),
+        ...(composerSubmission ? { skipPausedQueue: true } : null),
       });
       accepted = submitted !== false;
       if (accepted && this.inputHistoryRevision === inputHistoryRevision)
@@ -1353,6 +1370,12 @@ export class ChatStore extends Store<ChatStoreProps> {
   abort() {
     return this.sharedRunPrompt.attempt("stop", (confirmSharedRun) =>
       this.props.abort?.(confirmSharedRun),
+    );
+  }
+  stopAfterStep(stop: boolean) {
+    if (!this.canStopAfterStep) return;
+    return this.sharedRunPrompt.attempt("stop", (confirmSharedRun) =>
+      this.props.stopAfterStep?.(stop, confirmSharedRun),
     );
   }
   async addPastedImages(files: readonly File[]) {

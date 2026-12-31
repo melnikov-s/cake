@@ -1101,7 +1101,6 @@ it.live("lets Claude compact a long reply of an ordinary session by itself", () 
     expect(parts.at(-1)).toMatchObject({ text: "All steps are done." });
     expect(controls(fake, "apply_flag_settings")).not.toHaveLength(0);
     expect(JSON.stringify(controls(fake, "apply_flag_settings"))).not.toContain("autoCompact");
-    expect(controls(fake, "initialize").at(-1)?.hooks?.PostToolBatch).toBeUndefined();
   }),
 );
 
@@ -3564,10 +3563,10 @@ it.live("answers a direct prompt past a paused queue, and still holds that after
         yield* settledCount(session, 2);
         expect(session.settled.at(-1)).toBe("4 complete Echo: Direct");
         expect((yield* handle.snapshot()).queuePaused).toBe(true);
-        // One that was meant to resume the queue, but never reached Claude, did not resume it.
+        // One that never reached Claude leaves the queue as it was, too.
         yield* kill(fake);
         fake.set({ signedIn: false });
-        yield* Effect.flip(handle.submit({ ...input(5, "Go on"), resumeQueue: true }));
+        yield* Effect.flip(handle.submit({ ...input(5, "Go on"), skipPausedQueue: true }));
         expect((yield* handle.snapshot()).queuePaused).toBe(true);
         fake.set({});
       }),
@@ -3612,9 +3611,10 @@ it.live.each(["moved", "edited"] as const)(
       const { session, settled } = yield* openAlone(context, sessionId, async () => undefined);
       yield* Effect.promise(async () => {
         const queue = session.queue!;
-        await queue.pause!(true);
-        await session.submit(waiting(1, "First"));
-        await session.submit(waiting(2, change === "moved" ? "/toolprune" : "Second"));
+        await session.recover!(
+          [waiting(1, "First"), waiting(2, change === "moved" ? "/toolprune" : "Second")],
+          true,
+        );
         const resumed = queue.pause!(false);
         await starting(fake);
         expect(sent(fake)).toEqual([]);
@@ -3741,9 +3741,10 @@ it.live("sends only the message that the user sent now from a paused queue", () 
     const claude = yield* startsSlowly;
     const { session, settled, queue, told, list } = claude;
     yield* Effect.promise(async () => {
-      await queue.pause!(true);
-      for (const [index, text] of ["First", "/toolprune", "Third", "Fourth"].entries())
-        await session.submit(waiting(index + 1, text));
+      await session.recover!(
+        ["First", "/toolprune", "Third", "Fourth"].map((text, index) => waiting(index + 1, text)),
+        true,
+      );
       // Paused again while Claude starts, and then one of them is sent anyway.
       await queue.pause!(false);
       await claude.whileStarting();

@@ -204,6 +204,8 @@ export interface CakeSessionRuntimeAcquireOptions {
     readonly message?: string;
     /** Present only on an aborted turn that a user or agent deliberately stopped. */
     readonly stop?: TurnStop;
+    /** The user had asked to stop after this step, so nothing that waits may start the next turn. */
+    readonly stoppedAfterStep?: true;
     /** An integration ended the turn early and says why in `message`, or gives the replies so far
      * in `result`. Never set for Pi, whose aborted result is only text that was cut off. */
     readonly handedOver?: boolean;
@@ -255,7 +257,7 @@ export interface CakeSessionHandle {
   ) => Effect.Effect<void, SessionRuntimeError>;
   /** Admit a new input with its owner's durable ID; unlike recover, this is explicit continuation. */
   readonly submit: (
-    input: RuntimeRecoveryInput & { resumeQueue?: boolean; human?: boolean },
+    input: RuntimeRecoveryInput & { skipPausedQueue?: boolean; human?: boolean },
   ) => Effect.Effect<string, SessionRuntimeError>;
   /** Why a `submit` that has not answered yet is still waiting, if the owner knows. */
   readonly sendStep?: () => SendStep | undefined;
@@ -348,6 +350,12 @@ export interface CakeSessionHandle {
    */
   readonly abort: (
     stop?: TurnStop,
+    confirmSharedRun?: string,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  /** Lets the current step finish, or takes that back. The user is the only one who asks for it.
+   * Absent where the runtime has no such boundary. Shared runs are confirmed as in `abort`. */
+  readonly stopAfterStep?: (
+    stop: boolean,
     confirmSharedRun?: string,
   ) => Effect.Effect<void, SessionRuntimeError>;
   /** Closes the session for every holder, with the background work that would keep it open, and

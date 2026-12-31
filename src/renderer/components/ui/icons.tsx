@@ -598,6 +598,11 @@ export const StopIcon = () => (
     <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
   </Icon>
 );
+export const StopAfterStepIcon = () => (
+  <Icon>
+    <path d="M4 12h9m-3.5-3.5L13 12l-3.5 3.5M19 6v12" />
+  </Icon>
+);
 export const CloseIcon = ({
   size = 20,
   strokeWidth = 1.8,

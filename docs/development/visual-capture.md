@@ -65,6 +65,11 @@ renders the real chat the same way, because Cake's own projections never produce
 `ephemeral-instructions` shows a Project Chat with three active skills: `closed` with the pill above the message
 box, and `open` with the list, one skill's text and one skill kept until the next compaction. It also renders the real chat over made-up backend updates.
 
+`stop-options` shows a working session's Stop button after a hold (`options`), with nothing waiting (`empty`), while it
+stops after this step (`waiting`), and with a paused queue (`paused`, and `incoming` if only another session's message
+waits). `phone-options`, `phone-waiting` and `phone-paused` are the same at phone size. It renders the real app over
+made-up backend updates, so that the step never ends.
+
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.
 

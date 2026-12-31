@@ -410,8 +410,8 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
               text: passive.length ? `${text}\n\n${passiveNoticeContext(passive)}` : text,
               attachments,
               markdown: input.renderUserMessageAsMarkdown,
-              ...(delivery === "prompt" && input.resumeQueue && !message.crossSession
-                ? { resumeQueue: true }
+              ...(delivery === "prompt" && input.skipPausedQueue && !message.crossSession
+                ? { skipPausedQueue: true }
                 : null),
               internal: {
                 _tag: "UserWithReminders",
@@ -586,6 +586,18 @@ export const abort = Effect.fn("SessionChats.abort")(function* (
       }),
     )
     .pipe(asError("abort"));
+});
+
+export const stopAfterStep = Effect.fn("SessionChats.stopAfterStep")(function* (
+  target: SessionChatTarget & { readonly stop: boolean; readonly confirmSharedRun?: string },
+) {
+  const { stopAfterStep: ask } = yield* acquire(target.sessionId);
+  if (!ask)
+    return yield* new SessionChatError({
+      operation: "stopAfterStep",
+      message: "This session’s agent can’t stop between steps",
+    });
+  yield* ask(target.stop, target.confirmSharedRun).pipe(asError("stopAfterStep"));
 });
 
 export const history = Effect.fn("SessionChats.history")(function* (

@@ -23,7 +23,7 @@ import { ChatHeader } from "./chat-header";
 import { ConversationErrorBoundary } from "./conversation-error-boundary";
 import { ConversationViewError } from "./conversation-view-error";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
-import { ChatSubmitAction } from "@/components/chat-submit-action";
+import { ChatSubmitAction, StopAfterStepNotice } from "@/components/chat-submit-action";
 import { ImagePreview } from "@/components/image-preview";
 import {
   ChatTranscript,
@@ -521,6 +521,7 @@ const ChatView = observer(function ChatView({
                 target={store.conversationMode.target}
               />
             )}
+            <StopAfterStepNotice store={store} />
             {store.sendStalled && (
               <div
                 className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"

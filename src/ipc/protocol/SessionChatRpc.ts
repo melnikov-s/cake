@@ -67,6 +67,10 @@ export const SessionChatRpc = RpcGroup.make(
     payload: { ...SessionChatTarget.fields, stop: TurnStop, ...confirmSharedRunField },
     error: SessionChatError,
   }),
+  Rpc.make("sessionChats.stopAfterStep", {
+    payload: { ...SessionChatTarget.fields, stop: Schema.Boolean, ...confirmSharedRunField },
+    error: SessionChatError,
+  }),
   Rpc.make("sessionChats.history", {
     payload: {
       ...SessionChatTarget.fields,

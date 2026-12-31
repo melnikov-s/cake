@@ -294,6 +294,7 @@ export function projectSnapshot(
         }
       : null),
     ...(snapshot.queuePaused !== undefined ? { queuePaused: snapshot.queuePaused } : null),
+    ...(snapshot.stopsAfterStep !== undefined ? { stopsAfterStep: snapshot.stopsAfterStep } : null),
     parts: queue.length
       ? [
           ...originals,

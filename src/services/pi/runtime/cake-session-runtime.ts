@@ -338,7 +338,7 @@ export interface CakeSessionRuntime {
     automaticTitle?: boolean,
     responseMode?: ConversationResponseMode,
     internal?: RuntimeRecoveryInput["internal"],
-    resumeQueue?: boolean,
+    skipPausedQueue?: boolean,
     asText?: boolean,
   ): Promise<void>;
   listQueuedMessages(): Promise<{ steering: string[]; followUp: string[] }>;
@@ -351,6 +351,7 @@ export interface CakeSessionRuntime {
     text: string,
   ): Promise<{ steering: string[]; followUp: string[] }>;
   setQueuePaused(paused: boolean): Promise<void>;
+  queuePaused?(): boolean;
   removeQueuedMessage(partId: string): Promise<{ steering: string[]; followUp: string[] }>;
   steerQueuedMessage(partId: string): Promise<{ steering: string[]; followUp: string[] }>;
   sendQueuedMessageNow(partId?: string): Promise<{
@@ -369,6 +370,10 @@ export interface CakeSessionRuntime {
   inspectSession(query: SessionInspectionQuery, signal?: AbortSignal): Promise<JsonValue>;
   /** `stop` attributes a deliberate stop; omitted, the abort reads as an interruption. */
   abort(stop?: TurnStop): Promise<void>;
+  /** Ends the run once the current response and its tools are saved, or takes that back. */
+  stopAfterStep?(stop: boolean): Promise<void>;
+  /** Whether that was asked for when this turn ended. Tells it once. */
+  takeStoppedAfterStep?(turnId: string): boolean;
   /** Join the cleanup initiated by abort; rejection fences runtime reuse. */
   waitForStop?(): Promise<void>;
   waitForToolReceipt?(toolCallId: string, signal: AbortSignal): Promise<void>;
@@ -554,20 +559,21 @@ export async function createCakeSessionRuntime(
         ? { ...agentSessionOptions, tools }
         : agentSessionOptions,
   );
-  if (chatSource) {
-    const { agent } = session;
-    const finishTurn = agent.finishTurn;
-    agent.finishTurn = async (turn, signal) => {
-      const decision = (await finishTurn?.(turn, signal)) ?? undefined;
-      // A waiting message would start the next step anyway, so it goes first.
-      if (decision || !turn.toolResults.length || agent.hasQueuedMessages())
-        return decision ?? undefined;
-      const { tokens = null, contextWindow = 0 } = session.getContextUsage() ?? {};
-      return tokens !== null && chatSource.continueElsewhere({ tokens, contextWindow })
-        ? { action: "end" }
-        : undefined;
-    };
-  }
+  const { agent } = session;
+  const finishTurn = agent.finishTurn;
+  agent.finishTurn = async (turn, signal) => {
+    const decision = (await finishTurn?.(turn, signal)) ?? undefined;
+    const { stopReason } = turn.message;
+    const failed = stopReason === "error" || stopReason === "aborted";
+    const step = failed ? "failed" : turn.toolResults.length ? "tools" : "answer";
+    if (turnController.endStep(step)) return { action: "end" };
+    // A waiting message would start the next step anyway, so it goes first.
+    if (!chatSource || decision || step !== "tools" || agent.hasQueuedMessages()) return decision;
+    const { tokens = null, contextWindow = 0 } = session.getContextUsage() ?? {};
+    return tokens !== null && chatSource.continueElsewhere({ tokens, contextWindow })
+      ? { action: "end" }
+      : undefined;
+  };
   if (options.messageBoardControl)
     observeMessageBoardRequests(session, options.messageBoardControl);
   const cakeSessionId = session.sessionManager.getSessionId();
@@ -718,6 +724,8 @@ export async function createCakeSessionRuntime(
       reloadPending: resources.reloadPending(),
     });
     if (turnController.queuePaused()) Object.assign(snapshot, { queuePaused: true });
+    const stopsAfterStep = turnController.stopsAfterStep();
+    if (stopsAfterStep !== undefined && !stoppedParts) Object.assign(snapshot, { stopsAfterStep });
     if (stoppedParts) {
       return {
         ...snapshot,
@@ -1073,7 +1081,7 @@ export async function createCakeSessionRuntime(
       automaticTitle = true,
       responseMode,
       internal,
-      resumeQueue,
+      skipPausedQueue,
       asText,
     ) {
       assertModelAvailable();
@@ -1101,11 +1109,14 @@ export async function createCakeSessionRuntime(
         presentationMode,
         responseMode,
         internal,
-        resumeQueue,
+        skipPausedQueue,
         asText,
       );
     },
     setQueuePaused: native(turnController.setQueuePaused),
+    queuePaused: turnController.queuePaused,
+    stopAfterStep: turnController.stopAfterStep,
+    takeStoppedAfterStep: turnController.takeStoppedAfterStep,
     listQueuedMessages: turnController.listQueuedMessages,
     pendingMessages: turnController.pendingMessages,
     reorderPendingMessage: turnController.reorderPendingMessage,

@@ -787,7 +787,7 @@ export function createChatFirstNavigationScenario(
           }
           const stop = page.getByRole("button", { name: "Stop", exact: true });
           await stop.click({ delay: 550 });
-          const pause = page.getByRole("button", { name: "Pause queue" });
+          const pause = page.getByRole("menuitem", { name: "Pause queue" });
           await expect(pause).toBeVisible();
           if (state === "queue-paused") {
             await pause.click();

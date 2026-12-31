@@ -353,6 +353,7 @@ function conversationSnapshot(
     piSettings: parsed.piSettings,
     streaming: model.lifecycleObserved ? model.streaming : parsed.streaming,
     queuePaused: parsed.queuePaused ?? false,
+    stopsAfterStep: parsed.stopsAfterStep,
     activeTurnIds: [],
     diagnostics: [...parsed.diagnostics],
     commands: parsed.commands.map((command) => ({ ...command })),

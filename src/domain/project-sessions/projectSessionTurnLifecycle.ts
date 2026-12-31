@@ -261,8 +261,9 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           event.message,
         );
       if (
-        (event.outcome === "aborted" || event.outcome === "failed") &&
-        boardDeliveries.some((item) => item.recipientSessionId === sessionId)
+        event.stoppedAfterStep ||
+        ((event.outcome === "aborted" || event.outcome === "failed") &&
+          boardDeliveries.some((item) => item.recipientSessionId === sessionId))
       )
         yield* families.setBoardDeliveryPaused(sessionId, true);
       // An independent receipt write must not discard the Pi answer's family evidence.

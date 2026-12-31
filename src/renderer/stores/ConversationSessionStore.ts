@@ -43,6 +43,7 @@ type ComposerCapabilities = Omit<
   | "isStreaming"
   | "hasQueuedOrActiveInput"
   | "queuePaused"
+  | "canSteer"
   | "selectModel"
   | "operations"
   | "operationOwner"
@@ -280,6 +281,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         this.model.activeTurnIds.length > 0 ||
         this.runtimeQueuedPrompts.length > 0,
       queuePaused: () => this.model.queuePaused,
+      canSteer: () => this.configurationStore.supportsSteering,
       selectModel: async (value) => {
         await this.configurationStore.selectModel(value);
         return !this.signal.aborted && !this.configurationStore.error;
@@ -412,7 +414,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           options?.steer ? "steer" : undefined,
           options?.renderUserMessageAsMarkdown ?? false,
           options?.onSubmitted,
-          options?.resumeQueue,
+          options?.skipPausedQueue,
           options?.postProcessPrompt,
           options?.subject,
           options?.unselected,
@@ -439,6 +441,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         : undefined,
       editingMessage: () => this.composerStore.editingMessage,
       abort: (confirmSharedRun) => this.abort(confirmSharedRun),
+      stopsAfterStep: () => (this.streaming ? this.model.stopsAfterStep : undefined),
+      stopAfterStep: (stop, confirmSharedRun) => this.stopAfterStep(stop, confirmSharedRun),
       waitsForBackground: () => this.waitsForBackground,
       attachments: () => this.composerStore.draftStore.visibleAttachments,
       addPastedImages: (files) => this.composerStore.draftStore.addPastedImages(files),
@@ -550,9 +554,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     const pending = this.composerStore.deliveryStore.optimisticUserMessages.queuedMessages.map(
       (entry) => ({ ...entry, pending: true }),
     );
-    // Sending into a paused queue resumes it with this input ahead of held follow-ups.
+    // What the user sends past a paused queue goes ahead of the messages that it holds.
     const priorityIndex = this.model.queuePaused
-      ? pending.findIndex((entry) => entry.resumeQueue)
+      ? pending.findIndex((entry) => entry.skipPausedQueue)
       : -1;
     const priority = priorityIndex < 0 ? [] : pending.splice(priorityIndex, 1);
     return [...priority, ...this.runtimeQueuedPrompts, ...pending];
@@ -606,12 +610,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   /**
    * Input sent while an integration is busy joins its native queue as a follow-up, decided at
-   * admission time. Pi queues busy prompts itself, and a send that resumes a paused queue stays a
-   * prompt so it runs ahead of the held follow-ups.
+   * admission time. Pi queues busy prompts itself, and a send past a paused queue stays a prompt so
+   * the queue doesn't hold it.
    */
   private admissionDelivery(input: ComposerDeliveryInput) {
     if (input.delivery !== "prompt") return input.delivery;
-    if (input.resumeQueue && this.model.queuePaused) return "prompt";
+    if (input.skipPausedQueue && this.model.queuePaused) return "prompt";
     const { integration, supportsQueue } = this.configurationStore;
     const busy = this.streaming || this.model.activeTurnIds.length > 0;
     return integration !== "pi" && supportsQueue && busy ? "follow-up" : "prompt";
@@ -731,6 +735,23 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       );
     } catch (error) {
       if (!this.signal.aborted) this.composerStore.reportError(error, "Queue control");
+    }
+  }
+
+  private async stopAfterStep(stop: boolean, confirmSharedRun?: string) {
+    try {
+      await this.client.sessionChats.stopAfterStep(
+        {
+          sessionId: this.sessionId,
+          stop,
+          ...(confirmSharedRun === undefined ? null : { confirmSharedRun }),
+        },
+        { signal: this.signal },
+      );
+    } catch (error) {
+      if (error instanceof Error && sharedRunOf(error)) throw error;
+      // The run can end by itself while this is on its way, and then there is nothing to report.
+      if (!this.signal.aborted && this.streaming) this.composerStore.reportError(error);
     }
   }
 

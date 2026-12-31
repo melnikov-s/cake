@@ -13,6 +13,7 @@ import { createSourceUpdateScenario } from "./source-update";
 import { createSessionWaitsScenario } from "./session-waits";
 import { createChatItemErrorsScenario } from "./chat-item-errors";
 import { createEphemeralInstructionsScenario } from "./ephemeral-instructions";
+import { createStopOptionsScenario } from "./stop-options";
 import { createIncomingMessageProposalsScenario } from "./incoming-message-proposals";
 import { createSessionOutcomesScenario } from "./session-outcomes";
 import { createWorkspacePanelGeometryScenario } from "./workspace-panel-geometry";
@@ -11595,6 +11596,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createBackgroundJobsScenario(cakeChatScenario),
   createChatItemErrorsScenario(cakeChatScenario),
   createEphemeralInstructionsScenario(cakeChatScenario),
+  createStopOptionsScenario(cakeChatScenario),
   createBackgroundWorkScenario(cakeChatScenario),
   backgroundTurnScenario,
   createOpenedTodosScenario(cakeChatScenario),

@@ -1,10 +1,13 @@
-import { Effect, Fiber, Layer, Stream } from "effect";
+import { Effect, Fiber, Layer, type Scope, Stream } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import {
   makeRuntimeRecoveryStorageLive,
   RuntimeRecoveryStorage,
 } from "../../src/services/storage/RuntimeRecoveryStorage";
-import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionRuntimeAcquireOptions,
+} from "../../src/services/integrations/CakeSessionRuntimes";
 import { makeCakeSessionRuntimesLayer } from "../../src/services/pi/CakeSessionRuntimes";
 import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../src/layers/CakeOperations";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -64,7 +67,7 @@ interface FixtureProvider {
 
 async function registerFixtureProvider(
   cwd: string,
-  respond: (requestIndex: number, response: ServerResponse) => void,
+  respond: (requestIndex: number, response: ServerResponse) => void | Promise<void>,
 ): Promise<FixtureProvider> {
   let requests = 0;
   const bodies: string[] = [];
@@ -76,7 +79,7 @@ async function registerFixtureProvider(
     request.on("end", () => {
       bodies.push(body);
       requests += 1;
-      respond(requests, response);
+      void respond(requests, response);
     });
   });
   servers.push(server);
@@ -196,7 +199,10 @@ describe("response retry and recovery", () => {
     if (action === "send while busy") {
       priority = send();
       await vi.waitFor(async () =>
-        expect((await runtime.listQueuedMessages()).followUp).toHaveLength(3),
+        expect(await runtime.listQueuedMessages()).toEqual({
+          steering: ["New first"],
+          followUp: ["Old first", "Old second"],
+        }),
       );
     }
     if (action === "play while busy") await runtime.setQueuePaused(false);
@@ -207,11 +213,14 @@ describe("response retry and recovery", () => {
     expect(provider.requestCount()).toBe(1);
     finishActive.resolve();
     await active;
-    if (action !== "send while busy" && action !== "play while busy") {
-      expect(provider.requestCount()).toBe(1);
-      expect((await runtime.snapshot()).queuePaused).toBe(true);
+    if (action !== "play while busy") {
       if (action === "send while idle") priority = send();
-      else await runtime.setQueuePaused(false);
+      await priority;
+      expect(provider.requestCount()).toBe(priority ? 2 : 1);
+      const { queuePaused } = await runtime.snapshot();
+      expect(queuePaused).toBe(true);
+      expect((await runtime.listQueuedMessages()).followUp).toEqual(["Old first", "Old second"]);
+      await runtime.setQueuePaused(false);
     }
     await Promise.all([first, second, priority]);
     const snapshot = await runtime.snapshot();
@@ -222,6 +231,293 @@ describe("response retry and recovery", () => {
       ),
     ).toEqual(["Active", ...(priority ? ["New first"] : []), "Old first", "Old second"]);
     expect(provider.requestCount()).toBe(priority ? 4 : 3);
+  });
+
+  describe("stop after the step", () => {
+    /** `calls` tool calls and then answers, which all wait for `finish`. `cake` is one lifetime. */
+    const setup = async (calls: number) => {
+      const cwd = await createTemporaryDirectory();
+      vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
+      const answering = Promise.withResolvers<void>();
+      const provider = await registerFixtureProvider(cwd, async (index, response) => {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        if (index > calls) {
+          answering.resolve();
+          await finish.promise;
+        }
+        response.write(
+          sseChunk(
+            index <= calls
+              ? {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `call-${index}`,
+                      type: "function",
+                      function: { name: "held_tool", arguments: "{}" },
+                    },
+                  ],
+                }
+              : { role: "assistant", content: `Answer ${index}` },
+          ),
+        );
+        response.write(sseChunk({}, index <= calls ? "tool_calls" : "stop"));
+        response.end("data: [DONE]\n\n");
+      });
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      cleanupReleases.push(finish.resolve);
+      const interrupted = vi.fn();
+      const sessionId = crypto.randomUUID();
+      const settled: Settled[] = [];
+      const layer = () =>
+        makeCakeSessionRuntimesLayer({
+          sessionIds: () => Stream.empty,
+          catalog: () => Stream.empty,
+          catalogEntry: () => Effect.succeed(undefined),
+          inspect: () => Effect.succeed(undefined),
+          changelog: () => Effect.succeed(""),
+          createRuntime: (options) =>
+            Effect.promise(async () => {
+              const runtime = await createCakeSessionRuntime(options);
+              await runtime.setModel("fixture-provider", "fixture-model");
+              return runtime;
+            }),
+        }).pipe(
+          Layer.provideMerge(
+            makeRuntimeRecoveryStorageLive(join(cwd, "recovery")).pipe(
+              Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+            ),
+          ),
+        );
+      const open = Effect.gen(function* () {
+        const record = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+        const handle = yield* (yield* CakeSessionRuntimes).acquire({
+          profile: { _tag: "ProjectSession" },
+          runtime: {
+            cwd,
+            sessionId,
+            sessionDir: join(cwd, "sessions"),
+            agentDir: join(cwd, "agent"),
+            newSession: record === undefined,
+            initialConfiguration: {
+              provider: "fixture-provider",
+              modelId: "fixture-model",
+              thinkingLevel: "off",
+              fastMode: false,
+            },
+            requestUi: async () => undefined,
+            customTools: [
+              {
+                name: "held_tool",
+                label: "Held tool",
+                description: "Runs until the test lets it finish",
+                parameters: Type.Object({}),
+                async execute(_id, _args, signal) {
+                  signal?.addEventListener("abort", interrupted);
+                  started.resolve();
+                  await finish.promise;
+                  return { content: [{ type: "text", text: "Tool result" }], details: {} };
+                },
+              },
+            ],
+          },
+          onTurnSettled: (event) => Effect.sync(() => void settled.push(event)),
+        });
+        // As at a start of Cake.
+        if (record) yield* handle.recover(record.inputs, record.state === "stopped");
+        return handle;
+      });
+      return {
+        provider,
+        started: Effect.promise(() => started.promise),
+        answering: Effect.promise(() => answering.promise),
+        finish: Effect.sync(finish.resolve),
+        interrupted,
+        settles: (turnId: string) =>
+          Effect.promise(() =>
+            vi.waitFor(() => {
+              const event = settled.find((each) => each.turnId === turnId);
+              if (!event) throw new Error(`${turnId} has not settled`);
+              return event;
+            }),
+          ),
+        cake: <A, E>(
+          use: (handle: Effect.Success<typeof open>) => Effect.Effect<A, E, Scope.Scope>,
+        ) =>
+          Effect.runPromise(Effect.scoped(Effect.flatMap(open, use).pipe(Effect.provide(layer())))),
+      };
+    };
+    type Settled = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
+    const typed = (turnId: string, text: string) => ({
+      turnId,
+      text,
+      delivery: "prompt" as const,
+      attachments: [],
+      markdown: false,
+      human: true,
+      skipPausedQueue: true,
+    });
+    const users = (parts: readonly UiPart[]) =>
+      parts.flatMap((part) =>
+        part.kind === "text" && part.role === "user" && !part.queuedInput ? [part.text] : [],
+      );
+
+    it("keeps the tool's result, and holds the queue, also after a restart", async () => {
+      const { provider, started, finish, interrupted, settles, cake } = await setup(3);
+      await cake((handle) =>
+        Effect.gen(function* () {
+          const active = yield* handle.prompt("Do it");
+          yield* started;
+          yield* handle.followUp("Queued");
+          expect(yield* handle.snapshot()).toMatchObject({ stopsAfterStep: false });
+          yield* handle.stopAfterStep!(true);
+          expect(yield* handle.snapshot()).toMatchObject({ streaming: true, stopsAfterStep: true });
+          yield* finish;
+          expect(yield* settles(active)).toMatchObject({
+            outcome: "aborted",
+            stop: { by: "user" },
+            stoppedAfterStep: true,
+          });
+          expect(interrupted).not.toHaveBeenCalled();
+          expect(provider.requestCount()).toBe(1);
+          const stopped = yield* handle.snapshot();
+          expect(stopped).toMatchObject({ streaming: false, queuePaused: true });
+          expect(stopped.stopsAfterStep).toBeUndefined();
+          expect(stopped.parts.filter((part) => part.kind === "tool")).toMatchObject([
+            { state: "success", output: "Tool result" },
+          ]);
+          expect(yield* handle.listQueuedMessages()).toEqual({
+            steering: [],
+            followUp: ["Queued"],
+          });
+        }),
+      );
+      await cake((handle) =>
+        Effect.gen(function* () {
+          expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+          expect(yield* handle.listQueuedMessages()).toEqual({
+            steering: [],
+            followUp: ["Queued"],
+          });
+          expect(provider.requestCount()).toBe(1);
+          yield* handle.submit(typed("next", "Go on"));
+          expect(yield* settles("next")).toMatchObject({ outcome: "complete" });
+          // Two more calls and the answer: the request ended with the run it was for.
+          expect(provider.requestCount()).toBe(4);
+          expect(provider.requestBodies()[1]).toContain("Tool result");
+          expect(yield* handle.snapshot()).toMatchObject({ queuePaused: true });
+          expect(yield* handle.listQueuedMessages()).toEqual({
+            steering: [],
+            followUp: ["Queued"],
+          });
+        }),
+      );
+    }, 20_000);
+
+    it("goes on when the user takes it back", async () => {
+      const { provider, started, finish, settles, cake } = await setup(2);
+      await cake((handle) =>
+        Effect.gen(function* () {
+          const active = yield* handle.prompt("Do it");
+          yield* started;
+          yield* handle.stopAfterStep!(true);
+          yield* handle.stopAfterStep!(false);
+          expect(yield* handle.snapshot()).toMatchObject({ stopsAfterStep: false });
+          yield* finish;
+          const event = yield* settles(active);
+          expect(event).toMatchObject({ outcome: "complete" });
+          expect(event.stoppedAfterStep).toBeUndefined();
+          expect(provider.requestCount()).toBe(3);
+        }),
+      );
+    }, 20_000);
+
+    it("stops at once when the user stops during the wait, and only that run", async () => {
+      const { provider, started, finish, interrupted, settles, cake } = await setup(2);
+      await cake((handle) =>
+        Effect.gen(function* () {
+          const active = yield* handle.prompt("Do it");
+          yield* started;
+          yield* handle.stopAfterStep!(true);
+          yield* handle.abort({ by: "user" });
+          const event = yield* settles(active);
+          expect(event).toMatchObject({ outcome: "aborted" });
+          expect(event.stoppedAfterStep).toBeUndefined();
+          expect(interrupted).toHaveBeenCalled();
+          yield* finish;
+          yield* handle.submit(typed("next", "Go on"));
+          expect(yield* settles("next")).toMatchObject({ outcome: "complete" });
+          expect(provider.requestCount()).toBe(3);
+        }),
+      );
+    }, 20_000);
+
+    it("changes nothing for an answer that ends first, except that the queue waits", async () => {
+      const { provider, answering, finish, settles, cake } = await setup(0);
+      await cake((handle) =>
+        Effect.gen(function* () {
+          const active = yield* handle.prompt("Say hello");
+          yield* answering;
+          yield* handle.followUp("Queued");
+          yield* handle.stopAfterStep!(true);
+          yield* finish;
+          const event = yield* settles(active);
+          expect(event).toMatchObject({ outcome: "complete" });
+          expect(event.stop).toBeUndefined();
+          expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+          yield* Effect.flip(handle.stopAfterStep!(true));
+          yield* handle.submit(typed("next", "And again"));
+          expect(yield* settles("next")).toMatchObject({ outcome: "complete" });
+          expect(provider.requestCount()).toBe(2);
+          expect(yield* handle.listQueuedMessages()).toEqual({
+            steering: [],
+            followUp: ["Queued"],
+          });
+        }),
+      );
+    }, 20_000);
+
+    it("sends what the user writes past a paused queue, and keeps the queue, also after a restart", async () => {
+      const { started, finish, settles, cake } = await setup(1);
+      const held = { steering: [], followUp: ["First", "Second"] };
+      await cake((handle) =>
+        Effect.gen(function* () {
+          const active = yield* handle.prompt("Do it");
+          yield* started;
+          yield* handle.followUp("First");
+          yield* handle.followUp("Second");
+          yield* handle.setQueuePaused(true);
+          yield* handle.submit(typed("busy", "While busy"));
+          yield* finish;
+          yield* settles("busy");
+          yield* settles(active);
+          expect(users((yield* handle.snapshot()).parts)).toEqual(["Do it", "While busy"]);
+          expect(yield* handle.listQueuedMessages()).toEqual(held);
+          yield* handle.submit(typed("idle", "While idle"));
+          yield* settles("idle");
+          expect(yield* handle.listQueuedMessages()).toEqual(held);
+          expect(yield* handle.snapshot()).toMatchObject({ queuePaused: true });
+        }),
+      );
+      await cake((handle) =>
+        Effect.gen(function* () {
+          expect(yield* handle.listQueuedMessages()).toEqual(held);
+          expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+          yield* handle.submit(typed("later", "After a restart"));
+          yield* settles("later");
+          expect(yield* handle.listQueuedMessages()).toEqual(held);
+          const rows = (yield* handle.snapshot()).parts.filter(
+            (part) => part.kind === "text" && part.queuedInput,
+          );
+          yield* handle.removeQueuedMessage(rows[0]!.id);
+          expect(yield* handle.snapshot()).toMatchObject({ queuePaused: true });
+          yield* handle.removeQueuedMessage(rows[1]!.id);
+          expect((yield* handle.snapshot()).queuePaused).toBeFalsy();
+        }),
+      );
+    }, 20_000);
   });
 
   it("rejects Resolve while real Pi tools run or clean up, then retains the idle queue", async () => {

@@ -217,6 +217,7 @@ const deliveries = {
   "scheduledMessages.plans": "read",
   "scheduledMessages.schedule": "action",
   "sessionChats.abort": "routine",
+  "sessionChats.stopAfterStep": "routine",
   "sessionChats.applyConfiguration": "action",
   "sessionChats.cancelSteering": "routine",
   "sessionChats.chatSections": "read",

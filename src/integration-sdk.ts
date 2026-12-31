@@ -826,6 +826,11 @@ export interface IntegrationSnapshot {
   readonly run?: IntegrationRun;
   /** Include the live pause state when queue.pause is supported. */
   readonly queuePaused?: boolean;
+  /**
+   * Whether the user asked to stop after this step. Include it, also as `false`, while something
+   * runs that `stopAfterStep` can end. Cake offers that only then.
+   */
+  readonly stopsAfterStep?: boolean;
 }
 export type IntegrationEvent =
   | IntegrationActivityEvent
@@ -856,6 +861,11 @@ export type IntegrationEvent =
        *   other input counts as read.
        */
       readonly read?: boolean;
+      /**
+       * `stopAfterStep` was asked for when this turn ended. With `aborted`, that ended it, and Cake
+       * shows it as stopped by the user. With `complete`, it finished by itself first.
+       */
+      readonly stoppedAfterStep?: true;
     }
   /**
    * The agent did something that changes nothing else you report, such as a step of a subagent in
@@ -999,6 +1009,14 @@ export interface IntegrationSession {
    * to stop. If another run is current by then, reject and stop nothing.
    */
   stop(reason?: Options, run?: Pick<IntegrationRun, "id">): Promise<void>;
+  /**
+   * End the current run between two steps: the response that the model is giving now and every tool
+   * call in it finish and are saved, and the model is not asked again. Then settle the turn with
+   * `stoppedAfterStep`, and hold what waits in the queue. `false` takes the request back. It ends
+   * with the run, however that ends. Resolve once it is noted, and reject if no step runs.
+   * `run` is as in `stop`. Leave this out if your agent can't do it. Never end a tool for it.
+   */
+  stopAfterStep?(stop: boolean, run?: Pick<IntegrationRun, "id">): Promise<void>;
   close(): Promise<void>;
   /**
    * When the agent's program began to start, in milliseconds, for as long as it does. A message

@@ -40,7 +40,7 @@ interface ControlledTurn {
  * Minimal custom integration that declares `capabilities.queue` (plus `steer` and `recover`)
  * without implementing `session.queue`. Cake's integration host provides the full queue UX.
  */
-function makeMinimalCustomIntegration({ namesTurns = true } = {}) {
+function makeMinimalCustomIntegration({ namesTurns = true, steer = true } = {}) {
   const messages: IntegrationMessage[] = [];
   const consumed = new Set<string>();
   const active = new Map<string, ControlledTurn>();
@@ -64,7 +64,7 @@ function makeMinimalCustomIntegration({ namesTurns = true } = {}) {
   const integration: CakeIntegration = {
     id: "custom.hosted",
     name: "Minimal Custom",
-    capabilities: { queue: true, steer: true, recover: true, attachments: true },
+    capabilities: { queue: true, steer, recover: true, attachments: true },
     models: {
       async catalog() {
         return {
@@ -290,6 +290,57 @@ it.live(
         harness.integration,
       );
     }),
+);
+
+it.live("sends what the user writes past a paused queue first, if the agent can't be steered", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const harness = makeMinimalCustomIntegration({ steer: false });
+    yield* inBackend(
+      Effect.gen(function* () {
+        const { handle } = yield* openSession;
+        const runs = (turnId: string) =>
+          harness.changes.until(
+            Effect.sync(() => harness.active.has(turnId)),
+            Boolean,
+          );
+        const first = yield* handle.prompt("Working");
+        yield* handle.followUp("Waits");
+        yield* handle.followUp("Waits too");
+        yield* handle.setQueuePaused(true);
+        const direct = crypto.randomUUID();
+        yield* handle.submit({
+          turnId: direct,
+          text: "Before the others",
+          delivery: "prompt",
+          attachments: [],
+          markdown: false,
+          human: true,
+          skipPausedQueue: true,
+        });
+        expect((yield* handle.listQueuedMessages()).followUp).toEqual([
+          "Before the others",
+          "Waits",
+          "Waits too",
+        ]);
+        harness.active.get(first)?.finish();
+        yield* runs(direct);
+        harness.active.get(direct)?.finish();
+        yield* harness.changes.until(
+          Effect.sync(() => harness.active.size),
+          (size) => size === 0,
+        );
+        expect((yield* handle.listQueuedMessages()).followUp).toEqual(["Waits", "Waits too"]);
+        const { queuePaused, stopsAfterStep } = yield* handle.snapshot();
+        expect(queuePaused).toBe(true);
+        // Cake's queue can't end a run between two steps for an integration.
+        expect(stopsAfterStep).toBeUndefined();
+        expect(handle.stopAfterStep).toBeUndefined();
+      }),
+      root,
+      harness.integration,
+    );
+  }),
 );
 
 it.live(

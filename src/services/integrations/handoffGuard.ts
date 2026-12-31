@@ -42,6 +42,7 @@ export function guardHandoff(
     editMessage: guard(handle.editMessage),
     setUserMessageMarkdown: guard(handle.setUserMessageMarkdown),
     abort: guard(handle.abort),
+    ...(handle.stopAfterStep ? { stopAfterStep: guard(handle.stopAfterStep) } : null),
     queueCommand: guard(handle.queueCommand),
     executeCommand: guard(handle.executeCommand),
     applyConfiguration: guard(handle.applyConfiguration),

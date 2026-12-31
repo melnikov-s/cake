@@ -86,6 +86,8 @@ export class Conversation extends Model {
   piSettings: ConversationSnapshot["piSettings"] = undefined;
   streaming = false;
   queuePaused = false;
+  /** Whether the agent stops after this step. Undefined where it can’t. */
+  stopsAfterStep: boolean | undefined = undefined;
   /** Pi-accepted turns bridge command acceptance to the first streaming event. */
   readonly activeTurnIds: string[] = observable([]);
   /** Window-local ordering marker for turn settlements observed after this Model was created. */

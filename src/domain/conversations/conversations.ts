@@ -108,6 +108,7 @@ const projectSnapshot = (snapshot: RuntimeConversationSnapshot): ConversationSna
     availableThinkingLevels: [...snapshot.availableThinkingLevels],
     streaming: snapshot.streaming,
     ...(snapshot.queuePaused ? { queuePaused: true } : null),
+    ...(snapshot.stopsAfterStep === undefined ? null : { stopsAfterStep: snapshot.stopsAfterStep }),
     diagnostics: [...snapshot.diagnostics],
     commands: snapshot.commands.map(toJsonValue),
     compatibility: toJsonValue(snapshot.compatibility),

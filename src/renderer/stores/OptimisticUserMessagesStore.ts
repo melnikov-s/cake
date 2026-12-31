@@ -14,7 +14,7 @@ interface PendingUserMessage {
   /** Rows without a turn ID that belong to other messages. */
   otherRows: ReadonlySet<string>;
   preparation?: "waiting" | "processing";
-  resumeQueue?: boolean;
+  skipPausedQueue?: boolean;
   replacingEntryId?: string;
   text: string;
   attachments: Attachment[];
@@ -27,7 +27,7 @@ export interface OptimisticQueuedUserMessage {
   turnId: string;
   processing?: boolean;
   unsent?: UnsentState;
-  resumeQueue?: boolean;
+  skipPausedQueue?: boolean;
   text: string;
   attachments: Attachment[];
   renderUserMessageAsMarkdown: boolean;
@@ -148,7 +148,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
           turnId: message.id,
           processing: message.preparation === "processing",
           unsent: this.props.unsentState?.(message.id),
-          resumeQueue: message.resumeQueue,
+          skipPausedQueue: message.skipPausedQueue,
           text: message.text,
           attachments: message.attachments.map((attachment) => ({ ...attachment })),
           renderUserMessageAsMarkdown: textPart.renderAs === "markdown",
@@ -165,7 +165,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     deliveryState: NonNullable<Extract<UiPart, { kind: "text" }>["deliveryState"]>,
     renderUserMessageAsMarkdown: boolean,
     replacingEntryId?: string,
-    options?: Pick<PendingUserMessage, "preparation" | "resumeQueue">,
+    options?: Pick<PendingUserMessage, "preparation" | "skipPausedQueue">,
     subject?: MessageSubject,
   ) {
     const attached = attachmentParts(id, attachments);

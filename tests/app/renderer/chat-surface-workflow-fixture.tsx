@@ -98,9 +98,14 @@ export function renderChatSurface(
     chat,
     root: fixture.root,
     models: fixture.models,
-    publish(parts: UiPart[], streaming = false, queuePaused = false) {
+    publish(
+      parts: UiPart[],
+      streaming = false,
+      queuePaused = false,
+      changes: Partial<ConversationSnapshot> = {},
+    ) {
       act(() => {
-        snapshot = { ...snapshot, parts, streaming, queuePaused };
+        snapshot = { ...snapshot, parts, streaming, queuePaused, ...changes };
         applyConversationUpdate(session.model, {
           _tag: "Snapshot",
           revision: ++revision,

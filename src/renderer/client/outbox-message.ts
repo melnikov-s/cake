@@ -20,7 +20,7 @@ export function sessionMessage(input: ConversationDeliveryInput, delivery: Conve
       ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
       ...(input.openSubjectId === undefined ? null : { openSubjectId: input.openSubjectId }),
       ...(input.clientId === undefined ? null : { clientId: input.clientId }),
-      ...(input.resumeQueue && delivery === "prompt" ? { resumeQueue: true } : null),
+      ...(input.skipPausedQueue && delivery === "prompt" ? { skipPausedQueue: true } : null),
       ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),
       ...(input.artifactPresentation === undefined
         ? null
