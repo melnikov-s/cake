@@ -30,6 +30,7 @@ import {
 } from "../../scripts/validation-run.mjs";
 import { testWorkers } from "../../scripts/vitest-workers.ts";
 import { electronQueueState, setElectronQueueCapacity } from "../../scripts/electron-run-queue.mjs";
+import { writeWholeFile } from "../helpers/write-whole-file.ts";
 import { identity, sameIdentity } from "../../scripts/electron-process-cleanup.mjs";
 // The shared supervisor's low-level cleanup cases belong to this validation suite.
 import "./electron-process-cleanup.test.mjs";
@@ -155,7 +156,7 @@ function fixture(t, { capacity = 1 } = {}) {
       () => client.events.find((e) => e.type === type),
       `Missing ${type}: ${client.stderr()}`,
     );
-  const release = (name, code = 0) => writeFileSync(join(root, `${name}.release`), String(code));
+  const release = (name, code = 0) => writeWholeFile(join(root, `${name}.release`), String(code));
   const absent = (name) => assert.equal(existsSync(join(root, `${name}.started`)), false);
   const sql = (operation, registry = path) => {
     const db = new DatabaseSync(registry, { timeout: 5_000 });

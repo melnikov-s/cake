@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, URL } from "node:url";
 import process from "node:process";
+import { writeWholeFile } from "../helpers/write-whole-file.ts";
 const [root, name, mode = "wait"] = process.argv.slice(2);
 if (["detached", "parallel", "alongside", "workers", "ended-launch"].includes(mode)) {
   const executable = fileURLToPath(
@@ -80,7 +81,7 @@ if (["detached", "parallel", "alongside", "workers", "ended-launch"].includes(mo
     JSON.stringify({ runStep: probe(process.env), startedByApp: probe(appEnv) }),
   );
 } else {
-  writeFileSync(
+  writeWholeFile(
     join(root, `${name}.started`),
     JSON.stringify({
       pid: process.pid,

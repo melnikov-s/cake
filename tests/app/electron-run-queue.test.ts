@@ -16,6 +16,7 @@ import {
   temporaryStateEnv,
 } from "../../scripts/electron-run-queue.mjs";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { writeWholeFile } from "../helpers/write-whole-file";
 
 const clientPath = fileURLToPath(new URL("../fixtures/electron-queue-client.mjs", import.meta.url));
 const jobPath = fileURLToPath(new URL("../fixtures/electron-queue-job.mjs", import.meta.url));
@@ -135,8 +136,8 @@ async function started(name: string): Promise<{
   }
   return JSON.parse(await readFile(path, "utf8"));
 }
-function release(name: string, code = 0) {
-  return writeFile(join(root, `${name}.release`), String(code));
+async function release(name: string, code = 0) {
+  writeWholeFile(join(root, `${name}.release`), String(code));
 }
 function alive(pid: number) {
   try {

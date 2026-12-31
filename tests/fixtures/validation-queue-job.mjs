@@ -2,10 +2,11 @@ import process from "node:process";
 import { watch, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { writeWholeFile } from "../helpers/write-whole-file.ts";
 
 const [root, name, mode = "wait", ...args] = process.argv.slice(2);
 const file = (suffix) => join(root, `${name}.${suffix}`);
-writeFileSync(file("started"), JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
+writeWholeFile(file("started"), JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
 if (mode === "echo") {
   let stdin = "";
   for await (const chunk of process.stdin) stdin += chunk;
