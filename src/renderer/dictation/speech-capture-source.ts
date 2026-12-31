@@ -1,6 +1,6 @@
 import type { TimedTranscript } from "../../contracts/dictation/dictation-data";
 
-export interface CaptureEvents {
+interface CaptureEvents {
   /** 16 kHz sound became part of the take. `arrival` is when its last sample reached the page. */
   heard(samples: number, arrival: number): void;
   /** Loudness from 0 to 1. */
