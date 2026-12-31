@@ -382,19 +382,20 @@ export type RecommendedNext = Suggestion & {
 
 /**
  * The one suggestion to show above the message box. The user gets one path to take, so there is none
- * while a to-do needs attention. `opened` has those whose discussion is queued or running
- * and those a reply is creating. They keep their place, without changing the saved order.
+ * while a to-do needs attention. `inChat` has what the chat is about already: its current subject,
+ * those whose discussion is queued or running and those a reply is creating. They keep their place,
+ * without changing the saved order.
  */
 export const recommendedNext = (
   items: readonly ProjectTodo[],
   saved: TodoRecommendations,
   work: LinkedWork,
-  opened: ReadonlySet<string>,
+  inChat: ReadonlySet<string>,
   now = Date.now(),
 ): RecommendedNext | undefined => {
   if (attentionTodos(items).length) return undefined;
   const [next, ...others] = suggestions(items, saved, work, now).filter(
-    ({ id }) => !opened.has(id),
+    ({ id }) => !inChat.has(id),
   );
   return (
     next && {

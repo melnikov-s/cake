@@ -44,6 +44,7 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
       replaceStrings(model.workingSessionIds, event.workingSessionIds);
       replaceStrings(model.workingSubagentIds, event.workingSubagentIds);
       replaceStrings(model.openedTodoIds, event.openedTodoIds);
+      model.currentSubjects = event.currentSubjects;
     });
     return;
   }

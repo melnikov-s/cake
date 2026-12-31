@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream, SubscriptionRef } from "effect";
+import { Effect, Option, Schema, Stream, SubscriptionRef } from "effect";
 import type { InterruptedWork } from "../../contracts/application/source-update";
 import {
   cakeChatSideChatParentId,
@@ -10,6 +10,7 @@ import {
 } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import {
   SubagentCoordinator,
   type SubagentHandleState,
@@ -135,6 +136,31 @@ export const todoActivity = Effect.fn("Projects.todoActivity")(function* () {
     working: new Set([...sessionIds, ...subagentIds]),
     opened: new Set(openedIn(live)),
   };
+});
+
+/** The to-do or topic that each Project Chat is about now, by project path. Read from chat memory,
+ * so it is also known while the chat is closed or still opening. */
+export const currentSubjects = Effect.fn("Projects.currentSubjects")(function* (
+  paths: readonly string[],
+) {
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  if (Option.isNone(memory)) return {};
+  const found = yield* Effect.forEach(paths, (path) =>
+    memory.value.discussionSubjects(projectChatSessionId(path), []).pipe(
+      Effect.map(({ current }) => (current === undefined ? [] : [[path, current] as const])),
+      // Chat memory reports itself when it can't be opened. The project list must still load.
+      Effect.catch((error) =>
+        Effect.logDebug("Could not read a chat's current subject", error).pipe(Effect.as([])),
+      ),
+    ),
+  );
+  return Object.fromEntries(found.flat());
+});
+
+/** Emits once subscribed, then whenever `currentSubjects` may differ. */
+export const currentSubjectChanges = Effect.fn("Projects.currentSubjectChanges")(function* () {
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  return Option.isNone(memory) ? Stream.empty : memory.value.changes();
 });
 
 /** Emits once subscribed, then whenever `runningWork` may differ in more than `lastEventAt`. */

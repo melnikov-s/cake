@@ -1079,9 +1079,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         chatSubjectNote(
           view,
           yield* clock,
-          recommended && (recommended.from !== "discussion" || recommended.id !== view?.id)
-            ? { ...recommended, title: recommended.item.title }
-            : undefined,
+          recommended ? { ...recommended, title: recommended.item.title } : undefined,
           previousId,
           open ? "open" : wasOpen ? "left" : undefined,
         ),

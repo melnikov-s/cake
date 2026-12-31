@@ -387,7 +387,11 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       project.todos.items,
       project.todoRecommendations,
       catalog.linkedWork,
-      new Set([...this.openedTodoIds, ...(this.openedTodoId ? [this.openedTodoId] : [])]),
+      new Set(
+        [...this.openedTodoIds, this.openedTodoId, catalog.currentSubjectId(project.path)].filter(
+          (id) => id !== undefined,
+        ),
+      ),
       Math.max(this.recommendationTime, Date.now()),
     );
   }

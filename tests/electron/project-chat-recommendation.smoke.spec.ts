@@ -73,14 +73,20 @@ test("Opening a suggested to-do queues one read-only discussion and keeps it rea
       return;
     }
     const operations =
-      index === 1 || index === 5
-        ? [{ command: "todos.recommend", input: { items: [index === 1 ? pick : refreshedPick] } }]
-        : index === 3
-          ? [
-              { command: "todos.recommend", input: { items: [pick] } },
-              { command: "todos.create", input: { title: "Smoke test", description: "" } },
+      index === 1
+        ? [{ command: "todos.recommend", input: { items: [pick] } }]
+        : index === 5
+          ? // The chat is still about this to-do, which is never suggested until the subject changes.
+            [
+              { command: "memory.set-subject", input: { newTopic: "Release candidate" } },
+              { command: "todos.recommend", input: { items: [refreshedPick] } },
             ]
-          : [];
+          : index === 3
+            ? [
+                { command: "todos.recommend", input: { items: [pick] } },
+                { command: "todos.create", input: { title: "Smoke test", description: "" } },
+              ]
+            : [];
     const toolCall = !summary && operations.length > 0;
     const delta = toolCall
       ? {

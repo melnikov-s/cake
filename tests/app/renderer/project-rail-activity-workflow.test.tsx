@@ -234,6 +234,7 @@ it("shows unselected-project activity from the project catalog without discoveri
         workingSessionIds: [],
         workingSubagentIds: [],
         openedTodoIds: [],
+        currentSubjects: {},
       },
     }),
   );
@@ -255,6 +256,7 @@ it("shows unselected-project activity from the project catalog without discoveri
         workingSessionIds: [],
         workingSubagentIds: [],
         openedTodoIds: [],
+        currentSubjects: {},
       },
     }),
   );
@@ -316,6 +318,7 @@ it("shows a subagent's work on its project and its recent session, until it ends
           workingSessionIds,
           workingSubagentIds: [],
           openedTodoIds: [],
+          currentSubjects: {},
         },
       }),
     );

@@ -2792,7 +2792,8 @@ const removesOpenedTodosAfterRestart = Effect.gen(function* () {
   yield* until("it counts as opened", putOffIds, (ids) => ids.length > 0);
   assert.deepEqual(yield* putOffIds, [loginId]);
   assert.equal(yield* needsAttention(changelogId), false);
-  assert.ok(yield* changelogNext);
+  // Its request was opened last, so the chat is about the changelog now.
+  assert.equal((yield* recommendedNow)?.[0], "Fix the login page");
   step("both answered");
 });
 /** Batched updates are inspectable context, not a message. */

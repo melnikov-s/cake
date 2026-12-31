@@ -51,6 +51,15 @@ const press = async ({ user }: RunningCake, name: string) =>
     }),
   );
 const text = (value: unknown) => JSON.stringify(value);
+/** The user brings up something else, which the agent files under a new topic. */
+const changeSubject = async (cake: RunningCake, message: string) => {
+  await cake.user.type(await composer("Message Project Chat"), `${message}{Enter}`);
+  const turn = await run(cake, await cake.model.nextTurn(), "memory.set-subject", {
+    newTopic: message,
+  });
+  turn.say(`Answer to ${message}`).end();
+  await shows(`Answer to ${message}`);
+};
 
 it("resumes an interrupted topic without a to-do, also after a skip, queue removal and restart", async () => {
   const cake = await startCake({ state: withTodos(() => [todo(11, "Old backlog")]) });
@@ -194,8 +203,13 @@ it("leads the user through every open to-do, also after a restart, without the a
   await cake.restart();
   await openProjectChat(cake);
   await recommends("Icons");
-  // Its second skip, the first one was before the restart. The others come before the question.
-  for (const title of ["Icons", "Search", "Build"]) {
+  // The chat is still about Search, so that one is passed over.
+  await press(cake, "Skip");
+  await recommends("Build");
+  await changeSubject(cake, "Lunch");
+  // The skip just now was the second for Icons, the first one was before the restart. The others
+  // come before the question.
+  for (const title of ["Search", "Build"]) {
     await recommends(title);
     await press(cake, "Skip");
   }
@@ -242,6 +256,18 @@ it("shows the user and the agent no recommendation while a to-do needs attention
   await press(cake, "Clear attention: Decide");
   await recommends("Icons");
   expect(await ask("And now")).toContain(`The composer recommends to-do ${shortId(11)}`);
+
+  // Once the chat is about it, both get the next one instead.
+  await cake.user.type(await composer("Message Project Chat"), "About the icons{Enter}");
+  const moved = await run(cake, await cake.model.nextTurn(), "memory.set-subject", {
+    todoId: shortId(11),
+  });
+  moved.say("Which size?").end();
+  await shows("Which size?");
+  await recommends("Decide");
+  const current = await ask("Small");
+  expect(current).toContain(`Current subject: to-do ${shortId(11)}`);
+  expect(current).toContain(`The composer recommends to-do ${shortId(12)}`);
 });
 
 it.each(["todos.promote-topic", "todos.create"])(
@@ -326,11 +352,13 @@ it.each(["todos.promote-topic", "todos.create"])(
     observer.disconnect();
     expect([...seen]).toEqual([existing ? "Suggested: Icons" : null]);
     worker.say("Sync repaired.").end();
+    // The chat has been about the new to-do since it was made.
+    await changeSubject(cake, "Lunch");
     await recommends("Repair sync");
   },
 );
 
-it("recommends standalone work as soon as the creating reply ends", async () => {
+it("recommends new work once the chat is about something else", async () => {
   const cake = await startCake();
   await openProjectChat(cake);
   await cake.user.type(await composer("Message Project Chat"), "Track the release{Enter}");
@@ -345,6 +373,10 @@ it("recommends standalone work as soon as the creating reply ends", async () => 
   await press(cake, "Clear attention: Release notes");
   await waitFor(() => expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull());
   turn.say("Added release notes.").end();
+  await shows("Added release notes.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+  expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull();
+  await changeSubject(cake, "Lunch");
   await recommends("Release notes");
 });
 

@@ -419,6 +419,8 @@ Chat, with `todos.recommend`. No other agent or background run ranks them.
 - A to-do that the user opened is left out while its message is in the chat's queue or being
   answered. That is read from the open chat (`LiveSession.openedTodoIds`) and not saved. The to-do
   is put off only when that turn ends, so removing the message from the queue leaves the order as it was.
+- The chat's current subject is left out too. It is read from chat memory (`currentSubjects` in
+  `projectActivity.ts`), so it is known before the chat is open. It is not saved with the order.
 - Each entry has the revision of the to-do that the agent judged. If the to-do has another one now,
   or the entry has none, the entry keeps its place but shows the text of the rule in
   `todo-recommendations.ts`. That rule also orders the to-dos that the agent did not rank.

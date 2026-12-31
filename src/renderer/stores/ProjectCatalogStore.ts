@@ -32,6 +32,11 @@ export class ProjectCatalogStore extends Store<{
     return this.props.model.openedTodoIds;
   }
 
+  /** The to-do or topic that a project's chat is about now. */
+  currentSubjectId(path: string): string | undefined {
+    return this.props.model.currentSubjects[path];
+  }
+
   /** The registered Project that owns a directory, such as a managed worktree. */
   owning(workingDirectory: string) {
     return this.find(this.props.sessions.projectPathFor(workingDirectory));

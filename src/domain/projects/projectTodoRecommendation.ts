@@ -31,7 +31,7 @@ import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { withDeliveryDeadline, withSendDeadline } from "../conversations/deliveryDeadlines";
 import { lookup } from "../project-sessions/projectSessionMetadata";
 import { sessionLandings } from "../worktrees/sessionLandings";
-import { todoActivity } from "./projectActivity";
+import { currentSubjects, todoActivity } from "./projectActivity";
 
 const fail = (operation: string) => (message: string) => new ProjectError({ operation, message });
 
@@ -77,12 +77,13 @@ const inputs = Effect.fnUntraced(function* (scope: string) {
   const landings = new Map(
     (yield* sessionLandings()).map((landing) => [landing.sessionId, landing] as const),
   );
+  const { [scope]: current } = yield* currentSubjects([scope]);
   const project = projectAt((yield* ApplicationState).snapshot(), scope);
   return [
     project?.todos?.items ?? [],
     project?.todoRecommendations ?? emptyTodoRecommendations(),
     { working, landings } satisfies LinkedWork,
-    opened,
+    current === undefined ? opened : new Set([...opened, current]),
     yield* Clock.currentTimeMillis,
   ] as const;
 });
@@ -323,9 +324,9 @@ const discussionText = ({ item, reason, nextStep }: RecommendedTodo) =>
 /** Opens a discussion, not a to-do view or an attention/report admission. */
 export const discuss = Effect.fn("TodoRecommendation.discuss")(
   function* (scope: string, id: string) {
-    const current = Effect.map(inputs(scope), ([items, saved, work, opened, now]) =>
+    const current = Effect.map(inputs(scope), ([items, saved, work, inChat, now]) =>
       // Another window may have opened it just now.
-      opened.has(id)
+      inChat.has(id)
         ? undefined
         : suggestions(items, saved, work, now).find((todo) => todo.id === id),
     );

@@ -1,10 +1,16 @@
 import * as sessionLandings from "../worktrees/sessionLandings";
-import { runningWork, runningWorkChanges, sameRunningWork } from "./projectActivity";
+import {
+  currentSubjectChanges,
+  currentSubjects,
+  runningWork,
+  runningWorkChanges,
+  sameRunningWork,
+} from "./projectActivity";
 import { stat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type {
   AgentProjectAddInput,
@@ -567,9 +573,19 @@ export const inspect = Effect.fn("Projects.inspect")(function* (
   return { requestId: request.requestId, path: request.path };
 });
 
+const sameSubjects = Schema.toEquivalence(Schema.Record(Schema.String, Schema.String));
+
 /** Observes main-owned Project registration facts as a current-first renderer projection. */
 export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () {
   const changes = yield* observeState();
+  const application = yield* ApplicationState;
+  const activity = Effect.gen(function* () {
+    const { projects } = application.snapshot();
+    return {
+      ...(yield* runningWork()),
+      currentSubjects: yield* currentSubjects(projects.map(({ path }) => path)),
+    };
+  });
   const registration = changes.pipe(
     Stream.mapAccum(
       (): ProjectCatalogObservation => ({
@@ -588,17 +604,22 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
       },
     ),
   );
-  // A to-do may already belong to a running reply when the list first publishes it.
-  // Sample work in stream order so that no window sees the new item before its exclusion,
-  // even when subscribing in the middle of a reply.
+  // A to-do may already belong to a running reply, or be what the chat is about, when the list
+  // first publishes it. Sample both in stream order so that no window sees the new item before its
+  // exclusion, even when subscribing in the middle of a reply.
   const catalog = registration.pipe(
     Stream.merge(yield* runningWorkChanges()),
-    Stream.mapEffect((update) => Effect.map(runningWork(), (work) => ({ work, update }))),
+    Stream.merge(yield* currentSubjectChanges()),
+    Stream.mapEffect((update) => Effect.map(activity, (work) => ({ work, update }))),
     Stream.mapAccum(
-      (): Effect.Success<ReturnType<typeof runningWork>> | undefined => undefined,
+      (): Effect.Success<typeof activity> | undefined => undefined,
       (previous, { work, update }) => {
         const updates: ProjectCatalogUpdate[] = [];
-        if (!previous || !sameRunningWork(previous, work))
+        if (
+          !previous ||
+          !sameRunningWork(previous, work) ||
+          !sameSubjects(previous.currentSubjects, work.currentSubjects)
+        )
           updates.push({
             _tag: "Event",
             revision: 0,
@@ -608,6 +629,7 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
               workingSessionIds: work.sessionIds,
               workingSubagentIds: work.subagentIds,
               openedTodoIds: work.openedTodoIds,
+              currentSubjects: work.currentSubjects,
             },
           });
         if (update) updates.push(update);

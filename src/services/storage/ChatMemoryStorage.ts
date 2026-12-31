@@ -415,8 +415,8 @@ export class ChatMemoryStorage extends Context.Service<
       turnId: string,
     ) => Result<void>;
     /** Emits once subscribed, then after each change to the dialogue, subjects or notes that a
-     * chat or one of its side chats shows. Bursts are merged. */
-    readonly changes: (chatId: string) => Stream.Stream<void>;
+     * chat or one of its side chats shows. Without an ID it reports every chat. Bursts are merged. */
+    readonly changes: (chatId?: string) => Stream.Stream<void>;
     /** The to-dos for which `subjectMessages` has any, now and whenever that changes. */
     readonly discussedTodos: () => Stream.Stream<ReadonlySet<string>, ChatMemoryError>;
   }
@@ -1903,7 +1903,7 @@ export const makeChatMemoryStorageLive = (
                 Stream.concat(
                   Stream.succeed(undefined),
                   Stream.fromSubscription(subscription).pipe(
-                    Stream.filter((id) => id === chatId),
+                    Stream.filter((id) => chatId === undefined || id === chatId),
                     Stream.map(() => undefined),
                   ),
                 ),

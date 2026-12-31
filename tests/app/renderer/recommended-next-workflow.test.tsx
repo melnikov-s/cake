@@ -1,4 +1,7 @@
 /** @vitest-environment jsdom */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Effect, Layer, ManagedRuntime, PubSub, Stream } from "effect";
 import userEvent from "@testing-library/user-event";
@@ -10,9 +13,11 @@ import {
   type ProjectTodo,
   type ProjectTodoUserMutation,
 } from "../../../src/contracts/projects/project-todos";
+import type { ChatSubjectTarget } from "../../../src/contracts/cake-chats/chat-memory";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import {
   answer,
+  composerRecommendation,
   discuss,
   discussed,
   recommend,
@@ -25,8 +30,13 @@ import type {
   CakeSessionHandle,
   CakeSessionRuntimes,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../src/services/storage/ChatMemoryStorage";
 import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { ask } from "../helpers/permanentChatFixture";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
 import { linkedSessionLayer, workLayer } from "../helpers/workLayer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -48,8 +58,9 @@ const todo = (index: number, title: string, fields: Partial<ProjectTodo> = {}): 
 type Submit = CakeSessionHandle["submit"];
 type LiveSessions = Effect.Success<ReturnType<CakeSessionRuntimes["Service"]["liveSessions"]>>;
 
-/** Cake's real to-dos and recommendations, with nothing but the agents faked. */
+/** Cake's real to-dos, chat memory and recommendations, with nothing but the agents faked. */
 async function backend(items: ProjectTodo[]) {
+  const directory = await mkdtemp(join(tmpdir(), "cake-recommended-next-"));
   let live: LiveSessions = [];
   const liveChanges = Effect.runSync(PubSub.unbounded<void>());
   /** The to-dos whose message the busy chat has in its queue. */
@@ -67,6 +78,7 @@ async function backend(items: ProjectTodo[]) {
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       linkedSessionLayer(),
+      makeChatMemoryStorageLive(directory),
       projectTodoLayer({ initialTodos: { ...emptyProjectTodos(), items } }),
       WorktreeLandingCoordinatorLive,
       fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
@@ -90,7 +102,22 @@ async function backend(items: ProjectTodo[]) {
       }),
     ),
   );
-  onTestFinished(() => runtime.dispose());
+  onTestFinished(async () => {
+    await runtime.dispose();
+    await rm(directory, { force: true, recursive: true });
+  });
+  await runtime.runPromise(
+    Effect.flatMap(ChatMemoryStorage, (memory) =>
+      memory.startSource({
+        chatId: chat,
+        sessionId: "source",
+        integration: "pi",
+        startedAt: 1,
+        reason: "first",
+      }),
+    ),
+  );
+  let messages = 0;
 
   /** One window, in its own part of the document. */
   const openWindow = async (now?: number) => {
@@ -169,6 +196,14 @@ async function backend(items: ProjectTodo[]) {
     accept,
     openWindow,
     run: runtime.runPromise,
+    /** The user writes about this, which makes it what the chat is about. */
+    talkAbout: (subject: ChatSubjectTarget) =>
+      runtime.runPromise(
+        ask({ chatId: chat }, `turn-${++messages}`, Date.now() + messages, {
+          subject,
+          sourceSessionId: "source",
+        }),
+      ),
     /** The user removes everything from the queue. */
     clearQueue: () => queue([]),
     /** The chat's agent answers what waits. */
@@ -418,6 +453,88 @@ it("shows only Needs attention while there is some, then the same recommendation
   await window.shows("Search");
   expect(window.ui.queryByRole("button", { name: /attention/i })).toBeNull();
   expect(saved()).toEqual(order);
+});
+
+const about = (index: number): ChatSubjectTarget => ({ _tag: "Todo", id: id(index), chatId: chat });
+const aboutTopic = (topic: string): ChatSubjectTarget => ({
+  _tag: "NewTopic",
+  id: `topic-${topic}`,
+  title: topic,
+});
+
+it("suggests the next one while the chat is about the first, in the bar and to the agent", async () => {
+  const cake = await backend([todo(11, "Icons"), todo(12, "Search"), todo(13, "Build")]);
+  const entry = (index: number) => ({ id: id(index), reason: "Asked.", nextStep: "Try it." });
+  await cake.run(recommend(scope, { items: [entry(11), entry(12)] }));
+  await cake.talkAbout(about(11));
+  // Known at the first render, although no session of the chat is open.
+  const window = await cake.openWindow();
+  const saved = () => window.fixture.models.projects.find(scope)?.todoRecommendations;
+  const order = saved();
+  const suggests = async (index: number, title: string) => {
+    await window.shows(title);
+    const read = await cake.run(recommend(scope, {}));
+    expect(read.shown).toBe(id(index));
+    expect(read.order.map((item) => item.title)).toEqual(["Icons", "Search", "Build"]);
+    expect((await cake.run(composerRecommendation(scope)))?.id).toBe(id(index));
+  };
+  expect(window.pill()?.textContent).toContain("Search");
+  await suggests(12, "Search");
+  // A window that still showed it can't open it again.
+  expect(await cake.run(discuss(scope, id(11)))).toBeNull();
+  await cake.talkAbout(about(12));
+  await suggests(11, "Icons");
+  await cake.talkAbout(aboutTopic("lunch"));
+  await suggests(11, "Icons");
+  // None of this counted as a skip or changed the order.
+  expect(saved()).toEqual(order);
+  expect(order).toMatchObject({ later: [], skips: {} });
+});
+
+it("has no bar while the only to-do is what the chat is about, unless it needs attention", async () => {
+  const cake = await backend([todo(11, "Icons")]);
+  const window = await cake.openWindow();
+  await window.shows("Icons");
+  await cake.talkAbout(about(11));
+  await window.showsNothing();
+  expect(window.ui.queryByRole("group", { name: "Next to-do" })).toBeNull();
+  expect((await cake.run(recommend(scope, {}))).shown).toBeNull();
+  await cake.run(
+    projectTodos.update(scope, {
+      id: id(11),
+      expectedRevision: 0,
+      needsAttention: true,
+      attentionReason: "Choose a color",
+    }),
+  );
+  await window.attends("Icons");
+  await window.press("Clear attention: Icons");
+  await window.showsNothing();
+  await cake.talkAbout(aboutTopic("lunch"));
+  await window.shows("Icons");
+});
+
+it("does not offer to resume the topic that the chat is about", async () => {
+  const cake = await backend([todo(11, "Icons")]);
+  const window = await cake.openWindow();
+  await cake.talkAbout(aboutTopic("drawing"));
+  await cake.talkAbout(aboutTopic("lunch"));
+  const resume = {
+    subjectId: "topic-drawing",
+    reason: "Crops agreed.",
+    nextStep: "Ready to build?",
+  } as const;
+  await cake.run(
+    Effect.flatMap(ChatMemoryStorage, (memory) => recommend(scope, { resume }, memory)),
+  );
+  await window.shows("drawing");
+  await cake.talkAbout({ _tag: "Topic", id: "topic-drawing" });
+  await window.shows("Icons");
+  expect((await cake.run(recommend(scope, {}))).shown).toBe(id(11));
+  // The only other suggestion is what the chat is about, so there is nothing to skip to.
+  expect(window.ui.getByRole("button", { name: "Skip" }).ariaDisabled).toBe("true");
+  await cake.talkAbout({ _tag: "Topic", id: "topic-lunch" });
+  await window.shows("drawing");
 });
 
 const waiting = (index: number, title: string) =>
