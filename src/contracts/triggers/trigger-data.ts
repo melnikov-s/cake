@@ -30,6 +30,8 @@ export const WatchedSession = Schema.Struct({ sessionId: boundedId, title: Schem
 export interface WatchedSession extends Schema.Schema.Type<typeof WatchedSession> {}
 
 export const CheckInterval = Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 86_400 }));
+/** A run that takes longer is stopped. */
+export const checkTimeLimitSeconds = 60;
 export const CheckScript = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000));
 
 /** What a message or an automation waits for. */

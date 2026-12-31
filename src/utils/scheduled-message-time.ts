@@ -28,9 +28,14 @@ export function describeScheduledOrigin(
   };
 }
 
-/** Live countdown: `0:12`, `2:41`, then `1h 20m` from one hour. */
+/** Live countdown: `0:12`, `2:41`, `1h 20m` from one hour, then `2d 3h` from one day. */
 export function formatCountdown(milliseconds: number) {
   const seconds = Math.max(0, Math.ceil(milliseconds / 1_000));
+  if (seconds >= 86_400) {
+    const days = Math.floor(seconds / 86_400);
+    const hours = Math.floor((seconds % 86_400) / 3_600);
+    return hours ? `${days}d ${hours}h` : `${days}d`;
+  }
   if (seconds >= 3_600) {
     const hours = Math.floor(seconds / 3_600);
     const minutes = Math.floor((seconds % 3_600) / 60);

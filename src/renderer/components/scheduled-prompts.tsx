@@ -7,8 +7,16 @@ import { IconButton } from "@/components/ui/icon-button";
 import { MetaList } from "@/components/ui/meta-list";
 import { cn } from "@/lib/utils";
 import type { ScheduledMessageInteractionStore } from "../stores/ScheduledMessageInteractionStore";
-import { describeWaiting, sentence, type WaitingMessage } from "../lib/waiting-message";
-import { describeCheck, formatRepeatInterval, shortClock } from "../../utils/trigger-text";
+import {
+  describeCheck,
+  describeRepeat,
+  describeWaiting,
+  isChecking,
+  isTimed,
+  sentence,
+  type WaitingMessage,
+} from "../lib/waiting-message";
+import { formatRepeatInterval, shortClock } from "../../utils/trigger-text";
 
 /** One row for each message that waits, for a time or an event. Each opens and can be cancelled. */
 export const ScheduledRows = observer(function ScheduledRows({
@@ -52,7 +60,9 @@ const ScheduledRow = observer(function ScheduledRow({
 }) {
   const { text, model } = store.label(message);
   const name = model ? `${text} ${model}` : text;
-  const check = message.trigger && describeCheck(message.trigger);
+  const check =
+    message.trigger &&
+    describeCheck(message.trigger, { now: store.now, active: isChecking(message) });
   return (
     <div
       className="flex items-start gap-1 rounded-md bg-muted/40 px-2 py-1.5 text-xs phone:items-center"
@@ -111,7 +121,7 @@ const ScheduledRow = observer(function ScheduledRow({
   );
 });
 
-/** How often a check runs, when it last did, and what is wrong with it. */
+/** How often a check runs, when it does next and last did, and what is wrong with it. */
 export function CheckFacts({
   check,
   className,
@@ -120,14 +130,41 @@ export function CheckFacts({
   className?: string;
 }) {
   return (
-    <span className={cn("grid min-w-0 grid-cols-1", className)}>
-      <MetaList items={[`Runs ${check.every}`, check.last, check.stopped]} />
+    <span className={cn("grid min-w-0 grid-cols-1 tabular-nums", className)}>
+      <MetaList items={[`Runs ${check.every}`, check.status, check.last]} />
       {check.failure && (
         <span className="line-clamp-2 break-words text-destructive" title={check.failure}>
           Failing: {check.failure}
         </span>
       )}
     </span>
+  );
+}
+
+/** The time left, or what is said instead of it, with the exact facts beside it. */
+function NextTime({
+  status,
+  at,
+  facts,
+}: {
+  status: string;
+  at: string | undefined;
+  facts: readonly (string | undefined)[];
+}) {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <time
+        role="timer"
+        dateTime={at}
+        className="font-display text-xl font-semibold tracking-tight tabular-nums"
+      >
+        {sentence(status)}
+      </time>
+      <MetaList
+        className="text-xs text-muted-foreground"
+        items={[at && new Date(at).toLocaleString(), ...facts]}
+      />
+    </div>
   );
 }
 
@@ -143,7 +180,8 @@ const ScheduledDetail = observer(function ScheduledDetail({
   const { trigger, text } = message;
   const model = store.modelName(message);
   const condition = trigger?.condition;
-  const check = trigger && describeCheck(trigger);
+  const check = trigger && describeCheck(trigger, { now: store.now, active: isChecking(message) });
+  const timed = isTimed(message);
   const facts: readonly (readonly [string, ReactNode])[] = [
     ["Model", text === undefined ? undefined : model],
     [
@@ -153,20 +191,36 @@ const ScheduledDetail = observer(function ScheduledDetail({
     ],
     ["Gives up", trigger?.until && shortClock(trigger.until)],
     ["Folder", condition?._tag === "Check" && condition.directory],
-    ["Check", check && <CheckFacts check={{ ...check, failure: undefined }} />],
+    ["Check", check && !check.status && <MetaList items={[`Runs ${check.every}`, check.last]} />],
   ];
   const shown = facts.filter(([, value]) => Boolean(value));
   return (
     <FullscreenSurface
-      eyebrow={trigger ? undefined : "Scheduled message"}
+      eyebrow={trigger || timed ? undefined : "Scheduled message"}
       title={
-        trigger && !message.deliveryError
-          ? sentence(store.status(message))
-          : describeWaiting(message, store.now)
+        timed
+          ? "Scheduled message"
+          : trigger && !message.deliveryError
+            ? sentence(store.status(message))
+            : describeWaiting(message, store.now)
       }
       onClose={onClose}
     >
       <div className="grid gap-4">
+        {timed && (
+          <NextTime
+            status={store.status(message)}
+            at={message.sendAt}
+            facts={[describeRepeat(message)]}
+          />
+        )}
+        {check?.status && (
+          <NextTime
+            status={check.status}
+            at={check.nextRunAt}
+            facts={[`Runs ${check.every}`, check.last]}
+          />
+        )}
         {shown.length > 0 && (
           <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
             {shown.map(([name, value]) => (

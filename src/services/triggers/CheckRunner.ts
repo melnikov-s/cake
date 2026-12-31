@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
-import { Context, Effect, Layer } from "effect";
+import { Context, Duration, Effect, Layer } from "effect";
+import { checkTimeLimitSeconds } from "../../contracts/triggers/trigger-data";
 
 export type CheckResult =
   | { readonly status: "output"; readonly output: string }
   | { readonly status: "quiet" }
   | { readonly status: "failed"; readonly message: string };
 
-const timeLimit = "60 seconds";
 const maximumOutput = 8_000;
 const maximumError = 500;
 const stopGrace = 1_000;
@@ -92,11 +92,11 @@ const runCheck = Effect.fn("CheckRunner.run")(function* ({
     ({ ended }) =>
       Effect.promise(() => ended).pipe(
         Effect.timeoutOrElse({
-          duration: timeLimit,
+          duration: Duration.seconds(checkTimeLimitSeconds),
           orElse: () =>
             Effect.succeed<CheckResult>({
               status: "failed",
-              message: "Took longer than 60 seconds and was stopped",
+              message: `Took longer than ${checkTimeLimitSeconds} seconds and was stopped`,
             }),
         }),
       ),

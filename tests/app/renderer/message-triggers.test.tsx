@@ -6,6 +6,7 @@ import { StoreProvider } from "r-state-tree/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { ScheduledMessage } from "../../../src/contracts/scheduled-messages/scheduled-message-data";
+import type { TriggerState } from "../../../src/contracts/triggers/trigger-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { CakeChatSurface } from "../../../src/renderer/components/cake-chat-surface";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -187,7 +188,7 @@ describe("messages that wait for an event", () => {
       "Check the deployin 12:00",
       "Continue this work on GPTwhen Claude hits its limit",
       `Switch back to Claudewhen Claude’s limit resets, about ${clock(resetsAt)}`,
-      `Read the revieweach timewhen a check finds somethingRuns every 5m last ${clock("2026-10-21T21:58:00.000Z")} Failing: gh: command not found`,
+      `Read the revieweach timewhen a check finds somethingRuns every 5m next run in 3:00 last ${clock("2026-10-21T21:58:00.000Z")} Failing: gh: command not found`,
     ]);
   });
 
@@ -238,6 +239,127 @@ describe("messages that wait for an event", () => {
     ]);
     openSchedules();
     expect(rows()[0]?.textContent).toContain("paused until a run finds nothing");
+  });
+});
+
+describe("the time left", () => {
+  const open = (name: string) => {
+    openSchedules();
+    fireEvent.click(screen.getByRole("button", { name: `View scheduled message: ${name}` }));
+    return screen.getByRole("dialog");
+  };
+  const pass = (seconds: number) => act(() => vi.advanceTimersByTime(seconds * 1_000));
+  const left = (detail: HTMLElement) => within(detail).queryByRole("timer")?.textContent;
+  const row = () =>
+    within(screen.getByRole("list", { name: "Scheduled messages", hidden: true })).getByRole(
+      "listitem",
+      { hidden: true },
+    ).textContent;
+
+  it("counts down to a message that is sent once", () => {
+    const sendAt = "2026-10-21T22:12:00.000Z";
+    using _fixture = renderChat([waiting(1, { text: "Check the deploy", sendAt })]);
+    const detail = open("Check the deploy");
+    expect(left(detail)).toBe("In 12:00");
+    expect(detail.textContent).toContain(new Date(sendAt).toLocaleString());
+    expect(detail.textContent).not.toContain("every");
+    pass(61);
+    expect(left(detail)).toBe("In 10:59");
+    expect(row()).toContain("in 10:59");
+    pass(11 * 60);
+    expect(left(detail)).toBe("Sending…");
+  });
+
+  it("starts again for the next time while a repeating message is open", () => {
+    const message = waiting(1, {
+      text: "Look again",
+      sendAt: "2026-10-21T22:00:30.000Z",
+      repeatEverySeconds: 180,
+    });
+    using fixture = renderChat([message]);
+    const detail = open("Look again");
+    expect(left(detail)).toBe("In 0:30");
+    expect(detail.textContent).toContain("every 3m until cancelled");
+    pass(30);
+    fixture.update({ ...message, pendingOccurrenceId: "turn" });
+    expect(left(detail)).toBeUndefined();
+    expect(detail.textContent).toContain("Awaiting Pi consumption");
+    const next = "2026-10-21T22:03:32.000Z";
+    pass(2);
+    fixture.update({ ...message, sendAt: next });
+    expect(left(detail)).toBe("In 3:00");
+    expect(detail.textContent).toContain(new Date(next).toLocaleString());
+    pass(1);
+    expect(left(detail)).toBe("In 2:59");
+  });
+
+  const checking = (state: TriggerState, rest: Partial<ScheduledMessage> = {}) =>
+    waiting(1, {
+      text: "Look",
+      trigger: {
+        condition: { _tag: "Check", script: "date", directory: "/project", everySeconds: 300 },
+        state,
+        repeat: true,
+      },
+      ...rest,
+    });
+
+  it("counts down to the next run that Cake set for a check", () => {
+    // Not the last run plus the interval.
+    const check = {
+      nextRunAt: "2026-10-21T22:01:00.000Z",
+      lastRunAt: "2026-10-21T21:50:00.000Z",
+    };
+    using fixture = renderChat([checking({ check })]);
+    const detail = open("Look");
+    expect(
+      within(detail).getByRole("heading", { name: "When a check finds something" }),
+    ).toBeTruthy();
+    expect(left(detail)).toBe("Next run in 1:00");
+    expect(detail.textContent).toContain(new Date(check.nextRunAt).toLocaleString());
+    expect(row()).toContain("next run in 1:00");
+    pass(60);
+    expect(left(detail)).toBe("Running now");
+    expect(row()).toContain("running now");
+    pass(120);
+    expect(left(detail)).toBe(`Overdue since ${clock(check.nextRunAt)}`);
+    fixture.update(
+      checking({
+        check: { nextRunAt: "2026-10-21T22:08:00.000Z", lastRunAt: "2026-10-21T22:03:00.000Z" },
+      }),
+    );
+    expect(left(detail)).toBe("Next run in 5:00");
+    // It found something, and runs again only after the message is delivered.
+    fixture.update(checking({ check }, { sendAt: "2026-10-21T22:03:00.000Z" }));
+    expect(left(detail)).toBeUndefined();
+    expect(row()).not.toMatch(/next run|running now|overdue/);
+  });
+
+  it("says that a check is paused instead of a time", () => {
+    using _fixture = renderChat([
+      checking({
+        check: { nextRunAt: "2026-10-21T22:01:00.000Z", lastRunAt: now, streak: 3 },
+      }),
+    ]);
+    const detail = open("Look");
+    expect(left(detail)).toBe("Paused until a run finds nothing");
+    expect(detail.textContent).not.toContain("Next run");
+    expect(row()).toContain("paused until a run finds nothing");
+    expect(row()).not.toContain("next run");
+  });
+
+  it("has no time for a message that waits for an event", () => {
+    using _fixture = renderChat([
+      waiting(1, {
+        text: "Go on",
+        trigger: { condition: { _tag: "PlanLimitHit", plan: claude }, state: {} },
+      }),
+    ]);
+    const detail = open("Go on");
+    expect(
+      within(detail).getByRole("heading", { name: "When Claude hits its limit" }),
+    ).toBeTruthy();
+    expect(left(detail)).toBeUndefined();
   });
 });
 

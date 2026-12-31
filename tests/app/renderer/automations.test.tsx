@@ -861,11 +861,13 @@ describe("automation product workflows", () => {
       client: { scheduledMessages: { cancel } },
       sessions: [sessionSummary({ sessionId: "one", title: "Fix the parser", projectPath })],
     });
+    const soon = new Date(Date.now() + 150 * 60_000).toISOString();
     act(() => {
       const waits = (
         index: number,
         name: string,
-        waitsFor: NonNullable<ReturnType<typeof automationSummary>["waitsFor"]>,
+        waitsFor: ReturnType<typeof automationSummary>["waitsFor"],
+        rest: Parameters<typeof automationSummary>[0] = {},
       ) =>
         applyAutomationCatalogUpdate(fixture.models.automations, {
           _tag: "Event",
@@ -875,7 +877,8 @@ describe("automation product workflows", () => {
             summary: automationSummary({
               id: AutomationId.make(`30000000-0000-4000-8000-00000000000${index}`),
               name,
-              waitsFor,
+              ...(waitsFor && { waitsFor }),
+              ...rest,
             }),
           },
         });
@@ -888,8 +891,10 @@ describe("automation product workflows", () => {
       waits(3, "On review", {
         _tag: "Condition",
         condition: { _tag: "Check", script: "false", directory: projectPath, everySeconds: 600 },
-        state: { check: { nextRunAt: "2026-01-01T00:00:00.000Z", failure: "exit code 1" } },
+        state: { check: { nextRunAt: soon, failure: "exit code 1" } },
       });
+      waits(4, "On time", undefined, { nextScheduledAt: soon });
+      waits(5, "On hold", undefined, { nextScheduledAt: soon, state: { _tag: "paused" } });
       applyWaitingMessagesUpdate(fixture.models.waitingMessages, {
         _tag: "Snapshot",
         revision: 1,
@@ -907,9 +912,12 @@ describe("automation product workflows", () => {
     const row = (name: RegExp) => within(table()).getByRole("row", { name }).textContent;
     expect(row(/^On reply/)).toContain("When an assistant response completes");
     expect(row(/^On limit/)).toContain("When Claude hits its limitClaude is out");
-    expect(row(/^On review/)).toContain(
-      "When a check finds somethingRuns every 10m not run yet Failing: exit code 1",
+    expect(row(/^On review/)).toMatch(
+      /When a check finds somethingRuns every 10m next run in 2h (30|29)m not run yet Failing: exit code 1/,
     );
+    expect(row(/^On time/)).toMatch(/In 2h (30|29)m/);
+    // It keeps its old time, which means nothing.
+    expect(row(/^On hold/)).toBe("On holdGlobalGlobalPaused 2 running 3 queued ");
     const waiting = screen.getByRole("region", { name: "Waiting in chats" });
     expect(within(waiting).getByRole("listitem").textContent).toBe(
       "Merge itFix the parserwhen Claude’s limit resets",

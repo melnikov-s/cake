@@ -1,11 +1,10 @@
 import type { AutomationSummary } from "../contracts/automations/automation-data";
-import {
-  checkStopped,
-  type PlanHold,
-  type SessionEnd,
-  type TriggerCause,
-  type TriggerCondition,
-  type TriggerState,
+import type {
+  PlanHold,
+  SessionEnd,
+  TriggerCause,
+  TriggerCondition,
+  TriggerState,
 } from "../contracts/triggers/trigger-data";
 
 /** Compact recurring interval: `90s`, `3m`, `2h`, `7d`. */
@@ -59,24 +58,6 @@ export function describeWait({
   if (condition._tag === "GroupFinished")
     return `${waits}, ${state.finished ?? 0} of ${condition.sessions.length} done`;
   return state.expectedAt === undefined ? waits : `${waits}, about ${shortClock(state.expectedAt)}`;
-}
-
-/** How a custom check is doing: how often, when it last ran, and whether it works. */
-export function describeCheck({
-  condition,
-  state,
-}: {
-  readonly condition: TriggerCondition;
-  readonly state: TriggerState;
-}) {
-  if (condition._tag !== "Check") return undefined;
-  const { lastRunAt, failure } = state.check ?? {};
-  return {
-    every: `every ${formatRepeatInterval(condition.everySeconds)}`,
-    last: lastRunAt === undefined ? "not run yet" : `last ${shortClock(lastRunAt)}`,
-    ...(failure === undefined ? null : { failure }),
-    ...(checkStopped(state) ? { stopped: "paused until a run finds nothing" } : null),
-  };
 }
 
 const events = {

@@ -15,11 +15,12 @@ import { seedPhoneScreens } from "./phone-screens";
 export const messageTriggersScenario = {
   name: "browser-message-triggers",
   description:
-    "Messages that wait for a time or an event in a chat, one opened, one given up, the question before a switch that stops background work, the dialog of /schedule, and the Automations page; one check fails",
+    "Messages that wait for a time or an event in a chat, a check and a repeating one opened, one given up, the question before a switch that stops background work, the dialog of /schedule, and the Automations page; one check fails",
   states: [
     "default",
     "check",
     "opened",
+    "opened-timed",
     "given-up",
     "switch",
     "dialog",
@@ -95,6 +96,7 @@ export async function seedMessageTriggers(
   const application = JSON.parse(await readFile(join(state, "application.json"), "utf8"));
   application.data = {
     ...application.data,
+    leftToolbar: { autoHide: false, layout: "full" },
     modelPresets: presets.map((preset, index) =>
       switching && index === 0 ? { ...preset, provider: "claude", integration: claude.id } : preset,
     ),
@@ -123,7 +125,7 @@ export async function seedMessageTriggers(
   });
   const checkout = titled("Speed up").sessionId;
   const messages: ScheduledMessage[] = [
-    message(1, { text: "Check the deploy", sendAt: minutes(12.5) }),
+    message(1, { text: "Check the deploy", sendAt: minutes(12.5), repeatEverySeconds: 3_600 }),
     message(2, {
       text: "Continue this work.",
       model: model(1),
@@ -281,6 +283,8 @@ export async function seedMessageTriggers(
 }
 
 export async function prepareMessageTriggers(page: Page, state: string) {
+  // Opening the first chat closes a phone's navigation.
+  await expect(page.getByText(/^Done. It will merge when/)).toBeVisible();
   const rail = await browserRail(page);
   if (state === "automations" || state === "automation") {
     await rail.getByRole("button", { name: "Automations", exact: true }).click();
@@ -305,6 +309,8 @@ export async function prepareMessageTriggers(page: Page, state: string) {
     if (state === "check") await list.getByText(/^Failing: /).scrollIntoViewIfNeeded();
     if (state === "opened")
       await list.getByRole("button", { name: /^View scheduled message: Read the review/ }).click();
+    if (state === "opened-timed")
+      await list.getByRole("button", { name: /^View scheduled message: Check the deploy/ }).click();
     if (state === "given-up") {
       const notice = page.getByText("Message not sent", { exact: true });
       await expect(notice).toBeVisible();

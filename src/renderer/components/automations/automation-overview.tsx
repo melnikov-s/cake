@@ -8,8 +8,9 @@ import { LoadingState } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
 import type { AutomationSummary } from "../../models/AutomationSummary";
-import { describeCheck, describeHold, describeWaitsFor } from "../../../utils/trigger-text";
-import { sentence } from "../../lib/waiting-message";
+import { describeHold, describeWaitsFor } from "../../../utils/trigger-text";
+import { countdown, describeCheck, sentence } from "../../lib/waiting-message";
+import { useNow } from "../../hooks/use-now";
 import { CheckFacts, ScheduledRows } from "../scheduled-prompts";
 import { meaningfulSessionTitle } from "../../lib/session-source-label";
 import { cn } from "../../lib/utils";
@@ -148,10 +149,12 @@ export const AutomationOverview = observer(function AutomationOverview() {
                     {contextName(root, item)}
                   </td>
                   <td className="py-3 pr-6 text-muted-foreground phone:pr-3">
-                    {item.nextScheduledAt ? (
-                      <ShortTime at={item.nextScheduledAt} />
+                    {item.waitsFor ? (
+                      <WaitsFor waitsFor={item.waitsFor} active={item.state._tag === "active"} />
                     ) : (
-                      item.waitsFor && <WaitsFor waitsFor={item.waitsFor} />
+                      // One that is paused keeps its old time.
+                      item.state._tag === "active" &&
+                      item.nextScheduledAt && <NextRun at={item.nextScheduledAt} />
                     )}
                   </td>
                   <td>
@@ -184,16 +187,38 @@ function contextName(root: RootStore, { context }: AutomationSummary) {
     : root.projectCatalogStore.nameForPath(context.projectPath);
 }
 
-function WaitsFor({ waitsFor }: { waitsFor: NonNullable<AutomationSummary["waitsFor"]> }) {
+function NextRun({ at }: { at: string }) {
+  const now = useNow();
+  return (
+    <MetaList
+      className="tabular-nums"
+      items={[sentence(countdown(at, now) ?? "due now"), <ShortTime key="at" at={at} />]}
+    />
+  );
+}
+
+type Waits = NonNullable<AutomationSummary["waitsFor"]>;
+
+function WaitsFor({ waitsFor, active }: { waitsFor: Waits; active: boolean }) {
   const condition = waitsFor._tag === "Condition" ? waitsFor : undefined;
-  const check = condition && describeCheck(condition);
   return (
     <span className="grid max-w-xs">
       <span>{sentence(describeWaitsFor(waitsFor))}</span>
       {condition?.state.hold && <span>{describeHold(condition.state.hold)}</span>}
-      {check && <CheckFacts check={check} />}
+      {condition?.condition._tag === "Check" && <CheckRuns waits={condition} active={active} />}
     </span>
   );
+}
+
+function CheckRuns({
+  waits,
+  active,
+}: {
+  waits: Extract<Waits, { _tag: "Condition" }>;
+  active: boolean;
+}) {
+  const check = describeCheck(waits, { now: useNow(), active });
+  return check && <CheckFacts check={check} />;
 }
 
 function chatName(root: RootStore, sessionId: string) {

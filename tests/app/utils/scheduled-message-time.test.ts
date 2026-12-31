@@ -29,13 +29,15 @@ describe("parseScheduledMessage", () => {
 });
 
 describe("scheduled countdown labels", () => {
-  it("counts down in minutes and seconds under an hour, then hours and minutes", () => {
+  it("counts down in minutes and seconds under an hour, then hours and minutes, then days", () => {
     expect(formatCountdown(0)).toBe("0:00");
     expect(formatCountdown(14_200)).toBe("0:15");
     expect(formatCountdown(161_000)).toBe("2:41");
     expect(formatCountdown(3_599_000)).toBe("59:59");
     expect(formatCountdown(3_600_000)).toBe("1h");
     expect(formatCountdown(80 * 60_000)).toBe("1h 20m");
+    expect(formatCountdown(24 * 3_600_000)).toBe("1d");
+    expect(formatCountdown(51.5 * 3_600_000)).toBe("2d 3h");
   });
 
   it("names recurring intervals in their largest whole unit", () => {
