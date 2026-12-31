@@ -183,6 +183,13 @@ foreground activity and other speech to clear before announcing a short finding.
 the latest eight announcements wait, for up to two minutes. Switching chats or exiting
 drops pending speech, not the work or its report.
 
+In Cake Chat and Project Chats, the agent offers new “Needs you” items by voice when a subject is
+settled, because the user may not see the bar above the message box. It names the item, gives the
+finding only if the user wants it, and clears the item once that was delivered or decided. This is
+guidance in `src/services/agent/runtime/prompts/cake-chat.md`, not a feature of the window: nothing is
+announced while the user is silent, and the agent learns of items that Cake flagged only by listing
+them. Project Sessions don't get it, because they cannot edit these to-dos.
+
 ## Runtimes
 
 Voice mode is runtime-agnostic. It drives the conversation's ordinary composer, so spoken

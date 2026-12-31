@@ -1,8 +1,12 @@
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import reports from "../../../docs/agent/reports.md?raw";
 import { windowControlDefinitions } from "../../../src/contracts/application/window-control-definitions";
 import { chatMemoryInstructions } from "../../../src/contracts/cake-chats/chat-memory-prompt";
-import { PROJECT_TODO_LINK_GUIDANCE } from "../../../src/contracts/projects/project-todos";
+import {
+  PROJECT_TODO_LINK_GUIDANCE,
+  ProjectTodoListInput,
+} from "../../../src/contracts/projects/project-todos";
 import { projectChatAutoMergePrompt } from "../../../src/domain/worktrees/autoMergeHandoff";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
@@ -79,6 +83,32 @@ describe("compact Cake Chat guidance", () => {
     expect(generated).toContain("Never add results on other subjects");
     expect(generated).toContain("only when a brief can't carry what is needed");
     expect(generated).not.toMatch(/explicit request|notification by default/);
+  });
+
+  it.each([
+    ["Project Chat", prompt],
+    ["global Cake Chat", coordinatorSystemPrompt("", "/docs", "", true)],
+  ])("tells %s how to offer and hand over Needs you items by voice", (_, generated) => {
+    const [, section = ""] = /## Needs you in voice mode\n([\s\S]*?)\n## /.exec(generated) ?? [];
+    expect(section).toContain("Only while the response mode is voice");
+    // Switching subjects: an offer names the item and leaves it pending.
+    expect(section).toContain("The export review is also back. Want to go through it?");
+    expect(section).toContain('An offer, "later" or no answer delivers nothing');
+    // Handing over: only what was delivered or decided is cleared, and work stays open.
+    expect(section).toContain("playback was not cut off before the finding");
+    expect(section).toContain("a decision when they have made it");
+    expect(section).toContain("set remainingWork in the same call");
+    // Returning to the earlier subject.
+    expect(section).toContain("Back to search: you were choosing between two layouts.");
+    // The calls that it names must work as written.
+    const [, listInput = ""] = /todos\.list (\{.*?\})/.exec(section) ?? [];
+    expect(
+      Schema.decodeUnknownSync(ProjectTodoListInput)(
+        JSON.parse(listInput.replace(/(\w+):/g, '"$1":')),
+      ),
+    ).toEqual({ category: "attention" });
+    // The rule against unrelated results must allow the offer.
+    expect(generated).toContain("In voice mode you may offer one, as below.");
   });
 
   it("links the task guide and carries no summarizer rules", () => {
