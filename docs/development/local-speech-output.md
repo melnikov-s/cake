@@ -1,7 +1,8 @@
 # Local speech output
 
 Cake can speak on this Mac for [voice mode](conversation-mode.md) and read-aloud
-widgets. It needs Apple Silicon and macOS 14 or later. Installed users need no Python,
+widgets. In voice mode the [web app](conversation-mode.md#voice-mode-in-the-web-app) plays the
+same voice; read-aloud widgets speak only in the desktop app. It needs Apple Silicon and macOS 14 or later. Installed users need no Python,
 Swift or Xcode.
 
 | Mac                | Engine     | Voices                        | Model                                                        |

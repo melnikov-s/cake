@@ -72,6 +72,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     projects: [projectRecord({ path: "/project", name: "Project" })],
     sessions: [sessionSummary({ sessionId: "one", projectPath: "/project" })],
     client: {
+      voiceMode: { hold: () => () => {} },
       dictation: {
         prepare: async () => {},
         release,
@@ -193,7 +194,7 @@ afterEach(cleanup);
 
 describe("conversation-mode native application events", () => {
   it.effect(
-    "screen_lock_stops_audio_discards_draining_recognition_and_releases_resources_without_cancelling_pi",
+    "screen_lock_stops_audio_keeps_the_last_words_unsent_and_releases_resources_without_cancelling_pi",
     () =>
       Effect.gen(function* () {
         const events = yield* ClientEvents;
@@ -233,24 +234,28 @@ describe("conversation-mode native application events", () => {
           expect(f.stopCapture).toHaveBeenCalledTimes(1);
           expect(f.playback.stop).toHaveBeenCalledTimes(stops + 1);
           // In-flight inference drains on the Store lifetime signal so exiting
-          // voice mode does not kill the shared warm recognizer. Its stale words
-          // must still be discarded after the capture generation changes.
+          // voice mode does not kill the shared warm recognizer, which still has
+          // to hear the last words before it is released.
           expect(recognition?.aborted).toBe(false);
           expect(synthesis?.aborted).toBe(true);
           expect(screen.getByRole("combobox", { name: "Message" })).toHaveProperty(
             "value",
             "Unsubmitted draft",
           );
-          await Effect.runPromise(Queue.take(f.released));
-          expect(f.release).toHaveBeenCalledTimes(1);
+          expect(f.release).not.toHaveBeenCalled();
           await f.settleLate();
+          await act(async () => {
+            await Effect.runPromise(Queue.take(f.released));
+          });
+          expect(f.release).toHaveBeenCalledTimes(1);
           await f.frames(0.1, 12);
           expect(screen.getByRole("combobox", { name: "Message" })).toHaveProperty(
             "value",
-            "Unsubmitted draft",
+            "Unsubmitted draft Late recognized words",
           );
           expect(f.root.conversationModeStore.transcript).toBe("");
-          expect(f.transcribe).toHaveBeenCalledTimes(1);
+          expect(f.transcribe).toHaveBeenCalledTimes(2);
+          expect(f.transcribe.mock.calls[1]![0].final).toBe(true);
           expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
           expect(f.prompt).not.toHaveBeenCalled();
           expect(f.abort).not.toHaveBeenCalled();

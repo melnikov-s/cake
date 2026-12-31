@@ -14,7 +14,8 @@ import {
 import { BackendRpc } from "../../../src/ipc/protocol/BackendRpc";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
-import { makeRecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import { makePageSpeechEngineLive } from "../../../src/services/dictation/PageSpeechEngine";
+import { RecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
 import { installedDictationState } from "../../helpers/dictation";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -79,6 +80,9 @@ function fakeEngine() {
             }),
           };
         },
+        decode: async () => "",
+        detectSpeech: async () => false,
+        transcribe: async () => ({ text: "" }),
         close: () => {
           engine.closed += 1;
         },
@@ -92,7 +96,8 @@ const layer = (
   engine: ReturnType<typeof fakeEngine>,
   dictation: Partial<Dictation["Service"]> = {},
 ) =>
-  makeRecordedDictationLive(engine.create).pipe(
+  Layer.fresh(RecordedDictationLive).pipe(
+    Layer.provide(makePageSpeechEngineLive(engine.create)),
     Layer.provide(
       // Nothing but these two: a phone must never claim, mute, prepare or release desktop dictation.
       Layer.mock(Dictation, {
@@ -433,7 +438,13 @@ it.effect("says why this Mac cannot transcribe", () =>
     expect(yield* service.observeAvailability().pipe(Stream.runHead)).toMatchObject({
       value: { problem: expect.stringMatching(/Open the Cake app on a Mac/) },
     });
-  }).pipe(Effect.provide(makeRecordedDictationLive(fakeEngine().create))),
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(RecordedDictationLive).pipe(
+        Layer.provide(makePageSpeechEngineLive(fakeEngine().create)),
+      ),
+    ),
+  ),
 );
 
 it("opens only recordings to web clients, no other dictation operation", () => {

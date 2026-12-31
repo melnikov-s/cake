@@ -31,6 +31,7 @@ import { observeDictation } from "../observers/dictation";
 import { observeSignedInBrowsers } from "../observers/signed-in-browsers";
 import { observeWindowOrientation } from "../observers/window-orientation";
 import { observeSpeechOutput } from "../observers/speech-output";
+import { shareVoiceSettings } from "../observers/voice-mode";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
 import { checkpoint, WindowStatePersistence } from "../persistence/WindowStatePersistence";
 import { makeRemoteRuntime, makeRuntime, type Runtime } from "../runtime";
@@ -192,6 +193,9 @@ async function mountDesktop(
   const stopObservingVsCodeState = observeVsCodeState(runtime, rootStore);
   const stopObservingDictation = observeDictation(runtime, rootStore.dictationStore);
   const stopObservingSpeech = observeSpeechOutput(runtime, rootStore.speechSettingsStore);
+  // Another computer's Cake has a window with settings of its own.
+  const stopSharingVoiceSettings =
+    overlay || connection.remote ? () => {} : shareVoiceSettings(client, rootStore);
   rendererStartupTiming("renderer-observers-end");
   rendererStartupTiming("window-persistence-start");
   const persistence =
@@ -296,6 +300,7 @@ async function mountDesktop(
       stopObservingEvents();
       stopObservingDictation();
       stopObservingSpeech();
+      stopSharingVoiceSettings();
       stopObservingVsCodeState();
       stopObservingAgentAvailability();
       stopObservingSourceUpdate();

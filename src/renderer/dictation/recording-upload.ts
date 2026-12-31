@@ -1,4 +1,5 @@
 import { observable } from "r-state-tree";
+import { base64 } from "./base64";
 import { framePackets } from "../../contracts/dictation/opus-packets";
 import {
   MAX_APPENDED_PACKETS,
@@ -23,12 +24,6 @@ const CHECK_ANSWERS_MS = 1_000;
 /** Times the Mac may lose the audio while it finishes, before the person has to decide. */
 const MAX_RESTARTS = 3;
 
-const base64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 8192)
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-  return btoa(binary);
-};
 const connectionLost = (error: unknown) =>
   error instanceof ClientError && error.kind === "transport";
 /** Rejects once the signal aborts, for something that cannot be aborted itself. */

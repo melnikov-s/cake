@@ -17,6 +17,10 @@ export interface SpeechPlayback {
   cue?(): void;
   drain(signal: AbortSignal): Promise<void>;
   stop(): void;
+  /** The device took the sound away for a while, for example for a call. It goes on after that. */
+  readonly interrupted?: boolean;
+  /** Voice mode is over, so the speaker is free. Without this, `stop` frees it. */
+  close?(): void;
 }
 
 /** Reader controls used by widget speech; voice mode needs only the streaming base. */
@@ -28,8 +32,21 @@ export interface PausableSpeechPlayback extends SpeechPlayback {
   resume(): Promise<void>;
 }
 
-/** PCM is scheduled as it arrives. Node completion supplies demand, not a polling/retry loop. */
-export function createSpeechPlayback(): PausableSpeechPlayback {
+/** How often a page asks for its sound back after a call or another app. */
+const REGAIN_MS = 1_000;
+
+/**
+ * PCM is scheduled as it arrives. Node completion supplies demand, not a polling/retry loop.
+ *
+ * In the browser app the sound comes over the network, so each answer starts `leadSeconds` late to
+ * bridge a hiccup. With `keepsSpeaker` an interruption by the device pauses the voice instead of
+ * ending it, and the speaker stays open between answers: iOS lets a page open one only in a tap or
+ * while the microphone is on.
+ */
+export function createSpeechPlayback({
+  leadSeconds = 0,
+  keepsSpeaker = false,
+} = {}): PausableSpeechPlayback {
   let context: AudioContext | undefined;
   /** The voice's own rate, so that nothing resamples each chunk separately. */
   let rate = 24000;
@@ -50,7 +67,13 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
     cue?.disconnect();
     cue = undefined;
   };
+  let regaining: ReturnType<typeof setInterval> | undefined;
   const stop = () => {
+    halt();
+    if (!keepsSpeaker) close();
+    else tail = 0;
+  };
+  const halt = () => {
     stopCue();
     generation++;
     detach?.();
@@ -63,10 +86,14 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
     marks.clear();
     last = undefined;
     paused = false;
+    wake();
+  };
+  const close = () => {
+    clearInterval(regaining);
+    regaining = undefined;
     const old = context;
     context = undefined;
     tail = 0;
-    wake();
     if (old) {
       old.onstatechange = null;
       recordVoiceDiagnostic("playback-stop", { state: old.state });
@@ -77,9 +104,21 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
     const audio = new AudioContext({ sampleRate: rate });
     audio.onstatechange = () => {
       recordVoiceDiagnostic("playback-state", { state: audio.state });
+      if (keepsSpeaker) regain();
       wake();
     };
     return audio;
+  };
+  const interrupted = () =>
+    keepsSpeaker && !paused && context !== undefined && context.state !== "running";
+  /** iOS does not always give the sound back by itself, and says nothing when it refuses. */
+  const regain = () => {
+    clearInterval(regaining);
+    regaining = undefined;
+    if (!interrupted()) return;
+    regaining = setInterval(() => {
+      if (document.visibilityState === "visible") void context?.resume().catch(() => {});
+    }, REGAIN_MS);
   };
   const wait = (signal: AbortSignal) =>
     new Promise<void>((resolve) => {
@@ -95,7 +134,7 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
   const current = (revision: number, signal: AbortSignal) => {
     signal.throwIfAborted();
     if (revision !== generation || !context) throw new Error("Speech playback stopped");
-    if (context.state !== "running" && !(paused && context.state === "suspended"))
+    if (context.state !== "running" && !keepsSpeaker && !(paused && context.state === "suspended"))
       throw new Error(
         `Speech audio is ${context.state}. Check your audio output device and re-enter voice mode.`,
       );
@@ -125,6 +164,13 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
         stopCue();
       }
     },
+    get interrupted() {
+      return interrupted();
+    },
+    close() {
+      halt();
+      close();
+    },
     async start(signal) {
       signal.throwIfAborted();
       stopCue();
@@ -132,17 +178,28 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
       // every output batch. Rebind cancellation to the current output owner.
       detach?.();
       const revision = generation;
+      const kept = keepsSpeaker && context !== undefined;
       const audio = context ?? open();
       context = audio;
       signal.addEventListener("abort", stop, { once: true });
       detach = () => signal.removeEventListener("abort", stop);
       loggedChunk = false;
       recordVoiceDiagnostic("playback-start", { state: audio.state });
+      // During a call it would not start. The voice waits, as it does in the middle of a sentence.
+      if (kept) {
+        void audio.resume().catch(() => {});
+        return;
+      }
+      /** iOS can leave the answer to `resume` out although the sound has started. */
+      const running = async () => {
+        while (audio.state !== "running" && revision === generation) await wait(signal);
+      };
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let cancelled: (() => void) | undefined;
       try {
         await Promise.race([
           audio.resume(),
+          ...(keepsSpeaker ? [running()] : []),
           new Promise<never>((_resolve, reject) => {
             timeout = setTimeout(
               () =>
@@ -215,7 +272,8 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
       node.buffer = buffer;
       node.connect(ctx.destination);
       nodes.add(node);
-      const start = Math.max(tail, ctx.currentTime);
+      // After a pause, sound that is still on its way must not leave a gap in the first words.
+      const start = tail > ctx.currentTime ? tail : ctx.currentTime + leadSeconds;
       const gap = tail ? start - tail : 0;
       node.onended = () => {
         if (revision !== generation || signal.aborted || !nodes.delete(node)) return;

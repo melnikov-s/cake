@@ -150,6 +150,7 @@ function fixture(
         transcribe,
         detectSpeech: options.detectSpeech ?? detectFixtureSpeech,
       },
+      voiceMode: { hold: () => () => {} },
       speechOutput: {
         synthesize,
         trace,
@@ -1906,7 +1907,7 @@ describe("Project Session voice mode", () => {
       });
     },
   );
-  it("muting stops and discards unfinished input while allowing output and accepted agent work to continue", async () => {
+  it("muting stops input without sending it while allowing output and accepted agent work to continue", async () => {
     using f = fixture();
     await f.enter();
     await f.frames(0.1, 4);
@@ -1917,11 +1918,12 @@ describe("Project Session voice mode", () => {
     await waitFor(() => expect(f.synthesize).toHaveBeenCalledTimes(1));
     expect(f.abort).not.toHaveBeenCalled();
   });
-  it("mute drains in-flight recognition without aborting the warm worker and discards its stale words", async () => {
+  it("mute drains in-flight recognition without aborting the warm worker and keeps its words for the next message", async () => {
     const result = deferred<string>();
     const transcribe = vi
       .fn<Client["dictation"]["transcribe"]>()
       .mockImplementationOnce(() => result.promise)
+      .mockImplementationOnce(async () => "Words before mute.")
       .mockImplementation(async (request) =>
         request.final ? "Recognized after mute" : "Progress",
       );
@@ -1938,17 +1940,13 @@ describe("Project Session voice mode", () => {
     // behind a redundant prepare call on the shared native worker's queue.
     await f.frames(0.1, 8);
     expect(transcribe).toHaveBeenCalledOnce();
-    await act(async () => result.resolve("Stale words must not be inserted"));
-    expect(screen.getByRole("combobox", { name: "Message" })).not.toHaveProperty(
-      "value",
-      expect.stringContaining("Stale words"),
-    );
+    await act(async () => result.resolve("Words before"));
     expect(f.prompt).not.toHaveBeenCalled();
     expect(f.release).not.toHaveBeenCalled();
     await f.frames(0, 33);
     await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
     expect(f.prompt.mock.calls[0]?.[0]).toMatchObject({
-      text: "Recognized after mute",
+      text: "Words before mute. Recognized after mute",
       responseMode: "voice",
     });
     expect(f.root.conversationModeStore.phase).toBe("active");
@@ -2022,23 +2020,28 @@ describe("Project Session voice mode", () => {
     expect(f.synthesize).toHaveBeenCalledTimes(1);
     expect(f.synthesize.mock.calls[0]?.[0].text).toBe("Following prose.");
   });
-  it("selection change, screen lock, exit and disposal discard late recognition and release capture and playback", async () => {
+  it("selection change, screen lock, exit and disposal send nothing, keep late words in the composer and release capture and playback", async () => {
     for (const action of ["selection", "lock", "exit", "disposal"] as const) {
       const gate = deferred<string>();
       const f = fixture({ transcribe: async () => gate.promise });
       await f.enter();
       await f.frames(0.1, 8);
       await f.frames(0, 33);
+      let ended: Promise<void> | undefined;
       if (action === "selection") act(() => f.root.appShellStore.showSettings());
       else if (action === "disposal") f[Symbol.dispose]();
       else
-        await act(async () => {
-          await f.root.conversationModeStore.exit(action === "lock" ? "screen-locked" : "user");
+        act(() => {
+          ended = f.root.conversationModeStore.exit(action === "lock" ? "screen-locked" : "user");
         });
+      expect(f.stopCapture).toHaveBeenCalled();
       gate.resolve("Late text");
       await act(async () => {
         await gate.promise;
+        await ended;
       });
+      if (action !== "disposal")
+        await waitFor(() => expect(f.session.conversationTarget?.draft()).toBe("Late text"));
       expect(f.prompt).not.toHaveBeenCalled();
       expect(f.stopCapture).toHaveBeenCalled();
       expect(f.playback.stop).toHaveBeenCalled();

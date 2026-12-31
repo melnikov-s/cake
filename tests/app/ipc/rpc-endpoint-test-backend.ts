@@ -4,6 +4,7 @@ import { ClientConnectionsLive } from "../../../src/services/clients/ClientConne
 import { DesktopHost } from "../../../src/services/electron/DesktopHost";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
 import { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
+import { VoiceMode } from "../../../src/services/voice-mode/VoiceMode";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import { Effect, Layer } from "effect";
 import { ClientReports } from "../../../src/services/diagnostics/ClientReports";
@@ -80,6 +81,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(DesktopSharing, { keepsProcessAlive: () => false, handoff: () => undefined }),
   Layer.mock(Dictation, {}),
   Layer.mock(RecordedDictation, {}),
+  Layer.mock(VoiceMode, {}),
   Layer.mock(AgentAvailability, {}),
   Layer.mock(ActivityHistory, { record: () => {} }),
   Layer.mock(AbandonedHelpers, {}),

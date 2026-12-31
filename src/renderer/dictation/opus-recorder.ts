@@ -6,6 +6,8 @@ import {
 import workletUrl from "./pcm-worklet.js?url";
 
 export interface OpusRecorderEvents {
+  /** Local microphone diagnostics, before compression. */
+  delivered?(samples: Float32Array): void;
   /** One compressed packet of 20 ms. `arrival` is when its last sample reached the page. */
   packet(packet: Uint8Array, arrival: number): void;
   /** Loudness of the last 100 ms, from 0 to 1. */
@@ -99,7 +101,7 @@ const keepScreenOn = () => {
 export const opusRecorder: OpusRecorder = {
   problem() {
     if (!window.isSecureContext || !navigator.mediaDevices)
-      return "Browsers share the microphone only over HTTPS. Open Cake at its HTTPS address to dictate.";
+      return "Browsers share the microphone only over HTTPS. Open Cake at its HTTPS address.";
     if (!("AudioEncoder" in window) || !("AudioWorkletNode" in window)) return unsupported;
     return undefined;
   },
@@ -172,6 +174,7 @@ export const opusRecorder: OpusRecorder = {
       };
       const hear = (samples: Float32Array) => {
         heardAt = performance.now();
+        events.delivered?.(samples);
         firstSound.resolve();
         for (let read = 0; read < samples.length;) {
           const part = samples.subarray(read, read + LEVEL_SAMPLES - collected);

@@ -1,17 +1,20 @@
 /** @vitest-environment jsdom */
 import { createHash } from "node:crypto";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import { createStore, mount } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-contract";
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import type { VoiceDevice } from "../../../src/contracts/speech/voice-mode-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { AppNotifications } from "../../../src/renderer/components/app-notifications";
 import { ArtifactHost } from "../../../src/renderer/components/artifact-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
+import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { boardWidget } from "../../fixtures/board-widget";
 import { speechOutputSettings } from "../../helpers/speech-output";
 import { chosen, speechEndFixture } from "../helpers/speechEnd";
@@ -61,13 +64,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The rules are the same on both. Only the microphone, the voice and what is between them differ. */
+const devices = [
+  { name: "desktop window", browserHost: false },
+  { name: "browser app", browserHost: true },
+];
+
 async function setup({
   browserHost = false,
   activeSession = "planning",
+  speechEnabled = true,
   speechEnd,
 }: {
   browserHost?: boolean;
   activeSession?: string;
+  speechEnabled?: boolean;
   speechEnd?: ReturnType<typeof speechEndFixture>;
 } = {}) {
   const user = liveMicrophone();
@@ -91,8 +102,17 @@ async function setup({
     consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" }),
   );
   const trace = vi.fn<Client["speechOutput"]["trace"]>(async () => {});
+  const connection = browserHost ? mount(createStore(ConnectionStore, {})) : undefined;
+  connection?.connectionChanged(true);
+  let taken: ((by: VoiceDevice) => void) | undefined;
+  const hold = vi.fn<Client["voiceMode"]["hold"]>((_device, onTaken) => {
+    taken = onTaken;
+    return () => (taken = undefined);
+  });
   const fixture = createRendererStoreFixture({
     browserHost,
+    connection,
+    opusRecorder: user.opusRecorder,
     microphone: user.microphone,
     speechPlayback: playback,
     projects: [projectRecord({ path: "/project" })],
@@ -100,8 +120,18 @@ async function setup({
       sessionSummary({ sessionId, projectPath: "/project", title: sessionId }),
     ),
     client: {
-      dictation: user.dictation,
-      speechOutput: { synthesize, trace },
+      voiceMode: { hold },
+      ...(browserHost
+        ? {
+            // Nothing else about speech reaches a browser, so any other call fails.
+            voiceMode: {
+              ...user.voiceMode,
+              hold,
+              speak: (text, consume, options) => synthesize({ text }, consume, options),
+              trace,
+            },
+          }
+        : { dictation: user.dictation, speechOutput: { synthesize, trace } }),
       inlineWidgets: { open: widgets.open },
       sessionChats: { prompt },
       ...(speechEnd ? { workspaces: speechEnd.workspaces } : null),
@@ -114,7 +144,18 @@ async function setup({
     },
   });
   const { root } = fixture;
-  root.speechSettingsStore.applySettings(speechOutputSettings());
+  if (browserHost)
+    root.remoteVoiceStore!.applyState({
+      speech: speechOutputSettings(),
+      // What the user set in the desktop app.
+      settings: {
+        enabled: speechEnabled,
+        tuning: {},
+        shortCommands: true,
+        textProcessingMode: "raw",
+      },
+    });
+  else root.speechSettingsStore.applySettings(speechOutputSettings());
   if (speechEnd) root.settingsStore.applyApplicationState(1, speechEnd.state);
   const session = root.sessionRegistry.load("planning", "/project");
   root.sessionRegistry.load("release", "/project");
@@ -191,6 +232,16 @@ async function setup({
   return {
     root,
     user,
+    hold,
+    /** Voice mode starts on another device. */
+    takeOver: (by: VoiceDevice) => act(async () => taken?.(by)),
+    /** The network between the browser and the Mac. */
+    connect: (connected: boolean) =>
+      act(async () => {
+        user.mac.connected = connected;
+        connection!.connectionChanged(connected);
+        await vi.advanceTimersByTimeAsync(0);
+      }),
     api,
     ui,
     press,
@@ -250,290 +301,300 @@ async function setup({
       widgets.close();
       vi.useRealTimers();
       fixture[Symbol.dispose]();
+      connection?.[Symbol.dispose]();
     },
   };
 }
 
-it("sends words with the marks between them once the user is quiet and the pen is up", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  expect(test.status()).toBe("Listening");
+describe.each(devices)("voice mode on a board in the $name", (host) => {
+  it("sends words with the marks between them once the user is quiet and the pen is up", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    expect(test.status()).toBe("Listening");
 
-  // Drawing alone says nothing yet.
-  await test.stroke();
-  await test.user.wait(PAUSE_MS * 2);
-  expect(test.prompt).not.toHaveBeenCalled();
-
-  await test.user.say("move this");
-  await test.stroke();
-  await test.user.say("over there");
-  await test.user.wait(PAUSE_MS - 500);
-  expect(test.prompt).not.toHaveBeenCalled();
-  await test.user.wait(1_000);
-  expect(test.sent()).toEqual(["move[^1] this over[^2] there"]);
-  expect(test.prompt.mock.calls[0]![0]).toMatchObject({
-    sessionId: "planning",
-    responseMode: "voice",
-    widgetMessage: { widget: { lineageId: "board" } },
-  });
-  // The words are in the chat, not in its composer.
-  expect(test.composer.text).toBe("");
-  // The log says where they went, but not what they were.
-  const heard = test.traced().filter(({ step }) => step === "heard");
-  expect(heard.length).toBeGreaterThan(0);
-  for (const event of heard)
-    expect(event).toMatchObject({ outcome: "to-widget", recognized: true });
-  expect(JSON.stringify(test.traced())).not.toMatch(/move|there/);
-
-  await test.answer("Moved.", 1);
-  await test.finishSpeaking();
-  await test.done(1);
-  await test.user.wait(1_000);
-  await test.user.say("and rename it");
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.sent()[1]).toBe("and rename it");
-});
-
-it("sends what is drawn after the last word with this turn and again with the next", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  await test.user.say("move");
-  await test.stroke();
-  await test.user.say("this");
-  await test.user.wait(PAUSE_MS - 1_000);
-  await test.pen.down();
-  await test.user.wait(1_500);
-  // The pause is over, but the pen is down.
-  expect(test.prompt).not.toHaveBeenCalled();
-  await test.pen.up();
-  // The head of an arrow could still follow its line.
-  await test.user.wait(500);
-  expect(test.prompt).not.toHaveBeenCalled();
-  await test.user.wait(1_000);
-  expect(test.sent()).toEqual(["move this[^1] [^2 later]"]);
-
-  // The same mark, now from before the last word. Then it is done.
-  await test.user.say("over there");
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.sent()[1]).toBe("over[^2] there");
-  await test.user.say("thanks");
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.sent()[2]).toBe("thanks");
-});
-
-it("does not wait for a long drawing that begins right after the last word", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  await test.user.say("what is this");
-  await test.pen.down();
-  await test.user.wait(PAUSE_MS + 1_500);
-  expect(test.prompt).not.toHaveBeenCalled();
-  await test.user.wait(1_000);
-  expect(test.sent()).toEqual(["what is this"]);
-
-  // The pen is still down. The stroke goes on through the answer, and only the next turn has it.
-  await test.answer("That is the queue.", 1);
-  await test.finishSpeaking();
-  await test.done(1);
-  await test.user.wait(2_000);
-  await test.pen.up();
-  await test.user.say("and this");
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.sent()[1]).toBe("and[^1] this");
-});
-
-it("waits two seconds at most, however many strokes follow each other", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  await test.user.say("look");
-  await test.user.wait(PAUSE_MS - 500);
-  for (let stroke = 0; stroke < 4; stroke++) {
-    expect(test.prompt).not.toHaveBeenCalled();
+    // Drawing alone says nothing yet.
     await test.stroke();
-    await test.user.wait(400);
-  }
-  await test.user.wait(400);
-  expect(test.sent()).toEqual(["look [^1 later] [^2 later] [^3 later] [^4 later]"]);
-});
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
 
-it("makes one turn of speech that goes on before the send", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  await test.user.say("remove");
-  await test.pen.down();
-  await test.user.wait(PAUSE_MS + 1_000);
-  await test.user.say("both of them");
-  await test.pen.up();
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.sent()).toEqual(["remove both[^1] of them"]);
-});
+    await test.user.say("move this");
+    await test.stroke();
+    await test.user.say("over there");
+    await test.user.wait(PAUSE_MS - 500);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.wait(1_000);
+    expect(test.sent()).toEqual(["move[^1] this over[^2] there"]);
+    expect(test.prompt.mock.calls[0]![0]).toMatchObject({
+      sessionId: "planning",
+      responseMode: "voice",
+      widgetMessage: { widget: { lineageId: "board" } },
+    });
+    // The words are in the chat, not in its composer.
+    expect(test.composer.text).toBe("");
+    // The log says where they went, but not what they were.
+    const heard = test.traced().filter(({ step }) => step === "heard");
+    expect(heard.length).toBeGreaterThan(0);
+    for (const event of heard)
+      expect(event).toMatchObject({ outcome: "to-widget", recognized: true });
+    expect(JSON.stringify(test.traced())).not.toMatch(/move|there/);
 
-it("keeps what is said and drawn during an answer for the next turn, and an interruption stops the voice", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  // The local voice loads while the user speaks, and nobody hears it.
-  expect(test.synthesize).toHaveBeenCalledOnce();
-  expect(test.play).not.toHaveBeenCalled();
-  test.synthesize.mockClear();
-  await test.user.say("what is this");
-  const writing = Promise.withResolvers<void>();
-  test.api.writing = writing.promise;
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.status()).toBe("Sending");
-  await act(async () => writing.resolve());
-  await test.user.wait(100);
-  expect(test.status()).toBe("Thinking");
-  expect(test.seen()).toBe("on thinking 1 0");
-
-  await test.answer("That is the public API.", 1);
-  expect(test.synthesize.mock.calls.map(([request]) => request.text)).toEqual([
-    "That is the public API.",
-  ]);
-  expect(test.status()).toBe("Answering");
-  await test.stroke();
-  // A short word is no interruption and no turn.
-  await test.user.say("okay");
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.status()).toBe("Answering");
-  expect(test.prompt).toHaveBeenCalledOnce();
-
-  test.stopPlayback.mockClear();
-  await test.user.say("no I mean this one here");
-  await test.user.wait(500);
-  expect(test.stopPlayback).toHaveBeenCalled();
-  expect(test.status()).toBe("Listening");
-  await test.user.wait(PAUSE_MS);
-  expect(test.sent()[1]).toBe("no[^1] I mean this one here");
-  expect(test.prompt.mock.calls[1]![0].responseMode).toMatchObject({
-    mode: "voice",
-    playback: { status: "interrupted" },
+    await test.answer("Moved.", 1);
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(1_000);
+    await test.user.say("and rename it");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()[1]).toBe("and rename it");
   });
 
-  await test.answer("Ah, the queue.", 2);
-  await test.finishSpeaking();
-  await test.done(2);
-  await test.user.wait(1_000);
-  expect(test.seen()).toBe("on listening 2 2");
-});
+  it("sends what is drawn after the last word with this turn and again with the next", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("move");
+    await test.stroke();
+    await test.user.say("this");
+    await test.user.wait(PAUSE_MS - 1_000);
+    await test.pen.down();
+    await test.user.wait(1_500);
+    // The pause is over, but the pen is down.
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.pen.up();
+    // The head of an arrow could still follow its line.
+    await test.user.wait(500);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.wait(1_000);
+    expect(test.sent()).toEqual(["move this[^1] [^2 later]"]);
 
-it("counts a turn as answered only when the agent is done and its voice is silent", async () => {
-  using test = await setup();
-  await test.press("Voice mode");
-  await test.user.say("draw a queue");
-  await test.user.wait(PAUSE_MS + 500);
-  await test.answer("I add it.", 1);
-  await test.done(1);
-  await test.user.wait(2_000);
-  expect(test.seen()).toBe("on answering 1 0");
-  await test.finishSpeaking();
-  await test.user.wait(1_000);
-  expect(test.seen()).toBe("on listening 1 1");
-});
+    // The same mark, now from before the last word. Then it is done.
+    await test.user.say("over there");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()[1]).toBe("over[^2] there");
+    await test.user.say("thanks");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()[2]).toBe("thanks");
+  });
 
-it("ends with one click, and leaves unsent words in the composer", async () => {
-  using test = await setup();
-  await expect(test.api.start()).rejects.toThrow("only right after the user clicks");
-  await test.press("Voice mode");
-  test.composer.setText("Typed before.");
-  await test.user.say("not finished yet");
-  await test.user.wait(1_000);
-  await act(async () => test.ui.getByRole("button", { name: "End voice mode" }).click());
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.user.listening).toBe(false);
-  expect(test.prompt).not.toHaveBeenCalled();
-  expect(test.composer.text).toBe("Typed before. not finished yet");
-  expect(test.status()).toBeUndefined();
-  expect(test.seen()).toBe("off idle 0 0");
-  expect(test.ui.getByRole("button", { name: "Voice mode" })).toBeTruthy();
-});
+  it("does not wait for a long drawing that begins right after the last word", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.pen.down();
+    await test.user.wait(PAUSE_MS + 1_500);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.wait(1_000);
+    expect(test.sent()).toEqual(["what is this"]);
 
-it("gives the words back if the chat does not take the turn", async () => {
-  using test = await setup();
-  test.prompt.mockRejectedValueOnce(new Error("Connection lost"));
-  await test.press("Voice mode");
-  await test.user.say("add a queue");
-  await test.user.wait(PAUSE_MS + 500);
-  expect(test.user.listening).toBe(false);
-  expect(test.composer.text).toBe("add a queue");
-  expect(test.seen()).toBe("off idle 0 0");
-});
+    // The pen is still down. The stroke goes on through the answer, and only the next turn has it.
+    await test.answer("That is the queue.", 1);
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(2_000);
+    await test.pen.up();
+    await test.user.say("and this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()[1]).toBe("and[^1] this");
+  });
 
-it.each(["writes", "sends"])(
-  "gives the words back if the user ends voice mode while the board %s the turn",
-  async (step) => {
-    using test = await setup();
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    if (step === "writes") test.api.writing = promise;
-    else test.prompt.mockImplementationOnce(() => promise.then(() => TurnId.make("never")));
+  it("waits two seconds at most, however many strokes follow each other", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("look");
+    await test.user.wait(PAUSE_MS - 500);
+    for (let stroke = 0; stroke < 4; stroke++) {
+      expect(test.prompt).not.toHaveBeenCalled();
+      await test.stroke();
+      await test.user.wait(400);
+    }
+    await test.user.wait(400);
+    expect(test.sent()).toEqual(["look [^1 later] [^2 later] [^3 later] [^4 later]"]);
+  });
+
+  it("makes one turn of speech that goes on before the send", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("remove");
+    await test.pen.down();
+    await test.user.wait(PAUSE_MS + 1_000);
+    await test.user.say("both of them");
+    await test.pen.up();
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["remove both[^1] of them"]);
+  });
+
+  it("keeps what is said and drawn during an answer for the next turn, and an interruption stops the voice", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    // The local voice loads while the user speaks, and nobody hears it.
+    expect(test.synthesize).toHaveBeenCalledOnce();
+    expect(test.play).not.toHaveBeenCalled();
+    test.synthesize.mockClear();
+    await test.user.say("what is this");
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    await act(async () => writing.resolve());
+    await test.user.wait(100);
+    expect(test.status()).toBe("Thinking");
+    expect(test.seen()).toBe("on thinking 1 0");
+
+    await test.answer("That is the public API.", 1);
+    expect(test.synthesize.mock.calls.map(([request]) => request.text)).toEqual([
+      "That is the public API.",
+    ]);
+    expect(test.status()).toBe("Answering");
+    await test.stroke();
+    // A short word is no interruption and no turn.
+    await test.user.say("okay");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Answering");
+    expect(test.prompt).toHaveBeenCalledOnce();
+
+    test.stopPlayback.mockClear();
+    await test.user.say("no I mean this one here");
+    await test.user.wait(500);
+    expect(test.stopPlayback).toHaveBeenCalled();
+    expect(test.status()).toBe("Listening");
+    await test.user.wait(PAUSE_MS);
+    expect(test.sent()[1]).toBe("no[^1] I mean this one here");
+    expect(test.prompt.mock.calls[1]![0].responseMode).toMatchObject({
+      mode: "voice",
+      playback: { status: "interrupted" },
+    });
+
+    await test.answer("Ah, the queue.", 2);
+    await test.finishSpeaking();
+    await test.done(2);
+    await test.user.wait(1_000);
+    expect(test.seen()).toBe("on listening 2 2");
+  });
+
+  it("counts a turn as answered only when the agent is done and its voice is silent", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("draw a queue");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("I add it.", 1);
+    await test.done(1);
+    await test.user.wait(2_000);
+    expect(test.seen()).toBe("on answering 1 0");
+    await test.finishSpeaking();
+    await test.user.wait(1_000);
+    expect(test.seen()).toBe("on listening 1 1");
+  });
+
+  it("ends with one click, and leaves unsent words in the composer", async () => {
+    using test = await setup(host);
+    await expect(test.api.start()).rejects.toThrow("only right after the user clicks");
+    await test.press("Voice mode");
+    test.composer.setText("Typed before.");
+    await test.user.say("not finished yet");
+    await test.user.wait(1_000);
+    await act(async () => test.ui.getByRole("button", { name: "End voice mode" }).click());
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.user.listening).toBe(false);
+    expect(test.prompt).not.toHaveBeenCalled();
+    expect(test.composer.text).toBe("Typed before. not finished yet");
+    expect(test.status()).toBeUndefined();
+    expect(test.seen()).toBe("off idle 0 0");
+    expect(test.ui.getByRole("button", { name: "Voice mode" })).toBeTruthy();
+  });
+
+  it("gives the words back if the chat does not take the turn", async () => {
+    using test = await setup(host);
+    test.prompt.mockRejectedValueOnce(new Error("Connection lost"));
     await test.press("Voice mode");
     await test.user.say("add a queue");
     await test.user.wait(PAUSE_MS + 500);
-    expect(test.status()).toBe("Sending");
-    await act(async () => test.ui.getByRole("button", { name: "End voice mode" }).click());
-    await act(async () => (step === "writes" ? resolve() : reject(new Error("Connection lost"))));
-    await test.user.wait(500);
-    expect(test.prompt).toHaveBeenCalledTimes(step === "writes" ? 0 : 1);
+    expect(test.user.listening).toBe(false);
     expect(test.composer.text).toBe("add a queue");
-  },
-);
-
-it("joins voice mode that is already on, and leaves it on when the board closes", async () => {
-  using test = await setup();
-  const { root, user } = test;
-  const { conversationModeStore: voice } = root;
-  await act(() => voice.enter(root.sessionRegistry.findSession("planning")!.conversationTarget));
-  expect(test.seen()).toBe("on idle 0 0");
-  expect(test.status()).toBeUndefined();
-  test.stopPlayback.mockClear();
-
-  // What he says while he clicks began in the chat, and is sent from there.
-  await user.say("first the");
-  await test.press("Voice mode");
-  await user.say("chat");
-  await user.wait(PAUSE_MS + 500);
-  expect(test.status()).toBe("Listening");
-  expect(user.opened).toBe(1);
-  expect(test.sent()).toEqual(["first the chat"]);
-  expect(test.prompt.mock.calls[0]![0].widgetMessage).toBeUndefined();
-
-  await user.say("now this");
-  await test.stroke();
-  await user.wait(PAUSE_MS + 500);
-  expect(test.sent()[1]).toBe("now this [^1 later]");
-
-  await user.say("and in");
-  test.close();
-  await user.wait(100);
-  expect(voice).toMatchObject({ phase: "active", turns: undefined });
-  expect(test.composer.text).toBe("and in");
-  await user.say("the chat again");
-  await user.wait(PAUSE_MS + 500);
-  expect(test.sent()[2]).toBe("and in the chat again");
-  expect(user.opened).toBe(1);
-  expect(test.stopPlayback).not.toHaveBeenCalled();
-});
-
-it("ends with voice mode when a recording or another chat ends that", async () => {
-  using test = await setup();
-  const { root } = test;
-  await test.press("Voice mode");
-  await act(async () => root.widgetViewsStore.props.silence());
-  expect(test.status()).toBeUndefined();
-  expect(document.body.textContent).toContain("Board no longer listens");
-
-  await test.press("Voice mode");
-  await act(async () => {
-    root.navigationStore.selectProjectSession("release");
-    root.projectWorkbenchStore.showLoadedSession("release");
+    expect(test.seen()).toBe("off idle 0 0");
   });
-  await test.user.wait(100);
-  expect(test.user.listening).toBe(false);
-  expect(test.status()).toBeUndefined();
+
+  it.each(["writes", "sends"])(
+    "gives the words back if the user ends voice mode while the board %s the turn",
+    async (step) => {
+      using test = await setup(host);
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      if (step === "writes") test.api.writing = promise;
+      else test.prompt.mockImplementationOnce(() => promise.then(() => TurnId.make("never")));
+      await test.press("Voice mode");
+      await test.user.say("add a queue");
+      await test.user.wait(PAUSE_MS + 500);
+      expect(test.status()).toBe("Sending");
+      await act(async () => test.ui.getByRole("button", { name: "End voice mode" }).click());
+      await act(async () => (step === "writes" ? resolve() : reject(new Error("Connection lost"))));
+      await test.user.wait(500);
+      expect(test.prompt).toHaveBeenCalledTimes(step === "writes" ? 0 : 1);
+      expect(test.composer.text).toBe("add a queue");
+    },
+  );
+
+  it("joins voice mode that is already on, and leaves it on when the board closes", async () => {
+    using test = await setup(host);
+    const { root, user } = test;
+    const { conversationModeStore: voice } = root;
+    await act(() => voice.enter(root.sessionRegistry.findSession("planning")!.conversationTarget));
+    expect(test.seen()).toBe("on idle 0 0");
+    expect(test.status()).toBeUndefined();
+    test.stopPlayback.mockClear();
+
+    // What he says while he clicks began in the chat, and is sent from there.
+    await user.say("first the");
+    await test.press("Voice mode");
+    await user.say("chat");
+    await user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Listening");
+    expect(user.opened).toBe(1);
+    expect(test.sent()).toEqual(["first the chat"]);
+    expect(test.prompt.mock.calls[0]![0].widgetMessage).toBeUndefined();
+
+    await user.say("now this");
+    await test.stroke();
+    await user.wait(PAUSE_MS + 500);
+    expect(test.sent()[1]).toBe("now this [^1 later]");
+
+    await user.say("and in");
+    test.close();
+    await user.wait(100);
+    expect(voice).toMatchObject({ phase: "active", turns: undefined });
+    expect(test.composer.text).toBe("and in");
+    await user.say("the chat again");
+    await user.wait(PAUSE_MS + 500);
+    expect(test.sent()[2]).toBe("and in the chat again");
+    expect(user.opened).toBe(1);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+  });
+
+  it("ends with voice mode when a recording or another chat ends that", async () => {
+    using test = await setup(host);
+    const { root } = test;
+    await test.press("Voice mode");
+    await act(async () => root.widgetViewsStore.props.silence());
+    expect(test.status()).toBeUndefined();
+    expect(document.body.textContent).toContain("Board no longer listens");
+
+    await test.press("Voice mode");
+    await act(async () => {
+      root.navigationStore.selectProjectSession("release");
+      root.projectWorkbenchStore.showLoadedSession("release");
+    });
+    await test.user.wait(100);
+    expect(test.user.listening).toBe(false);
+    expect(test.status()).toBeUndefined();
+  });
 });
 
 it.each([
-  [{ browserHost: true }, "Voice mode is not available in the web app yet."],
+  [
+    { browserHost: true, speechEnabled: false },
+    "Turn on Settings → Voice & Dictation → Enable speech in the Cake app first.",
+  ],
   [{ activeSession: "release" }, "Open this from the chat that you want to talk to."],
+  [
+    { browserHost: true, activeSession: "release" },
+    "Open this from the chat that you want to talk to.",
+  ],
 ])("says why it can't start (%o)", async (options, reason) => {
   using test = await setup(options);
   await test.press("Voice mode");
@@ -541,7 +602,7 @@ it.each([
   expect(test.user.listening).toBe(false);
 });
 
-describe("mute on the board", () => {
+describe.each(devices)("mute on the board in the $name", (host) => {
   const click = async (test: Awaited<ReturnType<typeof setup>>, name: string) => {
     await act(async () => test.ui.getByRole("button", { name }).click());
     // The microphone opens and closes at once, without waiting for sound.
@@ -549,7 +610,7 @@ describe("mute on the board", () => {
   };
 
   it("hears nothing before the first word, and shares its state with the chat", async () => {
-    using test = await setup();
+    using test = await setup(host);
     const { conversationModeStore: voice } = test.root;
     await test.press("Voice mode");
     await click(test, "Mute");
@@ -575,7 +636,7 @@ describe("mute on the board", () => {
   });
 
   it("keeps words and marks from before and during the mute for the next spoken turn", async () => {
-    using test = await setup();
+    using test = await setup(host);
     await test.press("Voice mode");
     await test.user.say("move this");
     await test.stroke();
@@ -602,7 +663,7 @@ describe("mute on the board", () => {
   });
 
   it("keeps a finished sentence that was not sent yet", async () => {
-    using test = await setup();
+    using test = await setup(host);
     await test.press("Voice mode");
     await test.user.say("draw a queue");
     await test.user.wait(PAUSE_MS - 500);
@@ -618,7 +679,7 @@ describe("mute on the board", () => {
   it("cancels a late finished verdict and judges the combined turn after unmuting", async () => {
     const answer = Promise.withResolvers<ReturnType<typeof chosen>>();
     const model = speechEndFixture(() => answer.promise);
-    using test = await setup({ speechEnd: model });
+    using test = await setup({ ...host, speechEnd: model });
     await test.press("Voice mode");
     await test.user.say("move this");
     await test.user.wait(800);
@@ -636,7 +697,7 @@ describe("mute on the board", () => {
   });
 
   it("keeps a turn that the widget was still preparing when muted", async () => {
-    using test = await setup();
+    using test = await setup(host);
     const writing = Promise.withResolvers<void>();
     test.api.writing = writing.promise;
     await test.press("Voice mode");
@@ -654,13 +715,13 @@ describe("mute on the board", () => {
   });
 
   it("keeps the last words when the user unmutes before they are recognized", async () => {
-    using test = await setup();
-    const { recognition } = test.root.conversationModeStore.props;
-    const { transcribeWords } = recognition;
+    using test = await setup(host);
+    const { hearing } = test.root.conversationModeStore.props;
+    const { recognize } = hearing;
     const recognizing = Promise.withResolvers<void>();
-    vi.spyOn(recognition, "transcribeWords").mockImplementation(async (audio, options) => {
+    vi.spyOn(hearing, "recognize").mockImplementation(async (request, options) => {
       await recognizing.promise;
-      return transcribeWords(audio, options);
+      return recognize(request, options);
     });
     await test.press("Voice mode");
     await test.user.say("move this over there");
@@ -684,7 +745,7 @@ describe("mute on the board", () => {
   });
 
   it("lets the answer play on, also when the user mutes while talking over it", async () => {
-    using test = await setup();
+    using test = await setup(host);
     await test.press("Voice mode");
     await test.user.say("what is this");
     await test.user.wait(PAUSE_MS + 500);
@@ -715,16 +776,11 @@ describe("mute on the board", () => {
   });
 
   it("does not say that it listens before the microphone is open", async () => {
-    using test = await setup();
-    const { microphone } = test.user;
-    const { open } = microphone;
+    using test = await setup(host);
     await test.press("Voice mode");
     await click(test, "Mute");
     const opening = Promise.withResolvers<void>();
-    microphone.open = async (...options) => {
-      await opening.promise;
-      return open(...options);
-    };
+    test.user.device.opening = opening.promise;
     await click(test, "Unmute");
     expect(test.status()).toBe("Starting");
     await act(async () => opening.resolve());
@@ -732,21 +788,25 @@ describe("mute on the board", () => {
   });
 
   it("gives the words to the composer when the user ends voice mode while muted", async () => {
-    using test = await setup();
+    using test = await setup(host);
     await test.press("Voice mode");
     await test.user.say("not finished yet");
     await click(test, "Mute");
     await test.user.wait(500);
     await click(test, "End voice mode");
     expect(test.composer.text).toBe("not finished yet");
+    const ended = test.traced().at(-1);
+    expect(ended).toMatchObject({ step: "ended", reason: "user", peak: 0.102 });
+    expect(ended?.step === "ended" && ended.speechMs).toBeGreaterThan(0);
     expect(test.prompt).not.toHaveBeenCalled();
     expect(test.status()).toBeUndefined();
   });
 });
 
+describe.each(devices)("end of speech on a board in the $name", (host) => {
 it("sends a finished turn after one second, unless the user is drawing", async () => {
   const model = speechEndFixture(async () => chosen("finished", 0.9));
-  using test = await setup({ speechEnd: model });
+  using test = await setup({ ...host, speechEnd: model });
   await test.press("Voice mode");
   await test.user.say("what is this");
   await test.user.wait(700);
@@ -767,7 +827,7 @@ it("sends a finished turn after one second, unless the user is drawing", async (
 it("waits for the rest of an unfinished turn, and asks about it", async () => {
   const answers = [chosen("unfinished", 0.1), chosen("finished", 0.9)];
   const model = speechEndFixture(async () => answers.shift()!);
-  using test = await setup({ speechEnd: model });
+  using test = await setup({ ...host, speechEnd: model });
   await test.press("Voice mode");
   await test.user.say("move this to");
   await test.user.wait(PAUSE_MS - 500);
@@ -787,7 +847,7 @@ it("waits for the rest of an unfinished turn, and asks about it", async () => {
 
 it("sends an unfinished turn with Send now, and a failed check after the usual pause", async () => {
   const model = speechEndFixture(async () => chosen("unfinished", 0.1));
-  using test = await setup({ speechEnd: model });
+  using test = await setup({ ...host, speechEnd: model });
   await test.press("Voice mode");
   await test.user.say("move this to");
   await test.user.wait(PAUSE_MS + 500);
@@ -806,7 +866,7 @@ it("sends an unfinished turn with Send now, and a failed check after the usual p
 
 it("gives an unfinished turn to the composer, which goes on asking, when the widget closes", async () => {
   const model = speechEndFixture(async () => chosen("unfinished", 0.1));
-  using test = await setup({ speechEnd: model });
+  using test = await setup({ ...host, speechEnd: model });
   await test.press("Voice mode");
   await test.user.say("move this to");
   await test.user.wait(PAUSE_MS + 500);
@@ -817,4 +877,222 @@ it("gives an unfinished turn to the composer, which goes on asking, when the wid
   expect(test.prompt).not.toHaveBeenCalled();
   await act(() => test.root.conversationModeStore.sendNow());
   expect(test.prompt).toHaveBeenCalledTimes(1);
+});
+});
+
+describe("voice mode of the browser app", () => {
+  const host = { browserHost: true };
+
+  it("keeps the words of a short time without a connection, and sends them after it", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    await test.connect(false);
+    await test.user.say("over there");
+    await test.stroke();
+    await test.user.wait(PAUSE_MS + 2_000);
+    expect(test.user.listening).toBe(true);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.connect(true);
+    await test.user.wait(500);
+    expect(test.sent()).toEqual(["move this over there [^1 later]"]);
+    expect(test.status()).toBe("Thinking");
+  });
+
+  it("asks again when an answer of the Mac is lost, without hearing anything twice", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    test.user.mac.lostAnswers = 3;
+    await test.user.say("draw a queue");
+    test.user.mac.lostAnswers = 3;
+    await test.user.say("and rename it");
+    await test.user.wait(PAUSE_MS + 1_000);
+    expect(test.sent()).toEqual(["draw a queue and rename it"]);
+  });
+
+  it("goes on when Cake restarts in the middle of a sentence", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.wait(3_000);
+    await test.user.say("draw a queue");
+    await test.connect(false);
+    test.user.mac.restart();
+    await test.user.say("between");
+    await test.connect(true);
+    await test.user.say("these two");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["draw a queue between these two"]);
+  });
+
+  it("closes the microphone when the Mac stays away, and keeps every word", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.connect(false);
+    await test.user.say("draw a queue");
+    await test.user.wait(16_000);
+    expect(test.user.listening).toBe(false);
+    expect(test.status()).toBe("Muted");
+    expect(document.body.textContent).toContain("Cake can't reach your Mac");
+    await test.user.wait(5 * 60_000);
+    await test.connect(true);
+    await test.user.wait(PAUSE_MS * 2);
+    // Nothing is sent by itself after such a long time.
+    expect(test.prompt).not.toHaveBeenCalled();
+    await act(async () => test.ui.getByRole("button", { name: "Unmute" }).click());
+    await test.user.say("please");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["draw a queue please"]);
+  });
+
+  it("leaves words in the composer when the user ends it without a connection", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.connect(false);
+    await test.user.say("draw a queue");
+    await act(async () => test.ui.getByRole("button", { name: "End voice mode" }).click());
+    await test.user.wait(200);
+    expect(test.user.listening).toBe(false);
+    await test.connect(true);
+    await test.user.wait(500);
+    expect(test.composer.text).toBe("draw a queue");
+    expect(test.prompt).not.toHaveBeenCalled();
+  });
+
+  it("opens the microphone again after a call, and keeps the words from before it", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("draw a queue");
+    await test.user.interrupt();
+    expect(test.user.listening).toBe(false);
+    await test.user.wait(1_000);
+    expect(test.user.opened).toBe(2);
+    expect(test.status()).toBe("Listening");
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.say("between these two");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["draw a queue between these two"]);
+  });
+
+  it("ends here when another device starts it, and says where", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    expect(test.hold).toHaveBeenCalledOnce();
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public API.", 1);
+    test.stopPlayback.mockClear();
+    await test.user.say("not finished");
+    await test.takeOver("mac");
+    await test.user.wait(200);
+    expect(test.stopPlayback).toHaveBeenCalled();
+    expect(test.user.listening).toBe(false);
+    expect(test.status()).toBeUndefined();
+    expect(document.body.textContent).toContain("Voice mode ended because it started on your Mac.");
+    // A later part of the answer stays silent here.
+    test.synthesize.mockClear();
+    await test.answer("It has two methods.", 1);
+    expect(test.synthesize).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(devices)("Cake's own voice in the microphone of the $name", (host) => {
+  async function answering(answer: string) {
+    const test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer(answer, 1);
+    test.stopPlayback.mockClear();
+    return test;
+  }
+
+  it("is no interruption and no turn", async () => {
+    using test = await answering("That is the public interface of the message queue.");
+    await test.user.say("that is the public interface of");
+    // The recognizer gets a word wrong.
+    await test.user.say("a message queue");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.prompt).toHaveBeenCalledOnce();
+    expect(test.seen()).toBe("on listening 1 1");
+  });
+
+  it("is no interruption when the recognizer first invents an end for it", async () => {
+    using test = await answering("The answer goes back although the picture leaves that out.");
+    const { hearing } = test.root.conversationModeStore.props;
+    const { recognize } = hearing;
+    // It repeats the invented words once, as the real one does.
+    let invented: string | undefined;
+    let times = 0;
+    vi.spyOn(hearing, "recognize").mockImplementation(async (request, options) => {
+      const heard = await recognize(request, options);
+      if (request.final || heard.text.split(" ").length < 3 || times === 2) return heard;
+      times += 1;
+      invented ??= `${heard.text} is a very important`;
+      return { text: invented };
+    });
+    await test.user.say("goes back although the picture");
+    await test.user.say("leaves that out");
+    await test.user.wait(PAUSE_MS);
+    expect(times).toBe(2);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.prompt).toHaveBeenCalledOnce();
+  });
+
+  it("lets the user interrupt although the microphone also hears it", async () => {
+    using test = await answering("The answer goes back although the picture leaves that out.");
+    await test.user.say("the answer goes no I mean the other box");
+    await test.user.wait(1_500);
+    expect(test.stopPlayback).toHaveBeenCalled();
+    expect(test.status()).toBe("Listening");
+  });
+
+  it("does not hide the user, who speaks over it", async () => {
+    using test = await answering("That is the public interface of the message queue.");
+    await test.user.say("that is the public");
+    await test.user.say("stop I mean the other box");
+    await test.user.wait(500);
+    expect(test.stopPlayback).toHaveBeenCalled();
+    await test.user.wait(PAUSE_MS);
+    expect(test.sent()[1]).toContain("stop I mean the other box");
+  });
+
+  it.each([
+    { name: "at once", hum: "hmm", before: "", pause: 1_000 },
+    { name: "after a word over the voice", hum: "hmm", before: "hmm", pause: 1_000 },
+    { name: "after words that were too few", hum: "hmm hmm", before: "hmm hmm", pause: 2_400 },
+  ])(
+    "does not swallow a question that follows its last words $name",
+    async ({ hum, before, pause }) => {
+      using test = await answering("That is the public interface of the message queue.");
+      // The end of the voice is too unclear for words, or the user only hums.
+      vi.spyOn(test.root.conversationModeStore.props.hearing, "recognize").mockResolvedValueOnce({
+        text: before,
+      });
+      await test.user.say(hum);
+      await test.user.wait(300);
+      await test.finishSpeaking();
+      await test.done(1);
+      await test.user.wait(pause);
+      // It takes the recognizer a while to hear three words.
+      await test.user.say("please");
+      await test.user.wait(1_500);
+      await test.user.say("explain the arrow");
+      await test.user.wait(PAUSE_MS + 500);
+      expect(test.stopPlayback).not.toHaveBeenCalled();
+      expect(test.sent()[1]).toMatch(/please explain the arrow$/);
+    },
+  );
+
+  it("is what the user says when they answer in the same words later", async () => {
+    using test = await answering("Do you want the public one or the private one?");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(1_500);
+    await test.user.say("the public one");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()[1]).toBe("the public one");
+  });
 });

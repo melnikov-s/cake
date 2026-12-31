@@ -10,6 +10,7 @@ import { TerminalRpc } from "./TerminalRpc";
 import { ManagedWorktreeRpc } from "./ManagedWorktreeRpc";
 import { DiscussionRpc } from "./DiscussionRpc";
 import { RecordedDictationRpc } from "./RecordedDictationRpc";
+import { VoiceModeRpc } from "./VoiceModeRpc";
 import { SubagentRpc } from "./SubagentRpc";
 import { ApplicationRpc } from "./ApplicationRpc";
 import { ArtifactRpc } from "./ArtifactRpc";
@@ -67,4 +68,5 @@ export const BackendRpc = ApplicationRpc.merge(
   SignedInBrowsersRpc,
   WorkspaceRpc,
   RecordedDictationRpc,
+  VoiceModeRpc,
 ).middleware(RendererConnectionMiddleware);

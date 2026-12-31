@@ -13,6 +13,8 @@ import type { VisualCaptureScenario } from "./scenarios";
 
 type Seed = VisualCaptureScenario["seed"];
 const title = "Board";
+/** Cake stores what a widget sends only for a real session ID. */
+export const boardSessionId = "00000000-0000-4000-8000-0000000000b0";
 const source = `<style>
   #board { position: absolute; inset: 0; width: 100% !important; height: 100% !important }
   #shown { display: none }
@@ -52,7 +54,7 @@ export function createWidgetVoiceModeScenario(dependencies: {
         {
           protocol: "cake.artifact/v1",
           id: "board",
-          sessionId: "widget-voice-mode",
+          sessionId: boardSessionId,
           revision: 1,
           kind: "widget",
           title,

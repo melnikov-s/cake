@@ -72,6 +72,7 @@ function cakeChatVoiceFixture(
         transcribe: async () => "What is running right now",
         detectSpeech: detectFixtureSpeech,
       },
+      voiceMode: { hold: () => () => {} },
       speechOutput: { synthesize },
       sessionChats: { prompt, abort: async () => {} },
       cakeChats: { start, setComposing: async () => {} },

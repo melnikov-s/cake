@@ -75,6 +75,7 @@ const WorkerReply = Schema.Union([
     speakerPassedSpeech: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ speech: Schema.Boolean }),
+  Schema.Struct({ pcm: Schema.String }),
   Schema.Struct({ roundEnded: Schema.Literal(true) }),
   Schema.Struct({ error: Schema.String }),
 ]);
@@ -399,6 +400,15 @@ export class ParakeetWorker {
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");
     return { text: reply.text, ...(reply.words && { words: reply.words }) };
+  }
+  /** The next packets of one stream as 32-bit PCM. The helper continues the stream it had before. */
+  async decode(stream: { readonly streamId: string; readonly opus: string }) {
+    if (this.failure) throw this.failure;
+    const response = this.response(30_000);
+    this.process.stdin.write(`${JSON.stringify({ operation: "decode", ...stream })}\n`);
+    const reply = await response;
+    if (!("pcm" in reply)) throw new Error("Invalid native audio decoding response");
+    return reply.pcm;
   }
   async endRound(speakerRoundId: string) {
     if (this.failure) throw this.failure;

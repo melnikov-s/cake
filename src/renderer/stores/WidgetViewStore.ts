@@ -56,6 +56,7 @@ const sendNeedsClick =
 const endedElsewhere: ReadonlySet<VoiceExitReason> = new Set([
   "dictation-started",
   "other-window",
+  "other-device",
   "screen-locked",
   "sleep",
 ]);
@@ -437,8 +438,8 @@ export class WidgetViewStore extends Store<{
   private get conversationUnavailable() {
     const { voice } = this.props.views.props;
     const { dictationUnavailable } = this.props.views;
-    if (!voice) return "Voice mode is not available in the web app yet.";
-    if (!voice.mode.enabled) return "Turn on Settings → Voice & Dictation → Enable speech first.";
+    if (!voice?.mode.enabled)
+      return "Turn on Settings → Voice & Dictation → Enable speech in the Cake app first.";
     if (dictationUnavailable) return dictationUnavailable;
     if (!this.chat || !voice.target(this.chat.sessionId)?.canEnter())
       return "Open this from the chat that you want to talk to.";

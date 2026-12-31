@@ -38,6 +38,8 @@ private final class Recognition {
   private var decodeDue = false
   private var utteranceId: String?
   private var opus: OpusDecoder?
+  /// The open microphone of a page, and the one before it, whose last sound can still arrive.
+  private var streams: [(id: String, decoder: OpusDecoder)] = []
   private var settings = SpeechRecognitionSettings.standard
   private var gate = SpeechGate()
   private var pendingSamples: [Float] = []
@@ -270,6 +272,19 @@ private final class Recognition {
     return try decoder.decode(OpusPackets.parse(encoded))
   }
 
+  /// Voice mode in the browser app: its sound becomes PCM once, for the detector and the words.
+  func decodeStream(_ request: StreamRequest) throws -> String {
+    let decoder: OpusDecoder
+    if let known = streams.first(where: { $0.id == request.streamId }) {
+      decoder = known.decoder
+    } else {
+      decoder = try OpusDecoder()
+      streams = streams.suffix(1) + [(request.streamId, decoder)]
+    }
+    let samples = try decoder.decode(OpusPackets.parse(request.opus))
+    return samples.withUnsafeBytes { Data($0).base64EncodedString() }
+  }
+
   private var spokenWords: [[String: Any]] {
     transcript.words.compactMap { word in
       timeline.source(of: word).map {
@@ -377,6 +392,8 @@ struct CakeDictation {
           try reply(["speakerPrepared": true, "reused": reused, "protocolVersion": 6])
         case "transcribe":
           try reply(await recognition.transcribe(AudioRequest.decode(line)))
+        case "decode":
+          try reply(["pcm": try await recognition.decodeStream(StreamRequest.decode(line))])
         case "detectSpeech":
           try reply(["speech": try await recognition.detect(line)])
         case "endRound":

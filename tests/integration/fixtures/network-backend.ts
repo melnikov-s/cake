@@ -44,7 +44,10 @@ import { ProjectSessionConfiguration } from "../../../src/services/project-sessi
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { makeWorkspaceFilesLive } from "../../../src/services/filesystem/WorkspaceFilesLive";
 import type { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
-import { makeRecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import { makePageSpeechEngineLive } from "../../../src/services/dictation/PageSpeechEngine";
+import { RecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import type { VoiceMode } from "../../../src/services/voice-mode/VoiceMode";
+import { VoiceModeLive } from "../../../src/services/voice-mode/VoiceModeLive";
 import { makeAttachmentUploadsLive } from "../../../src/services/filesystem/AttachmentUploadsLive";
 import { makeTaskInputStorageLive } from "../../../src/services/storage/TaskInputStorageLive";
 import { tmpdir } from "node:os";
@@ -117,6 +120,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
   artifacts?: Layer.Layer<ArtifactStorage>;
   /** Without one, this backend has no speech engine and says so. */
   recordedDictation?: Layer.Layer<RecordedDictation>;
+  voiceMode?: Layer.Layer<VoiceMode>;
 }) {
   const projectPath = options?.projectPath ?? "/project";
   const directory = join(tmpdir(), `cake-test-state-${randomUUID()}`);
@@ -362,7 +366,10 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       join(tmpdir(), `cake-test-uploads-${randomUUID()}`),
       join(tmpdir(), `cake-test-accepted-${randomUUID()}`),
     ).pipe(Layer.provide(clients)),
-    options?.recordedDictation ?? makeRecordedDictationLive(),
+    options?.recordedDictation ??
+      Layer.fresh(RecordedDictationLive).pipe(Layer.provide(makePageSpeechEngineLive())),
+    options?.voiceMode ??
+      Layer.fresh(VoiceModeLive).pipe(Layer.provide(makePageSpeechEngineLive())),
     worktrees,
     Layer.mock(Git, {}),
     Layer.succeed(ProjectConfiguration, { agentDirectory: "/agent" }),

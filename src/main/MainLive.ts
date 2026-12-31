@@ -115,12 +115,17 @@ export const makeMainLive = (options: MainLiveOptions) => {
         Layer.provide(BackendLive),
       )
     : Layer.empty;
+  const VoicesLive = Layer.unwrap(
+    Effect.map(IntegrationRegistry, (registry) =>
+      makeSpeechVoicesLive(join(options.userData, "speech-output"), registry.voiceSources()),
+    ),
+  ).pipe(Layer.provide(BackendLive));
   // Browsers get the services that sharing is built with.
   const SharingLive = makeDesktopSharingLive(
     { homeDirectory, cakeChat },
     options.browserAssetsDirectory ?? join(import.meta.dirname, "../browser"),
     options.userData,
-  ).pipe(Layer.provide(Layer.merge(BackendLive, UpdatesLive)));
+  ).pipe(Layer.provide(Layer.mergeAll(BackendLive, UpdatesLive, VoicesLive)));
   const SettledUpdateLive = Layer.effectDiscard(
     Effect.gen(function* () {
       const updates = yield* Effect.serviceOption(SourceUpdates);
@@ -133,11 +138,6 @@ export const makeMainLive = (options: MainLiveOptions) => {
         );
     }),
   ).pipe(Layer.provide(Layer.merge(SharingLive, UpdatesLive)));
-  const VoicesLive = Layer.unwrap(
-    Effect.map(IntegrationRegistry, (registry) =>
-      makeSpeechVoicesLive(join(options.userData, "speech-output"), registry.voiceSources()),
-    ),
-  ).pipe(Layer.provide(BackendLive));
   const HostLive = Layer.suspend(() =>
     Layer.mergeAll(
       BackendLive,

@@ -19,6 +19,9 @@ import { desktopSpeechCapture } from "../dictation/desktop-speech-capture";
 import { opusRecorder, type OpusRecorder } from "../dictation/opus-recorder";
 import type { SpeechCaptureSource } from "../dictation/speech-capture-source";
 import { RecordedDictationStore } from "./RecordedDictationStore";
+import { RemoteVoiceStore } from "./RemoteVoiceStore";
+import { desktopHearing } from "../speech/hearing";
+import { voiceDevice } from "../lib/voice-device";
 import { DictationStore } from "./DictationStore";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
 import { ScreenCaptureAttachmentStore } from "./ScreenCaptureAttachmentStore";
@@ -587,14 +590,12 @@ export class RootStore extends Store<{
       client: this.client,
       speech: () => this.speechCaptureSource,
       silence: () => this.conversationModeStore.exit("dictation-started"),
-      ...(!this.props.browserHost && {
-        voice: {
-          mode: this.conversationModeStore,
-          target: (sessionId) =>
-            this.sessionRegistry.findSession(sessionId)?.conversationTarget ??
-            this.cakeChatCollectionStore.registry.find(sessionId)?.conversationMode?.target,
-        },
-      }),
+      voice: {
+        mode: this.conversationModeStore,
+        target: (sessionId) =>
+          this.sessionRegistry.findSession(sessionId)?.conversationTarget ??
+          this.cakeChatCollectionStore.registry.find(sessionId)?.conversationMode?.target,
+      },
       chat: (sessionId) => this.widgetChat(sessionId),
       chatOpen: (sessionId) =>
         (
@@ -1329,7 +1330,7 @@ export class RootStore extends Store<{
   }
 
   [ConversationModeContext.provide]() {
-    return this.props.browserHost ? undefined : this.conversationModeStore;
+    return this.conversationModeStore;
   }
 
   @child
@@ -1348,10 +1349,49 @@ export class RootStore extends Store<{
 
   @child
   get conversationModeStore(): ConversationModeStore {
+    const remote = this.remoteVoiceStore;
+    const recordings = this.recordedDictationStore;
     return createStore(ConversationModeStore, {
-      preferences: this.speechInputSettingsStore,
-      speech: this.client.speechOutput,
-      recognition: this.client.dictation,
+      ...(remote
+        ? {
+            preferences: remote,
+            speech: remote.speech,
+            hearing: remote.hearing,
+            playback: remote.playback,
+            connection: this.props.connection,
+            problem: () => remote.problem,
+            settings: () => remote.settings,
+            enabled: () => remote.enabled,
+            textProcessingMode: () => remote.textProcessingMode,
+            suspendDictation: async () => recordings?.yieldMicrophone("Voice mode"),
+            // Nothing is shared with dictation, and a microphone that opened early closes.
+            canReleaseRecognition: () => true,
+            claimCapture: () => this.widgetViewsStore.stopRecordings("Voice mode"),
+          }
+        : {
+            preferences: this.speechInputSettingsStore,
+            speech: this.client.speechOutput,
+            hearing: this.desktopHearing,
+            playback: this.props.speechPlayback ?? this.defaultSpeechPlayback,
+            settings: () => this.speechSettingsStore.settings,
+            enabled: () => this.speechSettingsStore.enabled,
+            textProcessingMode: () => this.dictationStore.textProcessingMode,
+            suspendDictation: async () => this.dictationStore.pauseCapture("voice-mode"),
+            canReleaseRecognition: () => !this.dictationStore.enabled,
+            claimCapture: () => {
+              this.widgetViewsStore.stopRecordings("Voice mode");
+              this.dictationStore.claimCapture();
+            },
+          }),
+      hold: (taken) =>
+        this.client.voiceMode.hold(voiceDevice(this.props.browserHost), (by) => taken(by)),
+      onMicrophoneOff: (message) =>
+        this.toastStore.show({
+          tone: "warning",
+          title: "Microphone off",
+          message,
+          coalesceKey: "voice-mode-microphone-off",
+        }),
       postProcess: (input, options) => this.client.workspaces.postProcessDictation(input, options),
       speechEnd: {
         enabled: () => this.settingsStore.speechEndModel.model !== undefined,
@@ -1371,13 +1411,8 @@ export class RootStore extends Store<{
             },
           }),
       },
-      textProcessingMode: () => this.dictationStore.textProcessingMode,
-      microphone: this.props.microphone ?? microphone,
-      playback: this.props.speechPlayback ?? this.defaultSpeechPlayback,
       otherPlayback: () =>
         this.inlineWidgetStore.speechActive || this.speechSettingsStore.previewing !== undefined,
-      settings: () => this.speechSettingsStore.settings,
-      enabled: () => this.speechSettingsStore.enabled,
       onError: (message, details) =>
         this.toastStore.show({
           tone: "error",
@@ -1385,23 +1420,39 @@ export class RootStore extends Store<{
           message,
           details,
           coalesceKey: "conversation-mode-error",
-          action: {
-            label: "Open Voice & Dictation settings",
-            run: () => {
-              this.settingsStore.selectPage("voice");
-              this.navigationStore.showSettings();
+          // The browser app has no such page. The message says what to do on the Mac.
+          ...(!this.props.browserHost && {
+            action: {
+              label: "Open Voice & Dictation settings",
+              run: () => {
+                this.settingsStore.selectPage("voice");
+                this.navigationStore.showSettings();
+              },
             },
-          },
+          }),
         }),
       // Voice mode follows the window's focused conversation: a Project Session or Cake Chat.
       activeSessionId: () => this.appShellStore.activeConversation?.sessionId,
+    });
+  }
+
+  @computed private get desktopHearing() {
+    return desktopHearing({
+      recognition: this.client.dictation,
+      microphone: this.props.microphone ?? microphone,
       deviceId: () => this.dictationStore.deviceId,
-      suspendDictation: async () => this.dictationStore.pauseCapture("voice-mode"),
-      canReleaseRecognition: () => !this.dictationStore.enabled,
-      claimCapture: () => {
-        this.widgetViewsStore.stopRecordings("Voice mode");
-        this.dictationStore.claimCapture();
-      },
+    });
+  }
+
+  /** Voice mode of the browser app, on its own microphone and speaker. */
+  @child
+  get remoteVoiceStore(): RemoteVoiceStore | undefined {
+    if (!this.props.browserHost) return undefined;
+    return createStore(RemoteVoiceStore, {
+      client: this.client.voiceMode,
+      connection: this.props.connection,
+      recorder: this.props.opusRecorder ?? opusRecorder,
+      playback: this.props.speechPlayback,
     });
   }
 
@@ -1414,7 +1465,10 @@ export class RootStore extends Store<{
       connection: this.props.connection,
       recorder: this.props.opusRecorder ?? opusRecorder,
       toasts: this.toastStore,
-      beforeCapture: () => this.widgetViewsStore.stopRecordings("Dictation"),
+      beforeCapture: () => {
+        this.widgetViewsStore.stopRecordings("Dictation");
+        void this.conversationModeStore.exit("dictation-started");
+      },
     });
   }
 

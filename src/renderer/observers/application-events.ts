@@ -56,6 +56,8 @@ export const observeApplicationEvents = (
         return;
       }
       if (event.type === "voice-stop-requested") {
+        // It is about the screen of the Mac. Voice mode in a browser is on another device.
+        if (host === "browser") return;
         void root.conversationModeStore.exit(event.cause);
         // Nobody could see that a widget in the hidden window still listens.
         if (event.cause === "window-hidden") root.widgetViewsStore.pauseRecordings();

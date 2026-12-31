@@ -317,6 +317,11 @@ const deliveries = {
   "workspaces.set-speech-end-model": "action",
   "workspaces.judge-speech-end": "read",
   "workspaces.speech-end-status": "read",
+  // Voice mode repeats these itself, with the sound that the Mac lacks by then.
+  "voiceMode.listen": "routine",
+  "voiceMode.recognize": "routine",
+  "voiceMode.share": "routine",
+  "voiceMode.trace": "routine",
 } satisfies Record<BackendOperation, Delivery>;
 
 const deliveryByOperation = new Map<string, Delivery>(Object.entries(deliveries));

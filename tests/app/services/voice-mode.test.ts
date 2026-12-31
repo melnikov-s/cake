@@ -1,0 +1,385 @@
+import { expect, it } from "@effect/vitest";
+import { Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { framePackets, unframePackets } from "../../../src/contracts/dictation/opus-packets";
+import type { SpeechOutputAudio } from "../../../src/contracts/speech/speech-output-data";
+import {
+  DETECTOR_FRAME_SAMPLES,
+  KEPT_SOUND_SAMPLES,
+  STREAM_STEP_SAMPLES,
+} from "../../../src/contracts/speech/voice-mode-data";
+import { Dictation } from "../../../src/services/dictation/Dictation";
+import {
+  makePageSpeechEngineLive,
+  type SpeechProcess,
+} from "../../../src/services/dictation/PageSpeechEngine";
+import { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
+import { RecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import { VoiceMode } from "../../../src/services/voice-mode/VoiceMode";
+import { VoiceModeLive } from "../../../src/services/voice-mode/VoiceModeLive";
+import { installedDictationState } from "../../helpers/dictation";
+
+const SOUND = "11111111-1111-4111-8111-111111111111";
+const OTHER_SOUND = "22222222-2222-4222-8222-222222222222";
+const FIRST = "33333333-3333-4333-8333-333333333333";
+const SECOND = "44444444-4444-4444-8444-444444444444";
+const PACKET = 320;
+const STEP_PACKETS = STREAM_STEP_SAMPLES / PACKET;
+const thresholds = { start: 0.6, continuation: 0.4 };
+
+/** Packet number `n` sounds like `n + 1`, so the fake engine tells exactly what it was given. */
+const encoded = (from: number, count: number) =>
+  Buffer.from(
+    framePackets(
+      Array.from({ length: count }, (_, index) => {
+        const number = from + index + 1;
+        return new Uint8Array([number >> 8, number & 255]);
+      }),
+    ),
+  ).toString("base64");
+const listen = (from: number, count: number, judged = 0, id = SOUND) => ({
+  id,
+  offset: from * PACKET,
+  packets: encoded(from, count),
+  judged,
+  thresholds,
+});
+
+const packetsIn = (pcm: string) => {
+  const bytes = Buffer.from(pcm, "base64");
+  return Array.from({ length: Math.ceil(bytes.length / 4 / PACKET) }, (_, index) =>
+    bytes.readFloatLE(index * PACKET * 4),
+  );
+};
+
+function fakeEngine() {
+  const engine = {
+    started: 0,
+    /** Crashes at the next of these. */
+    crash: undefined as "decode" | "detectSpeech" | "transcribe" | undefined,
+    recognizing: Promise.resolve(),
+    judged: 0,
+    requests: [] as { utteranceId: string; packets: number[]; final: boolean }[],
+    recordings: 0,
+    create: (): SpeechProcess => {
+      engine.started += 1;
+      let dead = false;
+      const heard = new Map<string, number[]>();
+      const maybeCrash = (at?: typeof engine.crash) => {
+        if (at && engine.crash === at) {
+          engine.crash = undefined;
+          dead = true;
+        }
+        if (dead) throw new Error("The speech engine stopped");
+      };
+      return {
+        prepare: async () => maybeCrash(),
+        prepareVocabulary: async () => {},
+        transcribeOpus: async ({ opus }) => {
+          engine.recordings += 1;
+          return { text: `recorded ${unframePackets(Buffer.from(opus, "base64"))!.length}` };
+        },
+        decode: async ({ opus }) => {
+          maybeCrash("decode");
+          const samples = unframePackets(Buffer.from(opus, "base64"))!.flatMap((packet) =>
+            Array.from({ length: PACKET }, () => (packet[0]! << 8) | packet[1]!),
+          );
+          return Buffer.from(new Float32Array(samples).buffer).toString("base64");
+        },
+        detectSpeech: async ({ pcm }) => {
+          maybeCrash("detectSpeech");
+          engine.judged += 1;
+          // Speech is everything from the second detector frame on.
+          return Buffer.from(pcm, "base64").readFloatLE(0) > 1;
+        },
+        transcribe: async ({ utteranceId, pcm, final }) => {
+          await engine.recognizing;
+          maybeCrash("transcribe");
+          const packets = packetsIn(pcm);
+          engine.requests.push({ utteranceId, packets, final });
+          const all = [...(heard.get(utteranceId) ?? []), ...packets];
+          heard.clear();
+          heard.set(utteranceId, all);
+          return { text: `heard ${all[0]} to ${all.at(-1)}` };
+        },
+        close: () => {},
+      };
+    },
+  };
+  return engine;
+}
+
+const layer = (engine: ReturnType<typeof fakeEngine>) =>
+  Layer.fresh(Layer.mergeAll(VoiceModeLive, RecordedDictationLive)).pipe(
+    Layer.provide(makePageSpeechEngineLive(engine.create)),
+    Layer.provide(
+      // Nothing but these: a page must never claim, mute or release the desktop's dictation.
+      Layer.mock(Dictation, {
+        observeState: () => Stream.succeed(installedDictationState),
+        engine: () =>
+          Effect.succeed({
+            helperPath: "/helper",
+            modelPath: "/model",
+            vocabularyPath: "/vocabulary",
+            vocabulary: [],
+          }),
+      }),
+    ),
+  );
+const settle = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+
+it.effect("judges each piece of sound once, also when the page sends it again", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    // 40 packets are three detector frames and a rest.
+    const first = yield* voice.listen(listen(0, 40));
+    expect(first).toEqual({ received: 40 * PACKET, from: 0, speech: [false, true, true] });
+    // The answer got lost on the way.
+    expect(yield* voice.listen(listen(0, 40))).toEqual(first);
+    // The sound goes on inside the fourth frame.
+    expect(yield* voice.listen(listen(40, 12, 3 * DETECTOR_FRAME_SAMPLES))).toEqual({
+      received: 52 * PACKET,
+      from: 3 * DETECTOR_FRAME_SAMPLES,
+      speech: [true],
+    });
+    expect(engine.judged).toBe(4);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("recognizes only the asked part, continues it, and answers a repeated request", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    yield* voice.listen(listen(0, 100));
+    const utterance = { id: SOUND, utteranceId: FIRST, start: 10 * PACKET };
+    expect(yield* voice.recognize({ ...utterance, to: 50 * PACKET, final: false })).toEqual({
+      text: "heard 11 to 50",
+    });
+    const last = voice.recognize({ ...utterance, to: 80 * PACKET, final: true });
+    expect(yield* last).toEqual({ text: "heard 11 to 80" });
+    expect(yield* last).toEqual({ text: "heard 11 to 80" });
+    expect(engine.requests.map(({ packets }) => [packets[0], packets.at(-1)])).toEqual([
+      [11, 50],
+      [51, 80],
+    ]);
+    // It never guesses about sound that has not arrived.
+    const early = yield* Effect.flip(
+      voice.recognize({ ...utterance, utteranceId: SECOND, to: 101 * PACKET, final: true }),
+    );
+    expect(early.code).toBe("incomplete");
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("goes on recognizing when the page that asked loses its connection", () => {
+  const engine = fakeEngine();
+  const slow = Promise.withResolvers<void>();
+  engine.recognizing = slow.promise;
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    yield* voice.listen(listen(0, 20));
+    const request = voice.recognize({
+      id: SOUND,
+      utteranceId: FIRST,
+      start: 0,
+      to: 20 * PACKET,
+      final: true,
+    });
+    const lost = yield* Effect.forkChild(request);
+    yield* settle;
+    yield* Fiber.interrupt(lost);
+    const again = yield* Effect.forkChild(request);
+    slow.resolve();
+    expect(yield* Fiber.join(again)).toEqual({ text: "heard 1 to 20" });
+    expect(engine.requests).toHaveLength(1);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("asks for the kept sound after a restart, from where a packet and a frame begin", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const judged = 90 * DETECTOR_FRAME_SAMPLES;
+    const at = 20 * STEP_PACKETS + 7;
+    expect(yield* voice.listen(listen(at, 3, judged))).toEqual({
+      received: 20 * STREAM_STEP_SAMPLES,
+      from: judged,
+      speech: [],
+    });
+    const kept = yield* voice.listen(listen(20 * STEP_PACKETS, 10, judged));
+    expect(kept).toEqual({
+      received: 20 * STREAM_STEP_SAMPLES + 10 * PACKET,
+      from: 100 * DETECTOR_FRAME_SAMPLES,
+      speech: [],
+    });
+    const incomplete = yield* Effect.flip(
+      voice.recognize({ id: SOUND, utteranceId: FIRST, start: 0, to: PACKET, final: true }),
+    );
+    expect(incomplete.code).toBe("incomplete");
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect.each(["decode", "detectSpeech", "transcribe"] as const)(
+  "loses nothing when the engine crashes in %s",
+  (crash) => {
+    const engine = fakeEngine();
+    return Effect.gen(function* () {
+      const voice = yield* VoiceMode;
+      yield* voice.listen(listen(0, 40));
+      const utterance = { id: SOUND, utteranceId: FIRST, start: 0 };
+      yield* voice.recognize({ ...utterance, to: 40 * PACKET, final: false });
+      engine.crash = crash;
+      const heard = yield* voice.listen(listen(40, 24, 3 * DETECTOR_FRAME_SAMPLES));
+      expect(heard).toEqual({
+        received: 64 * PACKET,
+        from: 3 * DETECTOR_FRAME_SAMPLES,
+        speech: [true, true],
+      });
+      expect(yield* voice.recognize({ ...utterance, to: 64 * PACKET, final: true })).toEqual({
+        text: "heard 1 to 64",
+      });
+      expect(engine.started).toBe(2);
+    }).pipe(Effect.provide(layer(engine)));
+  },
+);
+
+it.effect("keeps one minute of sound, and forgets a microphone that nobody uses", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const minute = KEPT_SOUND_SAMPLES / PACKET;
+    for (let from = 0; from < minute + 500; from += 500)
+      yield* voice.listen(listen(from, 500, from * PACKET));
+    const last = { id: SOUND, utteranceId: FIRST, to: (minute + 500) * PACKET, final: true };
+    expect(
+      (yield* Effect.flip(voice.recognize({ ...last, start: 499 * PACKET, final: false }))).code,
+    ).toBe("incomplete");
+    expect(yield* voice.recognize({ ...last, start: 500 * PACKET })).toEqual({
+      text: `heard 501 to ${minute + 500}`,
+    });
+    yield* TestClock.adjust("3 minutes");
+    expect(
+      (yield* Effect.flip(voice.recognize({ ...last, utteranceId: SECOND, start: 500 * PACKET })))
+        .code,
+    ).toBe("incomplete");
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("takes the last words of a closed microphone while the next one is open", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    yield* voice.listen(listen(0, 30));
+    const { thresholds: _, ...closed } = listen(30, 10);
+    yield* voice.listen(listen(0, 30, 0, OTHER_SOUND));
+    // Nobody waits for verdicts about the closed one.
+    const { judged } = engine;
+    yield* voice.listen(closed);
+    expect(engine.judged).toBe(judged);
+    expect(
+      yield* voice.recognize({
+        id: SOUND,
+        utteranceId: FIRST,
+        start: 0,
+        to: 40 * PACKET,
+        final: true,
+      }),
+    ).toEqual({ text: "heard 1 to 40" });
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("shares the engine with recordings, and starts an utterance over after one", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const recordings = yield* RecordedDictation;
+    yield* voice.listen(listen(0, 40));
+    const utterance = { id: SOUND, utteranceId: FIRST, start: 0 };
+    yield* voice.recognize({ ...utterance, to: 30 * PACKET, final: false });
+    expect(
+      yield* recordings.finish({
+        id: OTHER_SOUND,
+        offset: 0,
+        packets: encoded(0, 5),
+        total: 5,
+      }),
+    ).toEqual({ text: "recorded 5" });
+    expect(yield* voice.recognize({ ...utterance, to: 40 * PACKET, final: true })).toEqual({
+      text: "heard 1 to 40",
+    });
+    expect(engine.started).toBe(1);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("ends voice mode on the device that had it, and an old one never takes it back", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const mac = { id: FIRST, device: "mac" as const };
+    const ipad = { id: SECOND, device: "ipad" as const };
+    const onMac = yield* voice.hold(mac).pipe(Stream.runCollect, Effect.forkChild);
+    yield* settle;
+    const onIpad = yield* voice.hold(ipad).pipe(Stream.runCollect, Effect.forkChild);
+    expect(yield* Fiber.join(onMac)).toEqual([{ by: "ipad" }]);
+    // The Mac was away and holds on again: it learns that it is over.
+    expect(yield* voice.hold(mac).pipe(Stream.runCollect)).toEqual([{ by: "ipad" }]);
+    // The iPad only reconnected.
+    yield* Fiber.interrupt(onIpad);
+    const reconnected = yield* voice.hold(ipad).pipe(Stream.runCollect, Effect.forkChild);
+    yield* settle;
+    expect(reconnected.pollUnsafe()).toBeUndefined();
+    yield* voice.hold({ id: SOUND, device: "mac" }).pipe(Stream.runDrain, Effect.forkChild);
+    expect(yield* Fiber.join(reconnected)).toEqual([{ by: "mac" }]);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+const chunk = (pcm: string): SpeechOutputAudio => ({
+  encoding: "pcm_s16le",
+  sampleRate: 24_000,
+  pcm,
+});
+
+it.effect("continues a phrase after a lost connection, and makes it only once", () => {
+  const engine = fakeEngine();
+  let made = 0;
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const engineOutput = yield* Queue.unbounded<string>();
+    const synthesize = Stream.suspend(() => {
+      made += 1;
+      return Stream.fromQueue(engineOutput).pipe(Stream.take(4), Stream.map(chunk));
+    });
+    yield* Queue.offerAll(engineOutput, ["AAAA", "BBBB"]);
+    const before = yield* voice
+      .speak({ id: FIRST, from: 0 }, synthesize)
+      .pipe(Stream.take(2), Stream.runCollect);
+    expect(before.map(({ pcm }) => pcm)).toEqual(["AAAA", "BBBB"]);
+    // The voice goes on while nobody is there.
+    yield* Queue.offerAll(engineOutput, ["CCCC", "DDDD"]);
+    yield* TestClock.adjust("10 seconds");
+    const after = yield* voice.speak({ id: FIRST, from: 2 }, synthesize).pipe(Stream.runCollect);
+    expect(after.map(({ pcm }) => pcm)).toEqual(["CCCC", "DDDD"]);
+    expect(made).toBe(1);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("stops making a phrase that nobody listens to any more", () => {
+  const engine = fakeEngine();
+  let stopped = 0;
+  const endless = Stream.concat(Stream.make(chunk("AAAA")), Stream.never).pipe(
+    Stream.ensuring(Effect.sync(() => void (stopped += 1))),
+  );
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const hearOne = (id: string) =>
+      voice.speak({ id, from: 0 }, endless).pipe(Stream.take(1), Stream.runDrain);
+    yield* hearOne(FIRST);
+    yield* TestClock.adjust("16 seconds");
+    expect(stopped).toBe(1);
+    yield* hearOne(SECOND);
+    expect(stopped).toBe(1);
+    // The user interrupted it, and the next answer begins.
+    yield* hearOne(SOUND);
+    expect(stopped).toBe(2);
+  }).pipe(Effect.provide(layer(engine)));
+});

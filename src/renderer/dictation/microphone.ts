@@ -1,3 +1,4 @@
+import { base64 } from "./base64";
 import workletUrl from "./pcm-worklet.js?url";
 
 export interface MicrophoneCapture {
@@ -109,8 +110,5 @@ export function encodePcm(chunks: readonly Float32Array[]): string {
       view.setFloat32(index, Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0, true);
       index += 4;
     }
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 8192)
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-  return btoa(binary);
+  return base64(bytes);
 }

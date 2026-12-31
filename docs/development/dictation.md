@@ -378,7 +378,8 @@ does, which is loading the model or recognizing. The page then asks again. It sa
 loads only when the Mac said so. The Mac keeps working when the connection is lost, and answers the
 same when it is asked again. If Cake restarted in between, it asks for the audio again.
 
-The phone has its own helper process. Desktop dictation keeps one utterance per process and
+Pages have their own helper process (`PageSpeechEngine`), which recordings share with
+[voice mode in the web app](conversation-mode.md#voice-mode-in-the-web-app). Desktop dictation keeps one utterance per process and
 kills it to stop, so sharing it would mix or cancel text. The phone never reads or changes
 `captureOwner`, mute or the enabled preference, and works with desktop dictation off. The second
 process takes about 50 MB of memory. It starts when a page of the web app opens, because macOS

@@ -40,3 +40,15 @@ public enum OpusPackets {
     return twentyMilliseconds && toc & 0b100 == 0 && toc & 0b11 == 0
   }
 }
+
+/// The next packets of one continuous stream. Another ID begins a new one.
+public struct StreamRequest: Decodable, Sendable {
+  public let streamId: String
+  public let opus: String
+
+  public static func decode(_ line: String) throws -> StreamRequest {
+    let request = try JSONDecoder().decode(StreamRequest.self, from: Data(line.utf8))
+    try AudioRequest.validateID(request.streamId)
+    return request
+  }
+}

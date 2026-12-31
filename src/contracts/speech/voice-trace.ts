@@ -10,6 +10,8 @@ export const VoiceExitReason = Schema.Literals([
   "window-hidden",
   // Voice mode or dictation started in another Cake window.
   "other-window",
+  // Voice mode started on another device, for example an iPad.
+  "other-device",
   "chat-changed",
   "dictation-started",
   "speech-disabled",

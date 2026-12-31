@@ -71,6 +71,15 @@ private func opusPacketsAreBoundedAndMeasured() throws {
   }
 }
 
+private func streamRequestsNameTheirStream() throws {
+  let packets = framed([opusPacket(9), opusPacket(9)])
+  let request = try StreamRequest.decode("{\"streamId\":\"page-1\",\"opus\":\"\(packets)\"}")
+  try check(request.streamId == "page-1" && request.opus == packets, "Stream requests decode")
+  for invalid in ["{\"streamId\":\"\",\"opus\":\"\"}", "{\"opus\":\"\"}", "{\"streamId\":\"page-1\"}"] {
+    try rejects { _ = try StreamRequest.decode(invalid) }
+  }
+}
+
 private func gateIgnoresNoiseBeforeAndAfterSpeech() throws {
   var gate = SpeechGate()
   let noise = [Float](repeating: 0.5, count: 4096)
@@ -337,6 +346,7 @@ struct ProtocolTests {
     try decodesMonoFloat32Audio()
     try rejectsMalformedOrUnboundedAudio()
     try opusPacketsAreBoundedAndMeasured()
+    try streamRequestsNameTheirStream()
     try rollingTranscriptTests()
     try vocabularyTests()
     try gateIgnoresNoiseBeforeAndAfterSpeech()

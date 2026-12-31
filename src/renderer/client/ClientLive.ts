@@ -481,6 +481,44 @@ export function makeClient(
     },
     dictation: commands("dictation"),
     recordedDictation: commands("recordedDictation"),
+    voiceMode: {
+      ...commands("voiceMode"),
+      async speak(text, consume, options) {
+        const id = crypto.randomUUID();
+        let from = 0;
+        for (;;) {
+          if (host) await host.connection.whenConnected(options?.signal);
+          try {
+            return await run(
+              "voiceMode.speak",
+              withClient((client) =>
+                client.voiceMode.speak({ id, text, from }).pipe(
+                  Stream.buffer({ capacity: "unbounded" }),
+                  Stream.runForEach((audio) =>
+                    Effect.promise(() => {
+                      from += 1;
+                      return consume(audio);
+                    }),
+                  ),
+                ),
+              ),
+              options,
+            );
+          } catch (error) {
+            if (!(error instanceof ConnectionLostError)) throw error;
+          }
+        }
+      },
+      hold: (device, taken) => {
+        const id = crypto.randomUUID();
+        return runtime.observe(
+          (client) => client.voiceMode.hold({ id, device }),
+          ({ by }) => taken(by),
+          // It holds on again by itself.
+          { reportFailure: () => undefined },
+        );
+      },
+    },
     desktopHost: commands("desktopHost"),
     backendConnection: commands("backendConnection"),
     desktopSharing: commands("desktopSharing"),

@@ -314,3 +314,61 @@ describe("streaming speech playback", () => {
     expect(discarded).not.toHaveBeenCalled();
   });
 });
+
+describe("the voice in the browser app", () => {
+  const remote = () => createSpeechPlayback({ leadSeconds: 0.15, keepsSpeaker: true });
+
+  it("starts each answer a little late, and keeps the speaker between answers", async () => {
+    const contexts = webAudio();
+    const playback = remote();
+    const first = new AbortController();
+    await playback.start(first.signal);
+    await playback.enqueue(audio(Array(2_400).fill(1)), first.signal);
+    await playback.enqueue(audio([1]), first.signal);
+    expect(contexts[0]!.nodes.map(({ startAt }) => startAt)).toEqual([0.15, 0.25]);
+    // An interruption silences what is scheduled.
+    playback.stop();
+    expect(contexts[0]!.nodes.every((node) => node.stop.mock.calls.length === 1)).toBe(true);
+    expect(contexts[0]!.close).not.toHaveBeenCalled();
+    contexts[0]!.currentTime = 2;
+    const second = new AbortController().signal;
+    await playback.start(second);
+    await playback.enqueue(audio([1]), second);
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]!.nodes[2]!.startAt).toBeCloseTo(2.15);
+    playback.close!();
+    expect(contexts[0]!.close).toHaveBeenCalledOnce();
+  });
+
+  it("waits through a call instead of ending the voice, and asks for the sound back", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { visibilityState: "visible" });
+    const contexts = webAudio();
+    const playback = remote();
+    const { signal } = new AbortController();
+    await playback.start(signal);
+    const context = contexts[0]!;
+    context.state = "running";
+    await playback.enqueue(audio([1]), signal);
+    context.resume.mockImplementation(async () => {});
+    await context.suspend();
+    expect(playback.interrupted).toBe(true);
+    await playback.enqueue(audio([2]), signal);
+    let drained = false;
+    void playback.drain(signal).then(() => (drained = true));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(context.resume.mock.calls.length).toBeGreaterThan(2);
+    expect(drained).toBe(false);
+    context.state = "running";
+    context.onstatechange?.();
+    expect(playback.interrupted).toBe(false);
+    for (const node of context.nodes) node.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(drained).toBe(true);
+    // Nothing goes on asking after voice mode is over.
+    playback.close!();
+    const asked = context.resume.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(context.resume.mock.calls.length).toBe(asked);
+  });
+});

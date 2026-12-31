@@ -1,7 +1,7 @@
 # Voice mode: setup and troubleshooting
 
-Voice mode uses the existing writable conversation in Cake desktop — a Project
-Session or Cake Chat — including its model, tools and transcript. It is not a separate
+Voice mode uses the existing writable conversation in Cake desktop or in the
+[web app](#voice-mode-in-the-web-app) — a Project Session or Cake Chat — including its model, tools and transcript. It is not a separate
 conversational LLM.
 
 ## Setup and use
@@ -30,7 +30,8 @@ of its own outside its window.
 These end voice mode: switching chats, starting dictation, locking the screen, sleep, closing
 the drop-down Cake Chat, listening in another Cake window, and failures. The chat then shows the
 reason above the composer until the user dismisses it, sends a message or enters voice mode
-again. Switching chats shows no reason. Lock and sleep come from Electron's `powerMonitor` as
+again. What the user had said by then is still recognized and goes to the composer, unsent. Only a
+failed recognizer loses it. Switching chats shows no reason. Lock and sleep come from Electron's `powerMonitor` as
 `voice-stop-requested`, which goes only to this Mac's windows.
 
 A microphone that drops out is opened again after 0.5, 1.5 and 4 seconds, with the same policy
@@ -42,6 +43,13 @@ A confirmed spoken interruption stops playback, not Pi/tool work. Short acknowle
 may be ignored while the agent speaks. Interrupted answers remain readable. If recognition
 then takes the words back, so that no message is sent, the next answer is spoken again. Voice mode
 speaks new assistant prose rather than replaying history, code blocks or tool output.
+
+The microphone can hear Cake's own voice. `separateEcho` compares what was heard over the voice with
+what Cake said last. Fewer than three words are an echo only if Cake said exactly these in a row, and
+**stop** and **wait** never are. From three words on, three quarters of them are enough. If echoed
+words come before others, the interruption needs more proof, because the recognizer invents an end
+for an echo that breaks off. Once the voice is silent, everything the user says is ordinary speech,
+also in an utterance that began over the voice.
 
 ## The end-of-speech model
 
@@ -56,7 +64,9 @@ finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three ve
 | Unfinished                               | Never by itself                                  |
 
 - The question goes out after the first quiet piece of 256 ms. Before that, `flush` makes the
-  recognizer read everything heard so far, because its running text can lack the last word.
+  recognizer read everything heard so far, because its running text can lack the last word. On the web,
+  `voiceMode.recognize` sends the same flag to the Mac. Only the last chunk of a catch-up request
+  needs this extra pass.
 - A late verdict still counts until the turn is sent. When speech goes on, the verdict is void and
   its request is canceled. In a widget, `finishedTalking` uses the same verdict, and drawing can
   still put off the turn.
@@ -95,12 +105,49 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
   microphone; the answer goes on, and the user can keep drawing. What was said before the mute is
   still recognized for the widget and waits, also through silence after **Unmute**, until the user says
   something new. Both go out as one turn, with the marks made meanwhile. Words recognized only after
-  the mute don't interrupt the answer. In the chat, the composer keeps the words recognized so far,
-  and the last ones that were not recognized yet are dropped.
+  the mute don't interrupt the answer. In the chat, the words go to the composer, also those that are
+  recognized after the mute, and go out with the next spoken message.
 - After **Unmute** the status says Starting until the microphone is open.
 - **End voice mode** in the widget's toolbar ends voice mode everywhere. If the widget closes or
   reloads, voice mode goes on in the chat. Words that no turn has taken go to the composer.
-- The web app has no voice mode, so widgets there say why they can't join.
+- A widget works the same in the web app and is not told where it runs.
+
+## Voice mode in the web app
+
+It is the same `ConversationModeStore`. The device has the microphone and the speaker, and the Mac
+detects speech, recognizes it and speaks. `RemoteVoiceStore` supplies what differs: `Hearing`,
+`SpeechPlayback`, the voice and the settings. It is built for an iPad and needs HTTPS and iOS 26, like
+[dictation in the web app](dictation.md#dictation-in-the-web-app). Phones have it too, but nobody has
+tuned it for them.
+
+**Listening.** `remoteHearing` compresses the microphone to Opus and sends it with `voiceMode.listen`,
+which answers with one verdict of the detector for each 256 ms. `voiceMode.recognize` then names a
+range of that sound and gets its words, also while the user still speaks. Both sides keep the last
+minute of sound in memory. Every request names its position, so it can be repeated, and either side
+can start over after a lost connection or a restart of Cake. Nothing is written to disk.
+
+**Speaking.** `voiceMode.speak` streams a phrase while the Mac still makes it. A page that lost its
+connection asks for the rest of the phrase by its number of chunks. The sound is uncompressed, about
+0.5 Mbit/s while Cake speaks. Playback starts 150 ms behind to bridge small delays. The page opens the
+microphone before the speaker and keeps the speaker open between answers, because Safari allows
+sound without another tap only in a page that records.
+
+**One device at a time.** Turning voice mode on takes it from every other device of this Cake
+(`voiceMode.hold`), whatever chat it was in. The other one stops listening and speaking, keeps
+unsent words in its composer and says where voice mode started. A device that comes back later does
+not take it back by itself.
+
+**Settings** are those of the desktop app: its windows share pauses, thresholds, short commands and
+text processing in memory with `voiceMode.share`. Without a desktop window, defaults apply. Models and
+voices can be changed only on the Mac, and the web app says so if one is missing.
+
+| What happens                                        | What Cake does                                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| The connection is lost for a few seconds            | The microphone stays open. The words come after it, and a turn goes out after the usual pause       |
+| The connection stays away for 15 seconds            | Mutes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
+| A call, Siri or another app takes the microphone    | Opens it again with the retries above. If that fails, voice mode ends and the words stay            |
+| The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again when the page is visible                            |
+| The page is reloaded                                | Voice mode is over. What was not in the composer yet is lost                                        |
 
 ## Spoken answers and background work
 
@@ -184,7 +231,8 @@ An end-of-speech model gets the last 1,000 characters of what was said and the l
 previous reply, at every pause, also when the user goes on talking. Typed text is not sent.
 
 Speech output runs on this Mac and is offline after installation. Remote-backend desktop sessions use the viewing desktop's speech services.
-Browser/headless clients do not offer native voice mode.
+The web app sends the microphone to this Mac and gets the voice from it over its signed-in connection. The Mac keeps that sound in memory, at most the last
+minute of each microphone, and forgets it two minutes after the last request. A server without the desktop app has no voices, so its web app offers no voice mode.
 
 ## Troubleshooting and diagnostics
 
@@ -229,3 +277,28 @@ Nonzero scheduled samples prove audio scheduling, not that the OS output device 
 Check system volume and output selection. Diagnostics do not download models, synthesize
 preview audio or retry the engine. Physical microphone quality and the sound of the voice
 require explicit live validation, not inference from deterministic tests.
+
+## Tests
+
+`widget-conversation-workflow.test.tsx` runs the rules for turns, interruptions, mute and the echo
+twice: with the microphone of a desktop window, and with that of the web app and a Mac that knows only
+what it was sent. It also covers lost connections, a restart of Cake and a second device.
+`voice-mode.test.ts` covers the Mac's side.
+
+`voice-mode-browser.smoke.spec.ts` holds a spoken conversation between a hidden Cake and WebKit at iPad
+size, in a chat and on a board, with the real recognizer and voice. It opens no microphone and plays
+nothing aloud. It prints the times from the end of speech to the message and from the first text to the
+first sound, for both devices, and saves screenshots in `.visual-captures/voice-mode-browser`. It needs
+macOS, both helpers in one directory outside `out/`, and both models:
+
+```sh
+helper_dir="$(mktemp -d)"
+pnpm build:dictation "$helper_dir" && pnpm build:speech "$helper_dir"
+pnpm build:slim
+CAKE_VOICE_TEST_HELPERS="$helper_dir" CAKE_DICTATION_TEST_MODEL=/path/to/parakeet \
+  CAKE_SPEECH_TEST_MODEL=/path/to/phonon/model \
+  pnpm test:electron:run tests/electron/voice-mode-browser.smoke.spec.ts
+```
+
+It does not show how Safari on a real iPad treats the microphone, its echo cancellation, calls or
+Bluetooth.

@@ -136,6 +136,7 @@ import type {
   SpeechOutputRequest,
 } from "../../contracts/speech/speech-output-data";
 
+import type { VoiceDevice } from "../../contracts/speech/voice-mode-data";
 import type { IntegrationCatalogInfo } from "../../contracts/models/catalog";
 
 export interface ClientCommandOptions {
@@ -149,6 +150,18 @@ export type SpeechOutputCommands = CommandGroup<CakeIpcClientService["speechOutp
     consume: (audio: SpeechOutputAudio) => Promise<void>,
     options?: ClientCommandOptions,
   ): Promise<void>;
+};
+
+/** Voice mode of a device that has only the microphone and the speaker. */
+export type VoiceModeCommands = CommandGroup<CakeIpcClientService["voiceMode"]> & {
+  /** Speaks one phrase. After a lost connection it goes on where it was. */
+  speak(
+    text: string,
+    consume: (audio: SpeechOutputAudio) => Promise<void>,
+    options?: ClientCommandOptions,
+  ): Promise<void>;
+  /** Ends voice mode on every other device, and calls back when another one ends this. */
+  hold(device: VoiceDevice, taken: (by: VoiceDevice) => void): () => void;
 };
 
 export type EmbeddedEditorStatus = "missing" | "downloading" | "starting" | "ready" | "failed";
@@ -889,6 +902,7 @@ export interface Client {
   readonly dictation: CommandGroup<CakeIpcClientService["dictation"]>;
   readonly recordedDictation: CommandGroup<CakeIpcClientService["recordedDictation"]>;
   readonly speechOutput: SpeechOutputCommands;
+  readonly voiceMode: VoiceModeCommands;
   readonly desktopHost: CommandGroup<CakeIpcClientService["desktopHost"]>;
   readonly backendConnection: CommandGroup<CakeIpcClientService["backendConnection"]>;
   readonly application: CommandGroup<CakeIpcClientService["application"]>;

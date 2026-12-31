@@ -19,6 +19,7 @@ type VoiceDiagnosticEvent =
   | "recognition-complete"
   | "exit"
   | "interrupt"
+  | "echo"
   | "reply"
   | "synthesis-start"
   | "first-audio"
