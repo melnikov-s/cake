@@ -66,17 +66,19 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
           )}
           <MergeBatchRepair batch={batch} />
           <ul aria-label="Sessions in this batch">
-            {batch.sessions.map(({ sessionId, title, outcome, reason, landedCommit, joinedAt }) => (
+            {batch.sessions.map((session) => (
               <MergeQueueSession
-                key={sessionId}
-                sessionId={sessionId}
-                title={title}
+                key={session.sessionId}
+                sessionId={session.sessionId}
+                title={session.title}
                 facts={[
-                  outcomes[outcome ?? "left"],
-                  joinedAt !== undefined && joinedLabel,
-                  landedCommit && <code className="font-mono">{landedCommit.slice(0, 9)}</code>,
+                  outcomes[session.outcome ?? "left"],
+                  joinedLabel(session),
+                  session.landedCommit && (
+                    <code className="font-mono">{session.landedCommit.slice(0, 9)}</code>
+                  ),
                 ]}
-                note={reason}
+                note={session.reason}
               />
             ))}
           </ul>

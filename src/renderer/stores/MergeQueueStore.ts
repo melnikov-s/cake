@@ -1,7 +1,7 @@
 import { computed, observable, Store } from "r-state-tree";
 import { defaultProjectSettings } from "../../contracts/application/application-data";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
-import type { MergeNowResult } from "../../contracts/worktrees/merge-manager";
+import type { MergeNowResult, ReviewedSession } from "../../contracts/worktrees/merge-manager";
 import type { MergeQueueRestart } from "../../contracts/worktrees/merge-stop-text";
 import {
   failedBefore,
@@ -22,7 +22,7 @@ import {
   type MergeBatchField,
   type MergeBatchTexts,
 } from "../lib/merge-batch-settings";
-import { hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
+import { checkingSince, hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
 import { applyEarlierMergeCheckOutput } from "../reducers/MergeCheckLogReducer";
 import type { AutoMergeStore } from "./AutoMergeStore";
 import type { Client } from "../client/Client";
@@ -32,9 +32,10 @@ import { ToastContext } from "./context/ToastContext";
 
 const emptyQueue: MergeQueue = { projectPaths: [], sessions: [] };
 
-type Decision = "start" | "stop" | "hold" | "return" | "merge-now";
+type Decision = "start" | "add" | "stop" | "hold" | "return" | "merge-now";
 const failureTitles = {
   start: "Could not start the merge queue",
+  add: "Could not add this work",
   stop: "Could not stop the batch",
   hold: "Could not hold or release this work",
   return: "Could not send this work back",
@@ -59,6 +60,10 @@ export class MergeQueueStore extends Store<{
   private readonly batchDrafts = observable(new Map<string, Partial<MergeBatchTexts>>());
   /** Work that the user is about to send back, with the note for it. */
   returning: { readonly sessionIds: readonly string[]; readonly note: string } | undefined;
+  /** Work that the user is about to add to this batch while it runs, as it was then. */
+  adding:
+    | { readonly batchId: string; readonly sessions: ReadonlyArray<ReviewedSession> }
+    | undefined;
   private stepKey: string | undefined;
   /** Of the output before what is loaded. */
   loadingEarlier = false;
@@ -80,6 +85,7 @@ export class MergeQueueStore extends Store<{
       () => {
         this.selected.clear();
         this.returning = undefined;
+        this.adding = undefined;
         this.stepKey = undefined;
         this.mergingNow = undefined;
       },
@@ -315,6 +321,79 @@ export class MergeQueueStore extends Store<{
     return this.decide("start", async (client) => {
       await client.startMergeBatch(projectPath, chosen.length ? sessions : undefined);
       this.selected.clear();
+    });
+  }
+
+  /** Whether batches start without the user or a merge manager. */
+  startsByItself(projectPath: string) {
+    return (
+      this.batchStart(projectPath) === "automatic" && this.managerOf(projectPath) === undefined
+    );
+  }
+
+  /** The running batch, while it can still take work. */
+  private openBatch(projectPath: string) {
+    const { activity, stopping, mergingNow } = this.queue(projectPath);
+    return activity === "merging" || stopping || mergingNow
+      ? undefined
+      : this.runningBatch(projectPath);
+  }
+
+  /** What the user can add to the running batch now: the selection, or everything that waits. */
+  addable(projectPath: string) {
+    if (!this.openBatch(projectPath)) return [];
+    const selection = this.selection(projectPath);
+    return (selection.length ? selection : this.waiting(projectPath)).filter(
+      (session) => !session.held && !session.adding,
+    );
+  }
+
+  askToAdd(projectPath: string) {
+    const batch = this.openBatch(projectPath);
+    const sessions = this.addable(projectPath).flatMap(({ sessionId }) => this.reviewed(sessionId));
+    if (batch && sessions.length) this.adding = { batchId: batch.id, sessions };
+  }
+
+  dropAdding() {
+    if (!this.isPending("add")) this.adding = undefined;
+  }
+
+  /** What joins the batch, and since when the check runs that starts again. Undefined once the batch
+   * takes nothing any more, or none of the work waits as it did. */
+  addReview(projectPath: string) {
+    const { adding } = this;
+    const batch = this.openBatch(projectPath);
+    if (!adding || batch?.id !== adding.batchId) return undefined;
+    const waiting = this.waiting(projectPath);
+    const sessions = adding.sessions.filter(
+      ({ sessionId, commit }) =>
+        this.request(sessionId)?.commit === commit &&
+        waiting.some((item) => item.sessionId === sessionId && !item.held),
+    );
+    const { activity } = this.queue(projectPath);
+    return sessions.length
+      ? {
+          sessions,
+          repairing: activity === "repairing",
+          check: activity === "combining" ? ("none" as const) : checkingSince(batch),
+        }
+      : undefined;
+  }
+
+  addToBatch(projectPath: string) {
+    const { adding } = this;
+    const review = this.addReview(projectPath);
+    if (!adding || !review) return undefined;
+    return this.decide("add", async (client) => {
+      await client.addToMergeBatch(projectPath, {
+        batchId: adding.batchId,
+        sessions: review.sessions,
+      });
+      this.select(
+        review.sessions.map(({ sessionId }) => sessionId),
+        false,
+      );
+      this.adding = undefined;
     });
   }
 

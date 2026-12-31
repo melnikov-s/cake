@@ -277,8 +277,40 @@ const collecting: Scene = {
   work: { workers: [rework], unfinished: ["retry"] },
   batches: earlier,
 };
+/** More work waits while a check runs. */
+const adding: Scene = {
+  automatic: true,
+  queue: {
+    sessions: [
+      { sessionId: "passkey", inBatch: true },
+      { sessionId: "usage", inBatch: true },
+      ...waiting("scroll", "drafts", "retry"),
+    ],
+    activity: "checking",
+    startsAt: now + 21.5 * 60_000,
+  },
+  work: { unfinished: ["libraries"] },
+  batches: [
+    batch({
+      startedBy: "timer",
+      sessions: [inBatch("passkey"), inBatch("usage")],
+      combined: { commit: commit(12), steps: [] },
+      checks: [
+        run({
+          commit: commit(12),
+          sessionIds: ["passkey", "usage"],
+          steps: steps(7, 6.2, 5.1),
+        }),
+      ],
+    }),
+    ...earlier,
+  ],
+};
 const scenes: Record<string, Scene> = {
   waiting: collecting,
+  "add-all": adding,
+  "add-selected": adding,
+  "add-confirm": adding,
   selected: {
     ...collecting,
     automatic: false,

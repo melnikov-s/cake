@@ -40,6 +40,19 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
     waiting.some((session) => !session.held) &&
     (selection.length === 0 || ready.length > 0) &&
     !store.isPending("start");
+  const addable = store.addable(projectPath);
+  // Then the next batch takes what waits anyway, so adding is what the user decides here.
+  const addsFirst = running && store.startsByItself(projectPath);
+  const add = running && (
+    <Button
+      size="sm"
+      variant={addsFirst ? "default" : "outline"}
+      disabled={!addable.length || store.isPending("add")}
+      onClick={() => store.askToAdd(projectPath)}
+    >
+      {`Add ${ready.length ? ready.length : "all"} to current batch`}
+    </Button>
+  );
   if (!running && !waiting.length && !queue.closing?.length) return null;
   const timing = waiting.some((session) => session.chosen)
     ? "Selection starts after this batch"
@@ -81,7 +94,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
       ) : (
         <>
           <ul>
-            {waiting.map(({ sessionId, held, chosen }) => {
+            {waiting.map(({ sessionId, held, chosen, adding, notAdded }) => {
               const title = root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
               const request = store.request(sessionId);
               const hold = store.holdReason(projectPath, sessionId);
@@ -101,21 +114,30 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
                   facts={[
                     held && (hold === undefined ? "Held" : landingHoldLabel(hold)),
                     chosen && "In the next batch",
+                    adding && "Joins the current batch",
                     request?.queuedAt !== undefined && `Joined ${shortDateTime(request.queuedAt)}`,
                     shared &&
                       request?.projectPath &&
                       root.projectCatalogStore.nameForPath(request.projectPath),
                   ]}
+                  note={notAdded !== undefined && `Not in the current batch: ${notAdded}`}
                 />
               );
             })}
           </ul>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {!restarts && (
-              <Button size="sm" disabled={!startable} onClick={() => void store.start(projectPath)}>
+            {addsFirst && add}
+            {!restarts && (!addsFirst || selection.length > 0) && (
+              <Button
+                size="sm"
+                variant={addsFirst ? "outline" : "default"}
+                disabled={!startable}
+                onClick={() => void store.start(projectPath)}
+              >
                 {`Check and merge ${ready.length ? `${ready.length} selected` : "all"}${running ? " next" : ""}`}
               </Button>
             )}
+            {!addsFirst && add}
             <Button
               size="sm"
               variant="outline"

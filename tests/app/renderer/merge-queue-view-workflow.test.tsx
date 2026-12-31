@@ -51,6 +51,10 @@ function setup(settings: Partial<ProjectSettings> = {}) {
     act(publish);
   });
   const startMergeBatch = vi.fn<Commands["startMergeBatch"]>(async () => undefined);
+  const addToMergeBatch = vi.fn<Commands["addToMergeBatch"]>(async (_path, { batchId }) => ({
+    batchId,
+    notAdded: [],
+  }));
   const stopMergeBatch = vi.fn<Commands["stopMergeBatch"]>(async () => undefined);
   const mergeNow = vi.fn<Commands["mergeNow"]>(async () => ({
     outcome: "merging",
@@ -85,6 +89,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
       managedWorktrees: {
         setAutoMerge,
         startMergeBatch,
+        addToMergeBatch,
         stopMergeBatch,
         mergeNow,
         holdMergeWork,
@@ -153,6 +158,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
     user,
     setAutoMerge,
     startMergeBatch,
+    addToMergeBatch,
     stopMergeBatch,
     mergeNow,
     holdMergeWork,
@@ -1459,4 +1465,181 @@ it("shows the holds and the repair of a stopped queue before it merges that now"
   expect(forced.getByText("You chose to merge without the complete check")).toBeTruthy();
   expect(forced.getByText(/Hold overridden for second:.*Wait for the release/)).toBeTruthy();
   expect(forced.getByText("pnpm build")).toBeTruthy();
+});
+
+const nextButtons = () =>
+  part("Next batch")
+    .getAllByRole("button", { name: /^(Add|Check and merge) / })
+    .map((button) => button.textContent);
+/** A check of `first` that began 125 seconds ago. */
+const checkOfFirst = (value: Partial<MergeCheckRun> = {}) =>
+  record({
+    sessions: [{ sessionId: "first", projectPath: cake, title: "first", commit: commits.first }],
+    combined: { commit: "c".repeat(40), steps: [] },
+    checks: [
+      {
+        id: "check",
+        projectPath: cake,
+        command: "pnpm test",
+        of: "batch",
+        commit: "c".repeat(40),
+        sessionIds: ["first"],
+        startedAt: Date.now() - 125_000,
+        ...value,
+      },
+    ],
+  });
+
+it("offers to add work to the running batch in place of the next one, or beside it if the user starts batches", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: waiting("second", "third") });
+  await fixture.open();
+  expect(nextButtons()).toEqual(["Check and merge all"]);
+  const select = () =>
+    fixture.user.click(part("Next batch").getByRole("checkbox", { name: "Select second" }));
+
+  fixture.showBatches(checkOfFirst());
+  fixture.show({
+    sessions: [...batch("first"), ...waiting("second", "third")],
+    activity: "checking",
+  });
+  expect(nextButtons()).toEqual(["Check and merge all next", "Add all to current batch"]);
+  await select();
+  expect(nextButtons()).toEqual(["Check and merge 1 selected next", "Add 1 to current batch"]);
+  await select();
+
+  await act(() => fixture.setAutoMerge(cake, true));
+  expect(nextButtons()).toEqual(["Add all to current batch"]);
+  await select();
+  expect(nextButtons()).toEqual(["Add 1 to current batch", "Check and merge 1 selected next"]);
+  await select();
+
+  // A merge manager decides about the next batch, so what waits does not start by itself.
+  fixture.saveProject({}, "planner");
+  await act(() => fixture.setAutoMerge(cake, true));
+  expect(nextButtons()).toEqual(["Check and merge all next", "Add all to current batch"]);
+});
+
+it("says how much checking time is lost before it adds what waits, without held work", async () => {
+  using fixture = setup();
+  await act(() => fixture.setAutoMerge(cake, true));
+  fixture.showBatches(checkOfFirst());
+  const sessions = [
+    ...batch("first"),
+    ...waiting("second"),
+    { ...waiting("third")[0]!, held: true as const },
+  ];
+  fixture.show({ sessions, activity: "checking" });
+  await fixture.open();
+  const next = part("Next batch");
+  const addAll = () => next.getByRole("button", { name: "Add all to current batch" });
+  const dialog = () => within(screen.getByRole("dialog"));
+  await fixture.user.click(addAll());
+  expect(screen.getByRole("dialog", { name: "Add 1 session to the current batch" })).toBeTruthy();
+  expect(dialog().getByText(/^2m \ds$/)).toBeTruthy();
+  expect(
+    dialog()
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["second"]);
+  await fixture.user.click(dialog().getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fixture.addToMergeBatch).not.toHaveBeenCalled();
+
+  // What failed stays open with the reason, and nothing is lost.
+  await fixture.user.click(addAll());
+  fixture.addToMergeBatch.mockRejectedValueOnce(new Error("Nothing was added: it is merging."));
+  await fixture.user.click(dialog().getByRole("button", { name: "Add and check again" }));
+  expect(fixture.root.toastStore.toasts).toMatchObject([
+    { title: "Could not add this work", message: "Nothing was added: it is merging." },
+  ]);
+  await fixture.user.click(dialog().getByRole("button", { name: "Add and check again" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fixture.addToMergeBatch.mock.calls.at(-1)).toEqual([
+    cake,
+    { batchId: "batch", sessions: [{ sessionId: "second", commit: commits.second }] },
+  ]);
+
+  // Until the batch has it, and if the batch does not take it.
+  fixture.show({
+    sessions: [...batch("first"), { ...waiting("second")[0]!, adding: true }],
+    activity: "checking",
+  });
+  expect(next.getByText("Joins the current batch")).toBeTruthy();
+  expect(addAll()).toHaveProperty("disabled", true);
+  fixture.show({
+    sessions: [
+      ...batch("first"),
+      { ...waiting("second")[0]!, notAdded: "It conflicts with this batch in a.ts." },
+    ],
+    activity: "checking",
+  });
+  expect(
+    next.getByText("Not in the current batch: It conflicts with this batch in a.ts."),
+  ).toBeTruthy();
+});
+
+it.each<{
+  what: string;
+  activity: NonNullable<MergeQueue["activity"]>;
+  running: () => MergeBatchRecord;
+  says: string;
+  button: string;
+}>([
+  {
+    what: "an agent repairs the batch",
+    activity: "repairing",
+    running: () => checkOfFirst({ endedAt: Date.now(), result: "exit" }),
+    says: "The agent keeps working on its repair.",
+    button: "Add to batch",
+  },
+  {
+    what: "no check runs yet",
+    activity: "combining",
+    running: () => record({}),
+    says: "The check has not started yet, so no checking time is lost.",
+    button: "Add to batch",
+  },
+  {
+    what: "Cake does not know when the check began",
+    activity: "checking",
+    running: () => ({ ...checkOfFirst(), combined: undefined }) as MergeBatchRecord,
+    says: "Cake does not know how much checking time is lost.",
+    button: "Add and check again",
+  },
+])("says what adding costs while $what", async ({ activity, running, says, button }) => {
+  using fixture = setup();
+  fixture.showBatches(running());
+  fixture.show({ sessions: [...batch("first"), ...waiting("second")], activity });
+  await fixture.open();
+  await fixture.user.click(
+    part("Next batch").getByRole("button", { name: "Add all to current batch" }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  expect(screen.getByRole("dialog").textContent).toContain(says);
+  expect(dialog.getByRole("button", { name: button })).toBeTruthy();
+});
+
+it("adds nothing once the batch merges, stops or is another one", async () => {
+  using fixture = setup();
+  fixture.showBatches(checkOfFirst());
+  const sessions = [...batch("first"), ...waiting("second")];
+  fixture.show({ sessions, activity: "checking" });
+  await fixture.open();
+  const addAll = () => part("Next batch").getByRole("button", { name: "Add all to current batch" });
+  await fixture.user.click(addAll());
+  const isClosed = () => {
+    const dialog = within(screen.getByRole("dialog", { name: "Nothing was added" }));
+    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
+  };
+  fixture.show({ sessions, activity: "merging" });
+  isClosed();
+  expect(addAll()).toHaveProperty("disabled", true);
+  fixture.show({ sessions, activity: "checking", stopping: true });
+  isClosed();
+  fixture.show({ sessions, activity: "checking" });
+  fixture.showBatches({ ...checkOfFirst(), id: "another" });
+  isClosed();
+  expect(addAll()).toHaveProperty("disabled", false);
+  expect(fixture.addToMergeBatch).not.toHaveBeenCalled();
 });

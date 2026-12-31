@@ -214,15 +214,12 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
           <ul aria-label="Sessions in this batch">
             {members.map(({ sessionId }) => {
               const name = root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
+              const joined = batch?.sessions.find((item) => item.sessionId === sessionId);
               return (
                 <MergeQueueSession
                   key={sessionId}
                   sessionId={sessionId}
-                  facts={[
-                    batch?.sessions.some(
-                      (item) => item.sessionId === sessionId && item.joinedAt !== undefined,
-                    ) && joinedLabel,
-                  ]}
+                  facts={[joined && joinedLabel(joined)]}
                   actions={
                     // A merge that Cake has to finish first cannot lose a session any more.
                     !queue.stopping &&

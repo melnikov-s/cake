@@ -130,6 +130,12 @@ export interface MergeBatchState {
     /** Where the target was when the work was combined. */
     readonly target?: string;
     readonly agent?: BatchAgent;
+    /** Waiting work that somebody adds to it. The batch takes it before it checks or merges again. */
+    readonly adding?: ReadonlyMap<string, "user" | "agent">;
+    /** Why it did not take work that somebody wanted to add, by declaration. */
+    readonly notAdded?: ReadonlyMap<string, string>;
+    /** Nothing of it is left to check or merge, so it takes nothing any more. */
+    readonly ending?: true;
   };
   /** The last batch ended without a verdict on these. Their timer does not start another one. */
   readonly stopped?: {

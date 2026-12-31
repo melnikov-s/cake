@@ -201,7 +201,9 @@ const otherIds: Readonly<Record<string, string>> = {
   "diagnostics.search.batchId": "merge batch",
   "diagnostics.search.turnId": "session turn",
   "worktrees.startMergeBatch.repair.target": "full Git commit ID",
+  "worktrees.addToMergeBatch.batchId": "merge batch",
   "worktrees.mergeNow.batchId": "merge batch",
+  "worktrees.mergeQueue.batchId": "merge batch",
   "worktrees.mergeNow.target": "full Git commit ID",
 };
 /** Fields called only `id`. */

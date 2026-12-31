@@ -294,6 +294,7 @@ const CAKE_CHAT_OPERATIONS = [
 const MERGE_QUEUE_OPERATIONS = [
   "worktrees.mergeQueue",
   "worktrees.startMergeBatch",
+  "worktrees.addToMergeBatch",
   "worktrees.requestCorrection",
   "worktrees.stopMergeBatch",
   "worktrees.holdMergeWork",

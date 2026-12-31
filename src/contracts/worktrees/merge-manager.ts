@@ -63,6 +63,28 @@ export const StartMergeBatchInput = Schema.Struct({
 });
 export interface StartMergeBatchInput extends Schema.Schema.Type<typeof StartMergeBatchInput> {}
 
+/** Waiting work for the batch that runs. The ID says which one, because it can end meanwhile. */
+export const AddToMergeBatchInput = Schema.Struct({
+  batchId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  sessions: StartMergeBatchInput.fields.sessions,
+});
+export interface AddToMergeBatchInput extends Schema.Schema.Type<typeof AddToMergeBatchInput> {}
+export const AddToMergeBatchResult = Schema.Struct({
+  batchId: Schema.String,
+  /** What stays in the queue. The batch can also still leave out what conflicts with it. */
+  notAdded: Schema.Array(Schema.Struct({ sessionId: SessionId, reason: Schema.String })),
+});
+export interface AddToMergeBatchResult extends Schema.Schema.Type<typeof AddToMergeBatchResult> {}
+
+/** At most one of them. */
+export const InspectMergeQueueInput = Schema.Struct({
+  /** Everything about this batch. */
+  batchId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
+  /** The latest batches in short. */
+  history: Schema.optionalKey(Schema.Boolean),
+});
+export interface InspectMergeQueueInput extends Schema.Schema.Type<typeof InspectMergeQueueInput> {}
+
 export const StopMergeBatchInput = Schema.Struct({ reason: Schema.optionalKey(Reason) });
 export interface StopMergeBatchInput extends Schema.Schema.Type<typeof StopMergeBatchInput> {}
 
@@ -213,7 +235,7 @@ export const ManagedMergeQueue = Schema.Struct({
   stopped: MergeQueue.fields.stopped,
   /** Who works for this queue, and who still works on something that joins it. */
   work: Schema.optionalKey(MergeQueueWork),
-  /** The latest batches of this repository, newest first. One without `endedAt` runs now. */
+  /** The running batch, or else the last one. Others only on request. One without `endedAt` runs. */
   batches: Schema.Array(MergeBatchRecord),
 });
 export interface ManagedMergeQueue extends Schema.Schema.Type<typeof ManagedMergeQueue> {}
@@ -228,9 +250,10 @@ export interface RestartMergeQueueResult extends Schema.Schema.Type<
 > {}
 
 export interface MergeQueueControl {
-  inspect(): Promise<ManagedMergeQueue>;
+  inspect(input: InspectMergeQueueInput): Promise<ManagedMergeQueue>;
   runCommand(input: RunMergeCommandInput): Promise<StartMergeBatchResult>;
   startBatch(input: StartMergeBatchInput): Promise<StartMergeBatchResult>;
+  addToBatch(input: AddToMergeBatchInput): Promise<AddToMergeBatchResult>;
   requestCorrection(input: RequestCorrectionInput): Promise<void>;
   rejectWork(input: RejectMergeWorkInput): Promise<void>;
   stopBatch(input: StopMergeBatchInput): Promise<void>;

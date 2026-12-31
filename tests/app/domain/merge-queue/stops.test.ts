@@ -46,6 +46,7 @@ const readQueue = Effect.fn("readQueue")(function* (cake: Cake, root: string) {
       inspect: () => run(inspect),
       runCommand: unused,
       startBatch: unused,
+      addToBatch: unused,
       requestCorrection: unused,
       rejectWork: unused,
       stopBatch: unused,

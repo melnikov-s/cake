@@ -1,6 +1,8 @@
 import { Clock, Effect, SubscriptionRef } from "effect";
 import type { AutoMergeRequest, MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type {
+  AddToMergeBatchInput,
+  AddToMergeBatchResult,
   HoldMergeWorkInput,
   MergeNowInput,
   MergeNowResult,
@@ -336,6 +338,141 @@ const select = Effect.fn("MergeQueue.select")(function* (
   return { batchId: selected.batchId };
 });
 
+/**
+ * Waiting work for the batch that runs, which takes it before it checks or merges again. The batch
+ * itself goes on, so its sessions, agent and repairs stay, and no other batch can start in between.
+ */
+export const addToBatch = Effect.fn("MergeQueue.addToBatch")(function* (
+  decider: MergeQueueDecider,
+  { batchId, sessions }: AddToMergeBatchInput,
+) {
+  const project = yield* authorizeBeyondBatch(decider);
+  if (decider.by !== "user" && batchStartOf(project) === "manual")
+    return yield* refuse(
+      "Nothing was added. In this project only the user decides what merges together (mergeBatchStart is manual). Tell the user what is ready and which sessions you would add.",
+    );
+  const repository = yield* repositoryOf(decider.projectPath);
+  const ended =
+    "that batch is not running any more, so this work waits for the next one. Look at the queue again";
+  const before = yield* batchOf(repository);
+  if (before?.running?.batchId !== batchId) return yield* refuse(`Nothing was added: ${ended}.`);
+  const inBatch = before.running.requestIds;
+  const members = Effect.map((yield* SessionFamilyStorage).state(), ({ autoMergeRequests = [] }) =>
+    autoMergeRequests.filter((item) => inBatch.has(operationIdOf(item))),
+  );
+  const projectPaths = (yield* members).flatMap((item) => item.projectPath ?? []);
+  if (decider.by !== "user" && projectPaths.some((path) => path !== decider.projectPath))
+    return yield* refuse(
+      "Nothing was added: the batch also has work of another project, so only the user can add to it.",
+    );
+  // No merge of the batch can begin until this is decided, and one that did ends first.
+  return yield* whileSwitchHeld(
+    [...projectPaths, decider.projectPath],
+    Effect.gen(function* () {
+      const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+      const batch = batches.find((item) => item.id === batchId);
+      if (!batch)
+        return yield* refuse(
+          "Nothing was added: the merge manager only runs a command there. Nothing merges with it.",
+        );
+      if (batch.startedBy === "manager" && batch.repair)
+        return yield* refuse(
+          "Nothing was added: the merge manager repairs exactly the work of this batch.",
+        );
+      const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+      const nameOf = (sessionId: string) =>
+        decider.by === "user" ? `“${titleOf(spawnedSessions, sessionId)}”` : sessionId;
+      const problems: string[] = [];
+      /** What the queue shows. A hold shows its own reason. */
+      const reasons = new Map<string, string>();
+      const notAdded: Array<AddToMergeBatchResult["notAdded"][number]> = [];
+      const adding = new Map<string, "user" | "agent">();
+      const beside = (yield* batchOf(besideKey(repository)))?.running?.requestIds;
+      const now = yield* batchOf(repository);
+      for (const reviewed of sessions) {
+        const { sessionId } = reviewed;
+        const { work, problem } = yield* reviewedWork(decider, reviewed);
+        if (!work) {
+          problems.push(`${nameOf(sessionId)}: ${problem}`);
+          continue;
+        }
+        const id = operationIdOf(work.request);
+        if (now?.running?.requestIds.has(id)) continue;
+        const standing = yield* standingOf(work.request);
+        const reason =
+          standing.status !== "eligible"
+            ? standing.reason
+            : work.record.baseBranch !== batch.targetBranch
+              ? `It merges into ${work.record.baseBranch}, and this batch into ${batch.targetBranch}.`
+              : now?.now?.requestIds.has(id) || beside?.has(id)
+                ? "It merges now, without this batch."
+                : decider.by !== "user" &&
+                    now?.selected?.by === "user" &&
+                    now.selected.requestIds.has(id)
+                  ? "The user chose it for the next batch."
+                  : undefined;
+        if (reason) {
+          notAdded.push({ sessionId, reason });
+          if (standing.status !== "held" || !standing.onPurpose) reasons.set(id, reason);
+        } else adding.set(id, originOf(decider));
+      }
+      if (problems.length)
+        return yield* refuse(
+          `Nothing was added. ${decider.by === "user" ? "Look at" : "Inspect"} the queue again, then choose again.\n${problems.join("\n")}`,
+        );
+      if (!adding.size && notAdded.length)
+        return yield* refuse(
+          `Nothing was added.\n${notAdded.map(({ sessionId, reason }) => `${nameOf(sessionId)}: ${reason}`).join("\n")}`,
+        );
+      const records = yield* (yield* ManagedWorktrees).records();
+      const isMerged = (yield* members).every((request) =>
+        receiptIn(
+          records.find((item) => item.worktreePath === request.workspacePath),
+          request,
+        ),
+      );
+      const refusal = yield* SubscriptionRef.modify(
+        (yield* WorktreeLandingCoordinator).state,
+        (state): readonly [string | undefined, WorktreeLandingCoordinatorState] => {
+          const current = state.mergeBatches?.get(repository);
+          const running = current?.running;
+          if (running?.batchId !== batchId || running.ending || isMerged) return [ended, state];
+          if (running.stoppedBy)
+            return ["the batch was stopped. This work waits for the next one", state];
+          if (running.mergeNow || running.activity === "merging")
+            return ["the batch is already merging. This work waits for the next one", state];
+          return [
+            undefined,
+            {
+              ...state,
+              mergeBatches: new Map(state.mergeBatches).set(repository, {
+                ...current,
+                running: {
+                  ...running,
+                  adding: new Map([...(running.adding ?? []), ...adding]),
+                  notAdded: new Map([
+                    ...[...(running.notAdded ?? [])].filter(([id]) => !adding.has(id)),
+                    ...reasons,
+                  ]),
+                },
+              }),
+            },
+          ];
+        },
+      );
+      if (refusal) return yield* refuse(`Nothing was added: ${refusal}.`);
+      yield* Effect.logInfo("Work added to the running merge batch", {
+        batchId,
+        by: decider.by,
+        projectPath: decider.projectPath,
+        operationIds: [...adding.keys()],
+        notAdded,
+      });
+      return { batchId, notAdded } satisfies AddToMergeBatchResult;
+    }),
+  );
+});
+
 /** Why this plan would let something count that nobody checked, or nothing. */
 const recheckProblems = (
   { commit, steps }: MergeRecheck,
@@ -653,11 +790,12 @@ const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
         (item) =>
           item.joinedAt !== undefined &&
           item.outcome === undefined &&
+          item.addedBy !== "user" &&
           !joinedSessionIds.includes(item.sessionId),
       );
       if (unseen.length)
         return yield* refuse(
-          `Nothing changed: waiting work has joined this batch after a repair, and would merge too: ${unseen
+          `Nothing changed: waiting work has joined this batch, and would merge too: ${unseen
             .map(({ sessionId, title }) =>
               decider.by === "user" ? `“${title}”` : `“${title}” (${sessionId})`,
             )

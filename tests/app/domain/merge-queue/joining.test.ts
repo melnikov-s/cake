@@ -405,7 +405,7 @@ it("does not merge work now that joined unless the user has seen that", async ()
       yield* cake.until(() => project.ran("build").length === 1);
       const batch = yield* runningBatch(cake);
       expect(yield* why(cake.user.mergeNow(batch))).toContain(
-        "waiting work has joined this batch after a repair, and would merge too: “later work”",
+        "waiting work has joined this batch, and would merge too: “later work”",
       );
       expect((yield* cake.pass)?.activity).toBe("checking");
       yield* cake.user.mergeNow({ ...batch, joinedSessionIds: ["later"] });

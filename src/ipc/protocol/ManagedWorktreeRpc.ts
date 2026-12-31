@@ -15,6 +15,8 @@ import {
   WorktreeLandingError,
 } from "../../contracts/worktrees/worktree-landing-data";
 import {
+  AddToMergeBatchInput,
+  AddToMergeBatchResult,
   HoldMergeWorkInput,
   MergeNowInput,
   MergeNowResult,
@@ -70,6 +72,11 @@ export const ManagedWorktreeRpc = RpcGroup.make(
   Rpc.make("managedWorktrees.setAutoMerge", {
     payload: { projectPath: Schema.NonEmptyString, enabled: Schema.Boolean },
     success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
+  Rpc.make("managedWorktrees.addToMergeBatch", {
+    payload: { projectPath: Schema.NonEmptyString, ...AddToMergeBatchInput.fields },
+    success: AddToMergeBatchResult,
     error: WorktreeLandingError,
   }),
   Rpc.make("managedWorktrees.stopMergeBatch", {

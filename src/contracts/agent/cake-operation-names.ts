@@ -64,8 +64,8 @@ const operations = {
     templates.restore templates.save update-from-template
   `,
   worktrees: `
-    assignQueueRepair discard holdMergeWork merge merge-and-resolve mergeNow mergeQueue
-    proposeSquashMessage rebase rejectMergeWork reportReadiness requestCorrection
+    addToMergeBatch assignQueueRepair discard holdMergeWork merge merge-and-resolve mergeNow
+    mergeQueue proposeSquashMessage rebase rejectMergeWork reportReadiness requestCorrection
     restartMergeQueue runMergeCommand setMergeBatchStart startMergeBatch stopMergeBatch
   `,
 };

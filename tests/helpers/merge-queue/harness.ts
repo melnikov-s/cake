@@ -27,6 +27,7 @@ import type {
   MergeQueue,
 } from "../../../src/contracts/worktrees/auto-merge";
 import type {
+  InspectMergeQueueInput,
   MergeNowInput,
   ReviewedSession,
   StartMergeBatchInput,
@@ -491,6 +492,8 @@ export function makeMergeQueueHarness(
       /** What the user does in the Merge queue view. */
       user: {
         start: (...sessions: ReviewedSession[]) => decisions.startBatch(user, { sessions }),
+        add: (batchId: string, ...sessions: ReviewedSession[]) =>
+          decisions.addToBatch(user, { batchId, sessions }),
         stop: decisions.stopBatch(user),
         mergeNow: (input: MergeNowInput) => decisions.mergeNow(user, input),
         hold: (sessionIds: string[], held: boolean, reason?: string) =>
@@ -521,6 +524,9 @@ export function makeMergeQueueHarness(
         ) => Effect.flatMap(mergeManager.deciderOf(caller), act);
         return {
           inspect: mergeManager.inspect(caller),
+          inspectBatches: (input: InspectMergeQueueInput) => mergeManager.inspect(caller, input),
+          add: (batchId: string, ...sessions: ReviewedSession[]) =>
+            decide((decider) => decisions.addToBatch(decider, { batchId, sessions })),
           diagnose: (command: string, ...sessions: ReviewedSession[]) =>
             decide((decider) => decisions.runCommand(decider, { command, sessions })),
           repair: (target: string, patch: string, ...sessions: ReviewedSession[]) =>

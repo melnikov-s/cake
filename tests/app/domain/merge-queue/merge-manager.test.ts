@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
+import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import { expectUntouched } from "../../../helpers/merge-queue/crash";
-import { settled, why as refusal } from "../../../helpers/merge-queue/harness";
+import { fresh, settled, why as refusal } from "../../../helpers/merge-queue/harness";
 import { fixBroken, setup } from "../../../helpers/merge-queue/memory";
 
 /** A project whose user chose a session that decides what merges. */
@@ -452,4 +453,62 @@ it.each([
     }),
   );
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+});
+
+it("answers with the running batch and all work, and with other batches only on request", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("done", { "done.txt": "done\n" });
+      yield* cake.until(settled);
+    }),
+  );
+  // What this Cake has checked over time, with long error texts.
+  const saved = JSON.parse(project.savedQueue() ?? "");
+  const [done] = saved.data.batches;
+  saved.data.batches = Array.from({ length: 12 }, (_, index) => ({
+    ...done,
+    id: `batch-${index}`,
+    checks: Array.from({ length: 6 }, (_, round) => ({
+      ...done.checks[0],
+      id: `check-${index}-${round}`,
+      commit: round === 5 ? done.combined.commit : `earlier-${round}`,
+      error: "x".repeat(2_000),
+    })),
+    sessions: done.sessions.map((item: object) => ({ ...item, reason: "y".repeat(2_000) })),
+  }));
+  project.saveQueue(JSON.stringify(saved));
+  project.hold();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const chat = cake.as(projectChatSessionId(project.root));
+      const [last, ...others] = (yield* chat.inspect).batches;
+      expect(last).toMatchObject({ id: "batch-0", checks: [{ id: "check-0-5" }] });
+      expect(others).toEqual([]);
+
+      yield* cake.startWorker("worker");
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until((queue) => queue?.activity === "checking");
+      const names = Array.from({ length: 20 }, (_, index) => `waiting-${index}`);
+      for (const name of names) yield* cake.join(name, { [`${name}.txt`]: "work\n" }, fresh);
+      const queue = yield* chat.inspect;
+      expect(queue.batches).toMatchObject([{ sessions: [{ sessionId: "alpha" }] }]);
+      expect(queue.batches[0]).not.toHaveProperty("endedAt");
+      expect(queue.sessions.map(({ sessionId }) => sessionId)).toEqual(["alpha", ...names]);
+      for (const { sessionId, commit } of queue.sessions)
+        expect(commit).toBe((yield* cake.request(sessionId))?.commit);
+      // An agent gets at most 24,000 characters of a result.
+      expect(JSON.stringify(queue).length).toBeLessThan(24_000);
+
+      const history = yield* chat.inspectBatches({ history: true });
+      expect(history.batches).toHaveLength(10);
+      expect(history.batches.every(({ checks }) => checks.length === 0)).toBe(true);
+      expect(JSON.stringify(history).length).toBeLessThan(24_000);
+      const { batches } = yield* chat.inspectBatches({ batchId: "batch-3" });
+      expect(batches).toMatchObject([{ id: "batch-3", checks: { length: 6 } }]);
+      expect(yield* refusal(chat.inspectBatches({ batchId: "none" }))).toContain(
+        "no batch with that ID",
+      );
+    }),
+  );
 });

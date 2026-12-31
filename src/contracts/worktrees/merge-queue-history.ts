@@ -222,8 +222,10 @@ export const MergeBatchRecord = Schema.Struct({
       landedCommit: Schema.optionalKey(Schema.String),
       reason: Schema.optionalKey(Schema.String),
       checkId: Schema.optionalKey(Schema.String),
-      /** It waited while the batch ran, and joined it after a repair. */
+      /** It waited while the batch ran, and joined it then. */
       joinedAt: Schema.optionalKey(Milliseconds),
+      /** Who added it. Absent if Cake let it join after a repair. */
+      addedBy: Schema.optionalKey(Schema.Literals(["user", "agent"])),
     }),
   ),
   checks: Schema.Array(MergeCheckRun),

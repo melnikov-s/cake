@@ -1,7 +1,12 @@
-import { Clock, DateTime, Effect, SubscriptionRef } from "effect";
+import { Clock, DateTime, Effect, Struct, SubscriptionRef } from "effect";
 import { mergesDirectly } from "../../contracts/session-families/session-family-document";
 import type { AutoMergeRequest, MergeQueue } from "../../contracts/worktrees/auto-merge";
-import type { ManagedMergeQueue, MergeQueueControl } from "../../contracts/worktrees/merge-manager";
+import type {
+  InspectMergeQueueInput,
+  ManagedMergeQueue,
+  MergeQueueControl,
+} from "../../contracts/worktrees/merge-manager";
+import { groupRuns, type MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
 import { workingSessionsLabel } from "../../utils/next-merge-batch";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -104,8 +109,50 @@ const nextBatchOf = (queue: MergeQueue, now: number) => {
   return queue.activity ? "Starts after the running batch" : "Starting";
 };
 
-/** Everything somebody needs to decide, except the changes themselves, which are in Git. */
-export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: MergeManagerCaller) {
+const SHOWN_REASON = 300;
+const short = (text: string) =>
+  text.length > SHOWN_REASON ? `${text.slice(0, SHOWN_REASON)}…` : text;
+/** What came of a batch. Its ID leads to the rest. */
+const inShort = (batch: MergeBatchRecord): MergeBatchRecord => ({
+  ...Struct.pick(batch, [
+    "id",
+    "repository",
+    "projectPaths",
+    "targetBranch",
+    "startedBy",
+    "startedAt",
+    "endedAt",
+  ]),
+  ...(batch.problem
+    ? {
+        problem: {
+          ...Struct.omit(batch.problem, ["output"]),
+          detail: short(batch.problem.detail),
+        },
+      }
+    : null),
+  sessions: batch.sessions.map((item) =>
+    Struct.pick(item, ["sessionId", "projectPath", "title", "commit", "outcome"]),
+  ),
+  checks: [],
+});
+/** What ran last on the commit that would merge, and the check that stopped the batch. */
+const lastChecksOf = ({ checks, combined, problem }: MergeBatchRecord) => {
+  const rounds = groupRuns(checks);
+  const current = rounds.filter((runs) =>
+    runs.some((run) => run.commit === combined?.commit || run.id === problem?.checkId),
+  );
+  return (current.length ? current : rounds.slice(-1)).flat();
+};
+
+/**
+ * Everything somebody needs to decide, except the changes themselves, which are in Git. Older
+ * batches and the details of one are only shown on request, because they outgrow a tool result.
+ */
+export const inspect = Effect.fn("MergeManager.inspect")(function* (
+  caller: MergeManagerCaller,
+  { batchId, history: wantsHistory }: InspectMergeQueueInput = {},
+) {
   const decider = yield* deciderOf(caller);
   const known = (yield* ApplicationState)
     .snapshot()
@@ -119,6 +166,28 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
   const repository = yield* repositoryOf(project.path);
   const batch = state.mergeBatches?.get(repository);
+  const recorded = (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.filter(
+    (item) => item.repository === repository,
+  );
+  if (batchId !== undefined && wantsHistory)
+    return yield* refuse("Pass either batchId or history.");
+  const named = recorded.filter((item) => item.id === batchId);
+  if (batchId !== undefined && !named.length)
+    return yield* refuse("This queue has no batch with that ID. history: true lists the latest.");
+  const runs = recorded.filter((item) => item.endedAt === undefined);
+  const batches =
+    batchId !== undefined
+      ? named
+      : wantsHistory
+        ? recorded.slice(0, INSPECTED_BATCHES).map((item) => inShort(item))
+        : (runs.length ? runs : recorded.slice(0, 1)).map((item) => ({
+            ...item,
+            checks: lastChecksOf(item),
+            sessions: item.sessions.map((session) =>
+              session.reason ? { ...session, reason: short(session.reason) } : session,
+            ),
+          }));
+  const isAboutBatches = batchId !== undefined || wantsHistory === true;
   const latest = new Map<string, AutoMergeRequest>();
   for (const request of document.autoMergeRequests ?? [])
     if (request.projectPath === project.path) latest.set(request.sessionId, request);
@@ -154,13 +223,19 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
         ? undefined
         : standing.reason
       : request.message;
+    const adding = batch?.running?.adding?.has(operationId)
+      ? "Added to the running batch, which takes it before it checks or merges again."
+      : undefined;
+    const notAdded = batch?.running?.notAdded?.get(operationId);
     sessions.push({
       sessionId: request.sessionId,
       title:
         document.spawnedSessions.find((item) => item.sessionId === request.sessionId)?.title ??
         request.sessionId,
       status,
-      ...(reason ? { reason } : null),
+      ...((reason ?? adding ?? notAdded)
+        ? { reason: reason ?? adding ?? `Not added to the running batch: ${notAdded}` }
+        : null),
       commit: request.commit,
       worktreePath: request.workspacePath,
       baseBranch: record.baseBranch,
@@ -184,7 +259,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
     projectPath: project.path,
     batchStart: batchStartOf(project),
     checkCommand: mergeCheckOf(project)?.script ?? "",
-    sessions,
+    sessions: isAboutBatches ? [] : sessions,
     ...(nextBatch ? { nextBatch } : null),
     ...(batch?.running ? { activity: batch.running.activity } : null),
     ...(problem ? { problem } : null),
@@ -195,9 +270,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
       (decider.by === "batch-agent" || batchStartOf(project) === "automatic"),
     ...(batch?.stopped && !batch.running ? { stopped: batch.stopped.by ?? "problem" } : null),
     ...(work ? { work } : null),
-    batches: (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches
-      .filter((item) => item.repository === repository)
-      .slice(0, INSPECTED_BATCHES),
+    batches,
   };
   return queue;
 });
@@ -207,6 +280,7 @@ type ManagerServices = Effect.Services<
     | typeof inspect
     | typeof decisions.runCommand
     | typeof decisions.startBatch
+    | typeof decisions.addToBatch
     | typeof decisions.returnWork
     | typeof decisions.stopBatch
     | typeof decisions.rejectWork
@@ -225,9 +299,10 @@ export const makeMergeQueueControl = (
     act: (decider: MergeQueueDecider) => Effect.Effect<A, E, R>,
   ) => run(Effect.flatMap(deciderOf(caller), act));
   return {
-    inspect: () => run(inspect(caller)),
+    inspect: (input) => run(inspect(caller, input)),
     runCommand: (input) => decide((decider) => decisions.runCommand(decider, input)),
     startBatch: (input) => decide((decider) => decisions.startBatch(decider, input)),
+    addToBatch: (input) => decide((decider) => decisions.addToBatch(decider, input)),
     requestCorrection: ({ instructions, ...reviewed }) =>
       decide((decider) =>
         decisions.returnWork(decider, { sessions: [reviewed], note: instructions }),

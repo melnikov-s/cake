@@ -321,10 +321,25 @@ export const settle = (
 export const join = Effect.fn("MergeBatchHistory.join")(function* (
   batchId: string,
   sessions: ReadonlyArray<Omit<Session, "joinedAt">>,
+  /** Repairs of earlier batches that the batch takes along, or leaves out, because of this work. */
+  carried: ReadonlyArray<CarriedRepair> = [],
 ) {
   const joinedAt = yield* Clock.currentTimeMillis;
   yield* change(batchId, (batch) => ({
     ...batch,
+    projectPaths: [
+      ...new Set([...batch.projectPaths, ...sessions.map(({ projectPath }) => projectPath)]),
+    ],
+    ...(carried.length
+      ? {
+          carriedRepairs: [
+            ...(batch.carriedRepairs ?? []).filter((item) =>
+              carried.every(({ batchId }) => batchId !== item.batchId),
+            ),
+            ...carried,
+          ],
+        }
+      : null),
     sessions: [
       ...batch.sessions.filter((item) =>
         sessions.every(({ sessionId }) => sessionId !== item.sessionId),

@@ -1,4 +1,6 @@
 import type {
+  AddToMergeBatchInput,
+  AddToMergeBatchResult,
   HoldMergeWorkInput,
   MergeNowInput,
   MergeNowResult,
@@ -482,6 +484,12 @@ interface ManagedWorktreeCommands {
     input: MergeCheckLogTarget & { readonly before: number },
     options?: ClientCommandOptions,
   ): Promise<MergeCheckOutput>;
+  /** Waiting work for the batch that runs, which then checks again. */
+  addToMergeBatch(
+    projectPath: string,
+    input: AddToMergeBatchInput,
+    options?: ClientCommandOptions,
+  ): Promise<AddToMergeBatchResult>;
   stopMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
   /** Merges the running batch or waiting work without the complete check. */
   mergeNow(

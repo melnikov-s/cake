@@ -1,8 +1,11 @@
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { Schema } from "effect";
 import {
+  AddToMergeBatchInput,
+  AddToMergeBatchResult,
   AssignQueueRepairInput,
   HoldMergeWorkInput,
+  InspectMergeQueueInput,
   ManagedMergeQueue,
   RejectMergeWorkInput,
   type MergeQueueControl,
@@ -30,22 +33,27 @@ export function createCakeMergeQueueOperations(
       summary: "Merge queue: inspect finished work and batch results",
       guidance: [
         deciderOnly,
+        "Without input: what the queue does now, all of its work, and in batches the running batch, or else the last one, with its last check only. history: true lists the latest batches without their checks. batchId returns all of one batch, with every check. Both leave out sessions, which are only current without input.",
         "Project Chat can always read this. decides says whether you may also act, and mayStart whether you may start a batch. With batchStart manual only the user can.",
         "waiting: can start now. held: keeps its place, reason says why it cannot start. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. merging-directly: merges now without the queue. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
         "To review, read the changes in worktreePath, for example git diff <baseBranch>...<commit>, and the session's own report with sessions.read. Reading only: never commit, rebase or merge there.",
         "mergeDirectly: Project Chat set it with sessions.set-merge-directly, so the work leaves the queue and merges without its check once nothing holds it.",
         "nextBatch: what this queue waits for and when it starts at the latest. A free automatic queue starts when nobody else is working toward it, at the ready-session trigger, or at the deadline, whichever comes first. worktrees.startMergeBatch does not wait.",
         "validationClaimed is the session's own claim. finding is what Cake found in your last batch with this commit: a replay conflict. A failed manager check stops the combination without assigning blame.",
-        "work: sessions that repair something for the queue, sessions still at work that join it, and work that nobody repairs. batches: the latest ones with each check, its failed tests and its steps, each with logPath, the file with its output. logPath of the check itself: one file for all of its steps. A batch without endedAt runs now. estimate comes from earlier runs and is no promise.",
+        "work: sessions that repair something for the queue, sessions still at work that join it, and work that nobody repairs. batches: each check has its failed tests and its steps, each with logPath, the file with its output. logPath of the check itself: one file for all of its steps. A batch without endedAt runs now. estimate comes from earlier runs and is no promise.",
         "problem says why the queue stopped: detail is the cause as far as Cake knows it and how it happened, fix what has to happen first (needsUser: only the user can), resumes that it then goes on by itself, merged what had merged before, output the end of the raw output. A check's error is the first one that Cake recognizes in its output, and slept how many milliseconds the Mac slept.",
         "problem.checkId is the failed check in batches. commit is the exact commit that a check ran on, and its result counts for no other. retry: only the tests that had just failed ran again. decisions: steps that the batch agent let count without a complete run, from which commit and why. unreliable: what failed and then passed on the same commit.",
-        "activity repairing: the check failed, and the session in agent of the running batch decides how it goes on. earlierAgents: sessions that repaired another failure of the batch before, with their repair. joinedAt of a session in batches: it waited while the batch ran, and joined it after a repair. openRepair: what was repaired in a batch and has not merged, as git diff <from> <commit>, made with sessionIds. carriedRepairs: what a later batch of that work did with it. applied: it is in what merges. problem: why it is left out.",
+        "activity repairing: the check failed, and the session in agent of the running batch decides how it goes on. earlierAgents: sessions that repaired another failure of the batch before, with their repair. joinedAt of a session in batches: it waited while the batch ran, and joined it then. addedBy: who added it; without it, Cake let it join after a repair. openRepair: what was repaired in a batch and has not merged, as git diff <from> <commit>, made with sessionIds. carriedRepairs: what a later batch of that work did with it. applied: it is in what merges. problem: why it is left out.",
       ],
-      inputSchema: Schema.Struct({}),
+      inputSchema: InspectMergeQueueInput,
       outputSchema: ManagedMergeQueue,
-      examples: [{}],
+      examples: [{}, { input: { history: true } }, { input: { batchId: "batch-id" } }],
       result: "The project's finished work, what the queue does now, and your last batch's result.",
-      execute: () => control.inspect(),
+      // The end of the work that waits must never be missing.
+      truncateResultText: false,
+      execute: (input) =>
+        // SAFETY: CakeOperationRegistry parsed this input with InspectMergeQueueInput.
+        control.inspect(input as InspectMergeQueueInput),
     },
     {
       command: "worktrees.startMergeBatch",
@@ -81,6 +89,38 @@ export function createCakeMergeQueueOperations(
       execute: (input) =>
         // SAFETY: CakeOperationRegistry parsed this input with StartMergeBatchInput.
         control.startBatch(input as StartMergeBatchInput),
+    },
+    {
+      command: "worktrees.addToMergeBatch",
+      topic: "worktrees",
+      summary: "Merge queue: add waiting work to the running batch",
+      guidance: [
+        deciderOnly,
+        "One step: do not stop the batch and start another one for this. The batch goes on with its sessions, its agent and its repairs, and nothing merges on a check from before the work was added.",
+        "Pass batchId of the batch in worktrees.mergeQueue that runs now, and the waiting sessions that you reviewed, each with its full commit ID. If one of them changed or left, or the batch ended, stops or already merges, nothing is added and the error says why.",
+        "It restarts a running check, so the checking time until now is lost. While an agent repairs the batch, its repair stays and the work joins before the next check.",
+        "Held work stays out: see notAdded. Work that conflicts with the batch or its repair stays out too, which Cake finds out after this call. It keeps its place for the next batch, and its reason in worktrees.mergeQueue says why. If nothing fits, the check goes on.",
+        "Refused while batchStart is manual: then only the user adds work. Refused if the batch has work of another project. A batch agent cannot use this.",
+      ],
+      inputSchema: AddToMergeBatchInput,
+      outputSchema: AddToMergeBatchResult,
+      examples: [
+        {
+          input: {
+            batchId: "running-batch-id",
+            sessions: [
+              {
+                sessionId: "reviewed-session-id",
+                commit: "2c77633c5a1f0d9b8e4a6f7c3b2d1e0f9a8b7c6d",
+              },
+            ],
+          },
+        },
+      ],
+      result: "The running batch, and what stays out of it already now. Not proof of a merge.",
+      execute: (input) =>
+        // SAFETY: CakeOperationRegistry parsed this input with AddToMergeBatchInput.
+        control.addToBatch(input as AddToMergeBatchInput),
     },
     {
       command: "worktrees.runMergeCommand",

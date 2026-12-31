@@ -10,9 +10,10 @@ import * as worktreeChanges from "../../src/domain/worktrees/worktreeChanges";
 import { makeGitLive } from "../../src/services/git/GitLive";
 import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
 import { git } from "../helpers/merge-queue/gitRepository";
-import { lastCheck, messages, settled } from "../helpers/merge-queue/harness";
+import { fresh, lastCheck, messages, runningBatch, settled } from "../helpers/merge-queue/harness";
 import { fixBroken } from "../helpers/merge-queue/memory";
 import {
+  cleanedUp,
   crashBeforeMainMoves,
   refuseMerge,
   setup,
@@ -772,4 +773,37 @@ it("puts waiting work under the repair of a batch, and leaves out what conflicts
   ]);
   expect(project.read("fix.txt")).toBe("fix\n");
   expect(project.status()).toBe("");
+});
+
+it("tries added work beside a running check, which only ends for work that fits", async () => {
+  const project = setup();
+  project.hold();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.startWorker("worker");
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      const { batchId } = yield* runningBatch(cake);
+      yield* cake.join("clash", { "alpha.txt": "from clash\n" }, fresh);
+      yield* cake.user.add(batchId, yield* cake.reviewed("clash"));
+      const queue = yield* cake.until(
+        (item) => item?.sessions.some(({ notAdded }) => notAdded !== undefined) === true,
+      );
+      expect(queue?.sessions.find(({ sessionId }) => sessionId === "clash")?.notAdded).toBe(
+        "It conflicts with this batch in alpha.txt.",
+      );
+      expect((yield* lastCheck(cake)).result).toBeUndefined();
+      expect(project.checks()).toHaveLength(1);
+      yield* cake.join("fits", { "fits.txt": "fits\n" }, fresh);
+      yield* cake.user.add(batchId, yield* cake.reviewed("fits"));
+      yield* cake.until(() => project.checks().length === 2);
+      expect(project.subjects()).toEqual(["Base"]);
+      yield* cake.user.hold(["clash"], true, "Only this batch");
+      project.release();
+      yield* cake.until(() => project.subjects().length === 3);
+      yield* cleanedUp(project);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of fits", "Work of alpha", "Base"]);
+  expect(project.checks().at(-1)).toBe(project.main());
 });

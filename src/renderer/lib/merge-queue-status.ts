@@ -27,8 +27,28 @@ export const mergeQueueActivityLabels = {
   merging: "Merging",
 } satisfies Record<MergeQueueActivity, string>;
 
-/** Work that was not in the batch when it started. */
-export const joinedLabel = "Joined after a repair";
+/** How work got into a batch that already ran. */
+export const joinedLabel = ({ joinedAt, addedBy }: MergeBatchRecord["sessions"][number]) =>
+  joinedAt === undefined
+    ? undefined
+    : addedBy
+      ? "Added while the batch ran"
+      : "Joined after a repair";
+
+/**
+ * When the check began that is lost if the batch changes now. `none`: nothing has run yet on what the
+ * batch combines. Undefined if Cake does not know.
+ */
+export function checkingSince({ combined, checks }: MergeBatchRecord) {
+  if (!combined) return checks.length ? undefined : ("none" as const);
+  // A run that ended without a result was already repeated.
+  const runs = checks.filter(
+    (run) =>
+      run.commit === combined.commit &&
+      (run.endedAt === undefined || run.result === "passed" || run.result === "exit"),
+  );
+  return runs.length ? Math.min(...runs.map((run) => run.startedAt)) : ("none" as const);
+}
 
 export const mergeBatchStartLabels = {
   automatic: "Automatically",

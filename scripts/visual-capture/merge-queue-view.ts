@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { buildRendererFixture, openRendererFixture } from "./renderer-fixture-page";
 import type { VisualCaptureScenario } from "./scenarios";
 
@@ -6,6 +6,9 @@ const headlines: Record<string, string | RegExp> = {
   waiting: "Waiting for 2 working sessions",
   selected: "3 sessions wait for you to start",
   checking: "Checking 2 sessions",
+  "add-all": "Checking 2 sessions",
+  "add-selected": "Checking 2 sessions",
+  "add-confirm": "Checking 2 sessions",
   rechecking: "Checking 2 sessions",
   history: "Nothing is waiting",
   "queue-settings": "Waiting for 2 working sessions",
@@ -20,6 +23,14 @@ const headlines: Record<string, string | RegExp> = {
   settings: "Waiting for 2 working sessions",
   "landing-hold": "Waiting for 2 working sessions",
   "all-held": "3 sessions held",
+};
+
+/** A dialog fades in. */
+const shown = async (dialog: Locator) => {
+  await expect(dialog).toBeVisible();
+  await dialog.evaluate((element) =>
+    Promise.all(element.getAnimations({ subtree: true }).map(({ finished }) => finished)),
+  );
 };
 
 /**
@@ -52,6 +63,19 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
       if (state === "selected")
         for (const title of ["Sign in with a passkey", "Show plan usage in the sidebar"])
           await queue.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
+      if (state.startsWith("add-")) {
+        const next = queue.getByRole("region", { name: "Next batch", exact: true });
+        if (state !== "add-all")
+          for (const title of [
+            "Keep the scroll position when a chat reopens",
+            "Move drafts between projects",
+          ])
+            await next.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
+        if (state === "add-confirm") {
+          await next.getByRole("button", { name: "Add 2 to current batch", exact: true }).click();
+          await shown(view.getByRole("dialog", { name: "Add 2 sessions to the current batch" }));
+        } else await next.scrollIntoViewIfNeeded();
+      }
       if (state === "landing-hold")
         await expect(queue.getByText(/On hold: Waiting for the full check of main/)).toBeVisible();
       if (state === "merge-now") {
@@ -59,12 +83,7 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
           .getByRole("region", { name: "Current batch", exact: true })
           .getByRole("button", { name: "Merge now…", exact: true })
           .click();
-        const dialog = view.getByRole("dialog", { name: "Merge 2 sessions now" });
-        await expect(dialog).toBeVisible();
-        // It fades in.
-        await dialog.evaluate((element) =>
-          Promise.all(element.getAnimations({ subtree: true }).map(({ finished }) => finished)),
-        );
+        await shown(view.getByRole("dialog", { name: "Merge 2 sessions now" }));
       }
       if (state === "checking")
         await queue.getByRole("button", { name: /^pnpm test:unit Running/ }).click();

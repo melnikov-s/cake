@@ -120,6 +120,10 @@ export const MergeQueue = Schema.Struct({
       holdReason: Schema.optionalKey(Schema.String),
       /** Chosen for the batch that starts next. */
       chosen: Schema.optionalKey(Schema.Literal(true)),
+      /** Somebody added it to the running batch, which takes it before its next check. */
+      adding: Schema.optionalKey(Schema.Literal(true)),
+      /** Why the running batch did not take it although somebody added it. */
+      notAdded: Schema.optionalKey(Schema.String),
     }),
   ),
   /** Sessions that have merged and are not closed yet. They are not among `sessions` any more. */
