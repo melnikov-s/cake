@@ -137,7 +137,7 @@ for (const theme of ["dark", "light"] as const) {
         // Keyboard split resizing leaves the popup open and its toolbar anchor unchanged.
         await divider.press("End");
         await expectContained(popup, pane);
-        expect((await popup.boundingBox())!.width).toBe(352);
+        await expect.poll(async () => (await popup.boundingBox())?.width).toBe(352);
         await divider.press("Home");
         await expectContained(popup, pane);
         if (mode === "VS Code") {

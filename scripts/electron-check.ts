@@ -18,6 +18,7 @@ interface PlaywrightSuite {
     readonly title: string;
     readonly file: string;
     readonly ok: boolean;
+    readonly tests: readonly { readonly results: readonly { readonly duration: number }[] }[];
   }[];
 }
 interface PlaywrightReport {
@@ -30,10 +31,14 @@ interface PlaywrightReport {
 export function readReport(root: string, report: PlaywrightReport) {
   const failedTests: { file: string; name: string }[] = [];
   const files = new Set<string>();
+  const milliseconds: Record<string, number> = {};
   const visit = ({ suites = [], specs = [] }: PlaywrightSuite, parents: string[]) => {
     for (const spec of specs) {
       const file = relative(root, resolve(report.config.rootDir, spec.file));
       files.add(file);
+      for (const test of spec.tests)
+        for (const result of test.results)
+          milliseconds[file] = (milliseconds[file] ?? 0) + result.duration;
       if (!spec.ok) failedTests.push({ file, name: [...parents, spec.title].join(" > ") });
     }
     for (const suite of suites) visit(suite, [...parents, suite.title]);
@@ -42,6 +47,9 @@ export function readReport(root: string, report: PlaywrightReport) {
   for (const suite of report.suites) visit(suite, []);
   const failed = new Set(failedTests.map(({ file }) => file));
   return {
+    times: Object.fromEntries(
+      Object.entries(milliseconds).map(([file, ms]) => [file, Math.round(ms / 100) / 10]),
+    ),
     failedTests,
     failed: report.errors.length > 0 ? [] : [...failed].sort(),
     passed: report.errors.length > 0 ? [] : [...files].filter((file) => !failed.has(file)).sort(),
@@ -80,6 +88,7 @@ async function playwright(root: string, specs: readonly string[], env: Environme
     );
     if (!existsSync(path)) return { ok: false, passed: [], failed: [], failedTests: [] };
     const report = readReport(root, JSON.parse(readFileSync(path, "utf8")));
+    if (env.GITHUB_ACTIONS) console.log(`Test times: ${JSON.stringify(report.times)}`);
     return { ok: code === 0, ...report };
   } finally {
     rmSync(directory, { recursive: true, force: true });

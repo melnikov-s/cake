@@ -7,7 +7,7 @@ import {
   Menu,
   Notification,
   shell,
-  type BaseWindowConstructorOptions,
+  type BrowserWindowConstructorOptions,
 } from "electron";
 
 const moduleUrl = "cake-background:electron";
@@ -28,12 +28,12 @@ function suppress(call: string) {
 
 function hidden<Window extends typeof BaseWindow | typeof BrowserWindow>(constructor: Window) {
   const proxy: Window = new Proxy(constructor, {
-    construct(target, [options]: [BaseWindowConstructorOptions?], newTarget) {
-      return Reflect.construct(
-        target,
-        [{ ...options, show: false, fullscreen: false, kiosk: false }],
-        newTarget === proxy ? target : newTarget,
-      );
+    construct(target, [options]: [BrowserWindowConstructorOptions?], newTarget) {
+      const hiddenOptions = { ...options, show: false, fullscreen: false, kiosk: false };
+      // Hidden X11 windows under Xvfb don't reliably paint for Playwright screenshots.
+      if (constructor === BrowserWindow && process.env.CAKE_ELECTRON_OFFSCREEN === "1")
+        hiddenOptions.webPreferences = { ...options?.webPreferences, offscreen: true };
+      return Reflect.construct(target, [hiddenOptions], newTarget === proxy ? target : newTarget);
     },
   });
   return proxy;

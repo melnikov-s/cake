@@ -260,7 +260,9 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
       await expect(headline).toHaveText(/^(No agent could start|The agent failed)$/, {
         timeout: 45_000,
       });
-      await expect(problem.getByText("sidebar.test.ts > counts rows")).toBeVisible();
+      await expect(
+        problem.getByText("sidebar.test.ts > counts rows", { exact: true }),
+      ).toBeVisible();
       await expect(row).toHaveAccessibleName("Merge queue: Stopped");
       expect(git(project, "rev-parse", "main")).toBe(broken);
       await page.mouse.move(1, 1);

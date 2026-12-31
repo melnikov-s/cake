@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { release } from "node:os";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { TestModule } from "vitest/node";
@@ -8,7 +9,7 @@ import { quickIntegrationTests, type TestSuite } from "./affected-test-rules.ts"
 import { chooseTests, openSuite } from "./affected-tests.ts";
 import { recordSpecs, runSpecs, type SuiteResult } from "./electron-check.ts";
 import { planCheck, takeFailureNote, type SuitePlan } from "./merge-check-plan.ts";
-import { divide, macosTests, parseShard, readTimes } from "./test-shards.ts";
+import { divide, macOnlySpecs, macosTests, parseShard, readTimes } from "./test-shards.ts";
 import { chooseSpecs, electronSpecs } from "./used-code/choose-specs.ts";
 
 const usage = `pnpm test:merge [app] [integration] [e2e] [--all] [--record] [--list] [--base REF]
@@ -21,8 +22,8 @@ and types first.
   --list       Print the tests without running them.
   --base REF   Compare with the point where this branch left REF. Default: main.
 For \`pnpm check:github\`, with --all:
-  --shard I/N  Run one of N parts of each suite, which take about equally long.
-  --macos      Run only the test files with a part for macOS. Needs a Mac with code-server.`;
+  --shard I/N  Run one of N balanced parts of each suite on Linux.
+  --macos      Run the files for macOS. Needs code-server; e2e needs macOS 15+ on Apple Silicon.`;
 
 /** Without it a test for macOS skips itself. */
 const codeServer = "/opt/homebrew/bin/code-server";
@@ -99,6 +100,7 @@ async function selectSpecs(
   changes: Changes,
   plan: SuitePlan,
   run: (specs: readonly string[]) => Promise<SuiteResult>,
+  narrow: (files: readonly string[]) => readonly string[],
 ): Promise<Selection> {
   const all = electronSpecs(changes.root);
   const affected = plan.run === "affected" ? await chooseSpecs(changes) : undefined;
@@ -106,7 +108,7 @@ async function selectSpecs(
     ? [...affected.chosen.keys()].sort()
     : plan.run === "files"
       ? all.filter((spec) => plan.files.includes(spec))
-      : all;
+      : narrow(all);
   return {
     chosen,
     total: all.length,
@@ -142,7 +144,21 @@ async function main() {
   const { list, record, macos } = values;
   const shard = values.shard === undefined ? undefined : parseShard(values.shard);
   if ((shard || macos) && !values.all) throw new Error("--shard and --macos need --all.");
-  if (macos && !existsSync(codeServer)) {
+  if (shard && macos) throw new Error("Use either --shard or --macos.");
+  if (record && (shard || macos)) throw new Error("A recording needs every spec.");
+  if (
+    !list &&
+    macos &&
+    positionals.includes("e2e") &&
+    (process.platform !== "darwin" ||
+      process.arch !== "arm64" ||
+      Number.parseInt(release(), 10) < 24)
+  ) {
+    console.log("The Electron speech tests need Apple Silicon and macOS 15 or later for Phonon.");
+    process.exitCode = cannotRunCode;
+    return;
+  }
+  if (!list && macos && !existsSync(codeServer)) {
     console.log(`The tests for macOS need ${codeServer}. On a Mac: brew install code-server`);
     process.exitCode = cannotRunCode;
     return;
@@ -181,7 +197,11 @@ async function main() {
       ? recordSpecs(root, git(root, "rev-parse", "HEAD"), specs, env)
       : runSpecs(root, specs, env);
   const narrow = (files: readonly string[]) => {
-    const wanted = macos ? files.filter((file) => macosTests.includes(file)) : files;
+    const wanted = macos
+      ? files.filter((file) => macosTests.includes(file))
+      : shard
+        ? files.filter((file) => !macOnlySpecs.includes(file))
+        : files;
     return shard ? divide(wanted, readTimes(root), shard.count)[shard.index - 1]! : wanted;
   };
   const failures: { suite: TestSuite; files: readonly string[] }[] = [];
@@ -190,7 +210,7 @@ async function main() {
     const { suite } = plan;
     const selection =
       suite === "electron"
-        ? await selectSpecs(changes, plan, runElectron)
+        ? await selectSpecs(changes, plan, runElectron, narrow)
         : await selectVitest(changes, suite, plan, narrow);
     try {
       const { chosen } = selection;

@@ -403,7 +403,7 @@ the commit public.** GitHub refuses a push with a secret that it recognizes.
 
 - **It passes** only if every job in `completeJobs` in `scripts/github-check-plan.ts` and the tests
   on this Mac succeeded for exactly this commit. If one part fails, the other still runs to its end.
-- **On this Mac** run the files in `macosTests` in `scripts/test-shards.ts`, which have parts that
+- **On this Mac** run the app and integration files in `macosTests` in `scripts/test-shards.ts`, which have parts that
   only macOS runs. They also run on Linux. They start at once in a merge check, and otherwise wait in
   the [validation queue](#shared-local-validation-lane). They need Homebrew's `code-server`.
 - **Packages:** in a worktree it first runs `pnpm install --frozen-lockfile`. If `node_modules` is a
@@ -425,6 +425,23 @@ the commit public.** GitHub refuses a push with a secret that it recognizes.
   a complete run with `pnpm check:github --save-times <run ID>` if some jobs take much longer than
   others. To change the number of parts, change the workflow and `completeJobs`.
 - **Storage:** it saves no artifacts, and only reads the package cache that CI saves on `main`.
+
+#### Trying Electron shards without gating merges
+
+The GitHub merge check does **not** run Electron yet. To test the split in isolation, on each
+Linux runner install Chromium with `pnpm exec playwright install --only-shell chromium` and run
+`xvfb-run -a -s "-screen 0 1920x1080x24" pnpm test:merge e2e --all --shard 1/8 --base HEAD`
+(change the index for each runner). GitHub Linux launches use hidden offscreen rendering: hidden
+X11 windows can stall on screenshots. Pointer input in cross-origin widget frames is still unreliable.
+Run `pnpm test:merge e2e --all --macos --base HEAD` on an Apple Silicon Mac with macOS 15+ and
+Homebrew's `code-server`. Append `--list` to inspect either selection without launching Electron.
+
+The Linux shards partition the regular spec files except `macOnlySpecs` in
+`scripts/test-shards.ts`. The Mac runs those and whole files with additional Mac assertions.
+As in the local suite, foreground and performance tests have separate configs. The ordinary
+regression in `session-switching.performance.spec.ts` still runs. Packaged builds, real speech
+models and recorded audio, comparison builds, historical review commits and transcript recording
+still need their own inputs or opt-ins. Don't use a shard to record coverage.
 
 #### Recording of the end-to-end tests
 

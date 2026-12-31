@@ -68,6 +68,7 @@ export const affectedTestRules: AffectedTestRule[] = [
     // It compares the jobs, and looks for tests that only macOS runs.
     files: [
       ".github/workflows/merge-check.yml",
+      "tests/electron/**/*.spec.ts",
       "tests/{app,full-app,integration}/**/*.test.{ts,tsx}",
     ],
     affects: ["tests/app/github-check.test.ts"],

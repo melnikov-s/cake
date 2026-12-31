@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { ResourceUse } from "../../src/contracts/application/resource-use";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { projectName, seedChurnProfile } from "./fixtures/session-churn";
+import { seedChurnProfile } from "./fixtures/session-churn";
 import { callRpcHarness, openRpcHarness } from "./rpc-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -333,8 +333,8 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
       .getByRole("button", { name: /Investigate/ })
       .last()
       .click();
-    await second.page.getByRole("option", { name: new RegExp(projectName) }).click();
-    const composer = second.page.getByRole("combobox", { name: "Message", exact: true });
+    // No Cake source project in this profile: Investigate drafts in Cake Chat.
+    const composer = second.page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
     await expect(composer).toHaveValue(/plantedMainLoop out\/main\/planted\.js/, {
       timeout: 20_000,
     });

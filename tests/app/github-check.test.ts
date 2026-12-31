@@ -6,6 +6,7 @@ import {
   canRetry,
   completeJobs,
   failedOutput,
+  failedFilesIn,
   filesInBranch,
   filesToRetry,
   judge,
@@ -15,7 +16,8 @@ import {
   type WorkflowJob,
   type WorkflowRun,
 } from "../../scripts/github-check-plan";
-import { divide, macosTests } from "../../scripts/test-shards";
+import { divide, macOnlySpecs, macosTests } from "../../scripts/test-shards";
+import { electronSpecs } from "../../scripts/used-code/choose-specs";
 
 const root = resolve(import.meta.dirname, "../..");
 const commit = "a".repeat(40);
@@ -145,6 +147,27 @@ describe("the result of a run on GitHub", () => {
     expect(files([types, failedApp, integration])).toBeUndefined();
   });
 
+  it("keeps Electron failures on the machine where they occurred and never retries a partial list", () => {
+    const file = "tests/electron/a.smoke.spec.ts";
+    const message = `End-to-end tests failed: ${file}.`;
+    const failedFiles = failedFilesIn(log(message));
+    const failure = { failedFiles, blame: "code", reason: "failed" } as const;
+    expect(
+      filesToRetry([
+        { ...failure, job: "Electron tests 1/8" },
+        { ...failure, job: macosJob },
+      ]),
+    ).toEqual({ linux: [file], macos: [file] });
+    expect(
+      failedFilesIn(
+        log("App tests failed: tests/app/a.test.ts.", "End-to-end tests failed: see above."),
+      ),
+    ).toBeUndefined();
+    expect(
+      failedFilesIn(log("Integration tests failed: tests/integration/a.test.ts.", message)),
+    ).toEqual(["tests/integration/a.test.ts", file]);
+  });
+
   it("prints what failed without the additions of GitHub", () => {
     expect(
       failedOutput(
@@ -206,5 +229,22 @@ it("runs every test for macOS on macOS", () => {
   const onlyThere = /\b(skipIf|runIf)\(.*(darwin|"\/(usr|opt)\/)|process\.platform === "darwin"/;
   const files = globSync("tests/{app,full-app,integration}/**/*.test.{ts,tsx}", { cwd: root });
   const found = files.filter((file) => onlyThere.test(readFileSync(resolve(root, file), "utf8")));
-  expect(found.sort()).toEqual([...macosTests, ...withModel].sort());
+  expect(found.sort()).toEqual(
+    [...macosTests.filter((file) => !file.startsWith("tests/electron/")), ...withModel].sort(),
+  );
+});
+
+it("keeps Mac-only Electron assertions, including those in otherwise portable specs", () => {
+  const regular = electronSpecs(root);
+  const onMac = macosTests.filter((file) => file.startsWith("tests/electron/"));
+  expect(onMac).toEqual(expect.arrayContaining(macOnlySpecs));
+  expect(regular).toEqual(expect.arrayContaining(onMac));
+  // Keyboard equivalents such as Meta vs Control are not Mac-only assertions.
+  const mac =
+    /\/opt\/homebrew\/bin\/code-server|process\.platform !== "darwin"|if \(process\.platform === "darwin"|dictationEnabled:|dictationStore: store|seedCaptureDictation/;
+  const needsMac = regular.filter((file) => mac.test(readFileSync(resolve(root, file), "utf8")));
+  // Opt-in: needs a native helper, Parakeet model and recorded audio fixtures.
+  expect(needsMac.filter((file) => !onMac.includes(file))).toEqual([
+    "tests/electron/dictation-recorded.smoke.spec.ts",
+  ]);
 });

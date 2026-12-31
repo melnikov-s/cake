@@ -451,14 +451,15 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({
       path: join(repository, `.visual-captures/session-chat-home-${theme}-focused.png`),
     });
-    // Keep the target reachable when the Workspace becomes a narrow overlay.
-    await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+    // Close the narrow overlay, not the independently remembered wide Workspace.
     await application.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0]!;
       window.setMinimumSize(360, 600);
       window.setContentSize(480, 900);
     });
-    expect(await page.evaluate(() => innerWidth)).toBe(480);
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(480);
+    await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+    await expect(sessions).toHaveCount(0);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,

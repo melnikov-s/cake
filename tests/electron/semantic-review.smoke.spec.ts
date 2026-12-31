@@ -120,7 +120,10 @@ for (const theme of ["light", "dark"] as const)
       await page.getByRole("button", { name: "Review changes, 4 commits", exact: true }).click();
       await page.getByRole("button", { name: "Review branch", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Semantic review" });
-      await expect(dialog.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
+      // Preparing the branch comparison runs Git, as in semantic-review-entry-points.
+      await expect(dialog.getByRole("button", { name: "Overview", exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
       await expect.poll(() => server.assistantRequests.length).toBe(1);
       expect(JSON.parse(server.assistantRequests[0]!).tools ?? []).toEqual([]);
       await expect(dialog.getByText(/Inspect the changes in/)).toBeVisible();

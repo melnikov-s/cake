@@ -114,6 +114,9 @@ test("theme tools persist, refresh Settings and drive the same live Cake/native 
       });
     await expect.poll(editor, { timeout: 25_000 }).toMatchObject({ background: "#f5f7f9" });
     const editorId = (await editor())?.id;
+    const lightBackground = await page
+      .locator("html")
+      .evaluate((el) => getComputedStyle(el).getPropertyValue("--background").trim());
     await invoke("themes.add", {
       name: "Tool Halloween",
       theme: {
@@ -159,9 +162,10 @@ test("theme tools persist, refresh Settings and drive the same live Cake/native 
     const persisted = await savedAppearance();
     expect(persisted).toMatchObject({
       theme: "system",
-      lightTheme: "bundled:cake-light",
       darkTheme: choice,
     });
+    // The appearance file stores only choices the user made, not defaults.
+    expect(persisted).not.toHaveProperty("lightTheme");
     expect(persisted.importedThemes[0]).toEqual(custom);
     application = await launch();
     page = await application.firstWindow();
@@ -171,6 +175,10 @@ test("theme tools persist, refresh Settings and drive the same live Cake/native 
     await openSession(page, "Theme tools fixture");
     await page.getByRole("button", { name: "VS Code", exact: true }).click();
     await expect.poll(editor, { timeout: 25_000 }).toMatchObject({ background: "#191322" });
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "system");
+    await expect(page.locator("html")).toHaveCSS("--background", lightBackground);
+    await expect.poll(editor, { timeout: 25_000 }).toMatchObject({ background: "#f5f7f9" });
   } finally {
     await application.close().catch(() => undefined);
     await rm(directory, { recursive: true, force: true });

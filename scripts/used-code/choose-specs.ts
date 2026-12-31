@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { everythingCause, type Changes } from "../affected-changes.ts";
 import { brokenImports, filesUsedBy, wayToChange } from "../affected-programs.ts";
 import { outsideElectron } from "../affected-test-rules.ts";
@@ -23,7 +23,15 @@ const basicSpecs = ["main-lifecycle", "startup-errors", "new-session", "session"
 /** Specs that `playwright.config.ts` runs. The others only have tests with a config of their own. */
 export const electronSpecs = (root: string) =>
   globSync("tests/electron/**/*.spec.ts", { cwd: root })
-    .filter((path) => !path.endsWith("performance.spec.ts"))
+    // session-switching.performance.spec.ts also has an ordinary, untagged regression test.
+    .filter(
+      (path) =>
+        ![
+          "user-performance.spec.ts",
+          "session-churn.performance.spec.ts",
+          "screen-capture-native-mode.smoke.spec.ts",
+        ].includes(basename(path)),
+    )
     .sort();
 
 const gitPaths = (root: string, ...args: string[]) =>

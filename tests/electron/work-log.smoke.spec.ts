@@ -216,7 +216,14 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     );
     expect(await fileHeader.getByText("src/app.ts").isVisible()).toBe(true);
 
-    await diffScroll.evaluate((element) => element.scrollTo({ top: 100 }));
+    // Use a reader gesture to leave the end, as for the activity list below.
+    await diffScroll.hover();
+    const beforeWheel = await diffScroll.evaluate((el) => el.scrollTop);
+    await page.mouse.wheel(0, -100);
+    // wheel() returns before the asynchronous scroll reaches the compositor.
+    await expect
+      .poll(() => diffScroll.evaluate((el) => el.scrollTop))
+      .toBeLessThanOrEqual(beforeWheel - 100);
     await expectPinnedDiffHeader();
     const diffScrollTop = await diffScroll.evaluate((element) => element.scrollTop);
     expect(diffScrollTop).toBeGreaterThan(0);
@@ -299,8 +306,8 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     await detail.selectOption("Full");
     await closeOptions();
     await expect(log).toHaveAttribute("open", "");
-    // The chat was closed for Settings, so the log shows its diff first again.
-    await content.getByRole("button", { name: /View steps/ }).click();
+    // Settings covers the retained chat; the steps we opened stay visible.
+    await expect(content.getByRole("button", { name: /Hide steps/ })).toBeVisible();
     await expect
       .poll(async () => {
         const tools = await log.locator('[data-slot="tool"]').count();

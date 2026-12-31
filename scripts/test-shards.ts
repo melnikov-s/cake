@@ -36,10 +36,45 @@ export function parseShard(text: string) {
   return { index, count };
 }
 
-/**
- * Test files with a part that only macOS runs. GitHub runs everything on Linux, and
- * `pnpm check:github` runs these on this Mac too. `tests/app/github-check.test.ts` fails if a test for macOS is missing here.
- */
+const specs = (names: string[]) => names.map((name) => `tests/electron/${name}.smoke.spec.ts`);
+
+/** Require native macOS services, Apple Silicon speech, or the Homebrew editor. */
+export const macOnlySpecs = specs([
+  // Local recognition and speech controls require Apple Silicon.
+  "annotation-dictation-streaming",
+  "cake-chat-overlay",
+  "compact-composer",
+  "composer-prompt-post-processing",
+  "composer-undo",
+  "composer-voice-layout",
+  "conversation-mode",
+  "dictation",
+  "dictation-session-navigation",
+  "layout-settings",
+  "screen-capture",
+  "widget-speech",
+  // The fixture opens a real editor using the local Homebrew installation.
+  "file-link",
+  "layout-navigation",
+  "remote-vscode",
+  "session-changes",
+  "terminal",
+  "theme-tools",
+  "vscode-header-safe-area",
+  "vscode-rail-autohide",
+  "vscode-selection-pills",
+  "vscode-server-secret",
+  "vscode-source-control",
+  "vscode-theme",
+  // macOS process, power and application lifecycle APIs.
+  "keep-awake",
+  "process-use",
+  "project-chat-resolve-without-window",
+  "resource-monitors",
+  "single-instance",
+]);
+
+/** Files with macOS assertions also run here, in full, even when Linux can run part of them. */
 export const macosTests = [
   "tests/app/services/cake-chats/limitedShell.test.ts",
   "tests/app/services/diagnostics/ProcessUse.test.ts",
@@ -49,4 +84,21 @@ export const macosTests = [
   "tests/app/services/integrations/guarded-claude.test.ts",
   "tests/integration/browser-real-editor.test.ts",
   "tests/integration/selected-text-script.test.ts",
+  ...macOnlySpecs,
+  ...specs([
+    "background-windows",
+    "hotkeys",
+    "interview-open",
+    "message-selection",
+    "modifier-tap",
+    "project-chat",
+    "project-chat-header",
+    "queued-messages",
+    "screen-capture-hold",
+    "screen-capture-routing-compatibility",
+    "semantic-review",
+    "semantic-review-entry-points",
+    "slash-command",
+    "transcript-follow",
+  ]),
 ];

@@ -99,6 +99,40 @@ it("runs the tests that a batch can break, also through a program that a test st
   expect(check("integration")).toMatchObject({ passed: true, chosen: [integration] });
 }, 120_000);
 
+it("distributes the regular Electron files once across Linux shards, except those run on the Mac", () => {
+  const { root, commit } = setup();
+  const spec = (name: string) => `tests/electron/${name}.spec.ts`;
+  const regular = [
+    "a.smoke",
+    "b.smoke",
+    "session-switching.performance",
+    "transcript-follow.smoke",
+  ].map(spec);
+  const mac = spec("keep-awake.smoke");
+  const separate = [
+    "screen-capture-native-mode.smoke",
+    "user-performance",
+    "session-churn.performance",
+  ].map(spec);
+  commit(Object.fromEntries([...regular, mac, ...separate].map((file) => [file, ""])));
+  const list = (...args: string[]) =>
+    execFileSync("node", ["scripts/merge-check.ts", "e2e", "--all", "--list", ...args], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, CAKE_MERGE_CHECK_RETRY: "" },
+    })
+      .split("\n")
+      .filter((line) => line.startsWith("  tests/"))
+      .map((line) => line.trim());
+  expect(list().sort()).toEqual([...regular, mac].sort());
+  const first = list("--shard", "1/2");
+  const second = list("--shard", "2/2");
+  expect(first.length).toBeGreaterThan(0);
+  expect(second.length).toBeGreaterThan(0);
+  expect([...first, ...second].sort()).toEqual(regular.sort());
+  expect(list("--macos").sort()).toEqual([mac, spec("transcript-follow.smoke")].sort());
+});
+
 it("names every failed test file, and runs only those again", () => {
   const { root, git, commit, check } = setup();
   git("switch", "-qc", "batch");

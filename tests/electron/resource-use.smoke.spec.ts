@@ -42,6 +42,8 @@ async function launch(
   // Counts system notices instead of showing them on the desktop of whoever runs the test.
   await application.evaluate(({ Notification }) => {
     Object.assign(globalThis, { shownNotifications: 0 });
+    // The notification service isn't present on a virtual Linux display.
+    if (process.platform === "linux") Notification.isSupported = () => true;
     Notification.prototype.show = () => {
       Reflect.set(
         globalThis,
@@ -61,7 +63,7 @@ const resourceUse = (application: ElectronApplication) =>
   );
 
 async function openResourceUse(page: Page) {
-  await page.keyboard.press("Meta+,");
+  await page.keyboard.press("ControlOrMeta+,");
   await page
     .getByRole("navigation", { name: "Settings pages" })
     .getByRole("button", { name: "Resource use", exact: true })

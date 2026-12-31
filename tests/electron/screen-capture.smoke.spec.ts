@@ -211,7 +211,12 @@ test("captures and annotates through the hidden native overlay into the existing
     await overlay.getByRole("button", { name: "Crop", exact: true }).click();
     await expect(colors).toHaveCount(0);
     const toolbarBounds = (await toolbar.boundingBox())!;
-    expect(toolbarBounds.width).toBeLessThan(600);
+    // Talk & Draw is additional to the original drawing controls. Keep their footprint bounded.
+    const talk = toolbar.getByRole("button", { name: "Talk & Draw" });
+    await expect(talk).toBeVisible();
+    const talkWidth = (await talk.boundingBox())!.width;
+    expect(talkWidth).toBeLessThan(150);
+    expect(toolbarBounds.width - talkWidth).toBeLessThan(600);
     expect(toolbarBounds.height).toBeLessThan(50);
     // Empty space on BOTH sides at the toolbar's height reaches the capture canvas.
     for (const x of [toolbarBounds.x - 20, toolbarBounds.x + toolbarBounds.width + 20]) {
@@ -681,6 +686,10 @@ test("captures and annotates through the hidden native overlay into the existing
       width: 640,
       height: 480,
     });
+    const strip = overlay.getByRole("toolbar");
+    expect(await strip.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
     await Promise.all([
       overlay.waitForEvent("close"),
       overlay

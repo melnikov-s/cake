@@ -167,7 +167,7 @@ for (const surface of ["chat", "activity"] as const) {
             return (await offsetInView(last)).bottom;
           },
           // The default backs off to one step a second, too slow for this many steps.
-          { intervals: [100] },
+          { intervals: [100], timeout: 15_000 },
         )
         .toBeLessThanOrEqual(0);
       // The card's link to its source is a shared action (dc869d46), shown on hover.

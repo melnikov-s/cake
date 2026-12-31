@@ -41,7 +41,14 @@ export const _electron = {
       args: [...preload, ...recording.args, ...(options.args ?? []), "--disable-audio-output"],
       executablePath,
       env: {
+        // Some specs supply a clean environment. Xvfb needs both the display and its cookie.
+        ...(process.platform === "linux"
+          ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
+          : {}),
         ...(options.env ?? process.env),
+        ...(process.platform === "linux" && process.env.GITHUB_ACTIONS === "true"
+          ? { CAKE_ELECTRON_OFFSCREEN: "1" }
+          : {}),
         ...recording.env,
         CAKE_ELECTRON_SMOKE: "1",
         CAKE_ELECTRON_FOREGROUND_TESTS: foreground ? "1" : "",

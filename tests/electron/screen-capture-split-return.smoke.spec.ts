@@ -149,7 +149,7 @@ test("capture focuses its composer without collapsing a visible human Side Chat 
     await openSideChat();
     await expect(sideInput).toHaveValue("Keep human Side Chat draft");
     // Dismissing the pane did not delete/resolve the chat; its existing draft is still editable.
-    await sideInput.press("Meta+ArrowDown");
+    await sideInput.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     await sideInput.pressSequentially(" retained");
     await expect(sideInput).toHaveValue("Keep human Side Chat draft retained");
     expect(errors).toEqual([]);

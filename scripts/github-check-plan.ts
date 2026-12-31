@@ -206,7 +206,7 @@ export function failedOutput(log: string) {
 /** What `merge-check.ts` says at its end. Undefined if something failed that belongs to no file. */
 export function failedFilesIn(log: string) {
   const suites = linesOf(log).flatMap((line) => {
-    const files = /^(?:App|Integration) tests failed: (.+)\.$/.exec(line)?.[1];
+    const files = /^(?:App|Integration|End-to-end) tests failed: (.+)\.$/.exec(line)?.[1];
     return files === undefined ? [] : [files];
   });
   const files = suites.flatMap((list) => list.split(", "));

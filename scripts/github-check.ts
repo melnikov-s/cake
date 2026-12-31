@@ -559,7 +559,7 @@ async function saveTimes(id: string) {
   const connection = connect();
   const times: Record<string, number> = {};
   for (const job of await jobsOf(connection, id))
-    if (/^(App|Integration) tests /.test(job.name))
+    if (/^(App|Integration|Electron) tests /.test(job.name))
       Object.assign(times, timesIn((await logOf(connection, job)) ?? ""));
   const slow = Object.entries(times)
     .filter(([, seconds]) => seconds > leastSavedSeconds)

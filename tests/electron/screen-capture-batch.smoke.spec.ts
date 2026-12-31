@@ -112,7 +112,13 @@ test("numbers screenshots across capture, navigation, rejection, retry, cancel a
     const cancel = (overlay: Page) =>
       overlay.getByRole("button", { name: "Cancel", exact: true }).click();
     const close = async (overlay: Page, action: () => Promise<void>) => {
-      await Promise.all([overlay.waitForEvent("close"), action()]);
+      await Promise.all([
+        overlay.waitForEvent("close"),
+        action().catch((error: unknown) => {
+          // The native window can close before the click result reaches Playwright.
+          if (!overlay.isClosed() || !String(error).includes("has been closed")) throw error;
+        }),
+      ]);
       await expect.poll(() => app.windows().length).toBe(1);
     };
     const evidence = join(repository, ".visual-captures");

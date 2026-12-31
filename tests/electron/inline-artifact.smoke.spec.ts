@@ -213,7 +213,20 @@ for (const theme of ["light", "dark"] as const) {
         parentAccessible: false,
         networkAccessible: false,
         node: false,
-        cake: ["call", "composer", "events", "poll", "session", "state", "tools"],
+        cake: [
+          "actions",
+          "call",
+          "chat",
+          "composer",
+          "dictation",
+          "events",
+          "poll",
+          "session",
+          "state",
+          "tools",
+          "view",
+          "voiceMode",
+        ],
       });
       // Rendering and interacting with a publication do not open its accessory panel.
       await expect(page.getByRole("complementary", { name: "Inline visualization" })).toHaveCount(

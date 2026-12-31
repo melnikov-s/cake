@@ -291,7 +291,11 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
     await submit("Project Chat", "Create the Project-created maintenance check");
     await expect(transcript()).toContainText(projectCreatedResult);
     // Focus shows the saved dialogue. The work behind it is in the chat.
-    await expect(transcript().getByText("Work log", { exact: true })).toBeVisible();
+    // Refining and creating each use tools and leave a work log.
+    const logs = transcript().getByText("Work log", { exact: true });
+    await expect(logs).toHaveCount(2);
+    await expect(logs.first()).toBeVisible();
+    await expect(logs.last()).toBeVisible();
 
     await app!.close();
     page = await launch();

@@ -293,6 +293,12 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
         BrowserWindow.getAllWindows()[0]!.setSize(760, 800),
       );
       await page.waitForFunction(() => innerWidth <= 760);
+      // The narrow Workspace has its own open state. Give the selection the window edge.
+      const closeWorkspace = page.getByRole("button", { name: "Close Workspace", exact: true });
+      if (await closeWorkspace.isVisible()) await closeWorkspace.click();
+      await expect(page.getByRole("complementary", { name: "Workspace", exact: true })).toHaveCount(
+        0,
+      );
       const line = await prose.evaluate((element) => {
         element.scrollIntoView({ block: "start" });
         const range = document.createRange();
@@ -312,8 +318,8 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
         const bounds = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
         return { margin: innerWidth - rect.right, clear: rect.top > bounds.bottom };
       });
-      expect(edge).toEqual({ margin: 8, clear: true });
       await page.screenshot({ path: test.info().outputPath("selection-edge.png") });
+      expect(edge).toEqual({ margin: 8, clear: true });
       return;
     }
     await page.getByRole("button", { name: "View response fullscreen" }).click({ force: true });

@@ -19,6 +19,8 @@ export const serialSpecs = new Set([
   "resource-monitors.smoke.spec.ts",
   "resource-use.smoke.spec.ts",
   "single-instance.smoke.spec.ts",
+  // Measures startup against delayed recovery, and needs the display's global shortcut.
+  "startup-errors.smoke.spec.ts",
   "visible-transcript-streaming.smoke.spec.ts",
 ]);
 

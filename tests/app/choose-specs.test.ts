@@ -293,7 +293,12 @@ it("records each function at its first call, and changes no result", () => {
 });
 
 it("reads from Playwright's report which spec files passed and what failed", () => {
-  const test = (file: string, title: string, ok: boolean) => ({ file, title, ok });
+  const test = (file: string, title: string, ok: boolean) => ({
+    file,
+    title,
+    ok,
+    tests: [{ results: [{ duration: 1320 }] }],
+  });
   const suites = [
     { title: "a.spec.ts", specs: [test("a.spec.ts", "works", true)] },
     {
@@ -304,6 +309,7 @@ it("reads from Playwright's report which spec files passed and what failed", () 
   ];
   const config = { rootDir: "/repository/tests/electron" };
   expect(readReport("/repository", { config, suites, errors: [] })).toEqual({
+    times: { "tests/electron/a.spec.ts": 1.3, "tests/electron/b.spec.ts": 2.6 },
     passed: ["tests/electron/a.spec.ts"],
     failed: ["tests/electron/b.spec.ts"],
     failedTests: [{ file: "tests/electron/b.spec.ts", name: "group > breaks" }],

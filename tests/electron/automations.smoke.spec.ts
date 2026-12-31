@@ -227,7 +227,7 @@ test("creates through native inputs and model popover, runs a real Automation Se
     await page.getByRole("button", { name: "New automation", exact: true }).click();
     const name = page.getByRole("textbox", { name: "Automation name", exact: true });
     await name.focus();
-    await name.press("Meta+A");
+    await name.press("ControlOrMeta+A");
     await name.pressSequentially("Evening review");
     await expect(name).toHaveValue("Evening review");
     await page
@@ -241,7 +241,7 @@ test("creates through native inputs and model popover, runs a real Automation Se
       .selectOption("weekdays");
     const zone = page.getByRole("textbox", { name: "Calendar time zone", exact: true });
     await zone.focus();
-    await zone.press("Meta+A");
+    await zone.press("ControlOrMeta+A");
     await zone.pressSequentially("America/Los_Angeles");
     await expect(zone).toHaveValue("America/Los_Angeles");
     const task = page.getByRole("textbox", { name: "Automation task", exact: true });

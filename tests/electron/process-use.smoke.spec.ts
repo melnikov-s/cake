@@ -14,7 +14,7 @@ import {
   startFixtureModelServer,
   writeFixtureModels,
 } from "./fixtures/fixture-model";
-import { projectName, seedChurnProfile } from "./fixtures/session-churn";
+import { seedChurnProfile } from "./fixtures/session-churn";
 import { callRpcHarness, openRpcHarness } from "./rpc-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -244,8 +244,8 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
       .getByRole("button", { name: /Investigate/ })
       .first()
       .click();
-    await page.getByRole("option", { name: new RegExp(projectName) }).click();
-    const composer = page.getByRole("combobox", { name: "Message", exact: true });
+    // No Cake source project in this profile: Investigate drafts in Cake Chat.
+    const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
     await expect(composer).toHaveValue(/plantedBusyLoop/, { timeout: 20_000 });
     await page.screenshot({ path: testInfo.outputPath("draft.png") });
     // test-time: measurement — Measure OS process usage and profiler response under a controlled workload.
@@ -256,7 +256,6 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
       .getByRole("button", { name: /Investigate/ })
       .nth(1)
       .click();
-    await page.getByRole("option", { name: new RegExp(projectName) }).click();
     await expect(composer).toHaveValue(/plantedLeak/, { timeout: 20_000 });
     expect(model.assistantRequests).toEqual([]);
   } finally {

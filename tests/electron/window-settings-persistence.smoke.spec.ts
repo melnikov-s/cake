@@ -60,7 +60,9 @@ for (const action of ["close", "quit"] as const) {
       // Native mode control, not direct Store mutation.
       await page.getByRole("button", { name: "Dark", exact: true }).click();
       await page.getByRole("switch", { name: "Dynamic Theme" }).click();
-      await page.getByLabel("Dark starts").fill("07:00");
+      // Persist both edits: the default end time isn't a stored user choice.
+      await page.getByLabel("Dark starts").fill("07:05");
+      await page.getByLabel("Dark ends").fill("07:05");
       await page.getByRole("switch", { name: "Blinders Mode" }).click();
       const closed =
         action === "quit" ? application.waitForEvent("close") : page.waitForEvent("close");
@@ -84,8 +86,8 @@ for (const action of ["close", "quit"] as const) {
       expect(appearance.values).toMatchObject({
         theme: "dark",
         dynamicThemeEnabled: true,
-        darkStart: "07:00",
-        darkEnd: "07:00",
+        darkStart: "07:05",
+        darkEnd: "07:05",
         blindersEnabled: true,
       });
       if (action === "close") await application.close();
@@ -101,8 +103,8 @@ for (const action of ["close", "quit"] as const) {
       await expect(restored.getByRole("switch", { name: "Blinders Mode" })).toBeChecked();
       const dynamic = restored.getByRole("switch", { name: "Dynamic Theme" });
       await expect(dynamic).toBeChecked();
-      await expect(restored.getByLabel("Dark starts")).toHaveValue("07:00");
-      await expect(restored.getByLabel("Dark ends")).toHaveValue("07:00");
+      await expect(restored.getByLabel("Dark starts")).toHaveValue("07:05");
+      await expect(restored.getByLabel("Dark ends")).toHaveValue("07:05");
       await expect(restored.locator("html")).toHaveAttribute("data-theme", "light");
       await dynamic.click();
       await expect(restored.locator("html")).toHaveAttribute("data-theme", "dark");
