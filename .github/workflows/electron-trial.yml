@@ -32,7 +32,8 @@ jobs:
           CAKE_ELECTRON_OFFSCREEN: "1"
         run: |
           selection=${GITHUB_REF_NAME##*/}
-          display=(xvfb-run -a -s "-screen 0 1920x1080x24")
+          # Widget review creates an 820x1180 portrait window. X11 clamps it to the display.
+          display=(xvfb-run -a -s "-screen 0 1920x1440x24")
           if [[ "$selection" == all ]]; then
             "${display[@]}" pnpm test:merge e2e --all --shard ${{ matrix.shard }}/${{ strategy.job-total }} --base HEAD
           else

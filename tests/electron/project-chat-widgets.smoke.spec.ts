@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, captureWidgetWindow } from "./fixtures/widget-pointer";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import {
   defaultApplicationState,
@@ -186,6 +187,7 @@ test("Project Chat generates a unified widget paginator with durable pages, expl
     }),
   );
   const app = await electron.launch({
+    framePointer: true,
     args: [repository],
     cwd: repository,
     env: {
@@ -234,7 +236,7 @@ test("Project Chat generates a unified widget paginator with durable pages, expl
     await expect(frame().locator("li")).toHaveCount(5);
     await expect(frame().getByRole("button", { name: "Previous" })).toBeDisabled();
     const before = (await readState()).projects[0]!.todos!.items;
-    await frame().getByRole("button", { name: "Next", exact: true }).click();
+    await clickInFrame(frame().getByRole("button", { name: "Next", exact: true }));
     await expect(frame().getByText("Page 2 / 3")).toBeVisible();
     await page.reload();
     await page
@@ -245,14 +247,14 @@ test("Project Chat generates a unified widget paginator with durable pages, expl
     await expect(frame().getByText("Page 2 / 3")).toBeVisible();
     const saved = await call(sessionId, "artifacts.state.read", { lineageId: "open-todos" });
     expect(saved).toMatchObject({ value: { page: 1 } });
-    await frame().getByRole("button", { name: "Next", exact: true }).click();
+    await clickInFrame(frame().getByRole("button", { name: "Next", exact: true }));
     await expect(frame().getByText("Page 3 / 3")).toBeVisible();
     await expect(frame().locator("li")).toHaveCount(1);
     expect((await readState()).projects[0]!.todos!.items).toEqual(before);
     await call(sessionId, "todos.create", { title: "Added live", description: "Fixture update" });
-    await frame().getByRole("button", { name: "Previous" }).click();
+    await clickInFrame(frame().getByRole("button", { name: "Previous" }));
     await expect(frame().getByText("Page 2 / 3")).toBeVisible();
-    await frame().getByRole("button", { name: "Next", exact: true }).click();
+    await clickInFrame(frame().getByRole("button", { name: "Next", exact: true }));
     await expect(frame().getByText("Added live", { exact: true })).toBeVisible();
     const attachment = page.locator('[data-widget-attachment="open-todos"]');
     await attachment.getByRole("button", { name: /^Widget options for / }).click();
@@ -339,7 +341,12 @@ test("Project Chat generates a unified widget paginator with durable pages, expl
     ).toBeVisible();
     expect(generatedRequests).toHaveLength(2);
     expect(screenshotReviews).toBe(2);
-    await page.screenshot({ path: test.info().outputPath("widgets-repaired-global-chat.png") });
+    await captureWidgetWindow(
+      app,
+      page,
+      test.info().outputPath("widgets-repaired-global-chat.png"),
+      "device",
+    );
   } finally {
     await app.close();
     await new Promise<void>((done, reject) =>

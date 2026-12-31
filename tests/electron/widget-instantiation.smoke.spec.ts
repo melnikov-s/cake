@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame } from "./fixtures/widget-pointer";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
@@ -69,6 +70,7 @@ for (const language of ["html", "react"] as const) {
     await seedPermanentChat(cakeHome, [asked(`cake://artifact/${templateId}`, 1)]);
     const launch = () =>
       electron.launch({
+        framePointer: true,
         args: [repositoryRoot],
         cwd: repositoryRoot,
         env: {
@@ -145,7 +147,7 @@ for (const language of ["html", "react"] as const) {
       await expect(drawing.getByText("Independent item", { exact: true })).toBeVisible();
       await expect(drawing.locator("html")).toHaveAttribute("data-cake-widget-ready", "true");
       const src = await iframe.getAttribute("src");
-      await drawing.getByRole("checkbox").click();
+      await clickInFrame(drawing.getByRole("checkbox"));
       await expect(drawing.getByRole("checkbox")).toBeChecked();
       await expect
         .poll(

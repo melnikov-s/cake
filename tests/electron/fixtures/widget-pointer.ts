@@ -28,18 +28,23 @@ export async function clickInFrame(target: Locator) {
 
 /** Playwright's screenshot can stall on a hidden native X11 window. Capture the actual
  * window surface instead; offscreen rendering would lose clicks in child frames. */
-export async function captureWidgetWindow(app: ElectronApplication, page: Page, path: string) {
+export async function captureWidgetWindow(
+  app: ElectronApplication,
+  page: Page,
+  path: string,
+  scale: "css" | "device" = "css",
+) {
   if (process.platform !== "linux") {
-    await page.screenshot({ scale: "css", path });
+    await page.screenshot({ scale, path });
     return;
   }
   const window = await app.browserWindow(page);
   try {
-    const png = await window.evaluate(async (native) => {
+    const png = await window.evaluate(async (native, scale) => {
       const image = await native.webContents.capturePage(undefined, { stayHidden: true });
       if (image.isEmpty()) throw new Error("Empty widget window capture");
-      return image.toPNG({ scaleFactor: 1 }).toString("base64");
-    });
+      return image.toPNG(scale === "css" ? { scaleFactor: 1 } : undefined).toString("base64");
+    }, scale);
     await writeFile(path, Buffer.from(png, "base64"));
   } finally {
     await window.dispose();

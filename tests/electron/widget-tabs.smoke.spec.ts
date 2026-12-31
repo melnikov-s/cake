@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, captureWidgetWindow } from "./fixtures/widget-pointer";
 import { widgetTabsScenario } from "../../scripts/visual-capture/scenarios";
 import { emitRendererEvent } from "./main-harness";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
@@ -20,6 +21,7 @@ for (const theme of ["light", "dark"] as const) {
     };
     await widgetTabsScenario.seed(paths, theme);
     const app = await electron.launch({
+      framePointer: true,
       args: [repository],
       cwd: repository,
       env: {
@@ -43,8 +45,8 @@ for (const theme of ["light", "dark"] as const) {
       const viewId = await panel
         .locator("[data-widget-view-id]")
         .getAttribute("data-widget-view-id");
-      await frame.getByRole("button", { name: "Save count" }).click();
-      await frame.getByRole("button", { name: "Change local count" }).click();
+      await clickInFrame(frame.getByRole("button", { name: "Save count" }));
+      await clickInFrame(frame.getByRole("button", { name: "Change local count" }));
       await expect(frame.getByText("Saved count: 1", { exact: true })).toBeVisible();
       await expect(frame.getByText("Local count: 1", { exact: true })).toBeVisible();
       await expect(
@@ -57,7 +59,12 @@ for (const theme of ["light", "dark"] as const) {
       expect(frameBounds.y + frameBounds.height).toBeLessThanOrEqual(
         paneBounds.y + paneBounds.height + 1,
       );
-      await page.screenshot({ path: testInfo.outputPath(`widget-tab-selected-${theme}.png`) });
+      await captureWidgetWindow(
+        app,
+        page,
+        testInfo.outputPath(`widget-tab-selected-${theme}.png`),
+        "device",
+      );
       await page.getByRole("button", { name: "Widget tabs", exact: true }).click();
       const menu = page.getByRole("menu", { name: "Widget tabs", exact: true });
       await expect(menu.getByRole("menuitemradio")).toHaveText([
@@ -67,7 +74,12 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         menu.getByRole("menuitemradio", { name: "Activity monitor", exact: true }),
       ).toHaveAttribute("aria-checked", "true");
-      await page.screenshot({ path: testInfo.outputPath(`widget-tab-menu-${theme}.png`) });
+      await captureWidgetWindow(
+        app,
+        page,
+        testInfo.outputPath(`widget-tab-menu-${theme}.png`),
+        "device",
+      );
       // End would land on Clear.
       await page.keyboard.press("Home");
       await page.keyboard.press("ArrowDown");

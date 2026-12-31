@@ -34,6 +34,8 @@ function hidden<Window extends typeof BaseWindow | typeof BrowserWindow>(constru
       if (
         process.platform === "linux" &&
         constructor === BrowserWindow &&
+        // Native widget review already specifies its own offscreen device scale.
+        options?.webPreferences?.offscreen === undefined &&
         process.env.CAKE_ELECTRON_OFFSCREEN === "1"
       )
         hiddenOptions.webPreferences = { ...options?.webPreferences, offscreen: true };

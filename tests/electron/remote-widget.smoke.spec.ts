@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame } from "./fixtures/widget-pointer";
 import { expect, test } from "@playwright/test";
 import { Effect, Exit, Scope } from "effect";
 import { connectClient } from "../integration/fixtures/network-client";
@@ -244,6 +245,7 @@ export default function RemoteWidget() {
       }).pipe(Scope.provide(widgetScope)),
     );
     const application = await electron.launch({
+      framePointer: true,
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -279,7 +281,7 @@ export default function RemoteWidget() {
       }, compiled.widget);
       const frame = page.frameLocator('iframe[title="Remote widget smoke"]');
       await expect(frame.getByText("REMOTE SETTLED")).toBeVisible({ timeout: 15_000 });
-      await frame.getByRole("button", { name: "Remote count 0" }).click();
+      await clickInFrame(frame.getByRole("button", { name: "Remote count 0" }));
       await expect(frame.getByRole("button", { name: "Remote count 1" })).toBeVisible();
       await page.evaluate(() => {
         const invalid = document.createElement("iframe");
