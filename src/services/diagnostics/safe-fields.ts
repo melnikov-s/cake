@@ -25,7 +25,7 @@ const texts = new Map<string, RegExp>([
     "batchId",
     "cake.rpc.correlation_id",
   ].map((key) => [key, id] as const),
-  ...["run", "landing", "incident", "call", "trace", "cause", "workspace"].map(
+  ...["run", "reply", "landing", "incident", "call", "trace", "cause", "workspace"].map(
     (key) => [key, hash] as const,
   ),
   ...[
@@ -46,6 +46,8 @@ const texts = new Map<string, RegExp>([
     "causeType",
     "resource",
     "integration",
+    "agent",
+    "kind",
     "boundary",
     "delivery",
     "step",

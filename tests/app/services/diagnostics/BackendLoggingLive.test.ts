@@ -1,8 +1,9 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, FileSystem, Layer, Path, PlatformError } from "effect";
+import { Deferred, Effect, FileSystem, Layer, Path, PlatformError, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
+import { VoiceTraceEvent } from "../../../../src/contracts/speech/voice-trace";
 import { makeBackendLoggingLive } from "../../../../src/services/diagnostics/BackendLoggingLive";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
@@ -111,6 +112,56 @@ it.effect("bounds disk retention by bytes, keeps recent logs, and appends across
     expect(after.join("\n")).toContain("after-restart");
     expect(after.join("\n")).toContain("marker-19");
     for (const content of after) expect(Buffer.byteLength(content)).toBeLessThanOrEqual(512);
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("keeps what each voice mode reply line says about a reply, but no spoken text", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "cake-voice-reply-log-" });
+    const { target } = consoleFixture();
+    const reply = Schema.decodeUnknownSync(VoiceTraceEvent)({
+      run: "0600482e-bab2-4dad-a107-6937bc62d64b",
+      agent: "claude",
+      step: "reply",
+      reply: "b7c1f0de-52a3-4c0e-9f43-1d2f6a7be901",
+      kind: "answer",
+      outcome: "partly-spoken",
+      reason: "interrupted",
+      substituted: true,
+      background: true,
+      characters: 412,
+      phrases: 6,
+      played: 2,
+      elapsedMs: 8_300,
+    });
+    const spoken = "Your password is hunter2";
+    yield* Effect.gen(function* () {
+      yield* Effect.logInfo("Voice mode", reply);
+      yield* Effect.logInfo("Voice mode", {
+        step: "reply",
+        outcome: "silent",
+        agent: spoken,
+        reply: spoken,
+        kind: spoken,
+        reason: spoken,
+        text: "hunter2",
+      });
+      // One word has the shape of a fixed word, but not of an ID.
+      yield* Effect.logInfo("Voice mode", { step: "reply", outcome: "spoken", reply: "hunter2" });
+    }).pipe(Effect.provide(makeBackendLoggingLive(directory, "desktop", { console: target })));
+    const contents = yield* fs.readFileString(path.join(directory, "desktop.log"));
+    const records = contents
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).message[1]);
+    expect(records).toEqual([
+      reply,
+      { step: "reply", outcome: "silent" },
+      { step: "reply", outcome: "spoken" },
+    ]);
+    expect(contents).not.toContain("hunter2");
   }).pipe(Effect.provide(platform)),
 );
 
