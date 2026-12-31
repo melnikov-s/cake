@@ -469,6 +469,9 @@ export function makeClient(
           "speechOutput.synthesize",
           withClient((client) =>
             client.speechOutput.synthesize(request).pipe(
+              // Playback holds audio back for seconds. All replies share one reader, which would
+              // wait with it once the stream's own small buffer is full.
+              Stream.buffer({ capacity: "unbounded" }),
               // The caller's own code. Its failure goes back to the caller unchanged.
               Stream.runForEach((audio) => Effect.promise(() => consume(audio))),
             ),

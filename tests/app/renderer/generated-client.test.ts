@@ -3,7 +3,7 @@ import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lin
 import { automation, automationDefinition, automationId } from "./fixtures/automation-fixtures";
 import { hostConnection } from "../../helpers/hostConnection";
 import type { FromClientEncoded, FromServerEncoded, RequestEncoded } from "effect/rpc/RpcMessage";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeClient } from "../../../src/renderer/client/ClientLive";
 import { makeRuntime } from "../../../src/renderer/runtime";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -549,6 +549,46 @@ describe("generated renderer command adaptation", () => {
       expect(consumed).toEqual([audio, audio]);
       expect(requests(test.messages)).toHaveLength(1);
     } finally {
+      await test.runtime.dispose();
+    }
+  });
+
+  it("answers other requests while playback holds back the audio of a long answer", async () => {
+    const audio = { encoding: "pcm_s16le" as const, sampleRate: 24_000, pcm: "AAAA" };
+    const played = Promise.withResolvers<void>();
+    let consumed = 0;
+    const test = harness((message, respond) => {
+      if (message.tag === "dictation.detectSpeech") {
+        respond({
+          _tag: "Exit",
+          requestId: message.id,
+          exit: { _tag: "Success", value: true },
+        });
+        return;
+      }
+      for (let sent = 0; sent < 100; sent += 25)
+        respond({
+          _tag: "Chunk",
+          requestId: message.id,
+          values: [audio, ...Array(24).fill(audio)],
+        });
+      respond({ _tag: "Exit", requestId: message.id, exit: { _tag: "Success", value: null } });
+    });
+    try {
+      const speaking = test.client.speechOutput.synthesize({ text: "Hello" }, async () => {
+        consumed++;
+        await played.promise;
+      });
+      await vi.waitFor(() => expect(consumed).toBe(1));
+      await expect(
+        test.client.dictation.detectSpeech({ captureId: crypto.randomUUID(), pcm: "AAAA" }),
+      ).resolves.toBe(true);
+      expect(consumed).toBe(1);
+      played.resolve();
+      await speaking;
+      expect(consumed).toBe(100);
+    } finally {
+      played.resolve();
       await test.runtime.dispose();
     }
   });
