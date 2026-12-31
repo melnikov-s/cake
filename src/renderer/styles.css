@@ -88,6 +88,21 @@
   transition: --heading-dock 200ms ease-in-out;
 }
 
+/* The rule keeps to the reading column when the heading reaches past it to the chat's buttons. */
+.transcript-heading [data-slot$="section-label"] {
+  position: relative;
+  border-bottom-color: transparent;
+}
+
+.transcript-heading [data-slot$="section-label"]::after {
+  position: absolute;
+  inset-inline: 0 calc(var(--heading-end-outset) * -1);
+  bottom: -1px;
+  height: 1px;
+  background: var(--hairline);
+  content: "";
+}
+
 .transcript-heading[data-docked] {
   --heading-dock: 1;
 }

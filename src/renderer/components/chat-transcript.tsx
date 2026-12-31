@@ -1016,9 +1016,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           className={cn(
             "bg-background pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0",
             // Headings share the header's row height, and join that row after the identity. There
-            // the disclosure stands with the header's buttons, also past the reading column.
+            // they reach the header's buttons, also past the reading column; the rule does not.
             belowHeader &&
-              "transcript-heading [&_[data-slot$=section-label]]:min-h-[calc(2.25rem+1px)] [&_[data-slot$=section-label]]:ps-(--heading-inset) [&_[data-slot$=section-label]]:pe-(--heading-end-inset) [&_[data-slot=task-section-disclosure]]:me-(--heading-end-outset)",
+              "transcript-heading [&_[data-slot$=section-label]]:min-h-[calc(2.25rem+1px)] [&_[data-slot$=section-label]]:ps-(--heading-inset) [&_[data-slot$=section-label]]:pe-(--heading-end-inset) [&_[data-slot$=section-label]]:me-(--heading-end-outset)",
           )}
         >
           <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0">

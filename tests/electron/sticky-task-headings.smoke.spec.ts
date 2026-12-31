@@ -89,6 +89,20 @@ for (const theme of ["dark", "light"] as const)
         ).toBeLessThanOrEqual(1);
       };
       await expect(() => besideIdentity(first)).toPass();
+      // It holds its own buttons up to the chat's, also where those stand past the reading column.
+      const holdsButtons = async (heading: Locator) => {
+        const label = (await heading.boundingBox())!;
+        for (const button of await heading.getByRole("button").all()) {
+          const box = (await button.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(label.x + label.width + 1);
+        }
+        const fold = (await heading
+          .locator('[data-slot="task-section-disclosure"]')
+          .boundingBox())!;
+        const actions = (await page.locator('[data-slot="chat-actions"]').last().boundingBox())!;
+        expect(Math.abs(fold.x + fold.width - actions.x)).toBeLessThanOrEqual(1);
+      };
+      await expect(() => holdsButtons(first)).toPass();
       await page.mouse.move(10, 10);
       await page.screenshot({ path: testInfo.outputPath(`mid-section-${theme}.png`) });
 
@@ -117,11 +131,7 @@ for (const theme of ["dark", "light"] as const)
         expect(
           await transcript.evaluate((element) => element.scrollWidth <= element.clientWidth),
         ).toBe(true);
-        const buttons = await next.getByRole("button").all();
-        for (const button of buttons) {
-          const box = (await button.boundingBox())!;
-          expect(box.x + box.width).toBeLessThanOrEqual(label.x + label.width + 1);
-        }
+        await holdsButtons(next);
         await besideIdentity(next);
       }).toPass();
       await page.screenshot({ path: testInfo.outputPath(`narrow-${theme}.png`) });
