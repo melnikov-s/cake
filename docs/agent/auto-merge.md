@@ -76,7 +76,7 @@ The steps before that line run first and in order. If they pass, every line afte
 2. **An agent takes over.** If they fail again, if another step failed, or if Cake cannot tell which tests failed, Cake starts a session and gives it the batch: the failed step and tests, the log of that step, the combined commit, and the changes of each session with its context size and prompt cache. The view, the history and `worktrees.mergeQueue` (`activity: repairing`) name that session. Cake checks nothing by itself meanwhile, neither the target alone nor parts of the batch. If the failure is already on the target branch, the batch [pauses](#when-the-target-branch-already-fails).
 3. **A new failure gets a new session.** If the check of the repaired batch fails with another failure, Cake starts a new session. It is told briefly what the earlier ones repaired and why, and builds on the combined commit that has their repairs. If the same failure comes back, the same session goes on, because it knows what it tried. A failure is the same if it is in the same step and shares a failed test. If the output does not name all failed tests, the same step is enough. A run without a verdict, such as a crash or a timeout, also stays with the session. Several failures at once go to one session. If any of them comes back, that session goes on.
 
-Only the newest session decides about the batch. Cake refuses the calls of an earlier one and closes it after its last turn, also while the batch runs. Its repair stays in the batch as a commit of its own, also if the target moves or work leaves. If it does not fit any more, Cake tells the current session, which repairs again what is still needed. Results that a session asked for itself, such as from `worktrees.runMergeCommand`, go to that session.
+Only the newest session decides about the batch. Cake refuses the calls of an earlier one and closes it after its last turn, also while the batch runs. Its repair stays in the batch as a commit of its own, also if the target moves or other work leaves. If work that it [needs](#what-a-repair-needs) leaves, the repair does too. If a part of that work is still there, or if the repair does not fit any more, Cake tells the current session, which repairs again what is still needed. Results that a session asked for itself, such as from `worktrees.runMergeCommand`, go to that session.
 
 The agent decides what is best for the batch. It can combine:
 
@@ -97,6 +97,16 @@ The agent decides what is best for the batch. It can combine:
 
 **What the check command can do:** Cake sets `CAKE_MERGE_CHECK_FAILURE` to the path of a file. A command that fails in tests writes to it what it needs to find them again, in any form. If it did, Cake runs the failed step again with `CAKE_MERGE_CHECK_RETRY=1` and the same file, and the step then has to run only those tests. If they pass, the next step follows, so tests of the step that had not run yet never do: a step has to run all its tests before it fails, or each suite is a step of its own. A command that writes no file gets no such retry, and every failure goes to the agent.
 
+#### What a repair needs
+
+A repair is only right together with the work that it was made for. For example, a test that follows a new required field fails without the session that adds the field. So the agent names those sessions in `repair.sessionIds`; without that, the repair needs every session that it was made with. If a later agent of the same batch then takes work out itself and goes on, such a repair stays, because that agent knows of it. Before each check, Cake looks at what is combined:
+
+- **All of it is there, or has merged:** the repair applies, also if other work left.
+- **Some of it left,** for example with a conflict, or is held: Cake leaves the repair out before anything runs, and nobody has to undo it.
+- **It comes back:** the repair does too, in this batch if [somebody adds the work](#adding-work-to-the-running-batch), and otherwise in the next one.
+
+If a session leaves after the current agent handed over its repair, Cake does not use that repair. The agent decides again on what is combined now.
+
 #### The model of these sessions
 
 The project's own choice counts first, then the one for all projects. With neither, they start on the default preset like any new session.
@@ -113,7 +123,7 @@ It does not apply to the sessions whose work merges, to a [merge manager](merge-
 
 A repair that an agent handed over is kept if its batch ends before it merges, for example because somebody stopped it, a later agent gave up, or Cake restarted. The next batch of that work takes it along by itself, whoever starts that batch, also with more work in it. The repair is a commit of its own on top of the combined work, and the complete check runs on all of it. A batch can take along the repairs of several earlier batches. A merge manager's batch takes none along; the manager [passes its own](merge-manager.md).
 
-- **What has to be there:** all the work that the repair was made with, except what has merged since. Work that joined the batch later does not count.
+- **What has to be there:** all the work that the repair [needs](#what-a-repair-needs), except what has merged since. Work that joined the batch later does not count. Cake looks again before each check, so it also counts if work leaves after the batch began.
 - **A newer commit** of that work is no obstacle. It is mostly the same work after a rebase or with a small fix. If the repair is not needed any more, it usually does not fit, and otherwise the complete check decides.
 - **Other work of it is held, went back or was rejected:** the batch goes on without the repair. A part of the repair can be about the missing work, and a check that passes does not show that a change is still needed. The repair is kept, so it comes along once that work is back.
 - **If it does not fit** on what is combined, the batch goes on without it.

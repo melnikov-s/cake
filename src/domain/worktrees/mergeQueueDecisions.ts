@@ -227,6 +227,10 @@ const select = Effect.fn("MergeQueue.select")(function* (
     return yield* refuse(
       "Nothing started. Pass the repair as patch. Only the agent of a batch can name a commit.",
     );
+  if (repair?.sessionIds)
+    return yield* refuse(
+      "Nothing started. Leave out repair.sessionIds, which only the agent of a batch can use. Your repair always needs every session that you name.",
+    );
   if ((command !== undefined || repair) && decider.by !== "manager")
     return yield* refuse("Only the project's merge manager can diagnose or repair a batch.");
   if (command === undefined && decider.by !== "user" && batchStartOf(project) === "manual")
@@ -554,6 +558,13 @@ const decide = Effect.fn("MergeQueue.decide")(function* (
       );
     if (repair && repair.target !== agent.target)
       problems.push(`the repair has to name the current target, ${agent.target}`);
+    const strangers = (repair?.sessionIds ?? []).filter((id) =>
+      members.every(({ request }) => request.sessionId !== id),
+    );
+    if (strangers.length)
+      problems.push(
+        `repair.sessionIds can only name sessions that you name in sessions, not ${strangers.join(", ")}`,
+      );
     if (!recheck) {
       if (agent.checked.some((item) => item.target === agent.target))
         problems.push("recheck is missing. List every step of the check in it");

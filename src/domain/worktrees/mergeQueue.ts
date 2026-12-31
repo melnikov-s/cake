@@ -470,6 +470,18 @@ const hasMergedWork = Effect.fn("MergeQueue.hasMergedWork")(function* (request: 
   const record = records.find((item) => item.worktreePath === request.workspacePath);
   return receiptIn(record, request) !== undefined;
 });
+/** Which of these sessions have merged what they last declared. */
+const mergedAmong = Effect.fn("MergeQueue.mergedAmong")(function* (
+  sessionIds: ReadonlyArray<string>,
+) {
+  const { autoMergeRequests = [] } = yield* (yield* SessionFamilyStorage).state();
+  const merged = new Set<string>();
+  for (const sessionId of new Set(sessionIds)) {
+    const latest = autoMergeRequests.findLast((item) => item.sessionId === sessionId);
+    if (latest && (yield* hasMergedWork(latest))) merged.add(sessionId);
+  }
+  return merged;
+});
 const checkedOf = ({ request, check }: Member, landed: string): Checked => ({
   worktreePath: request.workspacePath,
   operationId: operationIdOf(request),
@@ -785,8 +797,10 @@ interface Repaired {
   readonly reason: string;
   readonly onto: string;
   readonly commit: string;
-  /** What it was made for. */
+  /** The work that it needs. */
   readonly sessionIds: ReadonlyArray<string>;
+  /** Its agent did not say what it needs, so this is everything that it was made with. */
+  readonly assumed?: boolean;
   /** The earlier batch that it was made in. */
   readonly batchId?: string;
 }
@@ -796,6 +810,11 @@ const takenAlong = (carried: ReadonlyArray<CarriedRepair>): ReadonlyArray<Repair
   carried.flatMap(({ from, commit, applied, problem, ...item }) =>
     problem === undefined ? [{ ...item, ...(applied ?? { onto: from, commit }) }] : [],
   );
+/** Repairs of earlier batches that this one has once the work that they need is back. */
+const waitingRepairsIn = (carried: ReadonlyArray<CarriedRepair>): ReadonlyArray<Repaired> =>
+  takenAlong(carried.flatMap(({ problem: _problem, waits, ...item }) => (waits ? [item] : [])));
+const needsMissingWork = (titles: ReadonlyArray<string>) =>
+  `It was made together with work that is not in this batch: ${titles.map((title) => `“${title}”`).join(", ")}.`;
 interface BatchEnd {
   readonly problem?: MergeQueueProblem;
   /** Where the target was. */
@@ -869,7 +888,10 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       : undefined;
   /** What earlier batches and earlier agents repaired. It stays under everything that the current
    * agent decides. */
-  let earlierRepairs = takenAlong((yield* history.recordOf(batchId))?.carriedRepairs ?? []);
+  const { carriedRepairs = [] } = (yield* history.recordOf(batchId)) ?? {};
+  let earlierRepairs = takenAlong(carriedRepairs);
+  /** Left out, because work that they need is not combined now. */
+  let waitingRepairs = waitingRepairsIn(carriedRepairs);
   /** What the agent of the batch has to repair, and where the target was. */
   let lastFailures:
     | { readonly checks: FailedChecks; readonly checkedBy: Member; readonly target: string }
@@ -1109,17 +1131,82 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       change,
       `Merge queue repair: ${reason}\n\nBatch: ${batchId}\n${starter.by === "manager" ? "Manager" : "Agent"}: ${sessionId}`,
     );
-  /** Puts earlier repairs on what is combined now, and returns those of agents of this batch that do
-   * not fit. Without one of an earlier batch, this one goes on. */
+  /** What a repair needs that is neither combined now nor merged. */
+  const missingFor = Effect.fn("MergeQueue.missingFor")(function* (
+    { sessionIds }: Repaired,
+    line: ReadonlyArray<LineItem>,
+  ) {
+    const absent = sessionIds.filter((id) =>
+      line.every(({ member }) => member.request.sessionId !== id),
+    );
+    if (!absent.length) return [];
+    const merged = yield* mergedAmong(absent);
+    return absent.filter((id) => !merged.has(id));
+  });
+  /**
+   * Leaves out the earlier repairs whose work is not all there, and takes them back once it is. If
+   * a part of the work of an earlier agent's repair is still there, nobody knows what that needs of
+   * it, so it is returned for the current agent.
+   */
+  const sortEarlierRepairs = Effect.fn("MergeQueue.sortEarlierRepairs")(function* (
+    line: ReadonlyArray<LineItem>,
+  ) {
+    const { spawnedSessions, autoMergeRequests: requests = [] } =
+      yield* (yield* SessionFamilyStorage).state();
+    const isCombined = (id: string) => line.some(({ member }) => member.request.sessionId === id);
+    const decided = plan;
+    /** The current agent went on without this work, and knew which repairs stay. */
+    const wentOnWithout = (ids: ReadonlyArray<string>) =>
+      decided !== undefined &&
+      requests.every(
+        (request) =>
+          !ids.includes(request.sessionId) || !decided.requestIds.has(operationIdOf(request)),
+      );
+    const here: Repaired[] = [];
+    const waiting: Repaired[] = [];
+    const lost: string[] = [];
+    for (const item of [...earlierRepairs, ...waitingRepairs]) {
+      const missing = yield* missingFor(item, line);
+      const isInherited = item.batchId === undefined;
+      if (!missing.length || (isInherited && item.assumed && wentOnWithout(missing))) {
+        here.push(item);
+        continue;
+      }
+      const { sessionId, reason, commit, batchId: carriedFrom } = item;
+      const redo = isInherited && item.sessionIds.some(isCombined);
+      const problem = needsMissingWork(missing.map((id) => titleOf(spawnedSessions, id)));
+      if (redo) lost.push(`- ${commit} of session ${sessionId}: ${reason}\n  ${problem}`);
+      else waiting.push(item);
+      if (waitingRepairs.includes(item)) continue;
+      yield* carriedFrom === undefined
+        ? history.moveRepair(batchId, sessionId, undefined)
+        : history.settleCarried(batchId, carriedFrom, { problem, waits: true });
+      yield* Effect.logInfo("Merge batch leaves out a repair without its work", {
+        batchId,
+        from: carriedFrom,
+        commit,
+        missing,
+      });
+    }
+    earlierRepairs = here;
+    waitingRepairs = waiting;
+    return lost;
+  });
+  /** Puts earlier repairs on what is combined now, and returns those of agents of this batch that
+   * are lost. Without one of an earlier batch, this one goes on. */
   const putEarlierRepairs = Effect.fn("MergeQueue.putEarlierRepairs")(function* (
     checkout: string,
+    line: ReadonlyArray<LineItem>,
     tip: string,
   ) {
     let base = tip;
-    const misfits: string[] = [];
+    const lost = yield* sortEarlierRepairs(line);
+    // The user merges what is there, and nobody is asked for more.
+    const misfits = (yield* mergeNow) ? [] : lost;
     const kept: Repaired[] = [];
     for (const item of earlierRepairs) {
       const { sessionId, reason, onto, commit, batchId: carriedFrom } = item;
+      let applied = { onto, commit };
       if (onto !== base) {
         const moved = yield* putRepair(checkout, base, { from: onto, commit }, item).pipe(
           Effect.result,
@@ -1142,17 +1229,13 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           }
           continue;
         }
-        const applied = { onto: base, commit: moved.success };
-        kept.push({ ...item, ...applied });
-        yield* carriedFrom === undefined
-          ? history.moveRepair(batchId, sessionId, { reason, commit: moved.success })
-          : history.settleCarried(batchId, carriedFrom, { applied });
-      } else {
-        kept.push(item);
-        if (carriedFrom !== undefined)
-          yield* history.settleCarried(batchId, carriedFrom, { applied: { onto, commit } });
+        applied = { onto: base, commit: moved.success };
       }
-      base = kept.at(-1)?.commit ?? base;
+      kept.push({ ...item, ...applied });
+      yield* carriedFrom === undefined
+        ? history.moveRepair(batchId, sessionId, { reason, commit: applied.commit })
+        : history.settleCarried(batchId, carriedFrom, { applied });
+      base = applied.commit;
     }
     earlierRepairs = kept;
     return { base, misfits };
@@ -1306,7 +1389,10 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       const made = {
         reason: repair?.reason ?? "",
         sessionIds: line.flatMap(({ member: { request } }) =>
-          decision.requestIds.has(operationIdOf(request)) ? [request.sessionId] : [],
+          decision.requestIds.has(operationIdOf(request)) &&
+          (repair?.sessionIds?.includes(request.sessionId) ?? true)
+            ? [request.sessionId]
+            : [],
         ),
       };
       lastRepair = { ...plan, sessionIds: made.sessionIds };
@@ -1406,7 +1492,9 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         ? (yield* openRepairsOf([...line.map(({ member }) => member), ...joining])).filter(
             (item) =>
               item.batchId !== batchId &&
-              !earlierRepairs.some((repair) => repair.batchId === item.batchId),
+              ![...earlierRepairs, ...waitingRepairs].some(
+                (repair) => repair.batchId === item.batchId,
+              ),
           )
         : [];
     const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
@@ -1947,12 +2035,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         task: repairTask("the merge check", [], "the batch changed"),
       };
       const tip = onto;
-      const { base, misfits } = yield* putEarlierRepairs(checkout, tip);
+      const { base, misfits } = yield* putEarlierRepairs(checkout, line, tip);
       if (misfits.length) {
         if (now) return yield* repairMisfit(misfits.join("\n"), target.commit);
         yield* history.recordOpenRepair(batchId, openRepairOf(line, base));
         yield* consult(
-          `The target moved or a session left the batch, and Cake could not put these repairs of earlier sessions on what is combined now. They are not in the combined commit below any more. Repair again what is still needed of them. Nothing ran for your last decision.\n\n${misfits.join("\n")}`,
+          `The target moved or a session left the batch, and these repairs of earlier sessions do not fit what is combined now. They are not in the combined commit below any more. Repair again what is still needed of them. Nothing ran for your last decision.\n\n${misfits.join("\n")}`,
           about,
           line,
           target.commit,
@@ -1990,6 +2078,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             reason: repair.reason,
             sessionIds:
               lastRepair?.sessionIds ?? line.map(({ member }) => member.request.sessionId),
+            assumed: repair.sessionIds === undefined,
           };
           const applied = yield* putRepair(
             checkout,
@@ -2512,31 +2601,24 @@ const openRepairsOf = Effect.fn("MergeQueue.openRepairsOf")(function* (
   members: ReadonlyArray<Member>,
 ) {
   const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
-  const { autoMergeRequests = [] } = yield* (yield* SessionFamilyStorage).state();
   const chosen = new Set(members.map(({ request }) => request.sessionId));
   // Work can also merge outside of the queue.
-  const merged = new Set<string>();
-  for (const { sessionId } of batches.flatMap((batch) =>
-    batch.openRepair ? batch.sessions : [],
-  )) {
-    const latest = autoMergeRequests.findLast((item) => item.sessionId === sessionId);
-    if (latest && (yield* hasMergedWork(latest))) merged.add(sessionId);
-  }
+  const merged = yield* mergedAmong(
+    batches.flatMap(({ openRepair }) => openRepair?.sessionIds ?? []),
+  );
   return openRepairs(batches, chosen, (id) => merged.has(id))
     .toReversed()
-    .map(({ batch, repair, missing }): CarriedRepair => {
-      const { managerSessionId: sessionId, reason, from, commit, sessionIds } = repair;
+    .map(({ batch, repair, open, missing }): CarriedRepair => {
+      const { managerSessionId: sessionId, reason, from, commit } = repair;
       return {
         batchId: batch.id,
         sessionId,
         reason,
         from,
         commit,
-        sessionIds,
+        sessionIds: open,
         ...(missing.length
-          ? {
-              problem: `It was made together with work that is not in this batch: ${missing.map(({ title }) => `“${title}”`).join(", ")}.`,
-            }
+          ? { problem: needsMissingWork(missing.map(({ title }) => title)), waits: true as const }
           : null),
       };
     });

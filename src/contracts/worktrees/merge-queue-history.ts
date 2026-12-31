@@ -136,11 +136,14 @@ const CarriedRepair = Schema.Struct({
   /** The repair is what `commit` changes on top of `from`. */
   from: Schema.String,
   commit: Schema.String,
+  /** The work that it needs: without one of these sessions, unless that has merged, it is left out. */
   sessionIds: Schema.Array(Schema.String),
   /** Where it is in this batch. */
   applied: Schema.optionalKey(Schema.Struct({ onto: Schema.String, commit: Schema.String })),
   /** Why this batch goes on without it. */
   problem: Schema.optionalKey(Schema.String),
+  /** Only because work that it needs is not there. It comes along once that is back. */
+  waits: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface CarriedRepair extends Schema.Schema.Type<typeof CarriedRepair> {}
 
@@ -181,7 +184,7 @@ export const MergeBatchRecord = Schema.Struct({
       /** The combined commit of the batch, without any repair. */
       from: Schema.String,
       commit: Schema.String,
-      /** What it was made for. Other work of the batch can have joined later. */
+      /** The work that it needs. Other work of the batch can have joined later. */
       sessionIds: Schema.Array(Schema.String),
     }),
   ),
@@ -433,7 +436,8 @@ export function failedBefore(
 
 /**
  * The repairs that were handed over for any of the chosen work and have not merged, newest first.
- * `missing` is what a repair was made with that has not merged since and is not chosen.
+ * `open` is what a repair was made with that has not merged since, and `missing` what of that is
+ * not chosen.
  */
 export function openRepairs(
   batches: ReadonlyArray<MergeBatchRecord>,
@@ -448,16 +452,18 @@ export function openRepairs(
     const repair = batch.openRepair;
     if (!repair) return [];
     const open = repair.sessionIds.filter((id) => !merged.has(id) && !hasMerged(id));
-    const has = ({ sessions }: MergeBatchRecord) =>
-      open.every((id) => sessions.some((session) => session.sessionId === id));
-    // A later batch with all of this work has its repair, or needed another one.
+    const has = ({ sessions, carriedRepairs = [] }: MergeBatchRecord) =>
+      open.every((id) => sessions.some((session) => session.sessionId === id)) &&
+      !carriedRepairs.some((item) => item.batchId === batch.id && item.waits);
+    // A later batch with all of this work has its repair, or needed another one. If some of it left
+    // that batch, the repair still waits.
     const isReplaced = newer.some(has);
     newer.push(batch);
     if (isReplaced || !open.some((id) => chosen.has(id))) return [];
     const missing = batch.sessions.filter(
       ({ sessionId }) => open.includes(sessionId) && !chosen.has(sessionId),
     );
-    return [{ batch, repair, missing }];
+    return [{ batch, repair, open, missing }];
   });
 }
 

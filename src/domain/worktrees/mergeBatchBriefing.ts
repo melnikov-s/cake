@@ -185,7 +185,7 @@ First find out whether the failure is already on ${targetBranch}, unless the cha
 
 For each piece of work that causes a failure, you choose:
 
-- Fix it yourself, for example if the fix is small or a test is unreliable. In your own worktree: git reset --hard ${combined}, fix it, run the failed tests there, commit. Then pass that commit as repair to worktrees.startMergeBatch.
+- Fix it yourself, for example if the fix is small or a test is unreliable. In your own worktree: git reset --hard ${combined}, fix it, run the failed tests there, commit. Then pass that commit as repair to worktrees.startMergeBatch. Name in repair.sessionIds the sessions without whose work the repair would be wrong or for nothing. If one of them leaves, Cake leaves the repair out; if other work leaves, it can stay. Without sessionIds it needs all of them.
 - Send it back to its session with worktrees.requestCorrection: what failed and what you found. It leaves the batch, and the rest can go on.
 - Reject it with worktrees.rejectMergeWork: it leaves the batch with your reason, which the user and Project Chat see. Its branch and session are kept, and nobody is asked to fix it. It joins a batch again only after its session declares readiness again.
 

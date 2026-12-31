@@ -17,7 +17,15 @@ export const ReviewedSession = Schema.Struct({ sessionId: SessionId, commit: Rev
 export interface ReviewedSession extends Schema.Schema.Type<typeof ReviewedSession> {}
 
 const Reason = Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(1024)));
-const repairFields = { target: ReviewedCommit, reason: Reason };
+const repairFields = {
+  target: ReviewedCommit,
+  reason: Reason,
+  /** Only from the agent of a batch: the sessions without whose work the repair would be wrong or
+   * for nothing. Absent if it needs every session that it was made with. */
+  sessionIds: Schema.optionalKey(
+    Schema.Array(SessionId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  ),
+};
 export const MergeRepair = Schema.Union([
   Schema.Struct({
     ...repairFields,

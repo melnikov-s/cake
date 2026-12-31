@@ -236,13 +236,13 @@ export const moveRepair = (id: string, sessionId: string, repair: EarlierAgent["
 export const settleCarried = (
   id: string,
   from: string,
-  outcome: Pick<CarriedRepair, "applied" | "problem">,
+  outcome: Pick<CarriedRepair, "applied" | "problem" | "waits">,
 ) =>
   change(id, (batch) => ({
     ...batch,
     carriedRepairs: (batch.carriedRepairs ?? []).map((item) => {
       if (item.batchId !== from) return item;
-      const { applied: _applied, ...rest } = item;
+      const { applied: _applied, problem: _problem, waits: _waits, ...rest } = item;
       return {
         ...rest,
         ...outcome,
