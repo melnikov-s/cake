@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addResponseModeReminder,
-  formerDelegatingVoice,
+  formerVoiceReminders,
   stripResponseModeReminder,
   responseModeReminders,
   responseModeFromReminder,
@@ -17,13 +17,30 @@ describe("conversation response-mode contract", () => {
     expect(decorated).toBe(`Hello\n\n${responseModeReminders.voice}`);
     expect(stripResponseModeReminder(decorated)).toBe("Hello");
   });
+  it("tells every voice agent to speak before its first tool call, and only a delegating one how to hand over work", () => {
+    const lead = (delegates: boolean) =>
+      addResponseModeReminder("", "voice", delegates)
+        .split("\n")
+        .find((line) => line.startsWith("When the user's message needs a tool"));
+    expect(lead(false)).toContain("start with [[cake:ack]]");
+    expect(lead(false)).toContain("even a quick one");
+    expect(lead(false)).toContain("in the same message");
+    expect(lead(false)).toContain("Without a tool, just answer");
+    expect(lead(true)).toBe(lead(false));
+    expect(addResponseModeReminder("", "voice")).not.toContain("successful start");
+    expect(addResponseModeReminder("", "voice", true)).toContain("successful start");
+    expect(addResponseModeReminder("", "text")).not.toContain("[[cake:");
+  });
   it("recognizes response transitions only at exact injection boundaries", () => {
     expect(responseModeFromReminder("Plain text")).toBeUndefined();
     expect(responseModeFromReminder(addResponseModeReminder("Next", "voice", true))).toBe("voice");
     expect(stripResponseModeReminder(addResponseModeReminder("Next", "voice", true))).toBe("Next");
     // Saved chats still have the guidance from before the spoken lead-in.
-    expect(responseModeFromReminder(`Next\n\n${formerDelegatingVoice}`)).toBe("voice");
-    expect(stripResponseModeReminder(`Next\n\n${formerDelegatingVoice}`)).toBe("Next");
+    for (const former of formerVoiceReminders) {
+      expect(Object.values(responseModeReminders)).not.toContain(former);
+      expect(responseModeFromReminder(`Next\n\n${former}`)).toBe("voice");
+      expect(stripResponseModeReminder(`Next\n\n${former}`)).toBe("Next");
+    }
     // An agent without subagents must not be told to use them.
     expect(addResponseModeReminder("", "voice", true)).toContain("subagents.start");
     expect(addResponseModeReminder("", "voice")).not.toContain("subagent");

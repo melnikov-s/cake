@@ -191,11 +191,14 @@ submission carries a response mode (`voice` or `text`); Cake adds the voice guid
 reminder only when the mode changes or compaction dropped it. It goes after the user's words in the
 message, not into the system prompt, which keeps the prompt cache.
 
-The guidance tells an agent that has `subagents.start` to make at most one quick call itself and to
-hand everything longer to a subagent, so that the user can go on talking. Before such a call it says
-in one sentence what it is about to do. A successful start is then confirmed in the chat only, and a
-failed one aloud. Other agents get the same guidance without that. Messages without a mode, such as
-worker reports and other sessions' messages, keep the current one.
+The guidance tells every agent to say in one sentence what it is about to do before its first tool
+call, also a quick one, and to make the call in the same message. Later calls are not narrated unless
+something meaningful changes, and an answer without tools has no such line.
+
+An agent that has `subagents.start` is also told to make at most one quick call itself and to hand
+everything longer to a subagent, so that the user can go on talking. A successful start is then
+confirmed in the chat only, and a failed one aloud. Messages without a mode, such as worker reports
+and other sessions' messages, keep the current one.
 
 A voice follow-up can also carry a one-input playback observation. It counts complete
 phrases and notes a partial phrase only when a playback buffer ended. Scheduled audio
