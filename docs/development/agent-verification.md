@@ -428,13 +428,20 @@ the commit public.** GitHub refuses a push with a secret that it recognizes.
 
 #### Trying Electron shards without gating merges
 
-The GitHub merge check does **not** run Electron yet. To test the split in isolation, on each
-Linux runner install Chromium with `pnpm exec playwright install --only-shell chromium` and run
-`xvfb-run -a -s "-screen 0 1920x1080x24" pnpm test:merge e2e --all --shard 1/8 --base HEAD`
-(change the index for each runner). GitHub Linux launches use hidden offscreen rendering: hidden
-X11 windows can stall on screenshots. Pointer input in cross-origin widget frames is still unreliable.
-Run `pnpm test:merge e2e --all --macos --base HEAD` on an Apple Silicon Mac with macOS 15+ and
-Homebrew's `code-server`. Append `--list` to inspect either selection without launching Electron.
+The GitHub merge check does **not** run Electron yet. The separate [Electron trial](../../.github/workflows/electron-trial.yml)
+runs only on a push to `electron-trial/<unique-id>/<selection>`. A push publishes the commit:
+get permission first. Use a fresh ref, then delete only that ref after checking it still points at
+that commit. The trial reports real failures in Actions but never decides a merge or retries a batch.
+
+- For one Linux runner, use spec filenames without `.spec.ts`, joined by `+`, for example
+  `electron-trial/example-123/inline-links.smoke+widget-attachments.smoke`. The limit is 10 minutes.
+- Only `all` requests eight Linux runners (25 minutes each). Run the Mac part on the same commit
+  at the same time: `pnpm test:merge e2e --all --macos --base HEAD` on an Apple Silicon Mac with
+  macOS 15+ and Homebrew's `code-server`. Inspect either selection without starting Electron with
+  `pnpm test:merge e2e --all --list --base HEAD` and either `--macos` or `--shard 1/8`.
+
+The trial uses `CAKE_ELECTRON_OFFSCREEN=1` under Xvfb: hidden X11 windows otherwise stall on
+screenshots. Pointer input in cross-origin widget frames is still unreliable.
 
 The Linux shards partition the regular spec files except `macOnlySpecs` in
 `scripts/test-shards.ts`. The Mac runs those and whole files with additional Mac assertions.

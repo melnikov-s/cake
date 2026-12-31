@@ -46,7 +46,7 @@ export const _electron = {
           ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
           : {}),
         ...(options.env ?? process.env),
-        ...(process.platform === "linux" && process.env.GITHUB_ACTIONS === "true"
+        ...(process.platform === "linux" && process.env.CAKE_ELECTRON_OFFSCREEN === "1"
           ? { CAKE_ELECTRON_OFFSCREEN: "1" }
           : {}),
         ...recording.env,

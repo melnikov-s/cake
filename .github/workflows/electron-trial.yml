@@ -1,0 +1,49 @@
+# Opt-in, separate from the merge queue. See docs/development/agent-verification.md.
+name: Electron trial
+
+on:
+  push:
+    branches: ["electron-trial/*/*"]
+
+permissions:
+  contents: read
+
+jobs:
+  electron:
+    if: ${{ !github.event.deleted }}
+    name: Electron tests ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ endsWith(github.ref_name, '/all') && 25 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(endsWith(github.ref_name, '/all') && '[1,2,3,4,5,6,7,8]' || '[1]') }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: ./.github/actions/set-up
+      - name: Install browsers
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Tests
+        env:
+          CAKE_ELECTRON_OFFSCREEN: "1"
+        run: |
+          selection=${GITHUB_REF_NAME##*/}
+          display=(xvfb-run -a -s "-screen 0 1920x1080x24")
+          if [[ "$selection" == all ]]; then
+            "${display[@]}" pnpm test:merge e2e --all --shard ${{ matrix.shard }}/${{ strategy.job-total }} --base HEAD
+          else
+            # Exact spec names only. A typo must not quietly run a subset or the whole suite.
+            [[ "$selection" =~ ^[a-z0-9.-]+(\+[a-z0-9.-]+)*$ ]] || { echo "Invalid selection: $selection"; exit 1; }
+            IFS=+ read -ra names <<< "$selection"
+            files=()
+            for name in "${names[@]}"; do
+              file="tests/electron/$name.spec.ts"
+              [[ -f "$file" ]] || { echo "No such spec: $file"; exit 1; }
+              files+=("$file")
+            done
+            "${display[@]}" pnpm test:electron "${files[@]}"
+          fi

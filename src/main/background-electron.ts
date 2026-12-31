@@ -31,7 +31,11 @@ function hidden<Window extends typeof BaseWindow | typeof BrowserWindow>(constru
     construct(target, [options]: [BrowserWindowConstructorOptions?], newTarget) {
       const hiddenOptions = { ...options, show: false, fullscreen: false, kiosk: false };
       // Hidden X11 windows under Xvfb don't reliably paint for Playwright screenshots.
-      if (constructor === BrowserWindow && process.env.CAKE_ELECTRON_OFFSCREEN === "1")
+      if (
+        process.platform === "linux" &&
+        constructor === BrowserWindow &&
+        process.env.CAKE_ELECTRON_OFFSCREEN === "1"
+      )
         hiddenOptions.webPreferences = { ...options?.webPreferences, offscreen: true };
       return Reflect.construct(target, [hiddenOptions], newTarget === proxy ? target : newTarget);
     },
