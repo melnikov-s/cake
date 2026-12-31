@@ -32,6 +32,8 @@ export interface FilingContext {
     ChatMemoryError | SessionRuntimeError
   >;
   readonly onCreatingTodo?: (id: string) => void;
+  /** The turn shows the results of these agents. */
+  readonly onShown?: (agents: readonly string[]) => void;
 }
 
 const decodeReport = Schema.decodeUnknownOption(Schema.Struct({ handleId: Schema.String }));
@@ -86,6 +88,7 @@ export const showResult = Effect.fn("ChatMemory.showResult")(function* (
       `Nothing this turn received is from work that was started under ${name} or linked to it before the report arrived. ${useAttention}`,
     );
   yield* memory.saveShownTurns(scope, turnIds, yield* Clock.currentTimeMillis);
+  context.onShown?.(agents);
   for (const agent of agents) {
     const sessionId = parseSessionLink(agent)?.sessionId;
     // A session that was started under a topic can have a to-do of its own.
@@ -187,6 +190,7 @@ function reporters(
     internal?._tag === "UpdateBatch"
       ? [...internal.notices, ...(internal.reportNotices ?? [])]
       : [];
+  const unseen = internal?._tag === "UpdateBatch" ? (internal.unseenAgents ?? []) : [];
   const report =
     internal?._tag === "SubagentCompletion"
       ? Option.getOrUndefined(decodeReport(internal.details))
@@ -196,10 +200,12 @@ function reporters(
       ...(sender ? [sender] : []),
       ...updates.flatMap(({ source }) => parseSessionLink(source.href)?.sessionId ?? []),
       ...notices.flatMap(({ crossSession }) => crossSession?.sender.sessionId ?? []),
+      ...unseen.flatMap((agent) => parseSessionLink(agent)?.sessionId ?? []),
     ],
     workers: [
       ...(report ? [{ parentSessionId: chatAddress, handleId: report.handleId }] : []),
       ...updates.flatMap(({ source }) => parseSubagentLink(source.href) ?? []),
+      ...unseen.flatMap((agent) => parseSubagentLink(agent) ?? []),
     ],
   };
 }

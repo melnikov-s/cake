@@ -36,6 +36,8 @@ export const InternalInput = Schema.TaggedUnion({
     sessionReports: Schema.optionalKey(Schema.Array(SessionReport)),
     /** The sessions whose auto-merge outcome is in the digest. No agent said it, so it is no report. */
     autoMergeSessionIds: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** Cake asks what became of reports from these agents, which the last reply left unseen. */
+    unseenAgents: Schema.optionalKey(Schema.Array(Schema.String)),
   },
   /** The user asked to discuss the composer pick; there are no held reports. */
   RecommendedTodo: {

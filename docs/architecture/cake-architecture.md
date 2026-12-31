@@ -613,6 +613,9 @@ is a refactoring signal, not precedent.
   the worktree to become available can flag attention.
   A result that `messages.show-result` put into the chat settles its routine completion notice, or
   keeps it from appearing; failures are still flagged.
+  A background reply of a permanent chat can end with a report that its agent neither showed,
+  flagged on its to-do nor covered with `messages.no-result`. Cake then asks once, in a minimized
+  turn (`unseenResults`). Which result matters stays the agent's choice.
   Existing human attention, snooze and completion take precedence. Projection doesn't wake chat or
   consume any report, and a stable decision ID survives restart and dismissal. Legacy repair is
   conservative: only unambiguous outstanding readiness is backfilled, not older prose or outcomes

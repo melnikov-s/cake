@@ -25,7 +25,7 @@ const operations = {
   images: `generate`,
   interview: `open`,
   memory: `discussed health link outline query read recall related rename-topic search set-subject`,
-  messages: `list open present read show-result`,
+  messages: `list no-result open present read show-result`,
   models: `info list plan-usage reference select-non-chat token-usage`,
   notifications: `send`,
   project: `settings.get settings.update`,

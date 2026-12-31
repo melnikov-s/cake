@@ -264,6 +264,13 @@ export class ChatMemoryStorage extends Context.Service<
       turnId: string,
       reports: readonly { readonly agent: string; readonly todoId?: string }[],
     ) => Result<void>;
+    /** Remembers that this turn is about reports whose text an earlier turn already saved. */
+    readonly saveCapturedReports: (
+      chatId: string,
+      turnId: string,
+      agents: readonly string[],
+      at: number,
+    ) => Result<void>;
     /** The agents of those reports, unless the user has gone on to another subject. */
     readonly currentReporters: (
       chatId: string,
@@ -1232,9 +1239,12 @@ function makeOperations(db: DatabaseSync) {
     wasShown: (agent: string, since: number) =>
       db
         .prepare(
-          `SELECT 1 FROM agent_messages m JOIN shown_turns s
-             ON s.chat_id = m.chat_id AND s.turn_id = m.turn_id
-           WHERE m.agent = ? AND m.direction = 'received' AND m.created_at >= ? LIMIT 1`,
+          `SELECT 1 FROM (
+             SELECT chat_id, turn_id, agent, created_at FROM agent_messages
+             WHERE direction = 'received'
+             UNION ALL SELECT chat_id, turn_id, agent, created_at FROM captured_reports
+           ) m JOIN shown_turns s ON s.chat_id = m.chat_id AND s.turn_id = m.turn_id
+           WHERE m.agent = ? AND m.created_at >= ? LIMIT 1`,
         )
         .get(agent, since) !== undefined,
     saveStartedWork(chatId: string, turnIds: readonly string[], agents: readonly string[]) {
@@ -1273,6 +1283,12 @@ function makeOperations(db: DatabaseSync) {
           );
         }
       }),
+    saveCapturedReports(chatId: string, turnId: string, agents: readonly string[], at: number) {
+      db.prepare(
+        `INSERT INTO captured_reports SELECT ?, ?, value, ? FROM json_each(?) WHERE true
+         ON CONFLICT DO NOTHING`,
+      ).run(chatId, turnId, at, JSON.stringify(agents));
+    },
     currentReporters(chatId: string, turnIds: readonly string[]) {
       const current = currentId({ chatId });
       return all(
@@ -1928,6 +1944,7 @@ export const makeChatMemoryStorageLive = (
         wasShown: effect("wasShown"),
         saveStartedWork: effect("saveStartedWork"),
         saveCurrentReports: effect("saveCurrentReports"),
+        saveCapturedReports: effect("saveCapturedReports"),
         currentReporters: effect("currentReporters"),
         subagentReports: effect("subagentReports"),
         file: (scope, turnIds, subject) =>

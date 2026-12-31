@@ -89,6 +89,7 @@ import type { ChatSourceRuntime } from "../../services/integrations/chat-source"
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { rememberReceived } from "./chatAgentMessages";
+import type { HandledReply } from "./unseenResults";
 import { describeSubjects, rememberReply, rememberUserMessage, todoTarget } from "./chatMemory";
 import { reportedTodo } from "./chatMemoryFiling";
 import {
@@ -160,6 +161,7 @@ interface Earlier {
 }
 interface RunningTurn {
   readonly input: IntegrationInput;
+  readonly received: RuntimeRecoveryInput;
   /** The subject that the user opened instead of writing a message. */
   readonly opened?: OpenedSubject;
   /** New work this reply may still delegate. */
@@ -183,6 +185,15 @@ interface Continuation {
   /** Turns the old session has not settled yet. */
   readonly open: Set<string>;
 }
+/** What the agent does with the reports in the reply that runs. */
+const newReply = () => ({
+  inputs: new Array<RuntimeRecoveryInput>(),
+  shown: new Set<string>(),
+  updatedTodos: new Set<string>(),
+  flaggedTodos: new Set<string>(),
+  withoutResult: new Set<string>(),
+  complete: true,
+});
 type Services = CakeSessionRuntimes | ChatMemoryStorage | ApplicationState;
 type Settled = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
 
@@ -204,6 +215,8 @@ export interface PermanentChatOptions {
     path: string,
   ) => Effect.Effect<{ readonly name: string; readonly text: string } | undefined>;
   readonly emit: (event: IntegrationEvent) => void;
+  /** A reply is complete, and the next one has not begun. */
+  readonly onReplyEnded: (reply: HandledReply) => Effect.Effect<void, never, Services>;
   readonly limitShell: LimitShell;
 }
 
@@ -380,6 +393,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   promptCommands,
   readSkill,
   emit,
+  onReplyEnded,
   limitShell,
 }: PermanentChatOptions) {
   const { scope: memoryScope, address } = chat;
@@ -436,6 +450,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     return asked !== undefined && !isFromUser(asked.input);
   };
   const lookups = makeLookupReminder();
+  let handled = newReply();
   const withdrawn = new Set<string>();
   /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
   const takenBack = new Set<string>();
@@ -1260,10 +1275,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       if (paused) released = new Set([...released, item.turnId]);
       return yield* publish;
     }
-    if (running.size === 0) lookups.startTurn();
+    if (running.size === 0) {
+      lookups.startTurn();
+      handled = newReply();
+    }
     session.givenTurns.add(item.turnId);
     running.set(item.turnId, {
       input: item,
+      received: input,
       creating: [],
       steers,
       ...(steers && worksInBackground() ? { inBackground: true } : null),
@@ -1656,13 +1675,18 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     }
     const joined = [...running].flatMap(([id, item]) => (item.with === turnId ? [id] : []));
     const answered = [...(result?.answeredTurnIds ?? [turnId]), ...joined];
+    // A message that the agent never read is aborted, but the reply it joined goes on.
+    if (outcome !== "complete") handled.complete &&= turn.steers;
     for (const id of [turnId, ...joined]) {
+      const received = running.get(id)?.received;
+      if (outcome === "complete" && received) handled.inputs.push(received);
       if (result)
         results.set(id, answered.length > 1 ? { ...result, answeredTurnIds: answered } : result);
       finish(id, outcome, message, result?.text || undefined);
     }
     yield* publish;
     if (running.size > 0) return;
+    if (handled.complete && !stoppedAfterStep) spawn(onReplyEnded(handled));
     stoppedAfterStep = false;
     spawn(next);
   });
@@ -2051,6 +2075,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       // A steer joins the reply and can settle before the reply itself.
       const turn = [...running.values()].find(({ steers }) => !steers);
       turn?.creating.push(id);
+    },
+    onShown: (agents: readonly string[]) => {
+      for (const agent of agents) handled.shown.add(agent);
+    },
+    onTodoSaved: (id: string, flagged: boolean) => {
+      handled.updatedTodos.add(id);
+      if (flagged) handled.flaggedTodos.add(id);
+    },
+    onNoResult: () => {
+      for (const turnId of running.keys()) handled.withoutResult.add(turnId);
     },
     /** The user spoke the message that is running. */
     voice: () =>

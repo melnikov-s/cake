@@ -940,7 +940,8 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
       tool_use_id: id,
       tool_response: "128 passed",
     });
-    await say(text(`Read: ${known.join(" | ")}`));
+    // It streams slowly, so what Cake explains at length is only named.
+    await say(text(`Read: ${known.map((said) => said.slice(0, 100)).join(" | ")}`));
   },
   /** A long file: its text is saved, but the call that writes it never finishes. */
   async "Write a long file"({ controller }) {

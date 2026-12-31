@@ -27,6 +27,7 @@ import { makeEphemeralInstructionControl } from "../domain/cake-chats/ephemeralI
 import { importDurableChat } from "../domain/cake-chats/importDurableChats";
 import { latestMessages } from "../domain/cake-chats/latestMessages";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
+import { unseenResults, type HandledReply } from "../domain/cake-chats/unseenResults";
 import { promptCommands } from "../domain/projects/promptCommands";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
@@ -280,6 +281,7 @@ export const PermanentChatsLive = Layer.effect(
           : null),
         executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
         onCreatingTodo,
+        onShown: (agents) => running?.onShown(agents),
         run: (effect, { signal }) => runInOperationWith(context)(provided(effect), { signal }),
       };
       const runtime: CakeSessionRuntimeAcquireOptions["runtime"] = {
@@ -288,12 +290,28 @@ export const PermanentChatsLive = Layer.effect(
           ? {
               projectTodos: {
                 ...projectTodos,
-                create: (input, signal) => projectTodos.create(input, signal, onCreatingTodo),
+                async create(input, signal) {
+                  const todo = await projectTodos.create(input, signal, onCreatingTodo);
+                  running?.onTodoSaved(todo.id, input.needsAttention === true);
+                  return todo;
+                },
+                async update(input, signal) {
+                  const todo = await projectTodos.update(input, signal);
+                  running?.onTodoSaved(todo.id, input.needsAttention === true);
+                  return todo;
+                },
+                async updateMany(inputs, signal) {
+                  const todos = await projectTodos.updateMany(inputs, signal);
+                  for (const { id, needsAttention } of inputs)
+                    running?.onTodoSaved(id, needsAttention === true);
+                  return todos;
+                },
               },
             }
           : null),
         chatMemory: {
           voiceTurn: () => running?.voice() === true,
+          noResult: () => running?.onNoResult(),
           ...makeChatMemoryControl(memoryOptions),
         },
         ephemeralInstructions: makeEphemeralInstructionControl(scope, memoryOptions.run),
@@ -338,6 +356,26 @@ export const PermanentChatsLive = Layer.effect(
         yield* Effect.addFinalizer(() => options.onRelease?.pipe(Effect.ignore) ?? Effect.void);
       if (options.onInitialize) yield* options.onInitialize;
       const chatLifetime = yield* Scope.Scope;
+      let submit: CakeSessionHandle["submit"] | undefined;
+      const askAboutUnseen = Effect.fn("PermanentChats.askAboutUnseen")(
+        function* (reply: HandledReply) {
+          const question = yield* unseenResults({ address, scope }, reply);
+          if (!question || !submit) return;
+          yield* submit({
+            turnId: crypto.randomUUID(),
+            // Like the report itself, it does not wait in a queue that the user paused.
+            delivery: "prompt",
+            text: question.text,
+            attachments: [],
+            markdown: false,
+            automaticTitle: false,
+            internal: { _tag: "UpdateBatch", notices: [], unseenAgents: question.agents },
+          });
+        },
+        Effect.catch((cause) =>
+          Effect.logError("Could not ask about reports that the user has not seen", cause),
+        ),
+      );
       const opened = yield* openIntegrationSession({
         options: {
           ...options,
@@ -363,6 +401,7 @@ export const PermanentChatsLive = Layer.effect(
                   chat,
                   options,
                   emit,
+                  onReplyEnded: askAboutUnseen,
                   limitShell,
                   readSkill: (path) =>
                     Effect.promise(() => readSkillFile(path, options.runtime.agentDir)),
@@ -394,6 +433,7 @@ export const PermanentChatsLive = Layer.effect(
         onWorkChanged: work.notify,
         retain,
       });
+      submit = opened.handle.submit;
       const active = running;
       if (!active) return yield* runtimeError("acquire", new Error("The chat did not open"));
       const current = <A>(

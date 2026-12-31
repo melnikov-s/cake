@@ -10,8 +10,9 @@ import {
   MessageReadResult,
 } from "../../contracts/conversations/message-reference";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
-import { showResultCommand } from "../../contracts/conversations/show-result";
+import { noResultCommand, showResultCommand } from "../../contracts/conversations/show-result";
 import {
+  NoResult,
   ShowResult,
   type ChatMemoryControl,
 } from "../../contracts/cake-chats/chat-memory-operations";
@@ -119,7 +120,7 @@ export const createShowResultOperation = (
   guidance: [
     "A turn without a user message is minimized in the chat. When such a turn brings a useful result for the to-do or topic the user is discussing now, call this once with its ID and then write the answer: only text after the call is shown in full.",
     "Cake accepts it only if this turn brought a report about what the user's newest message or click is about: from work started under that to-do or topic, or linked to the to-do before the report arrived. A topic that you promote in this turn has the to-do's ID. If Cake refuses, the result belongs in Needs attention.",
-    "Not for progress, coordination or a result that needs nothing from the user. In a turn with a user message you do not need it.",
+    "Not for progress, coordination or a result that needs nothing from the user: use messages.no-result. In a turn with a user message you do not need it.",
   ],
   inputSchema: ShowResult,
   examples: [
@@ -135,5 +136,25 @@ export const createShowResultOperation = (
     if (!subjectId) throw new Error("Pass todoId or topicId");
     await memory.showResult(subjectId, signal);
     return { shown: true };
+  },
+});
+
+/** Saves the question that Cake asks about reports which a minimized reply passes over. */
+export const createNoResultOperation = (
+  memory: Pick<ChatMemoryControl, "noResult">,
+): CakeOperationDefinition => ({
+  command: noResultCommand,
+  topic: "messages",
+  summary: "Say that a background turn has nothing for the user",
+  guidance: [
+    "Call this once in a turn without a user message when the reports that you neither showed with messages.show-result nor flagged with needsAttention are only progress or coordination. The turn stays minimized and the user is not told.",
+    "Without it, Cake asks once, in another turn, about each report you left out. Not for a finished result, a decision or a blocker that the user should know of, also when you updated its to-do: they see it only if you show or flag it.",
+  ],
+  inputSchema: NoResult,
+  examples: [{ input: {} }],
+  result: "noResult: true.",
+  async execute() {
+    memory.noResult?.();
+    return { noResult: true };
   },
 });

@@ -67,6 +67,8 @@ export const ShowResult = Schema.Struct({
   topicId: Schema.optionalKey(ChatTopicId),
 }).check(exactlyOne("todoId", "topicId"));
 
+export const NoResult = Schema.Struct({});
+
 export const MemoryRenameTopic = Schema.Struct({ topicId: ChatTopicId, title: topicTitle });
 export interface MemoryRenameTopic extends Schema.Schema.Type<typeof MemoryRenameTopic> {}
 
@@ -490,4 +492,6 @@ export interface ChatMemoryControl extends SessionMemoryControl {
   /** Shows the rest of the current background turn in the chat. Fails if its result does not
    * belong to the to-do or topic that the user discusses now. */
   showResult(subjectId: string, signal: AbortSignal): Promise<void>;
+  /** What the current turn neither shows nor flags is only progress, so Cake need not ask about it. */
+  noResult?(): void;
 }

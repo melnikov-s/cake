@@ -74,6 +74,8 @@ describe("compact Cake Chat guidance", () => {
     expect(generated).toContain(
       "messages.show-result {todoId} or {topicId}, then write the answer once",
     );
+    expect(generated).toContain("Only progress and coordination left");
+    expect(generated).toContain("messages.no-result {}");
     expect(generated).toContain("Never add results on other subjects");
     expect(generated).toContain("only when a brief can't carry what is needed");
     expect(generated).not.toMatch(/explicit request|notification by default/);

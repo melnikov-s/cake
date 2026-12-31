@@ -258,7 +258,7 @@ const isGenericTitle = (title: string) =>
   !title || title === "Task session" || /^Session \S+$/.test(title);
 
 /** The to-do that another session or subagent works for, open or done. */
-const todoOf = Effect.fnUntraced(function* (agent: string) {
+export const todoOf = Effect.fnUntraced(function* (agent: string) {
   const worker = parseSubagentLink(agent);
   if (worker) return yield* projectTodos.ofSubagent(worker.parentSessionId, worker.handleId);
   const sessionId = parseSessionLink(agent)?.sessionId;
@@ -346,10 +346,15 @@ export const rememberReceived = Effect.fn("ChatMemory.rememberReceived")(functio
   const messages = receivedMessages(scope.sideChatId ?? scope.chatId, input);
   yield* save(scope, "received", { turnId, sourceSessionId }, messages, arrivedAt);
   // Cake wrote the merge outcome, so it is no message, but it is news of that session's work.
-  const landed = internal?._tag === "UpdateBatch" ? (internal.autoMergeSessionIds ?? []) : [];
+  const batch = internal?._tag === "UpdateBatch" ? internal : undefined;
+  const landed = batch?.autoMergeSessionIds ?? [];
+  const unseen = batch?.unseenAgents ?? [];
+  if (unseen.length)
+    yield* (yield* ChatMemoryStorage).saveCapturedReports(scope.chatId, turnId, unseen, arrivedAt);
   yield* saveReporters(scope, turnId, [
     ...messages.map(({ agent }) => agent),
     ...landed.map((id) => sessionLink(id)),
+    ...unseen,
   ]);
 }, logged);
 

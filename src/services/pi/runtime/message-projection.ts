@@ -122,7 +122,10 @@ export function partsFromMessage(
             (internal?._tag === "UpdateBatch" ||
               internal?._tag === "AttentionItem" ||
               (internal?._tag === "UserWithReminders" && internal.userText !== undefined)) &&
-            (reminder.title === referenceNotificationsTitle || reminder.title === updateBatchTitle)
+            (reminder.title === referenceNotificationsTitle ||
+              reminder.title === updateBatchTitle) &&
+            // The question is all that such a turn has.
+            !(internal._tag === "UpdateBatch" && internal.unseenAgents)
           ),
       )
       .flatMap((reminder, index): UiPart[] => {

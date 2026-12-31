@@ -14,6 +14,7 @@ it.concurrent.each([
   ["skills on Pi", "keeps skills and temporary instructions active until they are closed"],
   ["skills on Claude", "keeps skills and temporary instructions active until they are closed"],
   ["interruptions", "handles reports, steering, side chats, and a restart during a reply"],
+  ["background results", "shows, flags or asks about each result that no user message brought"],
   ["waiting on Pi", "sends what waits behind a report's turn, the user's messages first"],
   ["waiting on Claude", "sends what waits behind a report's turn, the user's messages first"],
   ["artifacts", "shows what its agent presents, on Pi and Claude, also after a restart"],

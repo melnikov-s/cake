@@ -33,7 +33,10 @@ import {
   CAKE_CHAT_SESSION_ID,
   taskDiscussionPartId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
+import {
+  updateBatchReminder,
+  updateBatchTitle,
+} from "../../../src/contracts/conversations/update-batch";
 import {
   projectChatSessionId,
   projectLocation,
@@ -152,6 +155,12 @@ const withUsage = (reply: string, tokens: number) =>
     `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [], usage: { prompt_tokens: tokens, completion_tokens: 5, total_tokens: tokens + 5 } })}\n\ndata: [DONE]`,
   );
 let unscripted = "Done.";
+/** Cake asks this in a turn of its own after a reply that left a report unseen. Tests that are not
+ * about it get an answer that changes nothing for them, whenever the question comes. */
+const isQuestion = (text: string) => text.includes("neither showed nor flagged");
+const nothingForUser = "Nothing for the user.";
+/** Where the other requests are in the server's list. */
+const ownRequests: number[] = [];
 /** Claude programs that still ran when Pi's model got a request. */
 const claudeBesidePi: number[] = [];
 const isRunning = (pid: number) => {
@@ -165,15 +174,18 @@ const server = await startFixtureModelServer({
   assistant: () => {
     for (const { event, pid } of fake.log())
       if (event === "start" && isRunning(pid)) claudeBesidePi.push(pid);
-    const asked = lastUser(request()).replace(/\s*<cake-turn [^>]*>\s*$/, "");
-    const at = script.findIndex(({ to }) => to === undefined || asked.endsWith(to));
-    const [next = { reply: fixtureTextReply(unscripted) }] = at < 0 ? [] : script.splice(at, 1);
+    const asked = lastUser(request(-1)).replace(/\s*<cake-turn [^>]*>\s*$/, "");
+    const question = isQuestion(asked);
+    if (!question) ownRequests.push(server.assistantRequests.length - 1);
+    const at = script.findIndex(({ to }) => (to === undefined ? !question : asked.endsWith(to)));
+    const [next = { reply: fixtureTextReply(question ? nothingForUser : unscripted) }] =
+      at < 0 ? [] : script.splice(at, 1);
     if (next.hold) return undefined;
     const reply = typeof next.reply === "string" ? next.reply : next.reply();
     return withUsage(reply, next.tokens ?? 5_000);
   },
 });
-const request = (index = -1): Request => {
+const request = (index = ownRequests.at(-1) ?? -1): Request => {
   const body = server.assistantRequests.at(index);
   assert.ok(body, "The model got no request");
   return JSON.parse(body);
@@ -263,7 +275,7 @@ const saved = Effect.gen(function* () {
   const all = yield* Effect.forEach(yield* sources, ({ sessionId }) =>
     memory.sourceMessages(sessionId),
   );
-  return all.flat();
+  return all.flat().filter(({ text }) => text !== nothingForUser);
 });
 const outline = sessionChats
   .inspect({ sessionId: chatId, kind: "context-outline" })
@@ -1196,7 +1208,7 @@ const holding = Effect.fn("Test.holding")(function* (chat: CakeSessionHandle, te
   const turnId = yield* chat.prompt(text);
   yield* until(
     text,
-    Effect.sync(() => server.assistantRequests.length),
+    Effect.sync(() => ownRequests.length),
     (count) => count > 0 && lastUser(request()).endsWith(text),
   );
   return turnId;
@@ -1914,9 +1926,9 @@ const recallsAfterRestart = Effect.gen(function* () {
 });
 const recallsNothingTwice = Effect.gen(function* () {
   yield* acquireAvailable(chatId);
-  const asked = server.assistantRequests.length;
+  const asked = ownRequests.length;
   yield* idle;
-  assert.equal(server.assistantRequests.length, asked);
+  assert.equal(ownRequests.length, asked);
   assert.equal(
     (yield* exchanged).filter((text) => text.includes("Found after the restart.")).length,
     1,
@@ -2992,7 +3004,12 @@ const receivesReports = Effect.fn("Test.receivesReports")(function* (configurati
   yield* idle;
   const prompt =
     configuration === claude
-      ? fake.log().findLast(({ event }) => event === "user")?.message.message.content[0].text
+      ? fake
+          .log()
+          .flatMap(({ event, message }) =>
+            event === "user" ? [textOf([message.message.content[0]])] : [],
+          )
+          .findLast((text) => !isQuestion(text))
       : lastUser(request());
   assert.equal(prompt, reportText(workerTask));
   yield* send(chat, reportText(workerTask));
@@ -3718,6 +3735,215 @@ const importedChat = (start: "first" | "second") =>
     step("failed import");
   });
 
+const releaseId = "00000000-0000-4000-8000-0000000000b3";
+/** What the user reads without opening the background work. */
+const readInChat = (parts: readonly UiPart[]) =>
+  arrangeConversation(parts, chatId).rows.flatMap((row) => {
+    if (row.kind === "background-work") return [];
+    // The system prompt, what comes with a user's message, and a change of the model.
+    if (row.kind === "context" && row.title !== updateBatchTitle) return [];
+    if (row.kind === "notice" && row.title === "Context compacted") return [];
+    return row.kind === "text" ? words([row]) : [row.kind];
+  });
+const questions = () =>
+  server.assistantRequests
+    .map((body) => lastUser(JSON.parse(body)))
+    .filter((text, index, all) => isQuestion(text) && text !== all[index - 1]);
+
+/** A result that arrives without a message from the user reaches them, once. */
+const bringsResults = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const workers: Readonly<Record<string, string>> = {
+    [loginId]: "login",
+    [changelogId]: "changelog",
+    [releaseId]: "release",
+  };
+  const handleOf = (id: string) => id.replace(/^0/, "1");
+  const link = (handleId: string) => `cake://subagent/${encodeURIComponent(chatId)}/${handleId}`;
+  yield* (yield* ApplicationState).transact((state) =>
+    Effect.succeed({
+      ...state,
+      projects: state.projects.map((item) => ({
+        ...item,
+        todos: {
+          ...emptyProjectTodos(),
+          items: [
+            todo(loginId, "Fix the login page"),
+            todo(changelogId, "Write the changelog"),
+            todo(releaseId, "Publish the release"),
+          ].map((entry) => ({
+            ...entry,
+            associations: [
+              {
+                kind: "subagent" as const,
+                parentSessionId: chatId,
+                handleId: handleOf(entry.id),
+                title: `${entry.title}, worker`,
+              },
+            ],
+          })),
+        },
+      })),
+    }),
+  );
+  /** One turn that the reports of these workers start. */
+  const report = (...ids: readonly string[]) =>
+    chat.submit({
+      turnId: crypto.randomUUID(),
+      text: updateBatchReminder,
+      delivery: "prompt",
+      attachments: [],
+      markdown: false,
+      internal: {
+        _tag: "UpdateBatch",
+        notices: [],
+        updates: ids.map((id) => ({
+          id: crypto.randomUUID(),
+          text: `The ${workers[id]} worker is done.`,
+          source: { title: `The ${workers[id]} worker`, href: link(handleOf(id)) },
+        })),
+      },
+    });
+  const call = (command: string, input: JsonObject, to?: string) =>
+    script.push({
+      reply: fixtureCakeCall(crypto.randomUUID(), { command, input }),
+      ...(to ? { to } : null),
+    });
+  const flags = Effect.fnUntraced(function* (id: string, requestId: string, to?: string) {
+    const { revision } = yield* todoById(id);
+    call(
+      "todos.update",
+      {
+        id,
+        expectedRevision: revision,
+        status: "It is ready.",
+        needsAttention: true,
+        attentionReason: "Read the result.",
+        attentionRequestId: requestId,
+      },
+      to,
+    );
+  });
+  const answersTo = "</system-reminder>";
+  const asks = (count: number) =>
+    until("Cake asks", Effect.sync(questions), (all) => all.length === count).pipe(
+      Effect.andThen(idle),
+    );
+  const visible = Effect.map(wholeTranscript(chat), readInChat);
+  /** Cake would have asked right after the reply. */
+  const asksNothing = Effect.gen(function* () {
+    const before = questions().length;
+    yield* idle;
+    say("Yes.");
+    yield* send(chat, "Are you there?");
+    yield* idle;
+    assert.equal(questions().length, before);
+  });
+
+  yield* chat.applyConfiguration(choose(first));
+  say("On it.");
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "Fix the login page",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: {
+      _tag: "UserWithReminders",
+      text: "Fix the login page",
+      notices: [],
+      selectedTodoId: loginId,
+    },
+  });
+  yield* idle;
+
+  // On what the user discusses now, the agent wrote its answer where nobody reads it.
+  say("Login works, in the background.");
+  call("messages.show-result", { todoId: loginId }, answersTo);
+  script.push({ to: answersTo, reply: fixtureTextReply("The login page works.") });
+  yield* report(loginId);
+  yield* asks(1);
+  assert.match(
+    questions()[0] ?? "",
+    /- "The login worker" cake:\S+b1, to-do "Fix the login page" \(\S+b1\), on what the user discusses now\n/,
+  );
+  assert.deepEqual(yield* visible, resultsRead.slice(0, 3));
+  assert.equal(yield* needsAttention(loginId), false);
+  step("a result on the current to-do");
+
+  // A result on another to-do goes to Needs you. The chat stays as it was.
+  say("The changelog is written.");
+  yield* flags(changelogId, "changelog-ready", answersTo);
+  yield* report(changelogId);
+  yield* asks(2);
+  assert.doesNotMatch(questions()[1] ?? "", /on what the user discusses now/);
+  assert.equal(yield* needsAttention(changelogId), true);
+  assert.equal((yield* todoById(changelogId)).status, "It is ready.");
+  assert.deepEqual(yield* visible, resultsRead.slice(0, 3));
+  step("a result on another to-do");
+
+  // Of several results, Cake asks only about the one that the agent passed over.
+  call("messages.show-result", { todoId: loginId });
+  yield* flags(changelogId, "changelog-again");
+  say("The login page works on phones too.");
+  call("messages.no-result", {}, answersTo);
+  yield* report(loginId, changelogId, releaseId);
+  yield* asks(3);
+  assert.match(questions()[2] ?? "", /"Publish the release"/);
+  assert.doesNotMatch(questions()[2] ?? "", /"Fix the login page"|"Write the changelog"/);
+  assert.equal((yield* visible).at(-1), "assistant: The login page works on phones too.");
+  assert.equal(yield* needsAttention(releaseId), false);
+  step("results on several to-dos");
+
+  // Progress costs no second turn if the agent says so, and one if it does not.
+  call("messages.no-result", {});
+  say("Still at work.");
+  yield* report(loginId, releaseId);
+  yield* asksNothing;
+  say("Still at work.");
+  yield* report(releaseId);
+  yield* asks(4);
+  yield* asksNothing;
+  assert.equal(yield* needsAttention(releaseId), false);
+  step("progress");
+
+  // The user dismissed the request. Repeating it does not bring it back, and Cake does not insist.
+  yield* setAttention(changelogId, false);
+  yield* flags(changelogId, "changelog-again");
+  say("Asked again.");
+  yield* report(changelogId);
+  yield* asksNothing;
+  assert.equal(yield* needsAttention(changelogId), false);
+  step("a dismissed request");
+
+  assert.deepEqual(yield* visible, resultsRead);
+  assert.deepEqual(script, []);
+  yield* chat.applyConfiguration(choose(claude));
+  yield* report(releaseId);
+  yield* until(
+    "Cake asks on Claude",
+    Effect.sync(() => fake.log()),
+    (log) =>
+      log.some(({ event, message }) => event === "user" && isQuestion(JSON.stringify(message))),
+  );
+  yield* idle;
+  assert.deepEqual(yield* visible, resultsRead);
+  step("a question on Claude");
+});
+const resultsRead = [
+  "user: Fix the login page",
+  "assistant: On it.",
+  "assistant: The login page works.",
+  "assistant: The login page works on phones too.",
+  ...[1, 2, 3].flatMap(() => ["user: Are you there?", "assistant: Yes."]),
+];
+const resultsAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* idle;
+  assert.deepEqual(readInChat(yield* wholeTranscript(chat)), resultsRead);
+  step("the same after a restart");
+});
+
 /** What waits behind a turn that a report started goes out by itself, the user's messages first. */
 const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   configuration: typeof first,
@@ -3731,7 +3957,8 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   const userTexts = ({ messages }: Request) =>
     messages.filter(({ role }) => role === "user").map(({ content }) => textOf(content));
   /** Everything the agent was given, oldest first, without the notes that Cake adds. */
-  const given = () =>
+  const given = () => everythingGiven().filter((text) => !isQuestion(text));
+  const everythingGiven = () =>
     onClaude
       ? fake
           .log()
@@ -3764,7 +3991,7 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   const works = "Run the long command";
   /** Starts a turn that goes on until `endStep`. */
   const begins = Effect.fnUntraced(function* <E>(start: Effect.Effect<string, E>) {
-    const asked = server.assistantRequests.length;
+    const asked = ownRequests.length;
     if (onClaude)
       yield* Effect.promise(() => rm(join(fake.config, "signal-command"), { force: true }));
     else script.push({ reply: "", hold: true });
@@ -3772,7 +3999,7 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
     yield* until("the turn works", chat.snapshot(), ({ parts }) =>
       onClaude
         ? parts.some((part) => part.kind === "tool" && part.state === "running")
-        : server.assistantRequests.length > asked,
+        : ownRequests.length > asked,
     );
     return turnId;
   });
@@ -4137,13 +4364,13 @@ const piLimit = Effect.gen(function* () {
     ["report", deliverReport(chat)],
   ] as const) {
     const before = yield* sourceCount;
-    const requests = server.assistantRequests.length;
+    const requests = ownRequests.length;
     look(`First look, then a ${name}.`, `${name}-1`, 310_000);
     look(`Second look, then a ${name}.`, `${name}-2`, 500_000);
     say(`Seen, then a ${name}.`, 600_000);
     const ended = yield* watchText(chat, new RegExp(`(then|before) a ${name}`));
     const turnId = yield* send(chat, `Look twice before a ${name}`);
-    assert.equal(server.assistantRequests.length, requests + 3);
+    assert.equal(ownRequests.length, requests + 3);
     assert.equal(yield* sourceCount, before);
     assert.equal(yield* sessions.turnSettlement(target, turnId), "complete");
     yield* nextTurn;
@@ -5286,7 +5513,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
     // Pi runs the chat, and Claude builds, changes the widget and writes static HTML.
     yield* chat.applyConfiguration(choose(first));
     const started = fake.log().length;
-    const sent = server.assistantRequests.length;
+    const sent = ownRequests.length;
     const byClaude = yield* agentCalls(chat, "pi", {
       command: "widgets.present",
       input: { ...widgetBrief(`by-claude-${place}`, "By Claude"), model: claude.name },
@@ -5316,7 +5543,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
     assert.ok(html?.kind === "html");
     assert.equal(html.payload.html, "<h1>A static page</h1>");
     assert.equal(html.payload.builder?.integration, "cake.claude");
-    assert.equal(server.assistantRequests.length - sent, 6, "Pi's model only made the calls");
+    assert.equal(ownRequests.length - sent, 6, "Pi's model only made the calls");
     const log = fake.log().slice(started);
     const programs = log.filter(({ event, args }) => event === "start" && args.length);
     assert.ok(programs.length >= 3, JSON.stringify(programs));
@@ -5379,14 +5606,14 @@ const buildsWithChosenModels = Effect.gen(function* () {
   step("project sessions build with a chosen model");
 
   const nothingStarts = Effect.fn("Test.nothingStarts")(function* (choice: object, why: RegExp) {
-    const asked = server.assistantRequests.length;
+    const asked = ownRequests.length;
     const refused = yield* agentCalls(chat, "pi", {
       command: "widgets.present",
       input: { ...widgetBrief("refused", "Never"), model: { ...asModel(first), ...choice } },
     });
     assert.equal(refused.state, "error", JSON.stringify(refused));
     assert.match(JSON.stringify(refused), why);
-    assert.equal(server.assistantRequests.length - asked, 2, "Only the chat's own turn");
+    assert.equal(ownRequests.length - asked, 2, "Only the chat's own turn");
     assert.equal(yield* savedWidget("refused"), undefined);
   });
   yield* nothingStarts({}, /gpt-5\.6-first can’t see images/);
@@ -5400,7 +5627,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
 
   // Without a choice, nobody else is asked.
   yield* chat.applyConfiguration(choose(claude));
-  const own = server.assistantRequests.length;
+  const own = ownRequests.length;
   const authored = widgetBrief("authored", "By the chat itself").widget;
   const { data: _data, ...withoutData } = authored;
   const candidate = yield* agentCalls(chat, "claude", {
@@ -5413,7 +5640,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
     input: { widget: withoutData },
   });
   assert.equal(unnamed.state, "error");
-  assert.equal(server.assistantRequests.length, own);
+  assert.equal(ownRequests.length, own);
   step("without a choice the chat's own model builds");
 
   // Stopping the turn stops the build.
@@ -5553,7 +5780,7 @@ const planRunsOut = Effect.gen(function* () {
 const planIsBack = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const integration = Effect.map(chat.snapshot(), (now) => now.integration ?? "pi");
-  const asked = server.assistantRequests.length;
+  const asked = ownRequests.length;
   const turns = () => fake.log().filter(({ event }) => event === "user").length;
   const before = turns();
   assert.equal((yield* scheduledMessages.list(chatId)).length, 1);
@@ -5563,11 +5790,11 @@ const planIsBack = Effect.gen(function* () {
   yield* until("the chat is on Claude again", integration, (now) => now === "cake.claude");
   yield* until("nothing waits", scheduledMessages.list(chatId), (left) => left.length === 0);
   assert.equal(turns(), before);
-  assert.equal(server.assistantRequests.length, asked);
+  assert.equal(ownRequests.length, asked);
   step("the reset only switches, also after a restart");
 
   yield* send(chat, "Back to you");
-  assert.equal(server.assistantRequests.length, asked);
+  assert.equal(ownRequests.length, asked);
   assert.ok(
     (yield* saved).some(
       ({ role, text }) => role === "assistant" && /Echo:[\s\S]*Back to you/.test(text),
@@ -5622,7 +5849,7 @@ const givenUp = ({ parts }: { readonly parts: readonly UiPart[] }) =>
 /** The user reads in the chat that a message was given up. Its agent hears when they write. */
 const waitsInVain = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
-  const asked = server.assistantRequests.length;
+  const asked = ownRequests.length;
   yield* scheduledMessages.schedule(
     {
       targetSessionId: chatId,
@@ -5641,17 +5868,17 @@ const waitsInVain = Effect.gen(function* () {
     /^“Go on with GPT” was to be sent when Claude hits its limit\. Cake did not see that happen by /,
   );
   yield* until("nothing waits", scheduledMessages.list(chatId), (left) => left.length === 0);
-  assert.equal(server.assistantRequests.length, asked);
+  assert.equal(ownRequests.length, asked);
   step("says once that a message was given up, and wakes nobody");
 });
 const waitedInVain = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   yield* until("recovered notice", chat.snapshot(), (snapshot) => givenUp(snapshot).length === 1);
   assert.equal(givenUp(yield* chat.snapshot()).length, 1);
-  const asked = server.assistantRequests.length;
+  const asked = ownRequests.length;
   say("I see.");
   yield* send(chat, "What happened?");
-  assert.equal(server.assistantRequests.length, asked + 1);
+  assert.equal(ownRequests.length, asked + 1);
   assert.match(lastUser(request()), /Message not sent\. “Go on with GPT”/);
   assert.equal(givenUp({ parts: yield* wholeTranscript(chat) }).length, 1);
   step("still says it once after a restart and the next message");
@@ -5980,6 +6207,7 @@ type Needs = Effect.Services<
   | typeof spoken
   | typeof betweenAgents
   | typeof answersInThread
+  | typeof bringsResults
   | ReturnType<typeof waitsBehindReports>
   | typeof claudeLimit
   | typeof planRunsOut
@@ -6226,6 +6454,9 @@ try {
     await backend(interrupted);
     server.release();
     await backend(resumed);
+  } else if (process.env.CAKE_TEST_PART === "background results") {
+    await backend(bringsResults);
+    await backend(resultsAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "waiting on Pi") {
     await backend(waitsBehindReports(first));
   } else if (process.env.CAKE_TEST_PART === "waiting on Claude") {

@@ -109,6 +109,7 @@ const counts = (updates: readonly SessionRuntimeUpdate[], previous?: readonly Ui
           promptCommands: Effect.succeed([]),
           readSkill: () => Effect.succeed(undefined),
           limitShell: async (shell) => shell,
+          onReplyEnded: () => Effect.void,
           emit: (event) => {
             if (event.type === "streaming") return Deferred.doneUnsafe(done, Effect.void);
             if (event.type === "snapshot") {

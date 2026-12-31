@@ -832,6 +832,10 @@ export function isCompletionReview(item: ProjectTodo) {
   );
 }
 
+/** Only Cake's own notice that the work finished asks for the user, not an agent or a failure. */
+export const isFinishNotice = (item: ProjectTodo) =>
+  isCompletionReview(item) && isRoutineMergeReview(item.attentionReason ?? "");
+
 /** The user has the result in the chat, so Cake's own notice that the work finished is settled.
  * Failures and what an agent or the user asked for stay. */
 export const settleShownResult = Effect.fn("ProjectTodos.settleShownResult")(function* (
@@ -842,10 +846,7 @@ export const settleShownResult = Effect.fn("ProjectTodos.settleShownResult")(fun
     Effect.succeed({
       ...value,
       items: value.items.map((item) =>
-        item.id === id &&
-        item.needsAttention &&
-        isCompletionReview(item) &&
-        isRoutineMergeReview(item.attentionReason ?? "")
+        item.id === id && item.needsAttention && isFinishNotice(item)
           ? commit(item, { needsAttention: false }, "agent")
           : item,
       ),
