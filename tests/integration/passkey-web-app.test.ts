@@ -97,7 +97,10 @@ it.live(
 
         // Signing in comes back to the page that was asked for.
         await phone.context.clearCookies();
-        await phone.tab.goto(`${f.origin}/settings/network`);
+        // The open page can notice that it is signed out and reload, which cancels this navigation.
+        await browserExpect(async () => {
+          await phone.tab.goto(`${f.origin}/settings/network`);
+        }).toPass({ timeout: 20_000 });
         await phone.button.click();
         const list = phone.tab.getByRole("region", { name: "Signed-in browsers" });
         await browserExpect(list.getByText("Passkey “iPhone”")).toHaveCount(2);

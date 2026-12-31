@@ -179,9 +179,16 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
         expect((await page.request.get(new URL("/rpc", src).href)).status()).toBe(403);
         const editor = frame.contentFrame();
         await expect(editor.locator(".monaco-workbench")).toBeVisible({ timeout: 30_000 });
-        await expect(editor.locator(".tab.active")).toContainText("qualification.ts", {
-          timeout: 20_000,
-        });
+        try {
+          await expect(editor.locator(".tab.active")).toContainText("qualification.ts", {
+            timeout: 20_000,
+          });
+        } catch (error) {
+          throw new Error(
+            `${String(error)}\nEditor: ${(await editor.locator("body").innerText()).replaceAll("\n", " / ")}\nDiagnostics: ${diagnostics.join(" | ")}\nBackend: ${output}`,
+            { cause: error },
+          );
+        }
         await expect(editor.locator(".view-lines").first()).toContainText("original");
         const trust = editor.locator(".monaco-dialog-modal-block");
         if (await trust.isVisible())

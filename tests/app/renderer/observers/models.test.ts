@@ -799,8 +799,14 @@ describe("Project Session composition observer", () => {
       expect(conversation.observationError).toBeUndefined();
       expect(conversation.lifecycleError).toBeUndefined();
       connected = true;
-      await vi.waitFor(() => expect(conversation.observationError).toBe("Chat storage is damaged"));
-      expect(conversation.lifecycleError).toBe("Chat storage is damaged");
+      // Each stream tries again by itself, up to a second later.
+      await vi.waitFor(
+        () => {
+          expect(conversation.observationError).toBe("Chat storage is damaged");
+          expect(conversation.lifecycleError).toBe("Chat storage is damaged");
+        },
+        { timeout: 10_000 },
+      );
     } finally {
       observer.stop();
       projection[Symbol.dispose]();

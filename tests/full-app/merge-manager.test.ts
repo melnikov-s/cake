@@ -70,7 +70,11 @@ it(
     ))
       expect(removal).toContain("only the user can remove it");
     const [after] = await project.askSession("Manager", inspect);
-    expect(after, "the manager keeps its role and the work its readiness").toBe(before);
+    // Who is at work changes with every turn, also with that of the manager itself.
+    const withoutWorkers = (queue: string) => ({ ...JSON.parse(queue), work: undefined });
+    expect(withoutWorkers(after!), "the manager keeps its role and the work its readiness").toEqual(
+      withoutWorkers(before!),
+    );
     for (const { worktreePath } of sessions) expect(existsSync(worktreePath)).toBe(true);
 
     const refusals = await project.askSession(

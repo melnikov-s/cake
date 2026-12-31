@@ -284,7 +284,12 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       await page.goto(new URL(projectChatPath(projectChatId), page.url()).href);
       await browserExpect(page.getByText("Earlier answer 299")).toBeVisible();
       const transcript = page.locator(".transcript").first();
-      await transcript.evaluate((element) => (element.scrollTop -= 1500));
+      await transcript.evaluate((element) => {
+        // The start of a reader's scroll. Without it Cake still follows the end, and returns there
+        // when a row is measured late.
+        element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1500, bubbles: true }));
+        element.scrollTop -= 1500;
+      });
       const top = (tab: Page) =>
         tab.evaluate(() => {
           const area = document.querySelector(".transcript")!.getBoundingClientRect();
