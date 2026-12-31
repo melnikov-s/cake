@@ -1,6 +1,8 @@
 import type { Reporter, SerializedError, TestModule, TestRunEndReason } from "vitest/node";
 
-const MAX_DETAIL_LINES = 40;
+const FIRST_DETAIL_LINES = 40;
+/** A program that failed names its error at the end of its output. */
+const LAST_DETAIL_LINES = 25;
 
 function describeError(error: SerializedError): string {
   const name = typeof error.name === "string" && error.name.length > 0 ? `${error.name}: ` : "";
@@ -9,10 +11,12 @@ function describeError(error: SerializedError): string {
 
 function capLines(text: string): string {
   const lines = text.split("\n");
-  if (lines.length <= MAX_DETAIL_LINES) return text;
+  const hidden = lines.length - FIRST_DETAIL_LINES - LAST_DETAIL_LINES;
+  if (hidden <= 0) return text;
   return [
-    ...lines.slice(0, MAX_DETAIL_LINES),
-    `… (${lines.length - MAX_DETAIL_LINES} more lines; full output: pnpm test --reporter=default)`,
+    ...lines.slice(0, FIRST_DETAIL_LINES),
+    `… (${hidden} more lines; full output: pnpm test --reporter=default)`,
+    ...lines.slice(-LAST_DETAIL_LINES),
   ].join("\n");
 }
 
