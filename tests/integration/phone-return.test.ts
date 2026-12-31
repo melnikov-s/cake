@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { glob, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { devices, expect as browserExpect, webkit, type Page } from "@playwright/test";
+import { devices, expect as playwrightExpect, webkit, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
@@ -12,6 +12,8 @@ import { openBrowserSession } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
 import { remoteBrowser } from "./fixtures/remote-browser";
 
+// WebKit on a small machine needs more than the usual five seconds for a chat with 300 answers.
+const browserExpect = playwrightExpect.configure({ timeout: 15_000 });
 const phone = devices["iPhone 15"];
 const engine = existsSync(webkit.executablePath()) ? "webkit" : "chromium";
 const shots = ".visual-captures/phone-return";

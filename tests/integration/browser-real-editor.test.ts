@@ -178,6 +178,24 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
         );
         expect((await page.request.get(new URL("/rpc", src).href)).status()).toBe(403);
         const editor = frame.contentFrame();
+        const textIn = (where: typeof frame) =>
+          where.innerText({ timeout: 2_000 }).then(
+            (text) => text.replaceAll("\n", " / "),
+            () => "unavailable",
+          );
+        const described = async (error: unknown) =>
+          new Error(
+            [
+              String(error),
+              `UI: ${await textIn(page.locator("body"))}`,
+              `Frame count: ${await frame.count()}`,
+              `Frame body: ${await textIn(editor.locator("body"))}`,
+              `Leased URL status: ${(await page.request.get(src)).status()}`,
+              `Diagnostics: ${diagnostics.join(" | ")}`,
+              `Backend: ${output}`,
+            ].join("\n"),
+            { cause: error },
+          );
         await expect(editor.locator(".monaco-workbench")).toBeVisible({ timeout: 30_000 });
         try {
           // The first start of the editor's extensions on a new machine takes this long.
@@ -185,10 +203,7 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
             timeout: 60_000,
           });
         } catch (error) {
-          throw new Error(
-            `${String(error)}\nEditor: ${(await editor.locator("body").innerText()).replaceAll("\n", " / ")}\nDiagnostics: ${diagnostics.join(" | ")}\nBackend: ${output}`,
-            { cause: error },
-          );
+          throw await described(error);
         }
         await expect(editor.locator(".view-lines").first()).toContainText("original");
         const trust = editor.locator(".monaco-dialog-modal-block");
@@ -290,15 +305,7 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
             timeout: 20_000,
           });
         } catch (error) {
-          throw new Error(
-            `${String(error)}\nUI: ${await page.locator("body").innerText()}\nFrame count: ${await frame.count()}\nFrame body: ${await editor
-              .locator("body")
-              .innerText()
-              .catch(
-                () => "unavailable",
-              )}\nLeased URL status: ${(await page.request.get(src)).status()}\nDiagnostics: ${diagnostics.join(" | ")}`,
-            { cause: error },
-          );
+          throw await described(error);
         }
         await expect(editor.locator(".monaco-workbench")).toHaveClass(/vs-dark/);
         expect(editorSockets).toBeGreaterThanOrEqual(2);
