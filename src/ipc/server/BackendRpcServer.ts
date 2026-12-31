@@ -19,6 +19,7 @@ import {
   RendererConnectionMiddlewareLive,
 } from "../protocol/RendererConnectionMiddleware";
 import { SubagentRpc } from "../protocol/SubagentRpc";
+import { VoiceModeRpc } from "../protocol/VoiceModeRpc";
 import { DiscussionRpc } from "../protocol/DiscussionRpc";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
 import { IntegrationPluginsRpc } from "../protocol/IntegrationPluginsRpc";
@@ -62,6 +63,7 @@ export const makeBackendRpcHandlersLive = (
     IntegrationPluginsRpc,
     ManagedWorktreeRpc,
     ProjectSessionRpc,
+    VoiceModeRpc,
   );
   const separateTags = [...separateGroups.requests.values()].map((rpc) => rpc._tag);
   const handlers = BackendRpc.omit(...separateTags).toLayer({
@@ -91,10 +93,10 @@ export const makeBackendRpcHandlersLive = (
     ...signedInBrowsersHandlers,
     ...workspaceHandlers,
     ...recordedDictationHandlers,
-    ...voiceModeHandlers,
   });
   return Layer.mergeAll(
     handlers.pipe(Layer.provide(WidgetPolls.layer)),
+    VoiceModeRpc.middleware(RendererConnectionMiddleware).toLayer(voiceModeHandlers),
     SubagentRpc.middleware(RendererConnectionMiddleware).toLayer(subagentHandlers),
     IntegrationPluginsRpc.middleware(RendererConnectionMiddleware).toLayer(
       integrationPluginsHandlers,

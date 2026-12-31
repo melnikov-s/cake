@@ -1,3 +1,4 @@
+import { VoiceMode } from "../../../src/services/voice-mode/VoiceMode";
 import { SpeechEndHealth } from "../../../src/services/dictation/SpeechEndHealth";
 import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -263,6 +264,34 @@ const observeEvents = Effect.fn("RpcEndpoint.test.observeEvents")(function* (
 });
 
 describe("Cake RPC endpoint", () => {
+  it.effect("forwards a browser pause to the Mac without ending the utterance", () =>
+    Effect.gen(function* () {
+      const backend = yield* makeBackend();
+      const speech = yield* Layer.build(
+        Layer.mock(VoiceMode, {
+          recognize: ({ flush, final }) =>
+            Effect.succeed({ text: flush && !final ? "last word" : "" }),
+        }),
+      );
+      const network = yield* openEndpoint(
+        { ...backend, context: Context.merge(backend.context, speech) },
+        22,
+        backendEndpoint,
+      );
+      const id = yield* network.request("voiceMode.recognize", {
+        id: "11111111-1111-4111-8111-111111111111",
+        utteranceId: "22222222-2222-4222-8222-222222222222",
+        start: 0,
+        to: 4096,
+        final: false,
+        flush: true,
+      });
+      expect(yield* Queue.take(network.responses)).toMatchObject({
+        requestId: id,
+        exit: { _tag: "Success", value: { text: "last word" } },
+      });
+    }),
+  );
   it.effect(
     "keeps the latest accepted window save behind a blocked write across renderer disposal",
     () =>

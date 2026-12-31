@@ -59,7 +59,7 @@ function fakeEngine() {
     crash: undefined as "decode" | "detectSpeech" | "transcribe" | undefined,
     recognizing: Promise.resolve(),
     judged: 0,
-    requests: [] as { utteranceId: string; packets: number[]; final: boolean }[],
+    requests: [] as { utteranceId: string; packets: number[]; final: boolean; flush: boolean }[],
     recordings: 0,
     create: (): SpeechProcess => {
       engine.started += 1;
@@ -92,11 +92,11 @@ function fakeEngine() {
           // Speech is everything from the second detector frame on.
           return Buffer.from(pcm, "base64").readFloatLE(0) > 1;
         },
-        transcribe: async ({ utteranceId, pcm, final }) => {
+        transcribe: async ({ utteranceId, pcm, final, flush = false }) => {
           await engine.recognizing;
           maybeCrash("transcribe");
           const packets = packetsIn(pcm);
-          engine.requests.push({ utteranceId, packets, final });
+          engine.requests.push({ utteranceId, packets, final, flush });
           const all = [...(heard.get(utteranceId) ?? []), ...packets];
           heard.clear();
           heard.set(utteranceId, all);
@@ -168,6 +168,29 @@ it.effect("recognizes only the asked part, continues it, and answers a repeated 
       voice.recognize({ ...utterance, utteranceId: SECOND, to: 101 * PACKET, final: true }),
     );
     expect(early.code).toBe("incomplete");
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("flushes the last word without repeating audio or ending the page's utterance", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    yield* voice.listen(listen(0, 100));
+    const request = { id: SOUND, utteranceId: FIRST, start: 0, to: 50 * PACKET, final: false };
+    yield* voice.recognize(request);
+    // The same sound, now at a pause, must not return the cached progressive transcript.
+    const pause = voice.recognize({ ...request, flush: true });
+    yield* pause;
+    yield* pause; // the reply was lost
+    yield* voice.recognize({ ...request, to: 100 * PACKET, final: true });
+    expect(
+      engine.requests.map(({ packets, final, flush }) => [packets.length, final, flush]),
+    ).toEqual([
+      [50, false, false],
+      [0, false, true],
+      [50, true, false],
+    ]);
+    expect(new Set(engine.requests.map(({ utteranceId }) => utteranceId)).size).toBe(1);
   }).pipe(Effect.provide(layer(engine)));
 });
 

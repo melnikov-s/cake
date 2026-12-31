@@ -643,6 +643,30 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       expect(final.match(/local voice input in cake/gi)).toHaveLength(1);
     }, 180_000);
 
+    test("a browser pause flushes the last word and its drawing time from streaming Opus", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const packets = await opusSpeech(f.root, "board", "Please move the table to the kitchen.");
+      const utteranceId = "board";
+      for (let start = 0; start < packets.length; start += 32) {
+        const pcm = await f.worker.decode({
+          streamId: "page",
+          opus: Buffer.from(framePackets(packets.slice(start, start + 32))).toString("base64"),
+        });
+        await f.transcribe({ utteranceId, pcm, final: false });
+      }
+      const pause = await f.worker.transcribe(
+        { utteranceId, pcm: Buffer.alloc(4096 * 4).toString("base64"), final: false, flush: true },
+        [],
+        true,
+      );
+      expect(pause.text).toMatch(/table to the kitchen/i);
+      expect(pause.words?.at(-1)?.text).toMatch(/kitchen/i);
+      expect(pause.words?.at(-1)?.endMs).toBeGreaterThan(0);
+      const final = await f.transcribe({ utteranceId, pcm: "", final: true });
+      expect(final.match(/kitchen/gi)).toHaveLength(1);
+    }, 90_000);
+
     test("a pause shows the last words at once and leaves the utterance open", async () => {
       await using f = await fixture();
       await f.worker.ready;

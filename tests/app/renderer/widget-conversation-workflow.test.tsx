@@ -804,84 +804,122 @@ describe.each(devices)("mute on the board in the $name", (host) => {
 });
 
 describe.each(devices)("end of speech on a board in the $name", (host) => {
-it("sends a finished turn after one second, unless the user is drawing", async () => {
-  const model = speechEndFixture(async () => chosen("finished", 0.9));
-  using test = await setup({ ...host, speechEnd: model });
-  await test.press("Voice mode");
-  await test.user.say("what is this");
-  await test.user.wait(700);
-  expect(test.prompt).not.toHaveBeenCalled();
-  await test.user.wait(700);
-  expect(test.sent()).toEqual(["what is this"]);
+  it("sends a finished turn after one second, unless the user is drawing", async () => {
+    const model = speechEndFixture(async () => chosen("finished", 0.9));
+    using test = await setup({ ...host, speechEnd: model });
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(700);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.wait(700);
+    expect(test.sent()).toEqual(["what is this"]);
 
-  await test.user.say("and this");
-  await test.pen.down();
-  await test.user.wait(1_500);
-  expect(test.sent()).toHaveLength(1);
-  await test.pen.up();
-  await test.user.wait(1_200);
-  expect(test.sent()[1]).toBe("and this [^1 later]");
-  expect(model.asked()).toEqual(["what is this", "and this"]);
-});
+    await test.user.say("and this");
+    await test.pen.down();
+    await test.user.wait(1_500);
+    expect(test.sent()).toHaveLength(1);
+    await test.pen.up();
+    await test.user.wait(1_200);
+    expect(test.sent()[1]).toBe("and this [^1 later]");
+    expect(model.asked()).toEqual(["what is this", "and this"]);
+    if (host.browserHost) {
+      const pauses = test.user.voiceMode.recognize.mock.calls.filter(([input]) => input.flush);
+      expect(pauses).toHaveLength(2);
+      for (const [input] of pauses) expect(input).toMatchObject({ wordTimes: true, final: false });
+    }
+  });
 
-it("waits for the rest of an unfinished turn, and asks about it", async () => {
-  const answers = [chosen("unfinished", 0.1), chosen("finished", 0.9)];
-  const model = speechEndFixture(async () => answers.shift()!);
-  using test = await setup({ ...host, speechEnd: model });
-  await test.press("Voice mode");
-  await test.user.say("move this to");
-  await test.user.wait(PAUSE_MS - 500);
-  expect(test.status()).toBe("Listening");
-  await test.user.wait(1_000);
-  expect(test.status()).toBe("Not finished yet?");
-  await test.stroke();
-  await test.user.wait(PAUSE_MS * 4);
-  expect(test.prompt).not.toHaveBeenCalled();
-  expect(test.cue).toHaveBeenCalledTimes(1);
-  await test.user.say("the left");
-  expect(test.status()).toBe("Listening");
-  await test.user.wait(1_500);
-  expect(test.sent()).toEqual(["move this to the[^1] left"]);
-  expect(model.asked()).toEqual(["move this to", "move this to the left"]);
-});
+  it("waits for the rest of an unfinished turn, and asks about it", async () => {
+    const answers = [chosen("unfinished", 0.1), chosen("finished", 0.9)];
+    const model = speechEndFixture(async () => answers.shift()!);
+    using test = await setup({ ...host, speechEnd: model });
+    await test.press("Voice mode");
+    await test.user.say("move this to");
+    await test.user.wait(PAUSE_MS - 500);
+    expect(test.status()).toBe("Listening");
+    await test.user.wait(1_000);
+    expect(test.status()).toBe("Not finished yet?");
+    await test.stroke();
+    await test.user.wait(PAUSE_MS * 4);
+    expect(test.prompt).not.toHaveBeenCalled();
+    expect(test.cue).toHaveBeenCalledTimes(1);
+    await test.user.say("the left");
+    expect(test.status()).toBe("Listening");
+    await test.user.wait(1_500);
+    expect(test.sent()).toEqual(["move this to the[^1] left"]);
+    expect(model.asked()).toEqual(["move this to", "move this to the left"]);
+  });
 
-it("sends an unfinished turn with Send now, and a failed check after the usual pause", async () => {
-  const model = speechEndFixture(async () => chosen("unfinished", 0.1));
-  using test = await setup({ ...host, speechEnd: model });
-  await test.press("Voice mode");
-  await test.user.say("move this to");
-  await test.user.wait(PAUSE_MS + 500);
-  await act(async () => test.ui.getByRole("button", { name: "Send now" }).click());
-  await test.user.wait(300);
-  expect(test.sent()).toEqual(["move this to"]);
-  expect(test.ui.queryByRole("button", { name: "Send now" })).toBeNull();
+  it("sends an unfinished turn with Send now, and a failed check after the usual pause", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0.1));
+    using test = await setup({ ...host, speechEnd: model });
+    await test.press("Voice mode");
+    await test.user.say("move this to");
+    await test.user.wait(PAUSE_MS + 500);
+    await act(async () => test.ui.getByRole("button", { name: "Send now" }).click());
+    await test.user.wait(300);
+    expect(test.sent()).toEqual(["move this to"]);
+    expect(test.ui.queryByRole("button", { name: "Send now" })).toBeNull();
 
-  model.provider.mockRejectedValue(new Error("fetch failed"));
-  await test.user.say("and rename it");
-  await test.user.wait(PAUSE_MS - 500);
-  expect(test.sent()).toHaveLength(1);
-  await test.user.wait(1_000);
-  expect(test.sent()[1]).toBe("and rename it");
-});
+    model.provider.mockRejectedValue(new Error("fetch failed"));
+    await test.user.say("and rename it");
+    await test.user.wait(PAUSE_MS - 500);
+    expect(test.sent()).toHaveLength(1);
+    await test.user.wait(1_000);
+    expect(test.sent()[1]).toBe("and rename it");
+  });
 
-it("gives an unfinished turn to the composer, which goes on asking, when the widget closes", async () => {
-  const model = speechEndFixture(async () => chosen("unfinished", 0.1));
-  using test = await setup({ ...host, speechEnd: model });
-  await test.press("Voice mode");
-  await test.user.say("move this to");
-  await test.user.wait(PAUSE_MS + 500);
-  await test.close();
-  expect(test.composer.text).toBe("move this to");
-  expect(test.root.conversationModeStore.waitingForMore).toBe(true);
-  await test.user.wait(PAUSE_MS * 2);
-  expect(test.prompt).not.toHaveBeenCalled();
-  await act(() => test.root.conversationModeStore.sendNow());
-  expect(test.prompt).toHaveBeenCalledTimes(1);
-});
+  it("gives an unfinished turn to the composer, which goes on asking, when the widget closes", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0.1));
+    using test = await setup({ ...host, speechEnd: model });
+    await test.press("Voice mode");
+    await test.user.say("move this to");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.close();
+    expect(test.composer.text).toBe("move this to");
+    expect(test.root.conversationModeStore.waitingForMore).toBe(true);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await act(() => test.root.conversationModeStore.sendNow());
+    expect(test.prompt).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("voice mode of the browser app", () => {
   const host = { browserHost: true };
+
+  it("judges the last word of a remote chat pause and keeps the same draft across a mute", async () => {
+    const answers = [chosen("unfinished", 0.02), chosen("finished", 0.98)];
+    const model = speechEndFixture(async () => answers.shift()!);
+    using test = await setup({ ...host, speechEnd: model });
+    const { recognize } = test.user.voiceMode;
+    const mac = recognize.getMockImplementation()!;
+    recognize.mockImplementation(async (input, options) => {
+      const heard = await mac(input, options);
+      // Progressive recognition alone is a word behind.
+      return input.final || input.flush
+        ? heard
+        : { text: heard.text.split(" ").slice(0, -1).join(" ") };
+    });
+    const voice = test.root.conversationModeStore;
+    await act(() =>
+      voice.enter(test.root.sessionRegistry.findSession("planning")!.conversationTarget),
+    );
+    await test.user.say("move this to");
+    await test.user.wait(PAUSE_MS + 600);
+    expect(model.asked()).toEqual(["move this to"]);
+    expect(voice.waitingForMore).toBe(true);
+    expect(test.composer.text).toBe("move this to");
+    await act(() => voice.setMuted(true));
+    await test.user.wait(PAUSE_MS * 3);
+    await act(() => voice.setMuted(false));
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual([]);
+    await test.user.say("the right");
+    await test.user.wait(1500);
+    expect(model.asked()).toEqual(["move this to", "move this to the right"]);
+    expect(test.sent()).toEqual(["move this to the right"]);
+  });
 
   it("closes the microphone if the connection drops before the Mac starts listening", async () => {
     using test = await setup(host);
