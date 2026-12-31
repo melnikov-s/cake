@@ -65,6 +65,14 @@ export const affectedTestRules: AffectedTestRule[] = [
     affects: ["tests/app/electron-run-queue.test.ts"],
   },
   {
+    // It compares the jobs, and looks for tests that only macOS runs.
+    files: [
+      ".github/workflows/merge-check.yml",
+      "tests/{app,full-app,integration}/**/*.test.{ts,tsx}",
+    ],
+    affects: ["tests/app/github-check.test.ts"],
+  },
+  {
     // It checks that the specs which run alone exist.
     files: ["tests/electron/**/*.spec.ts"],
     affects: ["tests/app/electron-suite.test.ts"],
@@ -204,6 +212,7 @@ export const quickIntegrationTests = [
   "durable-artifact-references",
   "extension-embedding",
   "extension-provider-resolution",
+  "github-check",
   "local-mcp",
   "mcp-runtime-contract",
   "merge-check",
