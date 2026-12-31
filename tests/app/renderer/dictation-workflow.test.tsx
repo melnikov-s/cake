@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Schema } from "effect";
 import { applySnapshot, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,7 @@ import {
   type ConversationEvent,
 } from "../../../src/contracts/conversations/conversation-data";
 import {
+  DictationTrace,
   DICTATION_PREPARATION_TIMEOUT_MS,
   DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS,
   DictationError,
@@ -2570,6 +2572,35 @@ describe("Dictation writing-field workflow", () => {
       expect(lines.map(({ step }) => step)).not.toContain("cancelled");
       expect(lines.at(-1)).toMatchObject({ step: "listening" });
     });
+  });
+
+  it("records what closed the microphone and whether it heard speech, without the words", async () => {
+    using f = renderDictation();
+    const ended = async () => {
+      await act(async () => {});
+      return f.trace.mock.calls.flatMap(([entry]) => (entry.step === "ended" ? [entry] : []));
+    };
+    await f.user.click(mode());
+    await f.user.click(message());
+    listening();
+    await f.audio.push(new Float32Array(12_800).fill(0.2));
+    await f.recognize(0, "Secret words");
+    await f.user.click(screen.getByRole("button", { name: "Mute dictation" }));
+    expect(await ended()).toEqual([
+      expect.objectContaining({ reason: "muted", peak: 0.2, speechMs: 768, recognized: true }),
+    ]);
+    await f.user.click(screen.getByRole("button", { name: "Unmute dictation" }));
+    await waitFor(listening);
+    await f.audio.push(new Float32Array(12_800));
+    await f.user.keyboard("{Escape}");
+    const [, silent] = await ended();
+    expect(silent).toMatchObject({ reason: "stopped", peak: 0, speechMs: 0, recognized: false });
+    const start = f.trace.mock.calls.find(
+      ([entry]) => entry.step === "start-requested" && entry.attempt === silent?.attempt,
+    );
+    expect(start?.[0]).toMatchObject({ reason: "unmute" });
+    for (const [entry] of f.trace.mock.calls) Schema.decodeUnknownSync(DictationTrace)(entry);
+    expect(JSON.stringify(f.trace.mock.calls)).not.toMatch(/Secret/);
   });
 
   it("turning dictation on preloads the model, and a click during that load joins it", async () => {

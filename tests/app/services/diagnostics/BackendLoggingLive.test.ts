@@ -219,6 +219,38 @@ it.effect(
     }).pipe(Effect.provide(platform)),
 );
 
+it.effect("keeps every start and end of listening, however close together", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const run = "10000000-0000-4000-8000-000000000001";
+    yield* Effect.gen(function* () {
+      for (let index = 0; index < 2; index++) {
+        yield* Effect.logInfo("Voice mode", { run, step: "started" });
+        yield* Effect.logInfo("Voice mode", { run, step: "heard", outcome: "kept" });
+        // Noise that was not recognized as words can go on for hours.
+        yield* Effect.logInfo("Voice mode", { run, step: "heard", outcome: "empty" });
+        yield* Effect.logInfo("Voice mode", { run, step: "ended", reason: "user" });
+        yield* Effect.logInfo("Dictation step", { step: "start-requested", reason: "focus" });
+        yield* Effect.logInfo("Dictation step", { step: "ended", reason: "muted", peak: 0.2 });
+        yield* TestClock.adjust("10 seconds");
+      }
+    }).pipe(Effect.provide(makeBackendLoggingLive(directory, "desktop")));
+    const lines = (yield* fs.readFileString((yield* Path.Path).join(directory, "desktop.log")))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).message[1]);
+    const round = ["started", "heard kept", "ended", "start-requested", "ended"];
+    expect(
+      lines
+        .filter(({ outcome }) => outcome !== "empty")
+        .map(({ step, outcome }) => (outcome ? `${step} ${outcome}` : step)),
+    ).toEqual([...round, ...round]);
+    expect(lines.filter(({ outcome }) => outcome === "empty")).toHaveLength(1);
+    expect(lines.at(-1)).toMatchObject({ reason: "muted", peak: 0.2 });
+  }).pipe(Effect.provide(platform)),
+);
+
 it.effect("charges the byte quota across restarts and reserves space for lifecycle evidence", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

@@ -70,6 +70,15 @@ export function logAdmission() {
       event === "Saved an operation trace"
     )
       return true;
+    // Turning the microphone off and on again is what a person does when it does not hear them.
+    // Collapsed, exactly those attempts would be missing. Noise can repeat the other two.
+    if (event === "Voice mode" && fields.outcome !== "empty" && fields.outcome !== "ignored")
+      return true;
+    if (
+      event === "Dictation step" &&
+      ["start-requested", "cancelled", "ended"].includes(String(fields.step))
+    )
+      return true;
     const dictation = event?.toLowerCase().includes("dictation");
     // A launch preload and the first capture can share the load. Retain both
     // completions so that either attempt ID still reconstructs startup.

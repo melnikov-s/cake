@@ -23,6 +23,7 @@ import {
   recoveryCode,
 } from "../dictation/capture-recovery";
 import { recordVoiceDiagnostic } from "../speech/diagnostics";
+import { ListeningTotals } from "../dictation/listening-totals";
 import { createReusableMicrophone } from "../dictation/reusable-microphone";
 import { DictationVoicesStore } from "./DictationVoicesStore";
 import { DictationVocabularyStore } from "./DictationVocabularyStore";
@@ -77,6 +78,8 @@ interface Utterance {
   cleanupDue: boolean;
   cleanupPending?: Promise<void>;
   listeningSince: number;
+  readonly totals: ListeningTotals;
+  recognized: boolean;
 }
 
 export type DictationPhase = "off" | "paused" | "preparing" | "listening" | "finishing" | "error";
@@ -466,7 +469,7 @@ export class DictationStore extends Store<{
   retry(id: string) {
     if (this.target?.id === id && this.phase === "error") void this.start(this.target, "retry");
   }
-  /** `reason` names what cancelled an attempt that had not reached Listening. */
+  /** `reason` names what closed the microphone, or cancelled an attempt before it was open. */
   private endUtterance(retainMicrophone = false, reason = "replaced") {
     ++this.recoveryRevision;
     clearTimeout(this.recoveryTimer);
@@ -475,7 +478,15 @@ export class DictationStore extends Store<{
     this.microphoneReleaseTimer = undefined;
     const run = this.utterance;
     if (run) recordVoiceDiagnostic("dictation-stop", { phase: this.phase });
-    if (run && (!run.capture || run.sendPhrase) && reason !== "failed")
+    if (run?.capture)
+      this.trace("ended", {
+        attempt: run.attempt,
+        reason,
+        elapsedMs: Math.round(performance.now() - run.listeningSince),
+        ...run.totals.report(),
+        recognized: run.recognized,
+      });
+    else if (run && reason !== "failed")
       this.trace("cancelled", {
         attempt: run.attempt,
         reason,
@@ -771,7 +782,7 @@ export class DictationStore extends Store<{
     }
     if (this.phase === "finishing") {
       this.submission = undefined;
-      this.endUtterance();
+      this.endUtterance(false, "edit");
       this.phase = "paused";
       void this.start(this.target, "edit");
       return;
@@ -880,6 +891,8 @@ export class DictationStore extends Store<{
       needsFinal: false,
       cleanupDue: false,
       listeningSince: 0,
+      totals: new ListeningTotals(),
+      recognized: false,
     };
     this.utterance = run;
     this.engaged = true;
@@ -965,6 +978,7 @@ export class DictationStore extends Store<{
           ),
         (samples, speech) => {
           if (this.utterance !== run) return;
+          run.totals.classified(samples, speech);
           if (run.bounded) return this.voiceAudio(run, samples, speech);
           if (run.finishing) return;
           if (speech) {
@@ -999,6 +1013,7 @@ export class DictationStore extends Store<{
         },
         (samples) => {
           if (this.utterance !== run) return;
+          run.totals.delivered(samples);
           if (!run.finishing) {
             for (const sample of samples) {
               const bounded = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
@@ -1069,6 +1084,7 @@ export class DictationStore extends Store<{
       }
       // Empty/no-change recognition is not an edit: preserve the user's selection until
       // words arrive, even when background noise triggers the speech detector.
+      if (text.trim()) run.recognized = true;
       const preferences = this.props.preferences.values;
       run.voiceCommand = !!(
         commandBoundary &&
@@ -1281,7 +1297,7 @@ export class DictationStore extends Store<{
     try {
       await Promise.race([this.drain(run), stopped.promise]);
       if (this.utterance !== run) return false;
-      this.endUtterance();
+      this.endUtterance(false, "finished");
       this.phase = "paused";
       return true;
     } catch (error) {

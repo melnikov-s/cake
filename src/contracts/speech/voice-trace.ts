@@ -47,6 +47,30 @@ export const VoiceSilenceReason = Schema.Literals([
 ]);
 export type VoiceSilenceReason = typeof VoiceSilenceReason.Type;
 
+/** What became of something the microphone picked up. */
+export const VoiceHeardOutcome = Schema.Literals([
+  "sent",
+  // The words stay in the message box; the reason says why.
+  "kept",
+  // A widget that joined voice mode has the words, and sends them with its next turn.
+  "to-widget",
+  // Said over an answer, and not recognized as an interruption in time.
+  "ignored",
+  "empty",
+  // The microphone closed first.
+  "stopped",
+]);
+export type VoiceHeardOutcome = typeof VoiceHeardOutcome.Type;
+export const VoiceKeptReason = Schema.Literals([
+  // The user typed in the message box or sent it meanwhile.
+  "edited",
+  "cancelled",
+  "too-long",
+  "more-speech",
+  "not-accepted",
+]);
+export type VoiceKeptReason = typeof VoiceKeptReason.Type;
+
 const Id = Schema.String.check(Schema.isMaxLength(36));
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000_000 }));
 const context = {
@@ -60,8 +84,24 @@ const context = {
  * fixed set of words, so that text, transcripts, audio, paths and device names cannot get in.
  */
 export const VoiceTraceEvent = Schema.Union([
-  Schema.Struct({ ...context, step: Schema.Literal("started") }),
-  Schema.Struct({ ...context, step: Schema.Literal("ended"), reason: VoiceExitReason }),
+  Schema.Struct({ ...context, step: Schema.Literals(["started", "muted", "unmuted"]) }),
+  Schema.Struct({
+    ...context,
+    step: Schema.Literal("ended"),
+    reason: VoiceExitReason,
+    /** How much was taken for speech, and the loudest sample. */
+    speechMs: Schema.Finite,
+    peak: Schema.Finite,
+  }),
+  Schema.Struct({
+    ...context,
+    step: Schema.Literal("heard"),
+    outcome: VoiceHeardOutcome,
+    reason: Schema.optionalKey(VoiceKeptReason),
+    /** Words were recognized in it. */
+    recognized: Schema.Boolean,
+    durationMs: Count,
+  }),
   Schema.Struct({
     ...context,
     step: Schema.Literal("microphone-retry"),

@@ -2405,6 +2405,46 @@ describe("every answer is spoken or has a reason", () => {
     for (const event of f.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
     expect(JSON.stringify(f.traced())).not.toMatch(/Secret|project|New request/);
   });
+  it("records what became of the speech it picked up, without the words", async () => {
+    let words = "Secret words";
+    using f = fixture({ transcribe: async () => words });
+    const heard = () =>
+      f
+        .traced()
+        .flatMap((event) =>
+          event.step === "heard" ? [[event.outcome, event.reason, event.recognized]] : [],
+        );
+    await f.enter();
+    await f.frames(0.1, 8);
+    const message = screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+    await waitFor(() => expect(message.value).toBe("Secret words"));
+    await f.user.type(message, "!");
+    await f.frames(0, 33);
+    await waitFor(() => expect(heard()).toEqual([["kept", "edited", true]]));
+    expect(f.prompt).not.toHaveBeenCalled();
+    words = "";
+    await f.frames(0.1, 4);
+    await f.frames(0, 33);
+    await waitFor(() => expect(heard()[1]).toEqual(["empty", undefined, false]));
+    words = "Secret words";
+    await f.say();
+    await waitFor(() => expect(heard()[2]).toEqual(["sent", undefined, true]));
+    await f.frames(0.1, 8);
+    await f.user.click(screen.getByRole("button", { name: "Mute input" }));
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
+    expect(
+      f
+        .traced()
+        .slice(-3)
+        .map(({ step }) => step),
+    ).toEqual(["muted", "heard", "ended"]);
+    expect(heard()[3]).toEqual(["stopped", undefined, true]);
+    const ended = f.traced().at(-1);
+    expect(ended).toMatchObject({ step: "ended", reason: "user", peak: 0.1 });
+    expect(ended?.step === "ended" && ended.speechMs).toBeGreaterThan(0);
+    for (const event of f.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
+    expect(JSON.stringify(f.traced())).not.toMatch(/Secret/);
+  });
   it("shows why voice mode stopped until the user dismisses it, but not after the user's own exit", async () => {
     using f = fixture();
     await f.enter();

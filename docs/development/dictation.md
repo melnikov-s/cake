@@ -103,6 +103,15 @@ On macOS, microphone denial can be repaired in **System Settings → Privacy & S
 → Microphone**, then by toggling dictation off/on. Restoring the enabled preference
 does not restore a recording: capture prepares only in an eligible focused field.
 
+### When dictation did not hear you
+
+The desktop log has two `Dictation step` lines for each time the microphone was open.
+`start-requested` says why it opened. `ended` says what closed it, for example `muted`, `stopped`
+(Escape), `finished` (sending) or `voice-mode`, and how long it listened. Its `speechMs` is how much was
+taken for speech, `peak` is the loudest sample from 0 to 1, and `recognized` says whether it became
+words. An attempt that never opened the microphone ends with `cancelled` or `failed` instead. No words
+are logged.
+
 ## Model installation and attribution
 
 Model selection is stored in `<Electron userData>/dictation/settings.json`; managed

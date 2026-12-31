@@ -79,6 +79,7 @@ async function setup({ browserHost = false, activeSession = "planning" } = {}) {
   const synthesize = vi.fn<Client["speechOutput"]["synthesize"]>(async (_request, consume) =>
     consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" }),
   );
+  const trace = vi.fn<Client["speechOutput"]["trace"]>(async () => {});
   const fixture = createRendererStoreFixture({
     browserHost,
     microphone: user.microphone,
@@ -89,7 +90,7 @@ async function setup({ browserHost = false, activeSession = "planning" } = {}) {
     ),
     client: {
       dictation: user.dictation,
-      speechOutput: { synthesize, trace: async () => {} },
+      speechOutput: { synthesize, trace },
       inlineWidgets: { open: widgets.open },
       sessionChats: { prompt },
       electron: { setFullscreenSurfaceOpen: async () => undefined },
@@ -182,6 +183,7 @@ async function setup({ browserHost = false, activeSession = "planning" } = {}) {
     press,
     prompt,
     synthesize,
+    traced: () => trace.mock.calls.map(([event]) => event),
     play,
     stopPlayback,
     pen: { down: () => pen("pointerdown"), up: () => pen("pointerup") },
@@ -262,6 +264,12 @@ it("sends words with the marks between them once the user is quiet and the pen i
   });
   // The words are in the chat, not in its composer.
   expect(test.composer.text).toBe("");
+  // The log says where they went, but not what they were.
+  const heard = test.traced().filter(({ step }) => step === "heard");
+  expect(heard.length).toBeGreaterThan(0);
+  for (const event of heard)
+    expect(event).toMatchObject({ outcome: "to-widget", recognized: true });
+  expect(JSON.stringify(test.traced())).not.toMatch(/move|there/);
 
   await test.answer("Moved.", 1);
   await test.finishSpeaking();
@@ -611,6 +619,16 @@ describe("mute on the board", () => {
     await act(async () => recognizing.resolve());
     await test.user.wait(PAUSE_MS + 500);
     expect(test.sent()).toEqual(["move this over there and[^1] rename it"]);
+    const events = test.traced();
+    expect(events.filter(({ step }) => step === "muted" || step === "unmuted")).toMatchObject([
+      { step: "muted" },
+      { step: "unmuted" },
+    ]);
+    expect(events.filter(({ step }) => step === "heard")).toMatchObject([
+      { outcome: "to-widget", recognized: true },
+      { outcome: "to-widget", recognized: true },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/move this|rename it/);
   });
 
   it("lets the answer play on, also when the user mutes while talking over it", async () => {

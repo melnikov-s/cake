@@ -167,6 +167,7 @@ export const DictationTraceStep = Schema.Literals([
   "mic-opened",
   "listening",
   "cancelled",
+  "ended",
   "failed",
   "retry-scheduled",
   "voice-pause-reset",
@@ -195,5 +196,9 @@ export const DictationTrace = Schema.Struct({
     Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
   ),
   retry: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** On `ended`: how much was taken for speech, the loudest sample, and whether it became words. */
+  speechMs: Schema.optionalKey(Schema.Finite),
+  peak: Schema.optionalKey(Schema.Finite),
+  recognized: Schema.optionalKey(Schema.Boolean),
 });
 export interface DictationTrace extends Schema.Schema.Type<typeof DictationTrace> {}

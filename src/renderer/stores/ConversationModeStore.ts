@@ -19,9 +19,12 @@ import { takeSpokenPhrases } from "../speech/spoken-text";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type {
   VoiceExitReason,
+  VoiceHeardOutcome,
+  VoiceKeptReason,
   VoiceSilenceReason,
   VoiceTraceEvent,
 } from "../../contracts/speech/voice-trace";
+import { ListeningTotals } from "../dictation/listening-totals";
 import {
   HEALTHY_LISTENING_MS,
   RECOVERY_DELAYS_MS,
@@ -298,6 +301,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   stopped: { sessionId: string; reason: VoiceExitReason; message: string } | undefined;
   transcript = "";
   private run = "";
+  private totals = new ListeningTotals();
   private captureAttempts = 0;
   private captureTimer: ReturnType<typeof setTimeout> | undefined;
   private provisionalText: ProvisionalTextSpan | undefined;
@@ -514,6 +518,16 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       .then(() => this.props.speech.trace(entry))
       .catch(() => undefined);
   }
+  private heard(run: Utterance, outcome: VoiceHeardOutcome, reason?: VoiceKeptReason) {
+    this.trace((context) => ({
+      ...context,
+      step: "heard",
+      outcome,
+      ...(reason ? { reason } : null),
+      recognized: run.draftText.trim().length > 0,
+      durationMs: Math.round(run.duration / 16),
+    }));
+  }
   private begin(part: TextPart, kind: VoiceReplyProgress["kind"] = replyKind(part)) {
     const reply = new VoiceReplyProgress(this.currentTrace ?? new VoiceTrace(), kind);
     reply.characters = part.text.length;
@@ -577,6 +591,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (this.signal.aborted || !this.enabled) return false;
     const revision = ++this.revision;
     this.run = crypto.randomUUID();
+    this.totals = new ListeningTotals();
     this.stopped = undefined;
     this.props.claimCapture?.();
     this.phase = "preparing";
@@ -648,10 +663,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       return;
     }
     recordVoiceDiagnostic("exit", { phase: this.phase, code: reason });
-    if (this.phase === "active" || this.phase === "preparing") {
+    const on = this.phase === "active" || this.phase === "preparing";
+    if (on) {
       if (message && this.sessionId) this.stopped = { sessionId: this.sessionId, reason, message };
       for (const reply of this.open) this.finish(reply, "voice-mode-ended");
-      this.trace((context) => ({ ...context, step: "ended", reason }));
     }
     if (this.turns) this.leave(this.turns);
     this.voiceAsked = false;
@@ -659,6 +674,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.controller?.abort();
     this.controller = undefined;
     this.stopInput();
+    if (on)
+      this.trace((context) => ({ ...context, step: "ended", reason, ...this.totals.report() }));
     this.stopOutput();
     this.reports.splice(0);
     this.closedReports.clear();
@@ -739,6 +756,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.recognizing = new AbortController();
       const runs = [...this.finalizing, ...(this.utterance ? [this.utterance] : [])];
       for (const run of runs) {
+        this.heard(run, "stopped");
         this.clearInterruptionTimer(run);
         if (run.interruption && run.interruption.state !== "confirmed") this.transcript = "";
       }
@@ -824,6 +842,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (this.phase !== "active" || this.muted === muted) return;
     this.muted = muted;
     recordVoiceDiagnostic("input-mute", { state: muted ? "muted" : "unmuted" });
+    this.trace((context) => ({ ...context, step: muted ? "muted" : "unmuted" }));
     // The composer shows what was recognized so far. What has joined gets the last words as well.
     const keepSpeech = Boolean(this.turns);
     if (muted) this.awaitsWords = true;
@@ -987,6 +1006,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
               detectedSpeech = speech;
               recordVoiceDiagnostic("input-speech", { state: speech ? "speech" : "quiet" });
             }
+            this.totals.classified(samples, speech);
             this.audio(samples, speech);
           }
         },
@@ -1010,7 +1030,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             const level = Math.sqrt(energy / samples.length) * 8;
             this.level = Math.min(1, Math.max(level, this.level * 0.5));
           }
-          if (!receivedAudio && !signal.aborted && revision === this.revision) {
+          if (signal.aborted || revision !== this.revision) return;
+          this.totals.delivered(samples);
+          if (!receivedAudio) {
             receivedAudio = true;
             recordVoiceDiagnostic("input-audio", { samples: samples.length });
           }
@@ -1279,6 +1301,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         if (!this.utterance) this.sendProgress = undefined;
         if (run.turns) {
           this.turnTrace = run.trace;
+          this.heard(run, rejected ? "ignored" : text.trim() ? "to-widget" : "empty");
           this.sendDueTurn();
           if (!run.turns.unsent && !this.utterance && !this.finalizing.length) this.releaseHold();
         } else if (
@@ -1294,6 +1317,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           const accepted = await this.target.submitUtterance();
           if (this.submitting === run.trace) this.submitting = undefined;
           if (accepted) run.trace.stage("accepted");
+          this.heard(run, accepted ? "sent" : "kept", accepted ? undefined : "not-accepted");
           if (revision !== this.revision || signal.aborted) return;
           if (!accepted) {
             this.fail(
@@ -1308,7 +1332,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             this.held = false;
             if (this.target) this.consumeParts(this.target.parts());
           }
-        } else if (!this.utterance && !this.finalizing.length) this.releaseHold();
+        } else {
+          if (rejected) this.heard(run, "ignored");
+          else if (!text.trim()) this.heard(run, "empty");
+          else this.heard(run, "kept", this.keptReason(run));
+          if (!this.utterance && !this.finalizing.length) this.releaseHold();
+        }
       }
     } catch (error) {
       if (!signal.aborted && revision === this.revision) this.fail(error, "recognition");
@@ -1316,6 +1345,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.recognitionRunning = false;
       if (this.phase === "active") void this.pumpRecognition();
     }
+  }
+  private keptReason(run: Utterance): VoiceKeptReason {
+    if (run.draftInvalid) return "edited";
+    if (run.autoSend) return "more-speech";
+    return this.finishedTalking(run.quiet) < 0 ? "too-long" : "cancelled";
   }
   private consumeParts(parts: readonly UiPart[]) {
     this.foregroundStreaming = parts.some(

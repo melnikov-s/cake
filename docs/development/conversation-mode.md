@@ -161,8 +161,20 @@ native speech is needed. For microphone permission and model setup, see [dictati
 After configuration, permission or engine failures, fix the cause and explicitly
 re-enter voice mode. Normal text chat and accepted work remain available.
 
-Cake's desktop log has a `Voice mode` line for each start, end and microphone retry, and for each
-reply. A reply has one outcome: `spoken`, `partly-spoken` or `silent`, with a reason unless all of
+Cake's desktop log has a `Voice mode` line for each start, end, mute, unmute and microphone retry, for
+each thing it heard, and for each reply. If it did not react to speech, look between `started` and
+`ended`:
+
+- `heard` says what became of the speech: `sent`, `kept` in the message box with a reason,
+  `to-widget` if a widget that joined sends it with its next turn, `ignored` because it did not
+  interrupt an answer in time, `empty` because no words were recognized, or `stopped` because the
+  microphone closed first. Repeated `empty` and `ignored` lines are collapsed to one a minute.
+- No `heard` line means that nothing was taken for speech. `ended` has the total, `speechMs`, and the
+  loudest sample, `peak`, from 0 to 1. A peak of 0 is a silent microphone.
+- No `started` line means that dictation was listening, or nothing was. Dictation has
+  [lines of its own](dictation.md#when-dictation-did-not-hear-you).
+
+A reply has one outcome: `spoken`, `partly-spoken` or `silent`, with a reason unless all of
 it was spoken. The reasons are in `src/contracts/speech/voice-trace.ts`. The schema accepts only
 fixed words, numbers, flags and random IDs, so text, audio, paths and device names cannot get in.
 When an answer was not spoken, look for its `reply` line first.
