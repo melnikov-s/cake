@@ -9,6 +9,7 @@ import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VoiceTraceEvent } from "../../../src/contracts/speech/voice-trace";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { voiceDiagnosticReport } from "../../../src/renderer/speech/diagnostics";
 import {
@@ -2571,6 +2572,142 @@ describe("every answer is spoken or has a reason", () => {
     expect(f.root.conversationModeStore.phase).toBe("error");
     expect(screen.getByRole("alert").textContent).toMatch(/stopped (responding|moving)/);
     expect(f.traced().at(-1)).toMatchObject({ step: "ended", reason });
+  });
+});
+
+describe("a spoken line before a tool call", () => {
+  const usage = {
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  const message = (
+    timestamp: number,
+    content: AssistantMessage["content"],
+    stopReason: AssistantMessage["stopReason"] = "toolUse",
+  ): AssistantMessage => ({
+    role: "assistant",
+    content,
+    api: "openai-completions",
+    provider: "openai",
+    model: "fixture",
+    timestamp,
+    stopReason,
+    usage,
+  });
+  const call = (task: string) => ({
+    type: "toolCall" as const,
+    id: "launch",
+    name: "cake",
+    arguments: { command: "subagents.start", input: { task } },
+  });
+  /** What Pi streams, as Cake projects it. */
+  const agent = (f: ReturnType<typeof fixture>) => {
+    const project = createLiveMessageProjector();
+    const rows = new Map<string, UiPart>();
+    const show = (parts: readonly UiPart[]) => {
+      for (const part of parts) rows.set(part.id, part);
+      f.publish([...rows.values()]);
+    };
+    show(
+      project({
+        type: "message_start",
+        message: { role: "user", content: "Why is the build slow?", timestamp: 100 },
+      }),
+    );
+    return {
+      stream: (partial: AssistantMessage) => {
+        const contentIndex = partial.content.length - 1;
+        const calling = partial.content[contentIndex]?.type === "toolCall";
+        show(
+          project({
+            type: "message_update",
+            message: partial,
+            assistantMessageEvent: {
+              type: calling ? "toolcall_delta" : "text_delta",
+              contentIndex,
+              delta: "",
+              partial,
+            },
+          }),
+        );
+      },
+      end: (done: AssistantMessage) => show(project({ type: "message_end", message: done })),
+      result: (isError: boolean) =>
+        show(
+          partsFromMessage(
+            {
+              role: "toolResult",
+              toolCallId: "launch",
+              toolName: "cake",
+              content: [{ type: "text", text: isError ? "No worker is free" : "Started" }],
+              isError,
+              timestamp: 300,
+            },
+            "result",
+          ),
+        ),
+    };
+  };
+  const lead = { type: "text" as const, text: "[[cake:ack]] I'll have the build checked." };
+
+  it.each([
+    ["succeeds", false, "[[cake:display]] A subagent is checking the build.", []],
+    ["fails", true, "[[cake:answer]] I couldn't start the check.", ["I couldn't start the check."]],
+  ] as const)(
+    "is heard while the call is still being written, once, also if the call %s",
+    async (_outcome, isError, final, later) => {
+      using f = fixture({ streaming: true });
+      await f.enter();
+      const pi = agent(f);
+      pi.stream(message(200, [lead]));
+      await act(async () => {});
+      // The sentence could still go on.
+      expect(f.spoken()).toEqual([]);
+
+      pi.stream(message(200, [lead, call("")]));
+      await waitFor(() => expect(f.playback.enqueue).toHaveBeenCalledTimes(1));
+      expect(f.spoken()).toEqual(["I'll have the build checked."]);
+
+      pi.stream(message(200, [lead, call("Find out why")]));
+      pi.end(message(200, [lead, call("Find out why the build is slow")]));
+      pi.result(isError);
+      await waitFor(() => expect(f.replies()).toEqual([["spoken", undefined]]));
+      expect(f.spoken()).toEqual(["I'll have the build checked."]);
+
+      pi.stream(message(400, [{ type: "text", text: final }], "stop"));
+      pi.end(message(400, [{ type: "text", text: final }], "stop"));
+      await waitFor(() => expect(f.replies()).toHaveLength(2));
+      expect(f.spoken()).toEqual(["I'll have the build checked.", ...later]);
+      expect(f.replies()[1]).toEqual(isError ? ["spoken", undefined] : ["silent", "display-only"]);
+      expect(document.body.textContent).not.toContain("[[cake:");
+    },
+  );
+  it("stays silent after an interruption while the call goes on", async () => {
+    using f = fixture({ streaming: true, drain: untilAborted });
+    await f.enter();
+    const pi = agent(f);
+    pi.stream(message(200, [lead, call("")]));
+    await waitFor(() => expect(f.spoken()).toHaveLength(1));
+    act(() => f.root.conversationModeStore.interrupt());
+    pi.stream(message(200, [lead, call("Find out why")]));
+    pi.end(message(200, [lead, call("Find out why the build is slow")]));
+    pi.result(false);
+    await act(async () => {});
+    expect(f.spoken()).toHaveLength(1);
+    expect(f.abort).not.toHaveBeenCalled();
+  });
+  it("never reads a marker or a display line that the call cuts off", async () => {
+    using f = fixture({ streaming: true });
+    await f.enter();
+    const pi = agent(f);
+    for (const text of ["[[cake:di", "[[cake:display]] Only to read."])
+      pi.stream(message(200, [{ type: "text", text }, call("")]));
+    await act(async () => {});
+    expect(f.spoken()).toEqual([]);
   });
 });
 

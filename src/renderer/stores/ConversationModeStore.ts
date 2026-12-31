@@ -1752,6 +1752,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       if (this.phase !== "off" && index > lastHuman && part.text.trim())
         this.finish(this.begin(part), reason);
     };
+    // Pi settles a text only with its whole message, after the arguments of the tool call behind it.
+    const lastStep = parts.findLastIndex(
+      (part) => part.kind === "tool" || part.kind === "reasoning",
+    );
     let afterQuestion = false;
     for (const [index, part] of projected.entries()) {
       if (part.originalHistory) continue;
@@ -1881,11 +1885,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         continue;
       }
       const text = speakableText(part);
-      const result = takeSpokenPhrases(
-        text,
-        offset,
-        reply.settled || text.length < part.text.length,
-      );
+      const final = reply.settled || text.length < part.text.length;
+      const result = takeSpokenPhrases(text, offset, final, final || index < lastStep);
       if (result.consumedCharacters !== offset)
         this.cursors.set(key, { offset: result.consumedCharacters });
       for (const phrase of result.phrases) this.phrases.push(reply.phrase(phrase));

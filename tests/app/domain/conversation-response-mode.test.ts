@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addResponseModeReminder,
+  formerDelegatingVoice,
   stripResponseModeReminder,
   responseModeReminders,
   responseModeFromReminder,
@@ -20,6 +21,9 @@ describe("conversation response-mode contract", () => {
     expect(responseModeFromReminder("Plain text")).toBeUndefined();
     expect(responseModeFromReminder(addResponseModeReminder("Next", "voice", true))).toBe("voice");
     expect(stripResponseModeReminder(addResponseModeReminder("Next", "voice", true))).toBe("Next");
+    // Saved chats still have the guidance from before the spoken lead-in.
+    expect(responseModeFromReminder(`Next\n\n${formerDelegatingVoice}`)).toBe("voice");
+    expect(stripResponseModeReminder(`Next\n\n${formerDelegatingVoice}`)).toBe("Next");
     // An agent without subagents must not be told to use them.
     expect(addResponseModeReminder("", "voice", true)).toContain("subagents.start");
     expect(addResponseModeReminder("", "voice")).not.toContain("subagent");

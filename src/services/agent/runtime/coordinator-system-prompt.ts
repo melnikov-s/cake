@@ -26,6 +26,6 @@ export const coordinatorSystemPrompt = (
   return `${base}\n\n<cake-chat-instructions>\n${instructions}\n</cake-chat-instructions>`;
 };
 
-export const PROJECT_VOICE_INSTRUCTIONS = `Project Chat in voice mode only: name each task aloud as you launch it. sessions.create/fork default to resultDelivery: reply on a human voice turn. Cutting off speech alone never stops work.
+export const PROJECT_VOICE_INSTRUCTIONS = `Project Chat in voice mode only: name each task in the [[cake:ack]] line before you launch it. sessions.create/fork default to resultDelivery: reply on a human voice turn. Cutting off speech alone never stops work.
 To change or stop a job, target the matching worker: subagents.follow-up or subagents.abort by handleId; sessions.send (delivery: steer) or sessions.abort by sessionId. Clarify ambiguous targets.
 Speak a result's useful finding once with [[cake:result]]; leave evidence in chat. Don't announce FYIs, duplicate results or routine progress.`;

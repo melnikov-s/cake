@@ -19,6 +19,20 @@ describe("spoken assistant prose parser", () => {
       "He said, ‘It isn't done.’",
     ]);
   });
+  it("releases the last sentence once the agent goes on to a tool call, but no markup that is still open", () => {
+    const heard = (text: string) => takeSpokenPhrases(text, 0, false, true).phrases;
+    expect(takeSpokenPhrases("I'll check.", 0, false).phrases).toEqual([]);
+    expect(heard("I'll check.")).toEqual(["I'll check."]);
+    expect(heard("Let me check:")).toEqual(["Let me check:"]);
+    expect(heard("Checking. Run `rm -rf")).toEqual(["Checking."]);
+    expect(heard("Checking.\n```ts\nrun();")).toEqual(["Checking."]);
+    expect(heard("Checking.\n| A | B")).toEqual(["Checking."]);
+    // A provider may still add to the text. Nothing is repeated.
+    const { consumedCharacters } = takeSpokenPhrases("I'll check.", 0, false, true);
+    expect(takeSpokenPhrases("I'll check. Now.", consumedCharacters, true).phrases).toEqual([
+      "Now.",
+    ]);
+  });
   it("keeps the same raw speech cutoff for every two cuts through the fences, header and payload", () => {
     const code = "Public.\n```ts\nline;";
     for (const [prefix, breaks] of [

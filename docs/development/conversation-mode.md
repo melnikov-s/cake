@@ -164,6 +164,10 @@ line with text is spoken. A `result` that no background job owns answers the use
 spoken as an answer. Unmarked prose still uses sentence streaming and Markdown filtering; model
 adherence is not guaranteed.
 
+A sentence is spoken as soon as it is known to be complete: when more text follows it, or when a tool
+call or thinking begins after it. So a line before a tool call plays while the agent still writes the
+call's arguments. The tool does not wait for the voice.
+
 Code, tables and links are not read aloud. If nothing else is left in the last message of a
 turn, Cake says "The details are in the chat." A backtick that never closes is a plain character,
 and a `|` skips a line only in a real table.
@@ -188,9 +192,10 @@ reminder only when the mode changes or compaction dropped it. It goes after the 
 message, not into the system prompt, which keeps the prompt cache.
 
 The guidance tells an agent that has `subagents.start` to make at most one quick call itself and to
-hand everything longer to a subagent, so that the user can go on talking. Other agents get the same
-guidance without that. Messages without a mode, such as worker reports and other sessions' messages,
-keep the current one.
+hand everything longer to a subagent, so that the user can go on talking. Before such a call it says
+in one sentence what it is about to do. A successful start is then confirmed in the chat only, and a
+failed one aloud. Other agents get the same guidance without that. Messages without a mode, such as
+worker reports and other sessions' messages, keep the current one.
 
 A voice follow-up can also carry a one-input playback observation. It counts complete
 phrases and notes a partial phrase only when a playback buffer ended. Scheduled audio

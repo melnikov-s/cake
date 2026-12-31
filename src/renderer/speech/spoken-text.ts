@@ -27,6 +27,9 @@ export function takeSpokenPhrases(
   text: string,
   consumedCharacters: number,
   final: boolean,
+  /** The agent went on to something else, such as a tool call. The last sentence is whole, but the
+   * message is not settled, so markup that is still open waits. */
+  ended = final,
 ): SpokenPhrases {
   const phrases: string[] = [];
   const rawLength = text.length;
@@ -103,7 +106,7 @@ export function takeSpokenPhrases(
           (fragment.match(/\(/g)?.length ?? 0) !== (fragment.match(/\)/g)?.length ?? 0)
         )
           continue;
-        if (!complete && !final && position === text.length) continue;
+        if (!complete && !ended && position === text.length) continue;
         emit(position);
         last = position;
       }
@@ -116,7 +119,7 @@ export function takeSpokenPhrases(
         )
           emit(space);
       }
-      if (final) emit(end);
+      if (ended) emit(end);
     }
     lineStart = end;
   }

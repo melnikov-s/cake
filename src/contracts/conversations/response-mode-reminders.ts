@@ -55,6 +55,12 @@ After any required Cake metadata, start each reply with [[cake:answer]] followed
 ${delay}Don't narrate tools. For a relevant background result use [[cake:result]] with the subject and finding. Never assume playback was heard or that an interruption cancels work.
 </system-reminder>`;
 
+// Saved chats have it, so it stays a boundary like `originalVoice`.
+export const formerDelegatingVoice = voiceReminder(
+  "Answer from what you know or after at most one quick call. Do one-call actions yourself, such as changing a known setting or starting a session. Hand everything longer to subagents.start at once, say in one sentence what you started and end the turn, so that the user can go on talking.\n",
+  "",
+);
+
 export const responseModeReminders = {
   /** For an agent without subagents. */
   voice: voiceReminder(
@@ -62,8 +68,8 @@ export const responseModeReminders = {
     "For a delay, use [[cake:ack]] with one specific, truthful sentence before work if helpful. ",
   ),
   delegatingVoice: voiceReminder(
-    "Answer from what you know or after at most one quick call. Do one-call actions yourself, such as changing a known setting or starting a session. Hand everything longer to subagents.start at once, say in one sentence what you started and end the turn, so that the user can go on talking.\n",
-    "",
+    "Answer from what you know or after at most one quick call. Do one-call actions yourself, such as changing a known setting or starting a session. Hand everything longer to subagents.start at once and end the turn once it has started, so that the user can go on talking.\n",
+    "Before a call that starts a subagent or session, or that takes a while, write [[cake:ack]] with one short sentence on what you are about to do, and make the call in the same message. The user hears it while the call runs, so never say there that something has started. After a successful start, add only a short [[cake:display]] line. If it failed, say so with [[cake:answer]]. A quick answer needs no lead-in. ",
   ),
   text: `<system-reminder>
 Cake response mode: text. Use normal text-oriented replies; previous voice-mode guidance no longer applies to this input.
@@ -117,7 +123,11 @@ export function responseModeReminderBoundary(text: string) {
   const body = text.slice(0, text.length - suffix.length);
   const playback = observation.exec(body);
   const prefix = playback ? body.slice(0, playback.index) : body;
-  for (const reminder of [...Object.values(responseModeReminders), originalVoice]) {
+  for (const reminder of [
+    ...Object.values(responseModeReminders),
+    formerDelegatingVoice,
+    originalVoice,
+  ]) {
     if (prefix !== reminder && !prefix.endsWith("\n\n" + reminder)) continue;
     const start = prefix.length - reminder.length;
     return {
