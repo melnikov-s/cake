@@ -21,14 +21,14 @@ conversational LLM.
    speech output. The button says **Mic on** or **Mic off**. Exit voice mode to return to
    ordinary text interaction; focused-field dictation can resume if enabled.
 
-Voice mode goes on while another app has focus: Cake keeps listening and speaks answers that
+On the Mac, voice mode goes on while another app has focus: Cake keeps listening and speaks answers that
 arrive. macOS shows its orange microphone dot in the menu bar meanwhile. Cake has no indicator
 of its own outside its window.
 
 ## When voice mode ends by itself
 
-These end voice mode: switching chats, starting dictation, locking the screen, sleep, closing
-the drop-down Cake Chat, listening in another Cake window, and failures. The chat then shows the
+Switching chats, starting dictation, starting voice mode on another device and unrecoverable errors
+end voice mode. On the Mac, locking the screen, sleep and closing the drop-down Cake Chat also end it. The chat then shows the
 reason above the composer until the user dismisses it, sends a message or enters voice mode
 again. What the user had said by then is still recognized and goes to the composer, unsent. Only a
 failed recognizer loses it. Switching chats shows no reason. Lock and sleep come from Electron's `powerMonitor` as
@@ -114,11 +114,15 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
 
 ## Voice mode in the web app
 
-It is the same `ConversationModeStore`. The device has the microphone and the speaker, and the Mac
-detects speech, recognizes it and speaks. `RemoteVoiceStore` supplies what differs: `Hearing`,
-`SpeechPlayback`, the voice and the settings. It is built for an iPad and needs HTTPS and iOS 26, like
-[dictation in the web app](dictation.md#dictation-in-the-web-app). Phones have it too, but nobody has
-tuned it for them.
+Set up the voice and recognizer on the Mac as above. On an iPad running iPadOS 26 or later, open
+Cake's HTTPS address in Safari and sign in. Tap **Voice** in an existing chat or **Voice mode** on a
+full-screen drawing board. Allow microphone access and wait for **Mic on** in the chat or **Listening**
+on the board. Keep the page in the foreground.
+
+The iPad records and plays sound. The Mac detects speech, recognizes words and generates the voice.
+Both use `ConversationModeStore` for turn timing, interruptions and drawings. `RemoteVoiceStore`
+supplies `Hearing`, `SpeechPlayback`, the voice and the settings for the browser. Recording has the
+same requirements as [dictation in the web app](dictation.md#dictation-in-the-web-app).
 
 **Listening.** `remoteHearing` compresses the microphone to Opus and sends it with `voiceMode.listen`,
 which answers with one verdict of the detector for each 256 ms. `voiceMode.recognize` then names a
@@ -143,8 +147,9 @@ voices can be changed only on the Mac, and the web app says so if one is missing
 
 | What happens                                        | What Cake does                                                                                      |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| The connection is lost for a few seconds            | The microphone stays open. The words come after it, and a turn goes out after the usual pause       |
-| The connection stays away for 15 seconds            | Mutes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
+| The connection drops for 15 seconds during startup  | Cancels startup and closes the microphone. Start voice mode again after reconnecting                |
+| The connection drops briefly while listening        | Keeps the microphone open and sends the turn after reconnecting and the usual pause                 |
+| The connection drops for 15 seconds while listening | Mutes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
 | A call, Siri or another app takes the microphone    | Opens it again with the retries above. If that fails, voice mode ends and the words stay            |
 | The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again when the page is visible                            |
 | The page is reloaded                                | Voice mode is over. What was not in the composer yet is lost                                        |
@@ -217,13 +222,14 @@ microphone, reduce excessive input gain, or use headphones if speaker leakage tr
 capture. Browser echo cancellation is not a guarantee of full-duplex audio quality.
 
 **Text processing** chooses local Recognition (the default) or optional Utility cleanup. See
-[processing privacy and setup](dictation.md#text-processing-three-exclusive-modes).
+[processing privacy and setup](dictation.md#text-processing).
 Gray spoken text is provisional; typed text remains ordinary composer content.
 Review important dictated instructions before sending.
 
 ## Privacy and billing
 
-Microphone audio and Parakeet recognition stay local. Accepted text becomes normal Pi
+The browser sends microphone audio to the Mac over Cake's signed-in connection. Parakeet runs on
+the Mac. Cake does not save microphone or playback audio to disk. Accepted text becomes normal Pi
 input and follows the selected chat provider's policy. Utility cleanup may separately
 send the spoken insertion to the configured utility provider and incur costs.
 
@@ -231,8 +237,9 @@ An end-of-speech model gets the last 1,000 characters of what was said and the l
 previous reply, at every pause, also when the user goes on talking. Typed text is not sent.
 
 Speech output runs on this Mac and is offline after installation. Remote-backend desktop sessions use the viewing desktop's speech services.
-The web app sends the microphone to this Mac and gets the voice from it over its signed-in connection. The Mac keeps that sound in memory, at most the last
-minute of each microphone, and forgets it two minutes after the last request. A server without the desktop app has no voices, so its web app offers no voice mode.
+The Mac buffers up to a minute per browser microphone in memory for retries. Every 30 seconds it drops
+streams idle for at least two minutes. It releases a spoken phrase after 15 seconds without a listener
+or when another phrase supersedes it. A headless server has no voices and offers no voice mode.
 
 ## Troubleshooting and diagnostics
 
@@ -300,5 +307,20 @@ CAKE_VOICE_TEST_HELPERS="$helper_dir" CAKE_DICTATION_TEST_MODEL=/path/to/parakee
   pnpm test:electron:run tests/electron/voice-mode-browser.smoke.spec.ts
 ```
 
-It does not show how Safari on a real iPad treats the microphone, its echo cancellation, calls or
-Bluetooth.
+These timings run from the last non-silent input sample to the scripted agent receiving the message,
+and from its first text to the first non-silent sample scheduled in Web Audio. They exclude physical
+speaker latency. The test feeds recorded synthetic speech to a simulated microphone and dispatches
+pen events. It cannot verify Safari's permission prompts, acoustic echo cancellation or audio routing.
+
+### Quick check on an iPad with Apple Pencil
+
+1. Use the built-in speakers, not headphones. Ask for a long answer and stay quiet. Only the iPad
+   should speak. The answer should finish without sending its own words back as a new turn.
+2. Ask again. Say “mm-hmm,” then “No, explain the other box instead.” Only the second should stop
+   playback. Check that the new turn contains your words once, without the end of Cake's answer.
+3. On a board, say “Move this box down” and circle the box with Pencil as you say “this.” Check that
+   one turn includes the mark. Mute mid-sentence, draw, unmute and finish. Check that both halves arrive.
+4. Switch apps or lock and unlock, then try a call or switch Bluetooth audio. Check for one working
+   microphone and speaker on return, or a clear stop notice. End voice mode and check the mic indicator.
+5. Drop Wi-Fi for 15 seconds while speaking. Check that the mic turns off. Reconnect, unmute and finish
+   the thought. Start voice mode on the Mac and confirm the iPad stops and explains the handoff.

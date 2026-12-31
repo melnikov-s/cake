@@ -512,8 +512,18 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       return () => clearTimeout(timer);
     });
     this.effect(() => {
-      if (!this.offline || this.phase !== "active" || this.muted) return;
+      if (!this.offline || this.muted || (this.phase !== "active" && this.phase !== "preparing"))
+        return;
       const timer = setTimeout(() => {
+        // Safari opens the microphone before the Mac acknowledges it. There is no active
+        // capture to mute yet, so cancel startup and release the microphone instead.
+        if (this.phase === "preparing") {
+          this.fail(
+            new Error("Cake can't reach your Mac. Reconnect and start voice mode again."),
+            "setup",
+          );
+          return;
+        }
         void this.setMuted(true);
         this.props.onMicrophoneOff?.(
           "Cake can't reach your Mac, so the microphone is off. What you said is kept.",

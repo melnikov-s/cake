@@ -883,6 +883,24 @@ it("gives an unfinished turn to the composer, which goes on asking, when the wid
 describe("voice mode of the browser app", () => {
   const host = { browserHost: true };
 
+  it("closes the microphone if the connection drops before the Mac starts listening", async () => {
+    using test = await setup(host);
+    const opening = Promise.withResolvers<void>();
+    test.user.device.opening = opening.promise;
+    await test.press("Voice mode");
+    await test.connect(false);
+    await act(async () => opening.resolve());
+    expect(test.status()).toBe("Starting");
+    expect(test.user.listening).toBe(true);
+    await test.user.wait(16_000);
+    expect(test.user.listening).toBe(false);
+    expect(document.body.textContent).toContain("Cake can't reach your Mac");
+    await test.connect(true);
+    await test.user.wait(500);
+    expect(test.user.listening).toBe(false);
+    expect(test.prompt).not.toHaveBeenCalled();
+  });
+
   it("keeps the words of a short time without a connection, and sends them after it", async () => {
     using test = await setup(host);
     await test.press("Voice mode");
