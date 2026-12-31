@@ -12,7 +12,8 @@ import { canFullscreenText } from "../lib/text-fullscreen";
 import { cn } from "../lib/utils";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
 import { MessageSourceBody, MessageSourceCopy, OriginalResponse } from "./message-source-body";
-import { parseSessionLink } from "../../contracts/conversations/message-reference";
+import { parseSessionLink, sessionLink } from "../../contracts/conversations/message-reference";
+import { widgetOfAddress } from "../../contracts/widgets/widget-address";
 import { useSessionSourceLabel } from "../hooks/use-session-source-label";
 import { ResultTodoDone, type ResultTodoLink } from "./result-todo-done";
 import { badgeVariants } from "./ui/badge";
@@ -134,8 +135,13 @@ export const SessionMessage = observer(function SessionMessage({
     ? opening.slice(title.length).replace(/^[\s:·—–-]+/, "")
     : opening;
   const reference = (sources[0] ?? originals[0])?.props.reference;
-  const href = reference ?? source?.href ?? (id ? `cake://session/${encodeURIComponent(id)}` : "");
-  const sourceLabel = reference || source?.href ? "Open source" : "Open session";
+  const href = reference ?? source?.href ?? (id ? sessionLink(id) : "");
+  const fromWidget = widgetOfAddress(id) !== undefined;
+  const sourceLabel = fromWidget
+    ? "Open widget"
+    : reference || source?.href
+      ? "Open source"
+      : "Open session";
   const messageToolbar = (
     <>
       {messageActions}
@@ -171,7 +177,11 @@ export const SessionMessage = observer(function SessionMessage({
       data-slot="session-message"
       aria-label={
         label ??
-        (relation === "notice" ? "Notice about another session" : "Message from another session")
+        (fromWidget
+          ? "Message from a widget"
+          : relation === "notice"
+            ? "Notice about another session"
+            : "Message from another session")
       }
       data-state={open ? "open" : "closed"}
       className={!open ? "gap-0" : undefined}

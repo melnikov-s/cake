@@ -19,6 +19,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import * as artifactCommands from "../artifacts/artifactCommands";
 import * as widgetAttachments from "../widgets/widgetAttachments";
 import { widgetAttachmentContracts } from "../../contracts/widgets/widget-attachment";
+import { widgetOfAddress } from "../../contracts/widgets/widget-address";
 import {
   ArtifactCakeCallInput,
   ArtifactCommandDiscoveryInput,
@@ -109,7 +110,8 @@ import {
 } from "../artifacts/globalArtifacts";
 
 export interface AgentControlCaller {
-  readonly kind: "project-session" | "cake-chat";
+  /** A widget reaches what global Cake Chat reaches. It has an address, but no conversation. */
+  readonly kind: "project-session" | "cake-chat" | "widget";
   /** Trusted runtime tool-call origin, never a model-supplied argument. */
   readonly sourceEntryId?: string;
   readonly toolCallId?: string;
@@ -219,7 +221,8 @@ const projectSessionStop = Effect.fn("AgentControl.projectSessionStop")(function
     .projects.find((project) => project.path === location.projectPath);
   if (!project) return unattributed;
   let title: string | undefined;
-  if (caller.kind === "cake-chat") {
+  if (caller.kind === "widget") title = caller.title;
+  else if (caller.kind === "cake-chat") {
     if (caller.sessionId === projectChatSessionId(project.path)) {
       if (!(yield* access.isAllowed(project.path))) return unattributed;
       title = `${project.name} / Project Chat`;
@@ -266,15 +269,19 @@ export const invoke: (
         const parsed = yield* Schema.decodeUnknownEffect(ArtifactCommandDiscoveryInput)(input, {
           onExcessProperty: "error",
         });
-        return artifactCommands.describe(parsed.command);
+        return yield* artifactCommands.describe(parsed.command);
       }
       if (command === "artifacts.command") {
         const parsed = yield* Schema.decodeUnknownEffect(ArtifactCakeCallInput)(input, {
           onExcessProperty: "error",
         });
+        // A widget that calls this stays itself, whichever artifact it names.
+        const widget = caller?.kind === "widget" ? widgetOfAddress(caller.sessionId) : undefined;
         return yield* artifactCommands.invoke(parsed.command, parsed.input, {
-          artifactId: parsed.lineageId,
-          ...(caller ? { callingSessionId: caller.sessionId } : null),
+          artifactId: widget ?? parsed.lineageId,
+          ...(caller && widget === undefined
+            ? { callingSessionId: caller.sessionId, byAgent: true }
+            : null),
           ...(windowConnectionId === undefined ? null : { windowConnectionId }),
         });
       }
@@ -282,7 +289,10 @@ export const invoke: (
         return yield* invokeGlobalArtifactCommand(
           command,
           input,
-          caller?.sessionId,
+          // A widget publishes under its own address. Everywhere else this means a real session.
+          caller?.kind === "widget" && command !== "artifacts.runtime.publish"
+            ? undefined
+            : caller?.sessionId,
           windowConnectionId,
         );
       if (isBackendAgentSetting(command))
@@ -582,10 +592,16 @@ export const invoke: (
           );
         }
         case "sessions.resolve": {
-          // Coordinators, or an artifact the user is operating in a window. Unattended
-          // artifacts and ordinary Project Sessions have no lifecycle authority over sessions.
-          if (caller?.kind !== "cake-chat" && windowConnectionId === undefined)
-            return fail("Only Cake Chat or Project Chat can resolve or restore sessions.");
+          // Coordinators, widgets, or an artifact the user is operating in a window. Ordinary
+          // Project Sessions have no lifecycle authority over sessions.
+          if (
+            caller?.kind !== "cake-chat" &&
+            caller?.kind !== "widget" &&
+            windowConnectionId === undefined
+          )
+            return fail(
+              "Only Cake Chat, Project Chat or a widget can resolve or restore sessions.",
+            );
           const { resolved } = invocation.arguments;
           const { changed, failures, cleanupFailures } = yield* agentSessionResolution.setResolved(
             invocation.arguments,
@@ -619,7 +635,7 @@ export const invoke: (
               : fail("The workflow roster requires an actual invoking Cake Chat.");
           const startedAt = yield* Clock.currentTimeMillis;
           const global =
-            !caller || (caller.kind === "cake-chat" && caller.sessionId === CAKE_CHAT_SESSION_ID);
+            !caller || caller.kind === "widget" || caller.sessionId === CAKE_CHAT_SESSION_ID;
           const input = invocation.arguments;
           const scope =
             input.projectPath ??
@@ -936,10 +952,16 @@ export const invoke: (
             invocation.arguments.sessionId,
             caller?.sessionId,
           );
-          // Only a permanent chat learns which sessions permanent chats run on.
+          // Only a permanent chat or a widget learns which sessions permanent chats run on.
+          const reader =
+            caller?.kind === "widget"
+              ? CAKE_CHAT_SESSION_ID
+              : caller?.kind === "cake-chat"
+                ? caller.sessionId
+                : undefined;
           const chatSession =
-            invocation.name === "sessions.info" && caller?.kind === "cake-chat"
-              ? yield* sessionTranscripts.describeChatSession(sessionId, caller.sessionId)
+            invocation.name === "sessions.info" && reader !== undefined
+              ? yield* sessionTranscripts.describeChatSession(sessionId, reader)
               : undefined;
           const currentSession = chatSession && {
             currentSessionId: chatSession.sessionId,
@@ -1153,10 +1175,12 @@ export const invoke: (
         }
       }
     },
-    (effect, _command, _input, caller) =>
-      caller
-        ? effect.pipe(Effect.tap((result) => agentActionNotices.present(result, caller)))
-        : effect,
+    (effect, _command, _input, caller) => {
+      // A widget shows its own results.
+      if (!caller || caller.kind === "widget") return effect;
+      const chat = { ...caller, kind: caller.kind };
+      return effect.pipe(Effect.tap((result) => agentActionNotices.present(result, chat)));
+    },
     Effect.mapError((cause) =>
       cause instanceof AgentControlError
         ? cause

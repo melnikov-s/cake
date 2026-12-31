@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { sessionLink } from "../../contracts/conversations/message-reference";
 import { observer, StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
 import { messageComments } from "../../contracts/conversations/original-input";
@@ -153,7 +154,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       <div className="flex shrink-0 items-center gap-2">
         <span className={cn("min-w-0 flex-1 text-sm font-medium", !entry.source && "truncate")}>
           {entry.source ? (
-            <Markdown>{`[${entry.source.sender.title.replace(/[\\`*_[\]]/g, "\\$&")}](cake://session/${encodeURIComponent(entry.source.sender.sessionId)})`}</Markdown>
+            <Markdown>{`[${entry.source.sender.title.replace(/[\\`*_[\]]/g, "\\$&")}](${sessionLink(entry.source.sender.sessionId)})`}</Markdown>
           ) : entry.state === "steering" ? (
             "Steering message"
           ) : (

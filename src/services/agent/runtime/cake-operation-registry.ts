@@ -247,6 +247,12 @@ function aliasHelp(operation: CakeOperationDefinition) {
   return help ? [`Aliases: ${help}`] : [];
 }
 
+const unknownCommand = (command: string) => `Unknown Cake command: ${command}\n`;
+
+/** An unknown command answers with help instead of failing. */
+export const isUnknownCakeCommand = (command: string, result: JsonValue) =>
+  Predicate.isString(result) && result.startsWith(unknownCommand(command));
+
 export class CakeOperationRegistry {
   private readonly operations = new Map<string, CakeOperationDefinition>();
 
@@ -349,7 +355,7 @@ export class CakeOperationRegistry {
       const distance = levenshtein(command, left) - levenshtein(command, right);
       return distance || left.localeCompare(right);
     });
-    return `Unknown Cake command: ${command}\nNearest matches: ${candidates.slice(0, 3).join(", ")}\n\n${this.help()}`;
+    return `${unknownCommand(command)}Nearest matches: ${candidates.slice(0, 3).join(", ")}\n\n${this.help()}`;
   }
 
   async invoke(

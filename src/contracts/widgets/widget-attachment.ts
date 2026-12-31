@@ -73,8 +73,8 @@ export function widgetAppliesTo(
 }
 
 /** Widgets may use Cake tools, but cannot grant capabilities or change their own applicability. */
-export function assertWidgetCommand(command: string) {
-  if (
+export const isWidgetCommand = (command: string) =>
+  !(
     widgetAttachmentContracts.some(
       (contract) => contract.command === command && command !== "widgets.attachments",
     ) ||
@@ -92,7 +92,10 @@ export function assertWidgetCommand(command: string) {
       "settings.providers.logout",
       "settings.desktop.sharing",
     ].includes(command)
-  )
+  );
+
+export function assertWidgetCommand(command: string) {
+  if (!isWidgetCommand(command))
     throw new Error(
       `Widgets cannot invoke ${command}; attachment and permission management belong to users and agents`,
     );

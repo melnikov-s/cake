@@ -55,7 +55,10 @@ export function makeChatMemoryControl({
     async recall({ background, ...question }, signal, toolCallId) {
       if (!background)
         return run(recallAgent.recall(context(), question, { control, runAgent }), { signal });
-      if (!startLookup) throw new Error("This chat cannot look things up in the background.");
+      if (!startLookup)
+        throw new Error(
+          "Only a chat can look things up in the background. Leave out background to get the answer here.",
+        );
       const { model, turnIds } = await run(
         Effect.all({
           model: Effect.map(recallAgent.prepare(context(), question), ({ model }) => model),

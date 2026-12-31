@@ -147,7 +147,7 @@ export const compact = Effect.fn("SessionCompaction.compact")(function* (
   caller: AgentControlCaller,
   mode: "normal" | "tools" = "normal",
 ) {
-  const global = caller.kind === "cake-chat" && caller.sessionId === CAKE_CHAT_SESSION_ID;
+  const global = caller.kind === "widget" || caller.sessionId === CAKE_CHAT_SESSION_ID;
   const projectPath = global
     ? undefined
     : caller.kind === "cake-chat"

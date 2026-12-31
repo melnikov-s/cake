@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { ResultDelivery, migrateResultDelivery } from "./result-delivery";
 import { sessionReference } from "../project-sessions/session-reference";
+import { widgetOfAddress } from "../widgets/widget-address";
 import { MessageReference } from "./message-reference";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -54,7 +55,7 @@ export const CrossSessionMessageMetadata = Schema.Struct({
   sender: Schema.Struct({
     sessionId: boundedId,
     title: boundedLabel,
-    kind: Schema.Literals(["project-session", "cake-chat", "automation-session"]),
+    kind: Schema.Literals(["project-session", "cake-chat", "automation-session", "widget"]),
     projectName: Schema.optionalKey(boundedLabel),
     workingDirectory: Schema.optionalKey(boundedPath),
   }),
@@ -89,6 +90,9 @@ export function projectCrossSessionMessageForAgent(content: string): string {
   const parsed = parseCrossSessionMessage(content);
   if (!parsed) return content;
   const { sender, resultDelivery, sequence, maxMessages } = parsed.metadata;
+  const widget = widgetOfAddress(sender.sessionId);
+  if (widget !== undefined)
+    return `[Widget ${JSON.stringify(sender.title)} cake://artifact/${widget} · request · it reads your final answer and can't receive messages]\n${parsed.text}`;
   const ref = sessionReference(sender.sessionId);
   const description = describeCrossSessionMessage(parsed.text, parsed.metadata);
   const role = description.outcome ?? description.relation;

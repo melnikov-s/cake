@@ -1,7 +1,8 @@
 import { observer } from "r-state-tree/react";
 import { sessionLink } from "../../../contracts/conversations/message-reference";
 import { sessionReference } from "../../../contracts/project-sessions/session-reference";
-import { useMarkdownLinkActions } from "../ai-elements/markdown";
+import { widgetOfAddress } from "../../../contracts/widgets/widget-address";
+import { MarkdownLink, useMarkdownLinkActions } from "../ai-elements/markdown";
 import { Link } from "./link";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
 
@@ -16,6 +17,8 @@ export const SessionIdLink = observer(function SessionIdLink({
 }) {
   const actions = useMarkdownLinkActions();
   const purpose = actions?.sessionPurpose?.(sessionId);
+  if (widgetOfAddress(sessionId) !== undefined)
+    return <MarkdownLink href={sessionLink(sessionId)}>Widget</MarkdownLink>;
   return (
     <Link
       // A name in a line of facts reads as text; an ID stands out as a link.

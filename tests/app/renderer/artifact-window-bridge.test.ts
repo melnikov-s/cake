@@ -88,7 +88,10 @@ const fixture = Effect.gen(function* () {
     },
   });
   const transport = Layer.merge(ClientConnectionsLive, clients);
-  const storage = Layer.mock(ArtifactStorage, { read: () => Effect.succeed(revision) });
+  const storage = Layer.mock(ArtifactStorage, {
+    read: () => Effect.succeed(revision),
+    listLineageHeads: () => Effect.succeed([]),
+  });
   // The widget is attached; this suite tests window routing, not the run gate.
   const gate = widgetRunGateFake([[lineageId, 1]]).layer;
   const runtime = ArtifactRuntimeLive.pipe(Layer.provide(Layer.mergeAll(storage, clients, gate)));
@@ -191,7 +194,8 @@ describe("Global widget window bridge", () => {
             input: {},
           })
           .pipe(Effect.flip);
-        expect(background.message).toContain("no actual calling session");
+        // Only Cake Chat's own commands, which this suite leaves out, can find another window.
+        expect(background.message).toContain("Unknown Cake command: app.state");
         expect(yield* Queue.size(f.events)).toBe(0);
       }).pipe(Effect.provide(f.context));
     }),
@@ -224,7 +228,7 @@ describe("Global widget window bridge", () => {
           const missingWindow = yield* artifactCommands
             .invoke("app.state", {}, { artifactId: lineageId })
             .pipe(Effect.flip);
-          expect(missingWindow.message).toContain("no actual calling session");
+          expect(missingWindow.message).toContain("Unknown Cake command: app.state");
           expect(yield* Queue.size(f.events)).toBe(0);
         }).pipe(Effect.provide(f.context));
       }),
@@ -254,32 +258,31 @@ describe("Global widget window bridge", () => {
             { _tag: "CakeChatSession", sessionId: CAKE_CHAT_SESSION_ID },
             f.connectionId + 1,
           );
-          for (const command of ["app.state", "session.info"]) {
-            const pending = yield* artifactHandlers["artifacts.cakeCall"]({
+          const call = (command: string) =>
+            artifactHandlers["artifacts.cakeCall"]({
               lineageId,
               command,
               input: {},
               sessionId: CAKE_CHAT_SESSION_ID,
-            }).pipe(Effect.result, Effect.forkChild);
-            const { connectionId, event } = yield* Queue.take(f.events);
-            expect(connectionId).toBe(f.connectionId);
-            if (event.type !== "window-control-requested") throw new Error("Wrong renderer event");
-            expect(event.source).toMatchObject({
-              kind: "cake-chat",
-              sessionId: CAKE_CHAT_SESSION_ID,
             });
-            yield* Effect.promise(() =>
-              f.renderer.root.applicationControlStore.handleWindowRequest(event),
-            );
-            const outcome = yield* Fiber.join(pending);
-            if (command === "app.state")
-              expect(outcome).toMatchObject({ _tag: "Success", success: { ok: true } });
-            else
-              expect(outcome).toMatchObject({
-                _tag: "Failure",
-                failure: { message: "Expected session gateway boundary" },
-              });
-          }
+          const pending = yield* call("app.state").pipe(Effect.forkChild);
+          const { connectionId, event } = yield* Queue.take(f.events);
+          expect(connectionId).toBe(f.connectionId);
+          if (event.type !== "window-control-requested") throw new Error("Wrong renderer event");
+          expect(event.source).toMatchObject({
+            kind: "cake-chat",
+            sessionId: CAKE_CHAT_SESSION_ID,
+          });
+          yield* Effect.promise(() =>
+            f.renderer.root.applicationControlStore.handleWindowRequest(event),
+          );
+          expect(yield* Fiber.join(pending)).toMatchObject({ ok: true });
+          expect(acquired).toEqual([]);
+          // No window has this command, so none is asked.
+          expect(yield* call("session.info").pipe(Effect.flip)).toMatchObject({
+            message: "Expected session gateway boundary",
+          });
+          expect(yield* Queue.size(f.events)).toBe(0);
           expect(acquired).toEqual([CAKE_CHAT_SESSION_ID]);
         }).pipe(Effect.provide(sessions), Effect.provide(f.context));
       }),
@@ -292,29 +295,27 @@ describe("Global widget window bridge", () => {
         const f = yield* fixture;
         f.renderer.root.settingsStore.agentNavigation.setEnabled(false);
         yield* Effect.gen(function* () {
-          for (const command of ["settings.open", "session.info"]) {
-            const pending = yield* artifactHandlers["artifacts.cakeCall"]({
-              lineageId,
-              command,
-              input: command === "settings.open" ? { page: "appearance" } : {},
-            }).pipe(Effect.result, Effect.forkChild);
-            const { event } = yield* Queue.take(f.events);
-            if (event.type !== "window-control-requested") throw new Error("Wrong renderer event");
-            yield* Effect.promise(() =>
-              f.renderer.root.applicationControlStore.handleWindowRequest(event),
-            );
-            const result = yield* Fiber.join(pending);
-            if (command === "settings.open")
-              expect(result).toMatchObject({
-                _tag: "Success",
-                success: { ok: false, error: expect.stringContaining("disabled") },
-              });
-            else
-              expect(result).toMatchObject({
-                _tag: "Failure",
-                failure: { message: expect.stringContaining("no actual calling session") },
-              });
-          }
+          const pending = yield* artifactHandlers["artifacts.cakeCall"]({
+            lineageId,
+            command: "settings.open",
+            input: { page: "appearance" },
+          }).pipe(Effect.forkChild);
+          const { event } = yield* Queue.take(f.events);
+          if (event.type !== "window-control-requested") throw new Error("Wrong renderer event");
+          yield* Effect.promise(() =>
+            f.renderer.root.applicationControlStore.handleWindowRequest(event),
+          );
+          expect(yield* Fiber.join(pending)).toMatchObject({
+            ok: false,
+            error: expect.stringContaining("disabled"),
+          });
+          const missingChat = yield* artifactHandlers["artifacts.cakeCall"]({
+            lineageId,
+            command: "session.info",
+            input: {},
+          }).pipe(Effect.flip);
+          expect(missingChat.message).toContain("Use sessions.info with a sessionId");
+          expect(yield* Queue.size(f.events)).toBe(0);
           expect(f.renderer.root.appShellStore.selection.kind).not.toBe("settings");
         }).pipe(Effect.provide(f.context));
       }),

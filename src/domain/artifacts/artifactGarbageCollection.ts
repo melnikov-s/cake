@@ -7,6 +7,7 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { familyMemberIds } from "../../contracts/session-families/session-family-document";
 import { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
+import { widgetOfAddress } from "../../contracts/widgets/widget-address";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -54,12 +55,19 @@ export const collectGarbage = Effect.fn("Artifacts.collectGarbage")(function* ()
   const transcriptLineageIds = yield* Effect.forEach(references.lineageIds, (lineageId) =>
     Schema.decodeUnknownEffect(ArtifactLineageId)(lineageId),
   );
+  const lineageIds = new Set<string>(snapshot.catalog.lineages.map(({ id }) => id));
+  /** What a widget made or linked is kept as long as the widget. A link to itself keeps nothing. */
+  const keptByWidget = ({ target, lineageId }: (typeof snapshot.catalog.links)[number]) => {
+    const widget = target.type === "session" ? widgetOfAddress(target.sessionId) : undefined;
+    return widget !== undefined && widget !== lineageId && lineageIds.has(widget);
+  };
   // The permanent coordinator survives independently of regular Pi session files.
   const survivingSessions = new Set([
     ...references.sessionIds,
     CAKE_CHAT_SESSION_ID,
     ...snapshot.catalog.links.flatMap((link) =>
-      link.target.type === "session" && isCakeChatSessionId(link.target.sessionId)
+      link.target.type === "session" &&
+      (isCakeChatSessionId(link.target.sessionId) || keptByWidget(link))
         ? [link.target.sessionId]
         : [],
     ),

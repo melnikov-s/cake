@@ -23,6 +23,7 @@ import type { ProjectSessionLocation } from "../../contracts/project-sessions/pr
 import { logSlowPhases } from "../../utils/slow-phases";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as discussionReferences from "../discussion-sessions/discussionSessionReferences";
+import { widgetOfAddress } from "../../contracts/widgets/widget-address";
 import * as projectSessionLocations from "./projectSessionLocations";
 import * as metadata from "./projectSessionMetadata";
 
@@ -172,6 +173,10 @@ const parentTarget = Effect.fn("SessionReferences.parentTarget")(function* (
     (isCakeChatSideChatId(callerSessionId)
       ? (yield* discussionReferences.lookup(callerSessionId)).record.parentSessionId
       : undefined);
+  if (widgetOfAddress(target) !== undefined)
+    return yield* fail(
+      "A widget started this session. It reads your final answer and can't receive messages. For anyone else, provide an explicit sessionId.",
+    );
   if (!target || target === callerSessionId)
     return yield* fail("No recorded parent is available; provide an explicit sessionId.");
   return target;

@@ -39,7 +39,7 @@ const catalog = Effect.fn("AgentSettings.catalog")(function* (
 });
 
 interface AgentSettingsCaller {
-  readonly kind: "project-session" | "cake-chat";
+  readonly kind: "project-session" | "cake-chat" | "widget";
   readonly projectPath?: string;
   readonly workingDirectory?: string;
 }

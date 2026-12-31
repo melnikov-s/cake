@@ -9,6 +9,7 @@ export const TurnNoticeSource = Schema.Struct({
   href: Schema.String.check(
     Schema.isMaxLength(4096),
     Schema.makeFilter((href) => {
+      if (/^cake:\/\/artifact\/[^@?#]+$/.test(href)) return true;
       const target = parseSessionLink(href);
       return !!target && !target.messageId && !target.attachmentId;
     }),

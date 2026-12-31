@@ -165,10 +165,15 @@ Artifact code is fully trusted for host functionality. Technical worker/frame
 isolation, schema validation and canonical command authority remain in effect;
 there is no capability allowlist or artifact permission UI.
 
+A widget runs every command of global Cake Chat under its own identity. `WidgetCakeOperations`
+builds the chat's own operations with the widget as the actor (`widget:<lineageId>`), so a new
+command of Cake Chat needs no work here. `assertWidgetCommand` holds the refused ones, and
+`artifactCommands.ts` the few that belong to a conversation. The user-facing rules are in
+[Commands a widget can run](../agent/widget-sdk.md#commands-a-widget-can-run).
+
 Discover `commands.list` or `commands.help({command})` through `cake`, or inspect
-`artifacts.commands` from the agent gateway. `artifacts.command` supplies parity
-with the UI bridge. The bridge includes canonical backend project, session,
-settings and automation commands, plus:
+`artifacts.commands` from the agent gateway. An agent's own `artifacts.command` keeps the
+identity and limits of that agent. In addition to Cake Chat's commands there are:
 
 - `filesystem.read({path,encoding?:"utf8"|"base64"})`.
 - `filesystem.write({path,content,encoding?})` (parent directory must exist).
@@ -184,23 +189,16 @@ Paths are absolute on the backend host, not relative to a deleted creator or the
 viewing machine. Network requests execute on that backend too. Parse the response's
 `body` (for example `JSON.parse(response.body)` for JSON) and check `status`; the
 bridge does not replace the response envelope with the server's JSON payload. This is not a
-promise that every Pi tool is a Cake command. Agent-originated calls carry their
-real calling session; background calls do not invent a current/creating session.
-Session-relative operations need a real caller. For user-authorized unattended
-maintenance, `cake("sessions.tool-prune", {sessionId})` (or UI
-`cake.call("sessions.tool-prune", {sessionId})`) accepts an explicit Project
-Session ID or unambiguous discovered suffix without an agent caller. It uses
-trusted host authority across registered, accessible projects; actual session
-callers retain their project scope. Check `ok` and each `results[].status`: busy,
-pending or recovery-blocked work is skipped, never aborted/queued, and
-permanent chats or retired/missing checkouts cannot be compacted. No creator or
-parent is inferred, no turn is sent and nothing is restored or resolved. Normal
-compaction still requires a real caller.
-UI-originated calls carry their
-actual renderer connection independently of a conversation link, including calls
-from an unlinked global view and its semantic handler. Native/window/device
-functionality uses that real connected host; later background invocations do not
-inherit an earlier UI window and fail when no required host context exists. Such failures do not create a Pi session or shadow backend.
+promise that every Pi tool is a Cake command.
+
+Calls from a view carry its renderer connection, and also its chat if it was opened from one.
+Commands of a window run in that window. Background calls have neither: they use Cake's first
+window and fail if none is open. Neither a creator nor a parent is ever inferred.
+
+`cake("sessions.tool-prune", {sessionId})` accepts an explicit Project Session ID or unambiguous
+suffix across registered, accessible projects. Check `ok` and each `results[].status`: busy,
+pending or recovery-blocked work is skipped, never aborted/queued, and permanent chats or
+retired/missing checkouts cannot be compacted. No turn is sent and nothing is restored or resolved.
 
 ### Shell-backed CLI integrations
 

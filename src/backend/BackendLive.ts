@@ -85,6 +85,7 @@ import { ArtifactRuntimeLive } from "../services/artifact-runtime/ArtifactRuntim
 import { WidgetRunGate } from "../services/artifact-runtime/WidgetRunGate";
 import { ArtifactViewsLive } from "../services/artifacts/ArtifactViews";
 import { ArtifactRuntimeHostLive } from "../layers/ArtifactRuntimeHostLive";
+import { WidgetCakeOperationsLive } from "../layers/WidgetCakeOperationsLive";
 import * as globalArtifacts from "../domain/artifacts/globalArtifacts";
 import { ArtifactGarbageCollectorLive } from "../layers/ArtifactGarbageCollectorLive";
 import { makeArtifactProjectionLive } from "../services/artifacts/ArtifactProjectionLive";
@@ -484,7 +485,7 @@ export const makeBackendLive = <HostServices, HostError>(
 
   const InitializedLive = Layer.merge(
     Layer.effectDiscard(startupDiagnostics.measure("backend-initialize", initializeBackend())),
-    ArtifactRuntimeHostLive,
+    ArtifactRuntimeHostLive.pipe(Layer.provideMerge(WidgetCakeOperationsLive)),
   ).pipe(Layer.provide(SessionWorkflowsLive));
   const RecoveryLive = makeBackendRecoveryLive(
     Effect.gen(function* () {

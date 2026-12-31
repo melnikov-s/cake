@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 import { WidgetPolls } from "../../services/widgets/WidgetPolls";
@@ -8,7 +8,7 @@ import type {
   WidgetPollRequest,
   WidgetUpdate,
 } from "../../contracts/widgets/widget-updates";
-import { jsonObjectSchema, type JsonValue } from "../../contracts/serialization/json-contract";
+import type { JsonValue } from "../../contracts/serialization/json-contract";
 import * as artifactCommands from "../artifacts/artifactCommands";
 import { toJsonValue } from "../../utils/to-json-value";
 
@@ -109,10 +109,7 @@ const pollSource = Effect.fn("WidgetUpdates.pollSource")(function* (
   );
   // Window-independent backend commands share a loop across windows too. Window/native
   // commands retain their real connection, so a result cannot leak another view's context.
-  const catalog = yield* Schema.decodeUnknownEffect(jsonObjectSchema)(
-    artifactCommands.describe(request.options.command),
-  ).pipe(Effect.orDie);
-  const backend = Array.isArray(catalog.commands) && catalog.commands.length > 0;
+  const backend = artifactCommands.isBackendCommand(request.options.command);
   const key = canonical(toJsonValue({ ...request, connectionId: backend ? null : connectionId }));
   return polls.observe(key, request.options.intervalMs, read);
 });

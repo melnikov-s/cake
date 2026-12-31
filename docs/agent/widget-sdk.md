@@ -12,12 +12,40 @@ Session lists—including workflow rosters—are structured backend data; their 
 
 HTML uses `globalThis.cake`; React imports `useCake`, `useCurrentSession`, `useCakeEvent`, `usePolling` from `@cake/artifact-sdk`. Both use the same sandbox/bridge as every widget.
 
-- `await cake.tools.call(command,input)` returns canonical JSON data, never agent-formatted text or a `{command,result}` presentation envelope. Ordinary Cake-command authority and explicit-session requirements still apply. Credential/permission-management controls and widget attachments are unavailable to widget code.
+- `await cake.tools.call(command,input)` returns canonical JSON data, never agent-formatted text or a `{command,result}` presentation envelope. [Commands a widget can run](#commands-a-widget-can-run) says which.
 - `await cake.session.getCurrent()` returns this view's current `{sessionId,kind}` or `null`, after its initial context arrives. `await cake.session.subscribeCurrent(listener)` calls initially and on changes, returning an unsubscribe function. A global widget has no inferred owning session; use current-session context or explicit tool targets. Each view has its own context, even when saved state is shared.
 - `await cake.events.subscribe(topic,filter,listener)` returns an unsubscribe function. Topics: `session.changed`, `session.transcript.changed`, `session.removed` (optional `sessionId` filter), and `artifact.execution.changed` (optional `lineageId` filter). Subscribe before reading data. `{kind:"ready",topic}` means read current data after initial subscription/reconnection. Change events contain `{kind:"change",topic,sessionId,reason}` or `{kind:"change",topic,lineageId}`. Transcript events invalidate data; they do not contain or mutate the transcript/model context. Subscription failures are delivered as `{ok:false,error}`.
 - `await cake.poll.subscribe({key,command,input,intervalMs},listener)` returns an unsubscribe function. Intervals: 1000–3600000ms, measured after each completed call; requests never overlap. Updates: `{ok:true,result}` or `{ok:false,error}`. Identical instance/query/scope polls share one backend loop; window-owned calls retain their window identity. The last view's release stops the loop. Use explicit runtimes/schedules for background work, never hidden views or author-owned timers.
 - `await cake.composer.attach({label,itemId,data?,sessionId?})` adds one of this widget's items as a removable chip in a chat composer draft. It never sends. Without `sessionId` it targets this view's current chat (`cake.session.getCurrent()`); with one it targets that chat's draft, which persists until the user opens it. `await cake.composer.targets()` lists editable chats as `{sessionId,kind,title,projectPath?,projectName?,current?}`. Limits: label ≤200 characters, `itemId` ≤256, `data` JSON ≤8 KiB, 20 attachments per composer. The host records the widget origin; repeating a widget+`itemId` pair is a no-op. Results: `{ok:true,target,duplicate,sent:false,warning?}` or `{ok:false,error,target?}`. When sent, the model receives label, `itemId`, `data` and the widget origin as data.
 - `cake.state.read/replace/subscribe` access the same versioned instance state as `cakeArtifact`. `read`/`replace` are async; `subscribe` returns its unsubscribe function synchronously.
+
+## Commands a widget can run
+
+A widget runs every command that global Cake Chat has, as itself: in an open view and in [backend logic](artifact-runtime.md), with or without a chat. `cake.tools.call("commands.list", {})` lists them with their input schemas, and `commands.help({command})` shows one. Refused are attaching widgets, installing integrations and packages, and changing MCP servers, provider sign-ins or desktop sharing.
+
+- **Memory:** `memory.search`, `memory.query`, `memory.read` and `memory.recall` reach every project. Pass `project`: a project's name or path, or `cake-chat` for Cake Chat's own history. Side chats stay private.
+- **Sessions:** `sessions.create`, `sessions.send` and `sessions.schedule` name the widget as the sender, never the chat that made it. A widget has no chat that a result could wake, so it reads the answer itself: wait until `sessions.info` says `idle`, then call `sessions.read`. The session is an ordinary one, with a to-do and a place in chat memory. `sessions.resolve` puts it away.
+- **Needs a chat:** `session.*`, `context.status`, `subagents.*`, `sessions.fork`, `sessions.reply`, `sessions.reports*`, `sessions.deliveries*`, `messages.show-result` and `ephemeral-instructions.*` are about the conversation that calls them. They work only in a view opened from a chat. Elsewhere the error names the command to use instead.
+- **View in a chat:** a command that names no session or project means that chat or its project. One that names a target runs as the widget.
+- **Windows:** what only a window can do, such as `sessions.open`, happens in the view's own window. Backend logic uses Cake's first window and fails if none is open. Appearance needs an open view.
+
+```js
+const call = cake.tools.call;
+const found = await call("memory.search", { query: "release date", project: "website" });
+const { sessionId } = await call("sessions.create", {
+  workspacePath: "/work/website",
+  name: "Check the release date",
+  initialPrompt: `Is this still right? ${JSON.stringify(found.subjects)}`,
+});
+let stop;
+stop = await cake.events.subscribe("session.changed", { sessionId }, async () => {
+  if ((await call("sessions.info", { sessionId })).status !== "idle") return;
+  stop?.();
+  show((await call("sessions.read", { sessionId, last: 1 })).items[0].text);
+});
+```
+
+Backend logic calls `cake(command, input)` and has no events. Save the `sessionId` with `data.write` and let a schedule look for the answer.
 
 ## Toolbar buttons, dictation and messages
 

@@ -5,6 +5,7 @@ import {
   immediateDelivery,
   SessionMessageDeliveryOptions,
 } from "../../contracts/conversations/session-message-delivery";
+import { widgetReadsResults } from "../../contracts/widgets/widget-address";
 import { acquireBySessionId } from "../discussion-sessions/discussionSessions";
 import {
   isCakeChatSessionId,
@@ -321,6 +322,8 @@ const sendMessage = Effect.fn("AgentSessionMessaging.sendMessage")(function* (
   const coordination = yield* SessionCoordination;
   const { name: command, arguments: args } = invocation;
   const fail = (error: string) => toJsonValue({ ok: false, command, error });
+  if (caller.kind === "widget" && (args.resultDelivery ?? "ignore") !== "ignore")
+    return fail(widgetReadsResults);
   let thread = existing;
   let replyToMessageId = args.replyToMessageId;
   if (request) {
@@ -415,7 +418,10 @@ const sendMessage = Effect.fn("AgentSessionMessaging.sendMessage")(function* (
           sessionId: targetSessionId,
         })));
   const delivery = immediateDelivery(status?.streaming, args.delivery);
-  const resultDelivery = delivery === "fyi" ? "ignore" : (args.resultDelivery ?? "notification");
+  const resultDelivery =
+    delivery === "fyi"
+      ? "ignore"
+      : (args.resultDelivery ?? (caller.kind === "widget" ? "ignore" : "notification"));
   const expectsResponse = resultDelivery !== "ignore";
   const messageId = crypto.randomUUID();
   const sequence = thread.messages.length + 1;

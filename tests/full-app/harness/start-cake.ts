@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Effect, Layer, ManagedRuntime } from "effect";
@@ -112,7 +114,11 @@ export async function startCake(data: CakeData = {}) {
     () => (running = false),
     // React measures every render in development, and Node keeps all of it.
     () => performance.clearMeasures(),
-    () => rm(root, { recursive: true, force: true }),
+    async () => {
+      // Cake's copies of artifacts are read-only.
+      await promisify(execFile)("chmod", ["-R", "u+w", root]);
+      await rm(root, { recursive: true, force: true });
+    },
   ];
   let close: (() => Promise<void>) | undefined;
   onTestFinished(async () => {

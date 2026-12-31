@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { widgetAddress } from "../../../src/contracts/widgets/widget-address";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { SessionIdLink } from "../../../src/renderer/components/ui/session-id-link";
 
@@ -54,5 +55,12 @@ it("retains a full destination when no conversation navigation provider is mount
   render(<SessionIdLink sessionId={id} />);
   expect(screen.getByRole("link", { name: "f80c961e" }).getAttribute("href")).toBe(
     `cake://session/${id}`,
+  );
+});
+
+it("links a widget that started or sent something to the widget", () => {
+  render(<SessionIdLink sessionId={widgetAddress("desk")} />);
+  expect(screen.getByRole("link", { name: "Widget" }).getAttribute("href")).toBe(
+    "cake://artifact/desk",
   );
 });

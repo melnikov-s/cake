@@ -51,7 +51,7 @@ const expectGone = (pid: number) => {
 
 describe("artifact shell host", () => {
   it("discovers shell.run and its explicit host schema", () => {
-    expect(artifactCommands.describe("shell.run")).toMatchObject({
+    expect(Effect.runSync(artifactCommands.describe("shell.run"))).toMatchObject({
       ok: true,
       commands: [
         {

@@ -19,7 +19,7 @@ import { agentSettingsOperations } from "../../contracts/application/agent-setti
 import { makeVscodeControl } from "../../services/pi/VscodeControlAdapter";
 import { VsCodeServer } from "../../services/vscode/VsCodeServer";
 import { cakeRpcPayloadSchemas } from "../../contracts/application/cake-rpc-contract";
-import type { JsonObject } from "../../contracts/serialization/json-contract";
+import type { JsonObject, JsonValue } from "../../contracts/serialization/json-contract";
 import type { BrowserControl } from "../../contracts/browser/browser-agent-control";
 import { Context, Effect, Option, Schema, type FileSystem, type Path } from "effect";
 import type { HttpClient } from "effect/http";
@@ -107,6 +107,7 @@ import { makeSubagentControl, makeSubagentParent } from "../subagents/subagentCo
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import type { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
+import type { RendererRequestCoordinatorError } from "../../services/renderer-requests/RendererRequestError";
 import { RendererRequestCoordinator as RendererRequests } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { SubagentStorage } from "../../services/storage/SubagentStorage";
@@ -372,6 +373,18 @@ const handoffForProjectChat = Effect.fn("CakeChats.handoffForProjectChat")(funct
   );
 }, Effect.scoped);
 
+/** A widget that uses the controls of global Cake Chat under its own name. */
+export interface WidgetActor {
+  /** From `widgetAddress`. */
+  readonly sessionId: string;
+  readonly title: string;
+  /** Runs what only a window can do. */
+  readonly requestWindow: (invocation: {
+    readonly name: string;
+    readonly arguments: JsonValue;
+  }) => Effect.Effect<JsonValue, RendererRequestCoordinatorError>;
+}
+
 /** Shared composition for global and project-scoped permanent chats. */
 export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   configuration,
@@ -379,7 +392,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   newSession,
   sideChatSessionId,
   initialConfiguration,
+  widget,
 }: {
+  /** With it, `target` is what is reached and the widget is who does it. */
+  readonly widget?: WidgetActor;
   readonly sideChatSessionId?: string;
   readonly initialConfiguration?: CakeSessionRuntimeAcquireOptions["runtime"]["initialConfiguration"];
   readonly configuration: CakeChatRuntimeConfiguration;
@@ -387,7 +403,11 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   readonly newSession: boolean;
 }): Effect.fn.Return<CakeSessionRuntimeAcquireOptions, never, CakeChatRuntimeServices> {
   const application = yield* ApplicationState;
-  const senderSessionId = sideChatSessionId ?? target.sessionId;
+  /** Who owns what is made, linked and granted here. */
+  const actorSessionId = widget?.sessionId ?? target.sessionId;
+  const senderSessionId = widget?.sessionId ?? sideChatSessionId ?? target.sessionId;
+  /** Whose view of saved conversations this has, which leaves out other chats' side chats. */
+  const readerSessionId = widget ? target.sessionId : senderSessionId;
   const runtimeHost = yield* ProjectSessionRuntimeHost;
   const catalogs = yield* SessionCatalogChanges;
   const sessions = yield* CakeSessionRuntimes;
@@ -478,7 +498,16 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     target.sessionId === projectChatSessionId(project.path)
       ? project
       : undefined;
-  const title = project ? `${project.name} / Project Chat` : "Cake Chat";
+  const title = widget?.title ?? (project ? `${project.name} / Project Chat` : "Cake Chat");
+  const actorKind = widget ? ("widget" as const) : ("cake-chat" as const);
+  const requestWindow = (
+    invocation: { readonly name: string; readonly arguments: JsonValue },
+    signal: AbortSignal,
+    turnIds?: readonly string[],
+  ) =>
+    widget
+      ? widget.requestWindow(invocation)
+      : rendererRequests.requestCakeChatControl(target.sessionId, invocation, signal, turnIds);
   /** Same backend authority, receipts and ProjectAccess check as every other settings writer.
    * A Project Chat's caller carries its Project, so the handler rejects every other path. */
   const invokeProjectSettings = (
@@ -487,8 +516,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   ) =>
     Effect.scoped(
       backendAgentControl.invoke(command, toJsonValue(input), {
-        kind: "cake-chat",
-        sessionId: target.sessionId,
+        kind: actorKind,
+        sessionId: actorSessionId,
         title,
         ...(project ? { projectPath: project.path } : null),
       }),
@@ -601,9 +630,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             message: "Managed Worktree landing is unavailable",
           });
         const worktree = yield* worktreeMerges.resolveSessionWorktree(
-          yield* sessionReferences.resolve(reference, target.sessionId),
+          yield* sessionReferences.resolve(reference, actorSessionId),
         );
-        const input = { ...worktree, callerSessionId: target.sessionId };
+        const input = { ...worktree, callerSessionId: actorSessionId };
         const landing = resolve
           ? worktreeMerges.mergeAndResolve(input).pipe(Effect.map(toJsonValue))
           : worktreeMerges.merge(input).pipe(Effect.map(toJsonValue));
@@ -820,7 +849,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         resolve: (reference, signal) =>
           reference === "parent" && sideChatSessionId
             ? Promise.resolve(target.sessionId)
-            : run(sessionReferences.resolve(reference, target.sessionId), { signal }),
+            : run(sessionReferences.resolve(reference, actorSessionId), { signal }),
         expandIds: (command, input, signal) => run(agentIds.expand(command, input), { signal }),
       },
       snapshotPromptFiles: (text, promptFiles, signal) =>
@@ -828,7 +857,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           snapshotPromptFiles({
             text,
             promptFiles,
-            senderSessionId: target.sessionId,
+            senderSessionId: actorSessionId,
             workingDirectory: configuration.location.workingDirectory,
           }),
           { signal },
@@ -858,7 +887,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         runArtifact(
           Effect.gen(function* () {
             const publication = {
-              sessionId: target.sessionId,
+              sessionId: actorSessionId,
               lineageId: yield* Schema.decodeUnknownEffect(ArtifactLineageId)(artifact.id),
               snapshot: artifact,
               workingDirectory: configuration.location.workingDirectory,
@@ -884,34 +913,32 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             return record;
           }),
         ),
-      readArtifact: (reference) =>
-        runArtifact(agentArtifactAccess.read(target.sessionId, reference)),
+      readArtifact: (reference) => runArtifact(agentArtifactAccess.read(actorSessionId, reference)),
       resolveArtifact: (reference) =>
-        runArtifact(agentArtifactAccess.resolve(target.sessionId, reference)),
+        runArtifact(agentArtifactAccess.resolve(actorSessionId, reference)),
       hasLinkedArtifacts: () =>
-        runArtifact(artifactWorkflows.hasEffectiveSessionArtifacts(target.sessionId)),
-      listArtifactMetadata: () => runArtifact(agentArtifactAccess.listMetadata(target.sessionId)),
+        runArtifact(artifactWorkflows.hasEffectiveSessionArtifacts(actorSessionId)),
+      listArtifactMetadata: () => runArtifact(agentArtifactAccess.listMetadata(actorSessionId)),
       historyArtifact: (reference) =>
-        runArtifact(agentArtifactAccess.historyMetadata(target.sessionId, reference)),
+        runArtifact(agentArtifactAccess.historyMetadata(actorSessionId, reference)),
       resolveArtifactForPresentation: (reference) =>
-        runArtifact(agentArtifactAccess.resolveForPresentation(target.sessionId, reference)),
-      linkArtifact: (reference) =>
-        runArtifact(agentArtifactAccess.link(target.sessionId, reference)),
+        runArtifact(agentArtifactAccess.resolveForPresentation(actorSessionId, reference)),
+      linkArtifact: (reference) => runArtifact(agentArtifactAccess.link(actorSessionId, reference)),
       readArtifactState: (lineageId) =>
         runArtifact(
           Effect.gen(function* () {
             return yield* artifactState.read({
-              sessionId: target.sessionId,
+              sessionId: actorSessionId,
               lineageId: yield* Schema.decodeUnknownEffect(ArtifactLineageId)(lineageId),
             });
           }),
         ),
       replaceArtifactState: (input) =>
-        runArtifact(artifactState.replaceWithReceipt({ ...input, sessionId: target.sessionId })),
+        runArtifact(artifactState.replaceWithReceipt({ ...input, sessionId: actorSessionId })),
       updateArtifactState: (input) =>
-        runArtifact(artifactState.updateWithReceipt({ ...input, sessionId: target.sessionId })),
+        runArtifact(artifactState.updateWithReceipt({ ...input, sessionId: actorSessionId })),
       readWidgetGuide: (lineageId) =>
-        runArtifact(artifactState.readGuide({ sessionId: target.sessionId, lineageId })),
+        runArtifact(artifactState.readGuide({ sessionId: actorSessionId, lineageId })),
       cakeChatWorktrees: {
         merge: (reference, signal) => landWorktree(reference, signal, false),
         mergeAndResolve: (reference, signal) => landWorktree(reference, signal, true),
@@ -978,14 +1005,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         // Removal retires window navigation and session history, so it runs through the
         // invoking window's sidebar removal workflow rather than only the main transaction.
         remove: (input, signal) =>
-          run(
-            rendererRequests.requestCakeChatControl(
-              target.sessionId,
-              { name: "projects.remove", arguments: { ...input } },
-              signal,
-            ),
-            { signal },
-          ),
+          run(requestWindow({ name: "projects.remove", arguments: { ...input } }, signal), {
+            signal,
+          }),
         getSettings: (input, signal) =>
           run(invokeProjectSettings("projects.settings.get", input), { signal }),
         updateSettings: (input, signal) =>
@@ -1098,15 +1120,15 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           }),
         ),
       agentControl: agentControl(getRuntimeOptions, configuration.location.workingDirectory),
-      attachmentReferenceControl: makeAttachmentReferenceControl(target.sessionId, run),
+      attachmentReferenceControl: makeAttachmentReferenceControl(actorSessionId, run),
       handoffSession: owningProjectChat
         ? (input, signal) => run(handoffForProjectChat(owningProjectChat.path, input), { signal })
         : undefined,
       sessionReadControl: {
         handoffs: (reference, signal) =>
-          run(Effect.scoped(sessionTranscripts.handoffs(reference, senderSessionId)), { signal }),
+          run(Effect.scoped(sessionTranscripts.handoffs(reference, readerSessionId)), { signal }),
         read: (input, signal) =>
-          run(Effect.scoped(sessionTranscripts.read(input, senderSessionId)), { signal }),
+          run(Effect.scoped(sessionTranscripts.read(input, readerSessionId)), { signal }),
       },
       messageReferenceControl: {
         list: (input, signal) =>
@@ -1117,7 +1139,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           run(
             Effect.scoped(
               messageReferences.read(input).pipe(
-                Effect.tap((result) => grantMessageAttachments(target.sessionId, result.message)),
+                Effect.tap((result) => grantMessageAttachments(actorSessionId, result.message)),
                 Effect.map(toJsonValue),
               ),
             ),
@@ -1125,8 +1147,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
         open: (input, signal) =>
           run(
-            rendererRequests.requestCakeChatControl(
-              target.sessionId,
+            requestWindow(
               { name: "sessions.open", arguments: messageNavigationTarget(input.ref) },
               signal,
             ),
@@ -1187,7 +1208,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                         ? target.sessionId
                         : yield* sessionReferences.resolve(
                             argumentsObject.sessionId,
-                            target.sessionId,
+                            actorSessionId,
                           ),
                   },
                 };
@@ -1202,7 +1223,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                     "A session thread requires two different sessions; provide an explicit sessionId.",
                 };
               yield* Effect.scoped(validateMessageReferenceControl(invocation));
-              const forwarded = yield* forwardTaskInputControl(target.sessionId, invocation);
+              const forwarded = yield* forwardTaskInputControl(actorSessionId, invocation);
               // Explicit selection reads are allowed. Attachment pixels use the scoped
               // attachments.read capability rather than renderer previews or filesystem paths.
               if (
@@ -1266,25 +1287,29 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           yield* projectSessionCreation.createPrompted({
                             ...input,
                             projectPath: input.workspacePath,
-                            source: { sessionId: senderSessionId, kind: "cake-chat", title },
+                            source: { sessionId: senderSessionId, kind: actorKind, title },
                             senderWorkingDirectory: project?.path,
                             attachments: selected.inputRefs.map((reference) => ({
                               kind: "forwarded-input" as const,
                               name: "Attachment",
                               reference,
                             })),
-                            requester: {
-                              sessionId: target.sessionId,
-                              kind: "cake-chat",
-                              title,
-                            },
+                            ...(widget
+                              ? null
+                              : {
+                                  requester: {
+                                    sessionId: target.sessionId,
+                                    kind: "cake-chat" as const,
+                                    title,
+                                  },
+                                }),
                           }),
                         );
                       }),
                     )
                   : ((yield* Effect.scoped(
                       backendAgentControl.invoke(forwarded.name, forwarded.arguments, {
-                        kind: "cake-chat",
+                        kind: actorKind,
                         sourceEntryId: forwarded.sourceEntryId,
                         toolCallId: forwarded.toolCallId,
                         sessionId: [
@@ -1299,10 +1324,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           "sessions.abort",
                         ].includes(forwarded.name)
                           ? senderSessionId
-                          : target.sessionId,
+                          : actorSessionId,
                         title: sideChatSessionId ? `Side chat of ${title}` : title,
                         ...(project ? { projectPath: project.path } : null),
-                        ...(sideChatSessionId || !requestsCheck(forwarded.arguments)
+                        ...(sideChatSessionId || widget || !requestsCheck(forwarded.arguments)
                           ? null
                           : {
                               commandDirectory: yield* commandDirectory(
@@ -1312,8 +1337,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                             }),
                       }),
                     )) ??
-                    (yield* rendererRequests.requestCakeChatControl(
-                      target.sessionId,
+                    (yield* requestWindow(
                       forwarded,
                       signal,
                       yield* sessions.executingTurnIds({

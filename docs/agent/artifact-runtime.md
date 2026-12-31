@@ -16,8 +16,8 @@ Backend logic runs only for a widget attached to a slot (`widgets.attach`, any t
 ## Runtime and command bridge
 
 `artifacts.runtime.publish` publishes trusted independent QuickJS backend logic and typed tools. Disposable views do not own its lifetime; persistence is artifact-scoped and backend-owned.
-Both view and runtime have the canonical Cake-command bridge for supported filesystem/network/shell operations and explicit-destination, artifact-attributed chat. Agent calls carry the actual caller; background calls invent no session.
-Discover schemas with `artifacts.commands`; `artifacts.command` uses the same supported bridge. Not every Pi tool is a Cake command. Capability is determined by the exposed catalog, not invented access.
+View and runtime run every command of global Cake Chat, plus filesystem, network, shell and `chat.prompt`. [Commands a widget can run](widget-sdk.md#commands-a-widget-can-run) covers identity, memory, sessions and what needs a chat.
+Discover schemas with `artifacts.commands`. An agent's own `artifacts.command` keeps that agent's identity and limits, so it does not show what the widget itself reaches. Not every Pi tool is a Cake command.
 A handler must not synchronously invoke/control/publish its own runtime: those calls reject before changes to avoid waiting on itself. Use an external caller for lifecycle control. Read-only discovery and other artifacts remain usable.
 Historical views must not activate duplicate effects.
 

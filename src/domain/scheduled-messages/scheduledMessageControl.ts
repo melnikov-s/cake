@@ -90,12 +90,12 @@ function scheduleTiming(input: AgentScheduleInput, now: number): ScheduleTiming 
   };
 }
 
-/** A permanent chat reads its own messages, and none from or to a session with task inputs. */
+/** A permanent chat or a widget reads its own messages, and none from or to a session with task inputs. */
 const canRead = Effect.fn("ScheduledMessageControl.canRead")(function* (
   { createdBySessionId, targetSessionId }: ScheduledMessage,
   caller: AgentControlCaller,
 ) {
-  if (caller.kind !== "cake-chat") return true;
+  if (caller.kind === "project-session") return true;
   if (createdBySessionId === caller.sessionId || targetSessionId === caller.sessionId) return true;
   const inputs = yield* TaskInputStorage;
   if (createdBySessionId !== undefined && (yield* inputs.isRecipient(createdBySessionId)))
@@ -123,6 +123,10 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
     switch (invocation.name) {
       case "sessions.schedule": {
         const input = invocation.arguments;
+        if (caller.kind === "widget" && input.sessionId === undefined)
+          return fail(
+            "Pass a sessionId. A widget can't receive messages; artifacts.schedules.configure runs its own handler at a set time.",
+          );
         const targetSessionId =
           input.sessionId === undefined
             ? caller.sessionId

@@ -1123,10 +1123,16 @@ it.effect(
       expect(f.state().globalSessionLabels).toMatchObject([{ name: "Artifact", color: "blue" }]);
       expect(f.runtimeCreates).toEqual(before);
       expect(f.requestCalls).toEqual([]);
-      expect(yield* f.artifact("sessions.reports", {})).toMatchObject({
-        ok: false,
-        error: "Reports require an actual calling Session.",
-      });
+      // Commands about the calling conversation say what a widget without one can use instead.
+      for (const [command, instead] of [
+        ["sessions.reports", "sessions.read"],
+        ["session.info", "sessions.info"],
+        ["sessions.fork", "sessions.create"],
+        ["subagents.start", "sessions.create"],
+      ] as const)
+        expect(yield* f.artifact(command, {}).pipe(Effect.flip)).toMatchObject({
+          message: expect.stringMatching(new RegExp(`^Needs a view.*Use ${instead}`)),
+        });
       expect((yield* f.artifact("window.not-a-backend-command", {}).pipe(Effect.result))._tag).toBe(
         "Failure",
       );
@@ -1442,13 +1448,6 @@ it.effect("unattended artifacts tool-prune explicit targets without impersonatio
     expect(yield* f.background("sessions.tool-prune", { sessionId: target })).toMatchObject({
       ok: false,
     });
-    for (const command of ["sessions.compact", "sessions.compact-batch"])
-      expect(
-        yield* f.artifact(
-          command,
-          command === "sessions.compact" ? { sessionId: target } : { sessionIds: [target] },
-        ),
-      ).toMatchObject({ ok: false });
     expect(f.runtimeCreates).toEqual([source, target, target]);
     expect(f.compactions).toEqual([]);
     expect(f.gatewayCalls).toEqual([]);
@@ -1457,6 +1456,12 @@ it.effect("unattended artifacts tool-prune explicit targets without impersonatio
     expect(f.requestCalls).toEqual([]);
     expect(f.restored()).toBe(0);
     expect(f.saveCount()).toBe(0);
+    // A widget compacts what Cake Chat could.
+    expect(yield* f.artifact("sessions.compact", { sessionId: target })).toMatchObject({
+      ok: true,
+      results: [{ sessionId: target }],
+    });
+    expect(f.compactions).toHaveLength(1);
   }),
 );
 
@@ -1475,11 +1480,22 @@ it.effect(
       );
       f.sessionsByDirectory.set("/project", [source, target]);
       f.sessionsByDirectory.set("/other", [third]);
-      // A genuine session caller keeps its own project scope, even through the artifact bridge.
-      expect(yield* f.artifact("sessions.tool-prune", { sessionId: third }, source)).toMatchObject({
+      // An agent keeps its own project scope, even through the artifact bridge.
+      expect(
+        yield* f.direct("artifacts.command", {
+          lineageId: "bridge-artifact",
+          command: "sessions.tool-prune",
+          input: { sessionId: third },
+        }),
+      ).toMatchObject({
         ok: false,
         results: [{ status: "unauthorized" }],
       });
+      // The widget itself reaches it, also in a view of that agent's session.
+      expect(yield* f.artifact("sessions.tool-prune", { sessionId: third }, source)).toMatchObject({
+        ok: true,
+      });
+      expect(f.toolPrunings.splice(0)).toEqual([third]);
       f.deny("/other");
       expect(yield* f.artifact("sessions.tool-prune", { sessionId: third })).toMatchObject({
         ok: false,

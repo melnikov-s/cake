@@ -1,5 +1,6 @@
 import { describeCause } from "../../utils/trigger-text";
 import { Effect } from "effect";
+import { widgetOfAddress } from "../../contracts/widgets/widget-address";
 import {
   activityPageSize,
   type ActivityPage,
@@ -44,7 +45,7 @@ export function automationActivity(ledger: AutomationRecordSnapshot): ActivityEn
     const sourceSessionId =
       source._tag === "Event"
         ? source.sourceSessionId
-        : source._tag === "Manual"
+        : source._tag === "Manual" && widgetOfAddress(source.requestedBySessionId) === undefined
           ? source.requestedBySessionId
           : undefined;
     const entry = {

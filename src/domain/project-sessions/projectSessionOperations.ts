@@ -123,7 +123,7 @@ const acquireExistingTarget = Effect.fn("ProjectSessions.acquireExistingTarget")
 });
 
 export interface SessionPurposeActor {
-  readonly kind: "user" | "project-session" | "cake-chat";
+  readonly kind: "user" | "project-session" | "cake-chat" | "widget";
   readonly sessionId?: string;
   readonly title?: string;
 }
@@ -142,9 +142,10 @@ export const setPurpose = Effect.fn("ProjectSessions.setPurpose")(function* (
 ) {
   const sessionId = target.sessionId;
   const location = yield* findLocation(target);
-  // A human delegating from the interface hands the session to its project's Project Chat.
+  // A human delegating from the interface hands the session to its project's Project Chat. So does
+  // a widget, which has no conversation for the results.
   const delegator =
-    actor.kind === "user"
+    actor.kind === "user" || actor.kind === "widget"
       ? {
           kind: "cake-chat" as const,
           sessionId: projectChatSessionId(location.projectPath),

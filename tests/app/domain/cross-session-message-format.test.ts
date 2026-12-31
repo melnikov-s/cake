@@ -6,9 +6,12 @@ import {
   formatCrossSessionReportText,
   withLastMessage,
   parseCrossSessionMessage,
+  projectCrossSessionMessageForAgent,
   type CrossSessionMessageMetadata,
   type CrossSessionNotice,
 } from "../../../src/contracts/conversations/cross-session-message";
+import { sessionLink } from "../../../src/contracts/conversations/message-reference";
+import { widgetAddress } from "../../../src/contracts/widgets/widget-address";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { queuedUserMessageDisplay } from "../../../src/services/pi/runtime/queued-message-projection";
 import {
@@ -51,6 +54,18 @@ describe("cross-session message format", () => {
     expect(formatCrossSessionReportText(childId, "blocked", "Need a decision.")).toBe(
       `Session ${childId} — blocked\n\nNeed a decision.`,
     );
+  });
+
+  it("names the widget that sent a message, with a link to the widget", () => {
+    const text = encodeCrossSessionMessage("Is the gate shut?", {
+      ...base,
+      resultDelivery: "ignore",
+      sender: { sessionId: widgetAddress("desk"), title: "Desk", kind: "widget" },
+    });
+    expect(projectCrossSessionMessageForAgent(text)).toBe(
+      `[Widget "Desk" cake://artifact/desk · request · it reads your final answer and can't receive messages]\nIs the gate shut?`,
+    );
+    expect(sessionLink(widgetAddress("desk"))).toBe("cake://artifact/desk");
   });
 
   it("describes a Cake Chat request with its reply obligation and report mode", () => {

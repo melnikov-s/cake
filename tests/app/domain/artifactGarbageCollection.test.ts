@@ -7,6 +7,7 @@ import { Effect, Layer, Schema } from "effect";
 import { afterEach, describe, expect } from "vitest";
 import { collectGarbage } from "../../../src/domain/artifacts/artifactGarbageCollection";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { widgetAddress } from "../../../src/contracts/widgets/widget-address";
 import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-contract";
 import { makeArtifactProjectionLive } from "../../../src/services/artifacts/ArtifactProjectionLive";
@@ -153,6 +154,26 @@ describe("artifact reachability garbage collection", () => {
           ]);
         }).pipe(Effect.provide(layer));
       }),
+  );
+  it.effect("keeps what a widget made for as long as the widget, which can't keep itself", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* Effect.promise(() => testLayer({ pointerIds: ["desk"] }));
+      yield* Effect.gen(function* () {
+        for (const [made, widget] of [
+          ["notes", "desk"],
+          ["orphan", "deleted-widget"],
+          ["loop", "loop"],
+        ] as const)
+          yield* publish(made, widgetAddress(widget), {
+            type: "session",
+            sessionId: widgetAddress(widget),
+          });
+        yield* publish("desk", "author");
+        yield* collectGarbage();
+        const { lineages } = yield* (yield* ArtifactStorage).catalog();
+        expect(lineages.map((lineage) => lineage.id).toSorted()).toEqual(["desk", "notes"]);
+      }).pipe(Effect.provide(layer));
+    }),
   );
   it.effect(
     "retains accepted widget captures with revision history and deletes their existing blobs only when unreachable",

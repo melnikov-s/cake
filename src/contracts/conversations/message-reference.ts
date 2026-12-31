@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { parseSubagentLink } from "../subagents/subagent-reference";
+import { widgetOfAddress } from "../widgets/widget-address";
 import { MessageSender } from "./message-sender";
 import { TaskInputReference } from "./task-input";
 import type { JsonValue } from "../serialization/json-contract";
@@ -18,6 +19,8 @@ export function attachmentLink(sessionId: string, attachmentId: string): string 
 
 export function sessionLink(sessionId: string, messageId?: string, attachmentId?: string): string {
   if (attachmentId !== undefined) return attachmentLink(sessionId, attachmentId);
+  const widget = widgetOfAddress(sessionId);
+  if (widget !== undefined) return `cake://artifact/${widget}`;
   return messageId === undefined
     ? `cake://session/${encodeURIComponent(sessionId)}`
     : messageReference(sessionId, messageId);

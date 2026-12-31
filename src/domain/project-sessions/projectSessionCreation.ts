@@ -1,5 +1,6 @@
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { Cause, DateTime, Effect, Exit } from "effect";
+import { widgetReadsResults } from "../../contracts/widgets/widget-address";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import type { ResultDelivery } from "../../contracts/conversations/result-delivery";
 import {
@@ -93,6 +94,12 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
               new ProjectSessionError({ operation: "createPrompted", message: error.message }),
           ),
         );
+  const fromWidget = input.source?.kind === "widget";
+  if (fromWidget && (input.resultDelivery ?? "ignore") !== "ignore")
+    return yield* new ProjectSessionError({
+      operation: "createPrompted",
+      message: widgetReadsResults,
+    });
   const sessionId = crypto.randomUUID();
   const purpose = input.purpose ?? (input.source || input.requester ? "delegated" : "user");
   const review = input.landingHold === "agent-review";
@@ -191,7 +198,8 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
         : undefined;
     const sender = requester ?? input.source;
     const resultDelivery =
-      input.resultDelivery ?? (purpose === "user" ? "ignore" : review ? "reply" : "notification");
+      input.resultDelivery ??
+      (purpose === "user" || fromWidget ? "ignore" : review ? "reply" : "notification");
     const expectsResponse = resultDelivery !== "ignore";
     const storage = yield* SessionFamilyStorage;
     const parentSessionId = input.source?.sessionId ?? requester?.sessionId;
