@@ -3,9 +3,9 @@ import {
   formatSkillsForPrompt,
   loadSkillsFromDir,
 } from "@earendil-works/pi-coding-agent";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ArtifactRecord,
@@ -19,6 +19,7 @@ import {
   loadSkillWidgetTemplates,
   prepareSkillWidgetTemplates,
 } from "../../../src/services/pi/runtime/skill-widget-templates";
+import { sketchWidget, writeSketchTemplate } from "../../fixtures/sketch-widget";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -33,15 +34,14 @@ const unused = async (): Promise<never> => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "cake-skill-templates-"));
   roots.push(root);
-  const directory = join(root, ".agents/skills/excalidraw-artifacts");
-  await cp(resolve(".agents/skills/excalidraw-artifacts"), directory, { recursive: true });
+  const directory = join(root, ".agents/skills/sketch");
+  await writeSketchTemplate(directory);
   const loader = new DefaultResourceLoader({
     cwd: root,
     agentDir: join(root, "agent"),
     noExtensions: true,
     noSkills: true,
-    skillsOverride: () =>
-      loadSkillsFromDir({ dir: join(root, ".agents/skills"), source: "project" }),
+    skillsOverride: () => loadSkillsFromDir({ dir: dirname(directory), source: "project" }),
     noContextFiles: true,
     noPromptTemplates: true,
     noThemes: true,
@@ -109,10 +109,10 @@ describe("skill-supplied widget templates", () => {
       {
         command: "widgets.instantiate",
         input: {
-          template: "excalidraw-artifacts",
+          template: "sketch",
           id: "durable-document",
           title: "Durable document",
-          initialState: { elements: [] },
+          initialState: { strokes: [] },
           fallback: { markdown: "Durable document" },
         },
       },
@@ -129,20 +129,19 @@ describe("skill-supplied widget templates", () => {
     });
     expect(f.appendEntry).not.toHaveBeenCalled();
     expect(f.records[0]?.artifact.sessionId).toBe("project-chat:fixture");
-    expect(f.records[0]?.state).toEqual({ expectedVersion: 0, value: { elements: [] } });
+    expect(f.records[0]?.state).toEqual({ expectedVersion: 0, value: { strokes: [] } });
     expect(f.captureWidgetInstance).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: "project-chat:fixture",
-        initialState: { elements: [] },
+        initialState: { strokes: [] },
       }),
     );
   });
-  it("advertises a portable drawing skill in a fresh project session and follows its two-call path without prior links", async () => {
+  it("advertises a skill in a fresh project session and follows its two-call path without prior links", async () => {
     const f = await fixture();
     const prompt = formatSkillsForPrompt(f.skills);
-    expect(prompt).toContain("create X diagram in Excalidraw");
-    expect(prompt).toContain("exilidraw");
-    const skill = f.skills.find((skill) => skill.name === "excalidraw-artifacts")!;
+    expect(prompt).toContain("Create a sketch that the user draws in.");
+    const skill = f.skills.find((skill) => skill.name === "sketch")!;
     expect(skill.disableModelInvocation).toBe(false);
     const calls: string[] = [];
     calls.push("read SKILL.md");
@@ -160,9 +159,9 @@ describe("skill-supplied widget templates", () => {
     expect(first.content[1]).toEqual({ type: "image", mimeType: "image/png", data: "cG5n" });
     expect(first.details).toMatchObject({
       result: {
-        artifactId: "hello-world-diagram",
+        artifactId: "river",
         execution: {
-          reusedFrom: "skill:excalidraw-artifacts",
+          reusedFrom: "skill:sketch",
           generated: false,
           compiled: false,
           modelReviewed: false,
@@ -172,7 +171,7 @@ describe("skill-supplied widget templates", () => {
     expect(f.appendEntry).toHaveBeenCalledWith(
       "cake.artifact/v1",
       expect.objectContaining({
-        lineageId: "hello-world-diagram",
+        lineageId: "river",
         origin: { assistantEntryId: "assistant-1", toolCallId: "create-diagram" },
       }),
     );
@@ -183,19 +182,9 @@ describe("skill-supplied widget templates", () => {
     expect(a!.artifact.id).not.toBe(b!.artifact.id);
     expect(a!.artifact.payload).toEqual(b!.artifact.payload);
     expect(a!.state).not.toEqual(b!.state);
-    expect(JSON.stringify(a!.artifact.payload)).not.toContain("Hello World");
-    expect(a!.state).toMatchObject({
-      expectedVersion: 0,
-      value: { skeleton: [{ label: { text: "Hello World" } }] },
-    });
-    expect(b!.state).toMatchObject({
-      expectedVersion: 0,
-      value: {
-        skeleton: expect.arrayContaining([
-          expect.objectContaining({ type: "arrow", start: { id: "client" }, end: { id: "api" } }),
-        ]),
-      },
-    });
+    expect(JSON.stringify(a!.artifact.payload)).not.toContain("River");
+    expect(a!.state).toEqual({ expectedVersion: 0, value: { title: "River", strokes: [] } });
+    expect(b!.state).toEqual({ expectedVersion: 0, value: { title: "Bridge", strokes: [] } });
   });
 
   it("wires prepared templates into a real fresh Pi session's directly exposed Cake gateway", async () => {
@@ -229,12 +218,9 @@ describe("skill-supplied widget templates", () => {
     try {
       expect(runtime.getReviewParentContext?.().activeTools).toContain("cake");
       expect(runtime.getReviewParentContext?.().systemPrompt).toContain(
-        "create X diagram in Excalidraw",
+        "Create a sketch that the user draws in.",
       );
-      expect(f.compile).toHaveBeenCalledWith(
-        "react",
-        expect.stringContaining("@excalidraw/excalidraw"),
-      );
+      expect(f.compile).toHaveBeenCalledWith("react", sketchWidget);
       f.compile.mockClear();
       const instructions = await readFile(join(f.directory, "SKILL.md"), "utf8");
       const example = JSON.parse(instructions.match(/```json\n([^`]+)```/)![1]!);
@@ -244,7 +230,7 @@ describe("skill-supplied widget templates", () => {
         new AbortController().signal,
       );
       expect(result).toMatchObject({
-        artifactId: "hello-world-diagram",
+        artifactId: "river",
         execution: { compiled: false, generated: false },
       });
       expect(f.compile).not.toHaveBeenCalled();
@@ -294,9 +280,7 @@ describe("skill-supplied widget templates", () => {
       throw new Error("Required widget dependency is not installed");
     });
     const lookup = await prepareSkillWidgetTemplates(f.skills, compile);
-    expect(() => lookup("excalidraw-artifacts")).toThrow(
-      "Required widget dependency is not installed",
-    );
+    expect(() => lookup("sketch")).toThrow("Required widget dependency is not installed");
   });
 
   it("compiles a template on first use, once, and again only after a failure", async () => {
@@ -306,11 +290,8 @@ describe("skill-supplied widget templates", () => {
       .mockRejectedValueOnce(new Error("The compiler stopped"));
     const load = loadSkillWidgetTemplates(() => f.skills, compile);
     expect(compile).not.toHaveBeenCalled();
-    await expect(load("excalidraw-artifacts")).rejects.toThrow("The compiler stopped");
-    const [first, second] = await Promise.all([
-      load("excalidraw-artifacts"),
-      load("excalidraw-artifacts"),
-    ]);
+    await expect(load("sketch")).rejects.toThrow("The compiler stopped");
+    const [first, second] = await Promise.all([load("sketch"), load("sketch")]);
     expect(second).toBe(first);
     expect(compile).toHaveBeenCalledTimes(2);
     await expect(load("another-skill")).rejects.toThrow("not loaded");
@@ -321,8 +302,8 @@ describe("skill-supplied widget templates", () => {
     const startup = await prepareSkillWidgetTemplates(f.skills, f.compile);
     const load = loadSkillWidgetTemplates(() => f.skills, f.compile, startup);
     f.compile.mockClear();
-    const first = await load("excalidraw-artifacts");
-    expect(first).toBe(startup("excalidraw-artifacts"));
+    const first = await load("sketch");
+    expect(first).toBe(startup("sketch"));
     expect(f.compile).not.toHaveBeenCalled();
 
     await writeFile(join(f.directory, "changed.html"), "<h1>Changed</h1>");
@@ -330,15 +311,13 @@ describe("skill-supplied widget templates", () => {
       join(f.directory, "widget.json"),
       JSON.stringify({ language: "html", source: "changed.html" }),
     );
-    expect(await load("excalidraw-artifacts")).toBe(first);
+    expect(await load("sketch")).toBe(first);
     f.compile.mockRejectedValueOnce(new Error("The compiler stopped"));
-    await expect(load("excalidraw-artifacts", { current: true })).rejects.toThrow(
-      "The compiler stopped",
-    );
-    expect(await load("excalidraw-artifacts")).toBe(first);
-    const current = await load("excalidraw-artifacts", { current: true });
+    await expect(load("sketch", { current: true })).rejects.toThrow("The compiler stopped");
+    expect(await load("sketch")).toBe(first);
+    const current = await load("sketch", { current: true });
     expect(current).toMatchObject({ language: "html", source: "<h1>Changed</h1>" });
-    expect(await load("excalidraw-artifacts")).toBe(current);
+    expect(await load("sketch")).toBe(current);
   });
 
   it("keeps template file access inside the discovered skill", async () => {
@@ -352,7 +331,7 @@ describe("skill-supplied widget templates", () => {
     );
     f.compile.mockClear();
     const lookup = await prepareSkillWidgetTemplates(f.skills, f.compile);
-    expect(() => lookup("excalidraw-artifacts")).toThrow("inside its skill directory");
+    expect(() => lookup("sketch")).toThrow("inside its skill directory");
     expect(f.compile).not.toHaveBeenCalled();
   });
 });

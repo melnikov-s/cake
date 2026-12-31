@@ -49,7 +49,7 @@ import {
   createWidgetComposerAttachScenario,
 } from "./widget-composer-attach";
 import { createWidgetTemplateUpdateScenario } from "./widget-template-update";
-import { createTalkAndDrawScenario } from "./talk-and-draw";
+import { createWidgetRecordingScenario } from "./widget-recording";
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
 import { mainScreenScenarios } from "./main-screens";
@@ -2136,7 +2136,6 @@ export async function retainArtifactBrowser(
   paths: ScenarioFixturePaths,
   language: "html" | "react",
   source: string,
-  packageDirectory?: string,
 ) {
   const scrollbarStyles = await readFile(
     new URL("../../src/utils/scrollbars.css", import.meta.url),
@@ -2144,7 +2143,6 @@ export async function retainArtifactBrowser(
   );
   const compiled = await compileInlineWidget(language, source, "artifact", {
     scrollbarStyles,
-    packageDirectory,
   });
   return Effect.runPromise(
     Effect.flatMap(WidgetBrowserOutputs, (outputs) => outputs.retain(compiled)).pipe(
@@ -11335,7 +11333,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
     retainBrowser: retainArtifactBrowser,
     openSession: openSeededSession,
   }),
-  createTalkAndDrawScenario({
+  createWidgetRecordingScenario({
     seedArtifact: seedArtifactScenario,
     retainBrowser: retainArtifactBrowser,
     openSession: openSeededSession,

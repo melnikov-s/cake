@@ -435,17 +435,15 @@ reconnects, interruptions, failures, the time from the tap to the text and what 
 size with a sound file as the microphone, real compression and a lost connection. A scripted
 helper counts the packets. The same page also runs in Playwright's WebKit, if it is installed, with
 taps, a Mac that stops answering, a slow model and audio that never starts, and at iPad size with a
-widget that records, pauses and loses the microphone. With the two variables
+widget that records, pauses and loses the microphone. At both sizes one tap in the chat opens the widget full screen and
+starts its recording. With the two variables
 from [Opt-in native verification](#opt-in-native-verification) it also runs a short recording in
 WebKit and 30-second and 3-minute recordings through the real helper and model while desktop dictation transcribes, and prints the
 bytes per minute and the time from Send to the text. `pnpm visual:capture browser-phone-dictation`
 shows every state.
 
-With the same two variables and `CAKE_TEST_WIDGET_PACKAGES` (a directory with
-`@excalidraw/excalidraw@0.18.1` installed, such as `~/.cake/widget-packages`), it also draws and talks in
-the real Talk & Draw template in WebKit, and compares the time of each word with the moment its sound
-played. The directory alone is enough for the test that taps Talk & Draw on a drawing in the chat of a tablet
-and a phone and records in full screen. Playwright's WebKit cannot open a real microphone or be put in the background, so those need an
+With the same two variables it also marks moments in that widget while a voice speaks, and compares the time of each
+word with the moment its sound played. Playwright's WebKit cannot open a real microphone or be put in the background, so those need an
 iPad.
 
 ## Opt-in native verification

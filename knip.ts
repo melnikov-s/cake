@@ -73,7 +73,6 @@ export default {
     ],
   },
   ignore: [
-    ".agents/skills/**/assets/**",
     // Widget runtime source read as text and evaluated as an AsyncFunction body, not a module.
     "tests/fixtures/widgets/*.runtime.js",
   ],

@@ -34,7 +34,7 @@ Refused choices start nothing and say why: the integration is off, doesn't offer
 
 In its own window, in full screen and in a Workspace tab, Cake pads a widget's page by 16px. In a chat there is no padding. Keep it for text and forms.
 A drawing board, map or editor that fills its space sets `body { padding: 0 }` in its own CSS and gives its outermost element `height:100%`. In React, render `<style>{"body { padding: 0 }"}</style>`. Text and controls beside the board then need their own space.
-Cake keeps the frame clear of rounded corners and system bars. Boards from the Excalidraw skill already do that.
+Cake keeps the frame clear of rounded corners and system bars. Drawings from a template named `excalidraw` already do that.
 
 ## Saved JSON state
 

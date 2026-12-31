@@ -373,7 +373,7 @@ and when the session is opened again.
 `WidgetViewsStore` holds one `WidgetViewStore` for each widget that a window shows: its place (`surface`), its chat, the
 buttons that the widget declared, and its recording. [The SDK](../agent/widget-sdk.md#toolbar-buttons-dictation-and-messages)
 describes the widget's side. Cake knows nothing about what a widget does with them. Talk & Draw, for example, is code of
-the Excalidraw skill's template.
+the `excalidraw` widget template in Cake's home folder (`~/.cake/widget-templates/excalidraw`), not of this repository.
 
 - **Messages of the frame.** `use-widget-view.ts` accepts only `WidgetViewMessage`s with the token of the document and
   from its own frame. `widget-view.ts` bounds actions and messages. A new document announces itself (`view-opened`) before

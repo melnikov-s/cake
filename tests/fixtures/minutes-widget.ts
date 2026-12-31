@@ -22,8 +22,8 @@ export const minutesWidget = `
     document.querySelector("#shown").textContent = view.surface + " " + (view.chat?.title ?? "no chat");
     const open = phase !== "idle";
     if (view.surface === "chat" && !open) return actions.set([
-      { id: "copy", label: "Copy minutes", icon: "copy", onSelect() {} },
       ...(view.canOpenFullscreen ? [{ id: "expand", label: "Take minutes full screen", icon: "microphone", async onSelect() { await cake.view.openFullscreen(); await dictation.start(); } }] : []),
+      { id: "copy", label: "Copy minutes", icon: "copy", onSelect() {} },
     ]);
     return actions.set(open ? [
       phase === "starting" || phase === "recording"

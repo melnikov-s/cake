@@ -14,7 +14,6 @@ import { ParakeetWorker } from "../../src/services/dictation/local-parakeet";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
 import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
-import { drawingState } from "../fixtures/drawing-state";
 import { minutesWidget } from "../fixtures/minutes-widget";
 import { installedDictationState } from "../helpers/dictation";
 import { phoneLayoutProblems } from "./fixtures/browser-navigation";
@@ -28,8 +27,6 @@ const run = promisify(execFile);
 // Only Chromium can play a file as the microphone.
 const { defaultBrowserType: _webkit, ...phone } = devices["iPhone 15"];
 const { defaultBrowserType: _safari, ...tablet } = devices["iPad Pro 11 landscape"];
-/** A directory with @excalidraw/excalidraw@0.18.1 installed, as Cake's widget-packages has it. */
-const widgetPackages = process.env.CAKE_TEST_WIDGET_PACKAGES;
 const shots = ".visual-captures/phone-dictation";
 // test-time: measurement — Model audio duration and network dropouts against WebKit's real capture clock.
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -154,24 +151,13 @@ const onPhone = (
   );
 
 type Cake = Parameters<Parameters<typeof onPhone>[1]>[0];
-const widgetId = "drawing";
+const widgetId = "board";
 /** The last answer in the chat shows the widget. */
 const showsWidget = (turn: number) =>
   turn === 299 ? `![Live](cake://artifact/${widgetId})` : `Earlier answer ${turn}`;
-/** Publishes a widget as an agent does, and shows it in the chat. */
-async function showWidget(
-  { page, request, projectChatId, project }: Cake,
-  widget: {
-    language: "html" | "react";
-    source: string;
-    packageDirectory?: string;
-    state?: typeof drawingState;
-  },
-) {
-  const { language, source } = widget;
-  const compiled = await compileInlineWidget(language, source, "artifact", {
-    packageDirectory: widget.packageDirectory,
-  });
+/** Publishes the minutes as an agent does, and shows them in the chat. */
+async function showMinutes({ page, request, projectChatId, project }: Cake) {
+  const compiled = await compileInlineWidget("html", minutesWidget, "artifact");
   const lineageId = decodeArtifactLineageId(widgetId);
   await request(
     Effect.gen(function* () {
@@ -192,8 +178,8 @@ async function showWidget(
               kind: "widget",
               title: "Board",
               payload: {
-                language,
-                source,
+                language: "html",
+                source: minutesWidget,
                 browser,
                 brief: "Fixture",
                 generationSessionId: "generated",
@@ -210,24 +196,17 @@ async function showWidget(
           },
         ),
       );
-      const { state } = widget;
-      if (state)
-        yield* Effect.flatMap(ArtifactStorage, (storage) =>
-          storage.replaceState({ lineageId, expectedVersion: 0, value: state }),
-        );
     }),
   );
   await page.goto(new URL(`/project-chat/${projectChatId.split(":")[1]}`, page.url()).href);
   return page.locator('iframe[title="Board"]').last().contentFrame();
 }
 /** Opens it over the whole screen of the tablet. */
-async function openWidget(cake: Cake, widget: Parameters<typeof showWidget>[1]) {
-  const frame = await showWidget(cake, widget);
+async function openMinutes(cake: Cake) {
+  const frame = await showMinutes(cake);
   await button(cake.page, "View Board fullscreen").last().tap();
   return frame;
 }
-const readDrawingTemplate = () =>
-  readFile(resolve(".agents/skills/excalidraw-artifacts/assets/editor.tsx"), "utf8");
 
 const scriptedEngine = () =>
   Layer.mock(Dictation, {
@@ -445,7 +424,7 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
     () =>
       onPhone({ ...safari, device: tablet, earlierAnswer: showsWidget }, async (cake) => {
         const { page, model: chat } = cake;
-        const frame = await openWidget(cake, { language: "html", source: minutesWidget });
+        const frame = await openMinutes(cake);
         const elapsed = async () =>
           frame.locator("body").evaluate(() => Reflect.get(globalThis, "cake").dictation.timeAt());
         const spoken = () =>
@@ -497,72 +476,35 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
     90_000,
   );
 
-  it.skipIf(!widgetPackages).each([
+  it.each([
     ["tablet", tablet],
     ["phone", phone],
   ])(
-    "starts Talk & Draw in full screen with one tap on the drawing in the chat of a %s",
+    "starts a widget's recording in full screen with one tap in the chat of a %s",
     (name, device) =>
       onPhone({ ...safari, device, earlierAnswer: showsWidget }, async (cake) => {
         const { page } = cake;
-        const place = "api.current = next;";
-        const template = await readDrawingTemplate();
-        expect(template.split(place)).toHaveLength(2);
-        const frame = await showWidget(cake, {
-          language: "react",
-          source: template.replace(place, `${place} Reflect.set(globalThis, "testDrawing", next);`),
-          packageDirectory: widgetPackages!,
-          state: drawingState,
-        });
-        await browserExpect(frame.locator(".excalidraw canvas").first()).toBeVisible({
-          timeout: 20_000,
-        });
-        const shown = () =>
-          frame.locator("body").evaluate((body) => {
-            const drawing = Reflect.get(globalThis, "testDrawing");
-            const { scrollX, scrollY, zoom } = drawing.getAppState();
-            const names = drawing.getSceneElements().map(({ id }: { id: string }) => id);
-            return { scrollX, scrollY, zoom: zoom.value, names, kept: body.dataset.kept };
-          });
-        await browserExpect.poll(async () => (await shown()).names.length).toBe(8);
-        await button(page, "Talk & Draw").last().scrollIntoViewIfNeeded();
-        await browserExpect(button(page, "Talk & Draw").last()).toBeInViewport({ ratio: 0.99 });
-        await page.screenshot({ path: `${shots}/webkit-${name}-drawing-in-chat.png` });
-
-        await frame.locator("body").evaluate((body) => {
-          body.dataset.kept = "the same document";
-          const drawing = Reflect.get(globalThis, "testDrawing");
-          const elements = drawing.getSceneElements();
-          drawing.updateScene({
-            elements: [...elements, { ...elements[0], id: "unsaved", x: 40, y: 240 }],
-            appState: { scrollX: 35, scrollY: 60, zoom: { value: 0.6 } },
-          });
-        });
-        const before = await shown();
-        expect(before).toMatchObject({ scrollX: 35, scrollY: 60, zoom: 0.6 });
-        await button(page, "Talk & Draw").last().tap();
-        await browserExpect(
-          page
-            .getByRole("dialog", { name: "Board" })
-            .getByRole("button", { name: "Stop recording in Board" }),
-        ).toBeVisible();
-        await browserExpect(frame.getByRole("toolbar", { name: "Mark tools" })).toBeVisible();
-        expect(await shown()).toEqual(before);
-        for (const label of ["Send", "Stop recording in Board"])
-          await page
-            .getByRole("dialog", { name: "Board" })
-            .getByRole("button", { name: label, exact: true })
-            .click({ trial: true });
-        await page.screenshot({ path: `${shots}/webkit-${name}-drawing-recording.png` });
-
-        if (name === "phone") {
-          await button(page, "More actions of Board").tap();
-          await page.getByRole("menuitem", { name: "Cancel" }).tap();
-        } else await button(page, "Cancel").tap();
-        await browserExpect(button(page, "Talk & Draw")).toBeInViewport({ ratio: 0.99 });
-        await page.screenshot({ path: `${shots}/webkit-${name}-drawing-fullscreen.png` });
+        const frame = await showMinutes(cake);
+        const start = button(page, "Take minutes full screen").last();
+        await start.scrollIntoViewIfNeeded();
+        await browserExpect(start).toBeInViewport({ ratio: 0.99 });
+        await page.screenshot({ path: `${shots}/webkit-${name}-widget-in-chat.png` });
+        const body = frame.locator("body");
+        await body.evaluate((element) => (element.dataset.kept = "the same document"));
+        await start.tap();
+        const fullscreen = page.getByRole("dialog", { name: "Board" });
+        const stop = fullscreen.getByRole("button", { name: "Stop recording in Board" });
+        await browserExpect(stop).toBeVisible();
+        await browserExpect(frame.locator("#shown")).toContainText("fullscreen");
+        for (const control of [stop, fullscreen.getByRole("button", { name: "Send minutes" })])
+          await control.click({ trial: true });
+        await page.screenshot({ path: `${shots}/webkit-${name}-widget-recording.png` });
+        await stop.tap();
+        await fullscreen.getByRole("button", { name: "Discard the recording in Board" }).tap();
+        await browserExpect(button(page, "Take minutes")).toBeInViewport({ ratio: 0.99 });
         await button(page, "Exit fullscreen Board").tap();
-        expect(await shown()).toEqual(before);
+        await browserExpect(start).toBeVisible();
+        expect(await body.getAttribute("data-kept")).toBe("the same document");
       }),
     90_000,
   );
@@ -759,10 +701,10 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
     420_000,
   );
 
-  it.skipIf(!existsSync(webkit.executablePath()) || !widgetPackages)(
-    "matches words to strokes in Talk & Draw on a tablet, before and after a pause",
+  it.skipIf(!existsSync(webkit.executablePath()))(
+    "matches words to moments that the user marks in a widget on a tablet, before and after a pause",
     async () => {
-      const [aiff, spoken] = [join(root, "draw.aiff"), join(root, "draw-voice.wav")];
+      const [aiff, spoken] = [join(root, "marked.aiff"), join(root, "marked-voice.wav")];
       await run("/usr/bin/say", [
         "-v",
         "Samantha",
@@ -778,7 +720,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
       );
       const lead = 1_500;
       await writeFile(
-        join(root, "draw.wav"),
+        join(root, "marked.wav"),
         wav(
           Int16Array.from(
             { length: lead * 16 + samples.length + 16_000 },
@@ -796,7 +738,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
       const onset = { move: lead + first / 16, over: lead + second / 16 };
       await onPhone(
         {
-          microphone: "draw.wav",
+          microphone: "marked.wav",
           dictation: realEngine,
           engine: "webkit",
           device: tablet,
@@ -804,13 +746,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
         },
         async (cake) => {
           const { page, model: chat } = cake;
-          const source = await readDrawingTemplate();
-          const frame = await openWidget(cake, {
-            language: "react",
-            source,
-            packageDirectory: widgetPackages!,
-          });
-          await browserExpect(frame.locator(".excalidraw canvas").first()).toBeVisible();
+          const frame = await openMinutes(cake);
           const body = frame.locator("body");
           await body.evaluate(() => {
             const { dictation } = Reflect.get(globalThis, "cake");
@@ -827,23 +763,18 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
               const { dictation } = Reflect.get(globalThis, "cake");
               return dictation.timeAt(moment - performance.timeOrigin);
             }, at);
-          const strokeAt = async (moment: number, y: number) => {
+          const markAt = async (moment: number) => {
             await pause(Math.max(0, moment - Date.now()));
-            const area = (await frame.getByLabel(/^Temporary marks/).boundingBox())!;
-            await page.mouse.move(area.x + 300, area.y + y);
-            await page.mouse.down();
-            for (let step = 1; step <= 8; step++)
-              await page.mouse.move(area.x + 300 + step * 12, area.y + y + (step % 2) * 12);
-            await page.mouse.up();
+            await button(page, "Mark this moment").tap();
           };
           const expected: { word: RegExp; at: number }[] = [];
-          await button(page, "Talk & Draw").tap();
-          for (const [round, y] of [250, 450].entries()) {
+          await button(page, "Take minutes").tap();
+          for (const round of [0, 1]) {
             if (round) await button(page, "Resume").tap();
             await browserExpect.poll(async () => (await sounds()).length).toBe(round + 1);
             const started = (await sounds())[round]!;
-            await strokeAt(started + onset.move + 500, y);
-            await strokeAt(started + onset.over + 500, y + 80);
+            await markAt(started + onset.move + 300);
+            await markAt(started + onset.over + 300);
             expected.push(
               { word: /^move/i, at: await recordingTime(started + onset.move) },
               { word: /^over/i, at: await recordingTime(started + onset.over) },
@@ -851,13 +782,13 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
             // test-time: measurement — Record the rest of the real speech after the last stroke.
             await pause(1_200);
             if (round === 0) {
-              await page.screenshot({ path: `${shots}/webkit-talk-and-draw.png` });
+              await page.screenshot({ path: `${shots}/webkit-marked-moments.png` });
               await button(page, "Pause").tap();
               // test-time: measurement — A real pause must not shift the next round's word times.
               await pause(3_000);
             }
           }
-          await button(page, "Send").last().tap();
+          await button(page, "Send minutes").tap();
           await browserExpect(page.getByText("Sent to “", { exact: false })).toBeVisible({
             timeout: 30_000,
           });
@@ -869,14 +800,10 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
             return Math.round(found.startMs - at);
           });
           const request = chat.requests.findLast((body) => body.includes("From the widget"))!;
-          const narration = request
-            .slice(request.lastIndexOf("From the widget"))
-            .split("Marks, in scene coordinates")[0]!;
-          console.log(JSON.stringify({ wordStartErrorsMs: errors, narration }));
+          const marked = [...request.matchAll(/\d+:([a-z]+)/gi)].slice(-4).map(([, word]) => word);
+          console.log(JSON.stringify({ wordStartErrorsMs: errors, marked }));
           for (const error of errors) expect(Math.abs(error)).toBeLessThan(500);
-          expect(narration).toMatch(
-            /Move \[1\] this\W+n?over \[2\] here\W+n?Move \[3\] this\W+n?over \[4\] here/i,
-          );
+          expect(marked.join(" ")).toMatch(/^(move|this) (over|here) (move|this) (over|here)$/i);
         },
       );
     },
