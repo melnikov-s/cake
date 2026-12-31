@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { createHash } from "node:crypto";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -149,6 +150,13 @@ async function setup({ browserHost = false, activeSession = "planning" } = {}) {
   const { page } = await widgets.within(view.container);
   const ui = within(view.container);
   await waitFor(() => expect(ui.getByRole("button", { name: "Voice mode" })).toBeTruthy());
+  // The real one hashes in a thread, and the fake clock does not wait for that.
+  vi.spyOn(crypto.subtle, "digest").mockImplementation(async (_algorithm, data) => {
+    const bytes = ArrayBuffer.isView(data)
+      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      : new Uint8Array(data);
+    return new Uint8Array(createHash("sha256").update(bytes).digest()).buffer;
+  });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   // SAFETY: the test widget publishes these for direct calls from its own code.
   const api = Reflect.get(page, "widget") as BoardApi;
