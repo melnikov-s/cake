@@ -2748,6 +2748,13 @@ describe("end-of-speech model", () => {
     for (let index = 0; index < PAUSE.finished; index++) await f.detectorFrames(0, 1);
     await waitFor(() => expect(sent(f)).toEqual(["Put it in the", "That was all."]));
     expect(test.model.asked()).toEqual(["Put it in the", "That was all."]);
+    // The button sends the held draft, not a third stretch of speech.
+    await waitFor(() =>
+      expect(f.traced().filter((event) => event.step === "heard")).toMatchObject([
+        { outcome: "kept", reason: "more-speech", recognized: true },
+        { outcome: "sent", recognized: true },
+      ]),
+    );
   });
 
   it("adds what the user says next to the same message, and judges all of it", async () => {
