@@ -52,6 +52,46 @@ Agents that later read or change the widget's saved data don't know how it was m
 
 The guide belongs to the published revision. It works in other projects and after the template was removed. Widget code, saved data and what users type can't change it: Cake refuses a guide from calls that widget code makes. [How agents get it](artifacts.md#a-widgets-guide).
 
+## Commands for agents that use the widget
+
+Raw edits get long when one change touches many places, for example a box, its label and the arrows at it. Give such a widget `commands`: JavaScript functions that take the saved data and a short input, and return edits. Simple data needs none.
+
+```js
+const at = (state, id) => {
+  const index = state.cards.findIndex((card) => card.id === id);
+  if (index < 0) throw new Error(`No card ${id}`);
+  return index;
+};
+return {
+  move: {
+    description: "Move cards to another column.",
+    inputSchema: {
+      type: "object",
+      required: ["ids", "column"],
+      properties: { ids: { type: "array", items: { type: "string" } }, column: { type: "string" } },
+      additionalProperties: false,
+    },
+    run: (state, { ids, column }) => ({
+      edits: ids.map((id) => ({
+        op: "set",
+        path: `/cards/${at(state, id)}/column`,
+        value: column,
+      })),
+      result: { moved: ids.length },
+    }),
+  },
+};
+```
+
+`commands` is this text: the body of a function that returns the commands by name. `edits` are those of `artifacts.state.update`. Leave them out in a command that only reads. A thrown error is what the caller sees, and nothing is saved.
+
+- `widgets.present`: `widget.commands`. `artifacts.replace {lineageId, expectedRevision, commands}` publishes only new commands. `widgets.templates.save`: `commands`, or `commandsPath` for a workspace file in a Project Session. Left out, they stay; `null` removes them.
+- Cake runs the text once when you publish it, to read names, descriptions and inputs. A mistake there publishes nothing. They then belong to the revision, like the guide; saved data and widget code can't change them.
+- A command gets only `state` and `input`: no files, network, Cake commands or browser. It has 5 seconds and 256 MB, and can return up to 20,000 edits and a result of 23,000 characters. The text can have 131,072 characters and 32 commands; all descriptions and inputs together 8,000 characters as agents read them.
+- It can run again on newer data if someone saves meanwhile. Find entries by ID in `state`, and don't take positions from the input.
+- Write only the fields that change, not whole entries. Otherwise a user who changes another field of the same entry at that moment makes the call fail.
+- Agents see every description and input with the guide. Keep them short, and say in the guide which command to use first. [How agents call them](artifacts.md#a-widgets-commands).
+
 ## Errors and repair
 
 Runtime errors and unhandled rejections stop only that view. Retry reloads with saved state. Repair sends its exact widget reference/revision and bounded diagnostic to Global Cake Chat, preserving the instance and attachments. Legacy saved Session Plugin records remain untouched for a separate data migration; they are not mounted by the new system.
@@ -73,13 +113,13 @@ Before you write a widget, check whether a template fits. Cake's own templates w
 
 - `widgets.templates.list {query?}`: names, with one line about each.
 - `widgets.templates.read {name}`: purpose, data format and a complete `widgets.instantiate` call. Replace its id, title, data and fallback, and send it. The source is not needed.
-- `widgets.templates.save {name,description,instructions,language,source,sample,guide?}`: saves one for all chats. Use it for a widget that will be needed again with other data, or when the user asks for it. The program must take all its data from saved state. Write instructions for an agent that doesn't know this chat or project. They are for making a new widget; `guide` is for [using one that exists](#a-guide-for-agents-that-use-the-widget). Cake compiles the program and renders it with sample; if that fails, nothing is saved. Check the returned picture.
+- `widgets.templates.save {name,description,instructions,language,source,sample,guide?,commands?}`: saves one for all chats. Use it for a widget that will be needed again with other data, or when the user asks for it. The program must take all its data from saved state. Write instructions for an agent that doesn't know this chat or project. They are for making a new widget; `guide` and `commands` are for [using one that exists](#a-guide-for-agents-that-use-the-widget). Cake compiles the program and renders it with sample; if that fails, nothing is saved. Check the returned picture.
 - `widgets.templates.restore {name,version?}` and `widgets.templates.remove {name}`.
 
-To change a template, send only the change: `widgets.templates.save {name,expectedVersion,edits:[{oldText,newText}]}`. Add or send instead `description`, `instructions`, `sample` or `guide` (`null` removes it); what you leave out stays.
+To change a template, send only the change: `widgets.templates.save {name,expectedVersion,edits:[{oldText,newText}]}`. Add or send instead `description`, `instructions`, `sample`, `guide` or `commands`; `null` removes a guide or commands, and what you leave out stays.
 
 - expectedVersion is the `version` from `widgets.templates.read` or your last save. If someone saved another version since then, also while Cake renders yours, nothing is saved: read it again.
-- Each oldText must occur exactly once in the current program, character for character, and edits must not overlap. An empty newText deletes. `read` with `source:true` returns the program.
+- Each oldText must occur exactly once in the current program, character for character, and edits must not overlap. An empty newText deletes. `read` with `source:true` returns the program and the commands.
 - In a Project Session, `path` takes the whole program from a workspace-relative file instead of `source`, for a new template or a change. Files outside the workspace are refused, also through a symbolic link. Project Chats and Global Chat have no `path`.
 - Changes are compiled and rendered like a new template. A failure keeps the current version.
 - save and read return `version`, `sourceBytes` and `sourceSha256`. These are of the saved program, byte for byte, so compare them with `wc -c` and `shasum -a 256` of your file. Only a five-option prototype can be saved differently from what you sent; the result then has `reformatted:true`.
@@ -89,19 +129,19 @@ A skill in the session whose template has the same name comes first. widgets.tem
 
 ## Prepared skill templates
 
-A loaded skill may supply widget.json with language, skill-relative source and, optionally, `guide`: a skill-relative text file with the [guide](#a-guide-for-agents-that-use-the-widget) for its widgets. Cake prepares its renderer once per session, at startup or on first use, from already-added widget libraries; ordinary creation reuses retained output. If Cake refuses the template, use widgets.present.
+A loaded skill may supply widget.json with language, skill-relative source and, optionally, `guide`: a skill-relative text file with the [guide](#a-guide-for-agents-that-use-the-widget) for its widgets. `commands` names a file with their [commands](#commands-for-agents-that-use-the-widget) in the same way. Cake prepares its renderer once per session, at startup or on first use, from already-added widget libraries; ordinary creation reuses retained output. If Cake refuses the template, use widgets.present.
 Use the skill's complete `widgets.instantiate({template,id,title,initialState,fallback})` call and data instructions directly. Each instance is an independent document.
 No artifact/editor search, extra renderer reads, codemode generation, package/settings discovery or silent install/substitute. Setup failures remain explicit. This is generic skill/library support, not a built-in drawing-library integration.
 
 ## Update a widget to its template's current version
 
-A widget keeps the program it was made with, so a fixed template doesn't reach it by itself. `widgets.update-from-template {lineageId}` publishes the template's current program and guide as a new revision of the same widget. ID, links, attachments, backend runtime and saved state stay, and open views change to it.
-Cake finds the template by its recorded name: first the skills this chat can use, then Cake's own templates. So a widget from a skill also follows one of Cake's own templates with that name once the skill is gone. Cake reads the current files and renders the new program with the current saved state first. A missing, broken or failing template changes nothing. `updated: false` means that the widget was already current. If the template has no guide, the widget keeps its own.
+A widget keeps the program it was made with, so a fixed template doesn't reach it by itself. `widgets.update-from-template {lineageId}` publishes the template's current program, guide and commands as a new revision of the same widget. ID, links, attachments, backend runtime and saved state stay, and open views change to it.
+Cake finds the template by its recorded name: first the skills this chat can use, then Cake's own templates. So a widget from a skill also follows one of Cake's own templates with that name once the skill is gone. Cake reads the current files and renders the new program with the current saved state first. A missing, broken or failing template changes nothing. `updated: false` means that the widget was already current. If the template has no guide or no commands, the widget keeps its own.
 Look at the returned picture. Cake doesn't convert saved data; if the new program needs another format, use `artifacts.state.update`.
 A widget that no template made, or whose source was changed since, is refused. `template: "<name>"` adopts that template anyway: the widget's own program is replaced, the saved state stays. Ask the user first unless they already want that.
 Update only the widgets the user means; there is no automatic or bulk update.
 
-The user can do the same with **Update** on Cake's toolbar of the widget, and go back with Undo in the notification. `widgets.update-from-template {lineageId, check: true}` returns what decides whether the button shows: `updateAvailable`, the compared `exactRef`, `template` and, if nothing can be compared, `reason`. It compares the source and the guide, and compiles, renders and changes nothing.
+The user can do the same with **Update** on Cake's toolbar of the widget, and go back with Undo in the notification. `widgets.update-from-template {lineageId, check: true}` returns what decides whether the button shows: `updateAvailable`, the compared `exactRef`, `template` and, if nothing can be compared, `reason`. It compares the source, the guide and the commands, and compiles, renders and changes nothing.
 
 - Newer widget libraries or a newer widget runtime alone don't show the button. The command without `check` still updates those.
 - A widget that no template made, or whose source was changed since, has no button. The same goes for a skill's template in this chat's folder if the widget got its program in another folder: which version is newer is unknown.

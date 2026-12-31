@@ -21,9 +21,11 @@ import {
   WidgetTemplateName,
   type WidgetTemplateLibrary,
 } from "../../contracts/widgets/widget-template-library";
+import { WidgetCommandsSource } from "../../contracts/widgets/widget-commands";
 import { WidgetGuide } from "../../contracts/widgets/widget-guide";
 import { editText } from "../../services/pi/edit-text";
 import { widgetFilesFromSource } from "../../services/widgets/widget-files";
+import { prepareGuide } from "./widgetGuides";
 
 /** What to do before writing a widget. */
 export const checkTemplatesFirst =
@@ -56,12 +58,18 @@ const draftSchema = Schema.Struct({
     description: "Example of initialState. Cake renders the check and the example call with it.",
   }),
   guide: Schema.optionalKey(WidgetGuide),
+  commands: Schema.optionalKey(WidgetCommandsSource),
 });
-const { name: _name, guide: _guide, ...draftContent } = draftSchema.fields;
+const { name: _name, guide: _guide, commands: _commands, ...draftContent } = draftSchema.fields;
 const pathField = {
   path: Schema.optionalKey(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)).annotate({
       description: "Workspace-relative file with the program, instead of source.",
+    }),
+  ),
+  commandsPath: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)).annotate({
+      description: "Workspace-relative file with the commands, instead of commands.",
     }),
   ),
 };
@@ -79,6 +87,9 @@ const changeInput = Schema.Struct({
   guide: Schema.optionalKey(
     Schema.NullOr(WidgetGuide).annotate({ description: "null removes the guide." }),
   ),
+  commands: Schema.optionalKey(
+    Schema.NullOr(WidgetCommandsSource).annotate({ description: "null removes the commands." }),
+  ),
   ...pathField,
   edits: Schema.optionalKey(
     Schema.NonEmptyArray(
@@ -91,8 +102,8 @@ const changeInput = Schema.Struct({
 });
 const saveInput = Schema.Union([newInput, changeInput]);
 const saveInputWithoutFiles = Schema.Union([
-  newInput.mapFields(Struct.omit(["path"])),
-  changeInput.mapFields(Struct.omit(["path"])),
+  newInput.mapFields(Struct.omit(["path", "commandsPath"])),
+  changeInput.mapFields(Struct.omit(["path", "commandsPath"])),
 ]);
 
 /** Identifies the exact bytes of the saved program, as `wc -c` and `shasum -a 256` do. */
@@ -147,13 +158,14 @@ export const findWidgetTemplate = (
         async () => {
           const template = await library.read(name);
           if (!template) return undefined;
-          const { language, source, guide, folder } = template;
+          const { language, source, guide, commands, folder } = template;
           return {
             language,
             source,
             folder,
             library: true,
             ...(guide === undefined ? null : { guide }),
+            ...(commands === undefined ? null : { commands }),
           };
         },
       ),
@@ -247,16 +259,17 @@ export function createWidgetTemplateOperations({
         { input: { name: "editable-board", source: true } },
       ],
       result:
-        "The instructions, the guide that its widgets carry, a complete example call, the folder, the current version, the numbers of previous versions, and the size and SHA-256 of the program; with source:true also the program. A notice says when a skill's template with that name comes first in this session.",
+        "The instructions, the guide that its widgets carry, a complete example call, the folder, the current version, the numbers of previous versions, and the size and SHA-256 of the program; with source:true also the program and the source of its commands (hasCommands). A notice says when a skill's template with that name comes first in this session.",
       async execute(input) {
         const { name, source } = Schema.decodeUnknownSync(readInput)(input);
         const template = await readTemplate(name);
-        const { description, instructions, sample, guide } = template;
+        const { description, instructions, sample, guide, commands } = template;
         return {
           name,
           description,
           instructions,
           ...(guide === undefined ? null : { guide }),
+          ...(commands === undefined ? null : { hasCommands: true }),
           ...(sample === undefined
             ? null
             : {
@@ -275,7 +288,13 @@ export function createWidgetTemplateOperations({
           version: template.version,
           previousVersions: [...template.previousVersions],
           ...sourceIdentity(template.source),
-          ...(source ? { language: template.language, source: template.source } : null),
+          ...(source
+            ? {
+                language: template.language,
+                source: template.source,
+                ...(commands === undefined ? null : { commands }),
+              }
+            : null),
           ...(await skillFirst(name)),
         };
       },
@@ -325,11 +344,12 @@ export function createWidgetTemplateOperations({
         "For a widget that will be needed again with other data. source is one complete HTML document or React module, as in widgets.present. It must read all of its data from saved state: a template with fixed content is of no use to others.",
         "Name and describe it for agents that don't know this conversation or project. instructions are for making a new widget: the purpose, the data format and its limits. Cake adds the example call from sample.",
         "guide is for working with a widget that exists: what its data means, the best way to read and change it, what to avoid. Every widget made from the template carries it, and Cake gives it to each agent that starts to use one, in any project. Keep it short. Without it agents only see the data.",
+        "commands are functions with which agents read and change the widget's saved data in one short call, also while it is not open. Widgets carry them like the guide. Cake runs the source once to read what it declares; a mistake there saves nothing.",
         "Cake compiles source and renders it with sample first. If that fails, nothing is saved. Check the returned picture.",
         "To change a template, send expectedVersion and only what changes; the rest stays. Each oldText in edits must occur exactly once in the current program, character for character, and edits must not overlap. An empty newText deletes. If someone saved another version in between, nothing is saved: read it again.",
         ...(importFile
           ? [
-              "path takes the program from a file in this session's workspace, so that you don't send it as text. Not outside the workspace, also not through a link.",
+              "path takes the program and commandsPath the commands from a file in this session's workspace, so that you don't send them as text. Not outside the workspace, also not through a link.",
             ]
           : []),
         "Without expectedVersion, an existing template with that name is replaced as a whole. Either way the old one becomes a previous version for every project and chat: see widgets.templates.restore. Existing widgets change only with widgets.update-from-template.",
@@ -395,14 +415,23 @@ export function createWidgetTemplateOperations({
             signal,
           });
         }
+        if (request.commands != null && request.commandsPath !== undefined)
+          throw new Error("Send only one of commands and commandsPath.");
         // What the request leaves out stays as it is. Fields that no draft has are dropped.
         const guide = request.guide === undefined ? current?.guide : request.guide;
-        const { guide: _previous, ...kept } = { ...current, ...request };
+        const sentCommands =
+          request.commandsPath === undefined
+            ? request.commands
+            : await readProgram(name, request.commandsPath);
+        const commands = sentCommands === undefined ? current?.commands : sentCommands;
+        const { guide: _guide, commands: _commands, ...kept } = { ...current, ...request };
         const draft = Schema.decodeUnknownSync(draftSchema)({
           ...kept,
           source: program,
           ...(guide == null ? null : { guide }),
+          ...(commands == null ? null : { commands }),
         });
+        if (draft.commands !== undefined) await prepareGuide({ commands: draft.commands }, signal);
         if (Buffer.byteLength(JSON.stringify(draft.sample)) > maximumSampleBytes)
           throw new Error(`Sample data can have up to ${maximumSampleBytes / 1024} KiB.`);
         const rendered = await render({

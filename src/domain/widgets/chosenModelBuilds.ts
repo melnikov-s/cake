@@ -18,6 +18,7 @@ import {
 } from "../../contracts/widgets/widget-builder";
 import type { WidgetPreview } from "../../contracts/widgets/widget-preview";
 import { retainedWidgetPreviewEvidence } from "../../contracts/widgets/widget-view-evidence";
+import { withGuide, type WidgetGuideChange } from "./widgetGuides";
 import { widgetProgressReporter } from "./widgetProgress";
 
 type WidgetArtifact = Extract<CakeArtifactV1, { kind: "widget" }>;
@@ -221,6 +222,7 @@ export function createChosenModelBuilds(
       }),
     widget: (
       input: Target & {
+        readonly guide: WidgetGuideChange;
         readonly widget: {
           readonly id: string;
           readonly title: string;
@@ -229,14 +231,15 @@ export function createChosenModelBuilds(
           readonly brief: string;
           readonly data?: JsonValue;
           readonly initialState?: JsonValue;
-          readonly guide?: string;
+          readonly guide?: unknown;
+          readonly commands?: unknown;
           readonly fallback: { readonly markdown: string };
         };
       },
       context: CakeOperationExecutionContext,
     ) => {
       // Written by the caller for other agents, not a part of what to build.
-      const { guide, ...widget } = input.widget;
+      const { guide: _guide, commands: _commands, ...widget } = input.widget;
       const brief = JSON.stringify(widget);
       if (new TextEncoder().encode(brief).byteLength > 262_144)
         throw new Error("Widget brief exceeds the 262144-byte limit");
@@ -261,15 +264,10 @@ export function createChosenModelBuilds(
             kind: "widget",
             title: widget.title,
             ...(widget.description === undefined ? null : { description: widget.description }),
-            payload: {
-              language,
-              source,
-              brief,
-              preview,
-              browser,
-              builder: model,
-              ...(guide === undefined ? null : { guide }),
-            },
+            payload: withGuide(
+              { language, source, brief, preview, browser, builder: model },
+              input.guide,
+            ),
             fallback: widget.fallback,
             interaction: { mode: "present" },
           },
@@ -286,8 +284,7 @@ export function createChosenModelBuilds(
         readonly instructions: string;
         readonly title?: string;
         readonly description?: string;
-        /** Null removes the widget's guide. */
-        readonly guide?: string | null;
+        readonly guide: WidgetGuideChange;
         /** Extra rules for the new source. */
         readonly check: (source: string) => void;
       },
@@ -297,8 +294,7 @@ export function createChosenModelBuilds(
       const title = input.title ?? widget.title ?? widget.id;
       return run({ ...input, title }, context, async ({ model, ...parts }) => {
         // Another builder's private history no longer describes this source.
-        const { generationSessionId: _history, guide: previousGuide, ...retained } = widget.payload;
-        const guide = input.guide === undefined ? previousGuide : input.guide;
+        const { generationSessionId: _history, ...retained } = widget.payload;
         const { source, preview, browser, state } = await buildChosenModelWidget({
           ...parts,
           language: retained.language,
@@ -316,14 +312,10 @@ export function createChosenModelBuilds(
             revision: widget.revision + 1,
             ...(input.title === undefined ? null : { title: input.title }),
             ...(input.description === undefined ? null : { description: input.description }),
-            payload: {
-              ...retained,
-              source,
-              preview,
-              browser,
-              builder: model,
-              ...(guide == null ? null : { guide }),
-            },
+            payload: withGuide(
+              { ...retained, source, preview, browser, builder: model },
+              input.guide,
+            ),
           },
           ...(state === undefined
             ? null

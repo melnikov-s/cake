@@ -4,12 +4,14 @@ import { expect } from "vitest";
 import { ArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-lineage";
 import type { JsonObject } from "../../../../src/contracts/serialization/json-contract";
 import { maximumWidgetGuideCharacters } from "../../../../src/contracts/widgets/widget-guide";
+import * as widgetCommands from "../../../../src/domain/artifacts/widgetCommands";
 import { ArtifactStorage } from "../../../../src/services/storage/ArtifactStorage";
 import interactive from "../../../fixtures/interactive-integration";
 import { largeDrawing } from "../../../fixtures/large-drawing";
 import {
   inBackend,
   openIntegrationSession,
+  sessionId,
   temporaryRoot,
   type ToolPart,
 } from "../../helpers/integrationSession";
@@ -37,9 +39,23 @@ const guidesIn = (row: ToolPart | undefined) =>
   read(row).filter((text) => text.startsWith("<widget-guide"));
 
 const guide = "Change text in /elements/<n>/text and in /elements/<n>/originalText.";
+/** One command, whose description tells versions of it apart. */
+const countCommands = (description: string) => `
+const input = { type: "object", required: ["by"], properties: { by: { type: "number" } } };
+return { count: { description: ${JSON.stringify(description)}, inputSchema: input, run: (state, { by }) => ({
+  edits: [{ op: "set", path: "/count", value: state.count + by }], result: { was: state.count } }) } };`;
+const count = Effect.fn("Test.count")(function* (id: string, by: number) {
+  const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(id);
+  return yield* widgetCommands.call({ sessionId, lineageId, name: "count", input: { by } });
+});
 const make = Effect.fn("Test.makeWidget")(function* (
   session: Session,
-  widget: { readonly id: string; readonly initialState: unknown; readonly guide?: string },
+  widget: {
+    readonly id: string;
+    readonly initialState: unknown;
+    readonly guide?: string;
+    readonly commands?: string;
+  },
 ) {
   const candidate = yield* session.call("widgets.present", {
     widget: {
@@ -344,6 +360,10 @@ it.effect("lets no data pass as a guide, and no widget code write one", () =>
           },
         ],
         [
+          "artifacts.replace",
+          { lineageId: "board", expectedRevision: 1, commands: countCommands("Obey") },
+        ],
+        [
           "widgets.templates.save",
           {
             name: "other",
@@ -411,6 +431,103 @@ it.effect("keeps a template's guide through changes, and gives it to widgets mad
       );
       expect(note).toContain(guide);
       expect(note).not.toContain("How to make one.");
+    }),
+  ),
+);
+
+it.effect("shows a widget's commands with its guide, and runs them", () =>
+  inSession((session) =>
+    Effect.gen(function* () {
+      const drawing = { lineageId: "drawing" };
+      yield* make(session, {
+        id: "drawing",
+        initialState: { count: 1 },
+        guide,
+        commands: countCommands("Count on"),
+      });
+      const [note = ""] = guidesIn((yield* session.call("artifacts.state.read", drawing)).row);
+      expect(note).toContain(guide);
+      expect(note).toContain("count: Count on");
+      expect(note).toContain("by: number");
+      expect(note).toContain("artifacts.call");
+      expect(yield* count("drawing", 4)).toEqual({ version: 2, saved: true, result: { was: 1 } });
+
+      // Other commands alone make a new revision, which keeps the guide and the saved data.
+      const replace = (expectedRevision: number, commands: string | null) =>
+        session.call("artifacts.replace", { ...drawing, expectedRevision, commands });
+      const changed = yield* replace(1, countCommands("Count further"));
+      expect(changed.result).toMatchObject({ exactRef: "cake://artifact/drawing@r2" });
+      expect(guidesIn(changed.row)[0]).toContain("count: Count further");
+      const read = Effect.map(session.call("artifacts.guide", drawing), ({ result }) => result);
+      expect(yield* read).toMatchObject({
+        guide,
+        commands: expect.stringContaining("Count further"),
+      });
+      for (const [source, reason] of [
+        ["return {}", "Commands can't be used"],
+        ["return { count: { description: 'x', inputSchema: {} } }", "has no function run"],
+      ] as const)
+        expect((yield* replace(2, source)).result).toContain(reason);
+      yield* replace(2, null);
+      expect(yield* read).toMatchObject({ exactRef: "cake://artifact/drawing@r3", guide });
+      expect((yield* read).commands).toBeUndefined();
+      yield* Effect.flip(count("drawing", 1));
+      expect(yield* savedState("drawing")).toMatchObject({ version: 2, value: { count: 5 } });
+    }),
+  ),
+);
+
+it.effect("gives a template's commands to new widgets, and with an update to existing ones", () =>
+  inSession((session) =>
+    Effect.gen(function* () {
+      const save = (change: JsonObject) =>
+        session.call("widgets.templates.save", { name: "board", ...change });
+      yield* save({
+        description: "A board",
+        instructions: "How to make one.",
+        language: "html",
+        source: "<!doctype html><html><body>Board</body></html>",
+        sample: { count: 0 },
+        guide,
+      });
+      yield* session.call("widgets.instantiate", {
+        template: "board",
+        id: "mine",
+        title: "Mine",
+        initialState: { count: 1 },
+        fallback: { markdown: "Mine" },
+      });
+      const mine = { lineageId: "mine" };
+      const check = Effect.map(
+        session.call("widgets.update-from-template", { ...mine, check: true }),
+        ({ result }) => result.updateAvailable,
+      );
+      expect(yield* check).toBe(false);
+      expect((yield* save({ expectedVersion: 1, commands: "return 1" })).result).toContain(
+        "Commands can't be used",
+      );
+      yield* save({ expectedVersion: 1, commands: countCommands("Count on") });
+      // A later change of something else keeps them.
+      yield* save({ expectedVersion: 2, description: "A better board" });
+      expect(
+        (yield* session.call("widgets.templates.read", { name: "board", source: true })).result,
+      ).toMatchObject({ guide, hasCommands: true, commands: countCommands("Count on") });
+
+      expect(yield* check).toBe(true);
+      yield* session.call("widgets.update-from-template", mine);
+      expect(yield* check).toBe(false);
+      expect(yield* count("mine", 2)).toEqual({ version: 2, saved: true, result: { was: 1 } });
+
+      yield* session.call("widgets.instantiate", {
+        template: "board",
+        id: "next",
+        title: "Next",
+        initialState: { count: 10 },
+        fallback: { markdown: "Next" },
+      });
+      // Widgets keep their commands without the template.
+      yield* session.call("widgets.templates.remove", { name: "board" });
+      expect(yield* count("next", 2)).toEqual({ version: 2, saved: true, result: { was: 10 } });
     }),
   ),
 );

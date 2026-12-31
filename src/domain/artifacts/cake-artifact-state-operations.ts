@@ -18,7 +18,12 @@ import {
 
 const GuideInput = Schema.Struct({ lineageId: ArtifactLineageId });
 const GuideResult = Schema.Union([
-  Schema.Struct({ exactRef: Schema.String, about: Schema.String, guide: WidgetGuide }),
+  Schema.Struct({
+    exactRef: Schema.String,
+    about: Schema.String,
+    guide: Schema.NullOr(WidgetGuide),
+    commands: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ guide: Schema.Null }),
 ]);
 
@@ -34,7 +39,7 @@ export function createCakeArtifactStateOperations(
       outputSchema: GuideResult,
       examples: [{ input: { lineageId: "editable-diagram" } }],
       result:
-        "The guide that the widget's author wrote for agents, the revision it belongs to and how far it applies. guide is null for a widget without one.",
+        "The guide that the widget's author wrote for agents, the revision it belongs to and how far it applies. guide is null for a widget without one. commands lists the widget's commands for artifacts.call and their inputs, if it has any.",
       guidance: [
         "You rarely need this: Cake adds the guide to the result of your first call that works with the widget, and again after your context was compacted. Use it in a program, or when you lost the guide.",
       ],
@@ -45,9 +50,14 @@ export function createCakeArtifactStateOperations(
         // Fails with the reason when the caller has no access to the widget.
         await options.readArtifactState(lineageId);
         const guide = await options.readWidgetGuide(lineageId);
-        return guide
-          ? { exactRef: guide.exactRef, about: aboutWidgetGuide(guide.exactRef), guide: guide.text }
-          : { guide: null };
+        if (!guide) return { guide: null };
+        const { exactRef, text = null, commands } = guide;
+        return {
+          exactRef,
+          about: aboutWidgetGuide(exactRef),
+          guide: text,
+          ...(commands === undefined ? null : { commands }),
+        };
       },
     },
     {
@@ -62,6 +72,7 @@ export function createCakeArtifactStateOperations(
       result:
         "Current JSON value and stale-write version (not artifact revision/history). A page has items by array index or object key, total, and nextOffset when there is more. A large value gives an overview: what it holds, how long the parts are and how to read them.",
       guidance: [
+        "If the widget has commands, they are shorter than this: see its guide or artifacts.tools.",
         "Start with lineageId only. For large state, read just what the task needs: path is a JSON pointer, fields selects fields of each array entry or of the object at path, offset and limit page an array, object or string.",
         "State belongs to the artifact lineage, not a session or revision. Every linked view observes the same current value. State writes do not append transcript pointers or artifact revisions.",
         "Read/update live state, then artifacts.present. Independent documents use widgets.instantiate with new ID/state.",

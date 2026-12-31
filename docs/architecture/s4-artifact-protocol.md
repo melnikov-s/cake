@@ -417,8 +417,9 @@ A view registers tools with `view-tools`. `WidgetViewStore` keeps their definiti
 
 - **Registry.** The window sends its views with tools in `artifacts.reportViewing`, next to what it shows. `ArtifactViews`
   holds the last report of each connected window, so a closed window's views are gone. `artifacts.tools` reads it.
-- **Routing.** `globalArtifacts.ts` decides for `artifacts.call`: the chosen view, else the runtime tool of that name, else
-  the only view that offers it. Runtime reentry is refused as for every other call. The widget UI's own `callTool` and
+- **Routing.** `globalArtifacts.ts` decides for `artifacts.call`: the chosen view, else the
+  [widget command](../agent/widget-authoring.md#commands-for-agents-that-use-the-widget) of that name, else the runtime
+  tool, else the only view that offers it. Runtime reentry is refused as for every other call. The widget UI's own `callTool` and
   schedules reach the runtime only.
 - **Call.** The backend validates the input, sends `widget-view-tool-requested` to the view's window on the artifact
   channel, and waits up to 20 seconds for `artifacts.respondViewTool`. Only that window can answer. The window posts

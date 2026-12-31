@@ -20,6 +20,7 @@ export interface WidgetTemplateDraft extends WidgetTemplateSummary {
   readonly language: InlineWidgetLanguage;
   readonly source: string;
   readonly guide?: string;
+  readonly commands?: string;
   /** Saved state that shows the data format. */
   readonly sample: JsonValue;
 }

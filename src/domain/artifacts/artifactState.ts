@@ -11,9 +11,11 @@ import {
 import { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { ClientEvents } from "../../services/clients/ClientEvents";
+import { describeWidgetCommands } from "../../services/pi/live/WidgetCommandSandbox";
 import { resolveEffectiveReference } from "./artifactWorkflows";
 
-const requireWidget = Effect.fn("ArtifactState.requireWidget")(function* (
+/** The widget as the session may use it. Fails without access. */
+export const requireWidget = Effect.fn("ArtifactState.requireWidget")(function* (
   sessionId: string | undefined,
   lineageId: ArtifactLineageId,
 ) {
@@ -38,14 +40,18 @@ export const read = Effect.fn("ArtifactState.read")(function* (input: {
   return yield* (yield* ArtifactStorage).readState(input.lineageId);
 });
 
-/** The latest revision's guide, for whoever may read the widget's state. */
+/** The guide and commands of the widget's revision, for whoever may read the widget's state. */
 export const readGuide = Effect.fn("ArtifactState.readGuide")(
   function* (input: { sessionId: string; lineageId: string }) {
     const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(input.lineageId);
     const { payload, revision } = yield* requireWidget(input.sessionId, lineageId);
-    return payload.guide === undefined
-      ? undefined
-      : { exactRef: `cake://artifact/${lineageId}@r${revision}`, text: payload.guide };
+    const { guide, commands } = payload;
+    if (guide === undefined && commands === undefined) return undefined;
+    return {
+      exactRef: `cake://artifact/${lineageId}@r${revision}`,
+      ...(guide === undefined ? null : { text: guide }),
+      ...(commands === undefined ? null : { commands: describeWidgetCommands(commands) }),
+    };
   },
   Effect.catchTags({
     ArtifactNotLinked: () => Effect.succeed(undefined),

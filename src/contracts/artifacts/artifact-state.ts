@@ -31,7 +31,7 @@ export const ArtifactStateReplacement = Schema.Struct({
   value: ArtifactStateValue,
 });
 export type ArtifactStateReplacement = typeof ArtifactStateReplacement.Type;
-const ArtifactStateEdit = Schema.Union([
+export const ArtifactStateEdit = Schema.Union([
   Schema.Struct({
     op: Schema.Literal("set"),
     path: Schema.String.check(Schema.isMaxLength(4096)),

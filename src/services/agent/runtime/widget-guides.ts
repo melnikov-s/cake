@@ -1,5 +1,9 @@
 import type { CakeOperationInvocation } from "../../../contracts/agent/cake-operation";
-import { widgetGuideNote, type AgentWidgetGuide } from "../../../contracts/widgets/widget-guide";
+import {
+  widgetGuideBody,
+  widgetGuideNote,
+  type AgentWidgetGuide,
+} from "../../../contracts/widgets/widget-guide";
 
 export interface WidgetGuides {
   /** The guide to add to this result, unless the agent has it already. */
@@ -26,8 +30,10 @@ export function createWidgetGuides(
         return undefined;
       });
       // `known` is not the current map if the context was compacted meanwhile.
-      if (!guide || known !== told || told.get(artifact) === guide.text) return undefined;
-      told.set(artifact, guide.text);
+      if (!guide || known !== told) return undefined;
+      const body = widgetGuideBody(guide);
+      if (told.get(artifact) === body) return undefined;
+      told.set(artifact, body);
       return widgetGuideNote(guide);
     },
     forget() {

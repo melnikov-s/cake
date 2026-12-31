@@ -406,7 +406,7 @@ export class ProjectSessionIntegrationHost {
               load: async (name) => {
                 const template = await templateFiles.read(name);
                 if (!template) return undefined;
-                const { language, source, guide } = template;
+                const { language, source, guide, commands } = template;
                 const compiled = await this.compileWidget(language, source, "artifact");
                 return {
                   language,
@@ -414,6 +414,7 @@ export class ProjectSessionIntegrationHost {
                   browser: await this.retainWidgetBrowser(compiled),
                   library: true,
                   ...(guide === undefined ? null : { guide }),
+                  ...(commands === undefined ? null : { commands }),
                 };
               },
             },

@@ -431,9 +431,10 @@ export class CakeOperationRegistry {
       // The caller may not be allowed to run commands, and this session's agent did not ask.
       if (context.withoutRow && requestsCheck(rawInput))
         throw new Error("Only the session's own agent can set a custom check.");
-      // Agents take a guide as advice, so a widget must not write one, for itself or another.
-      if (context.withoutRow && writesWidgetGuide(input))
-        throw new Error("Only the session's own agent can write a widget's guide.");
+      // Agents take a guide as advice and run the commands, so a widget must not write either, for
+      // itself or another.
+      if (context.withoutRow && writesWidgetGuide({ command, input }))
+        throw new Error("Only the session's own agent can write a widget's guide or commands.");
       enter("execute");
       const executionResult = await operation.execute(input, context);
       context.signal.throwIfAborted();

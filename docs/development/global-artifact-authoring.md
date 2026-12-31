@@ -16,9 +16,12 @@ There is no install flow, capability grant, permission screen or hosting Pi sess
   "this" means or treat the calling agent's session as the user's selection.
 - `artifacts.inspect({lineageId})`: metadata, runtime state and schedule receipts.
 - `artifacts.tools({lineageId})`: semantic names, descriptions and JSON input/output
-  schemas, without starting code. `views` lists the open views that offer tools of
+  schemas, without starting code. `commands` lists the
+  [functions on the saved data](../agent/widget-authoring.md#commands-for-agents-that-use-the-widget)
+  that the widget was published with. `views` lists the open views that offer tools of
   their own.
-- `artifacts.call({lineageId,name,input,view?})`: validated tool invocation, including
+- `artifacts.call({lineageId,name,input,expectedVersion?,view?})`: validated invocation of a
+  command or tool, including
   while the view is closed. The result is validated against the declared schema. `view`
   calls a tool of [one open view](../agent/widget-sdk.md#tools-of-an-open-view).
 

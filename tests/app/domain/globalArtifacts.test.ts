@@ -28,6 +28,7 @@ import type { JsonValue } from "../../../src/contracts/serialization/json-contra
 import * as workflows from "../../../src/domain/artifacts/artifactWorkflows";
 import * as artifacts from "../../../src/domain/artifacts/globalArtifacts";
 import { ArtifactRuntime } from "../../../src/services/artifact-runtime/ArtifactRuntime";
+import { prepareWidgetCommands } from "../../../src/services/pi/live/WidgetCommandSandbox";
 import { ArtifactRuntimeLive } from "../../../src/services/artifact-runtime/ArtifactRuntimeLive";
 import { WidgetRunGate } from "../../../src/services/artifact-runtime/WidgetRunGate";
 import { ArtifactViewsLive } from "../../../src/services/artifacts/ArtifactViews";
@@ -296,6 +297,71 @@ const configure = () =>
   );
 
 describe("global artifact domain workflow", () => {
+  it.live("lists and calls a widget's own commands without a view or backend logic", () =>
+    Effect.gen(function* () {
+      const f = yield* Effect.promise(fixture);
+      yield* Effect.gen(function* () {
+        yield* f.initialize;
+        const board = decodeArtifactLineageId("board");
+        const commands = yield* prepareWidgetCommands(`return { rename: {
+          description: "Rename the board", inputSchema: { type: "object", required: ["name"] },
+          run: (state, { name }) => ({ edits: [{ op: "set", path: "/name", value: name }], result: { was: state.name } }),
+        } };`);
+        yield* workflows.create({
+          sessionId: "creator",
+          lineageId: board,
+          workingDirectory: "/project",
+          snapshot: {
+            protocol: "cake.artifact/v1",
+            id: board,
+            sessionId: "creator",
+            revision: 1,
+            kind: "widget",
+            fallback: { markdown: "Board" },
+            payload: {
+              language: "html",
+              source: "<div>Board</div>",
+              brief: "Board",
+              browser: { digest: "b".repeat(64) },
+              commands,
+            },
+          },
+          stagedState: { expectedVersion: 0, value: { name: "Plan" } },
+        });
+        const invoke = (command: string, input: JsonValue, sessionId = "creator") =>
+          artifacts.invokeGlobalArtifactCommand(command, input, sessionId);
+        const rename = { lineageId: board, name: "rename", input: { name: "Roadmap" } };
+
+        expect(yield* invoke("artifacts.tools", { lineageId: board })).toMatchObject({
+          commands: commands.list,
+          tools: [],
+          views: [],
+        });
+        expect(yield* invoke("artifacts.tools", { lineageId: board }, "stranger")).toMatchObject({
+          commands: [],
+        });
+        yield* Effect.flip(invoke("artifacts.call", rename, "stranger"));
+        // A named view means its own tools only.
+        yield* Effect.flip(invoke("artifacts.call", { ...rename, view: "gone" }));
+        const saved = Effect.flatMap(ArtifactStorage, (storage) => storage.readState(board));
+        expect(yield* saved).toMatchObject({ version: 1, value: { name: "Plan" } });
+
+        expect(yield* invoke("artifacts.call", { ...rename, expectedVersion: 1 })).toEqual({
+          version: 2,
+          saved: true,
+          result: { was: "Plan" },
+        });
+        expect(yield* saved).toMatchObject({ version: 2, value: { name: "Roadmap" } });
+        // Backend logic keeps working, but has no version to check.
+        const readiness = { lineageId, name: "readiness", input: {} };
+        expect(yield* invoke("artifacts.call", readiness)).toMatchObject({ ready: [] });
+        expect(
+          yield* Effect.flip(invoke("artifacts.call", { ...readiness, expectedVersion: 1 })),
+        ).toMatchObject({ message: expect.stringContaining("is not a command of") });
+      }).pipe(Effect.provide(f.layer));
+    }),
+  );
+
   it.live(
     "runs a closed-view semantic tool through the canonical Cake bridge into a real subprocess without caller or window",
     () =>

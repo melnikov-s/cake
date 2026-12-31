@@ -16,10 +16,13 @@ const Manifest = Schema.Struct({
   source: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
   language: inlineWidgetLanguageSchema,
   guide: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096))),
+  commands: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
+  ),
 });
 const FsError = Schema.Struct({ code: Schema.String });
 
-type WidgetTemplateFiles = Pick<WidgetTemplate, "language" | "source" | "guide">;
+type WidgetTemplateFiles = Pick<WidgetTemplate, "language" | "source" | "guide" | "commands">;
 interface TemplateSkill {
   readonly name: string;
   readonly baseDir: string;
@@ -41,7 +44,7 @@ async function readTemplateFile(baseDir: string, file: string, what: string, lim
   return readFile(path, "utf8");
 }
 
-/** The program and guide that a folder's widget.json names, or undefined without that file. */
+/** The program, guide and commands that a folder's widget.json names, or undefined without that file. */
 export async function readWidgetTemplateSource(
   baseDir: string,
 ): Promise<WidgetTemplateFiles | undefined> {
@@ -55,10 +58,21 @@ export async function readWidgetTemplateSource(
   }
   const manifest = Schema.decodeUnknownResult(Schema.fromJsonString(Manifest))(manifestText);
   if (Result.isFailure(manifest)) throw new Error(`Invalid widget.json: ${manifest.failure}`);
-  const { language, source, guide } = manifest.success;
+  const { language, source, guide, commands } = manifest.success;
   const files = {
     language,
     source: await readTemplateFile(baseDir, source, "Widget template source", 1_048_576),
+    ...(commands === undefined
+      ? null
+      : {
+          commands: await readTemplateFile(
+            baseDir,
+            commands,
+            "Widget template commands",
+            // In bytes, so generous. The commands are checked when they are used.
+            524_288,
+          ),
+        }),
   };
   if (guide === undefined) return files;
   const text = (await readTemplateFile(baseDir, guide, "Widget template guide", 32_768)).trim();

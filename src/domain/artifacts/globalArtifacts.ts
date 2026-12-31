@@ -32,6 +32,7 @@ import { ClientEvents } from "../../services/clients/ClientEvents";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { toJsonValue } from "../../utils/to-json-value";
 import { callViewTool, findViewTool } from "./artifactViewTools";
+import * as widgetCommands from "./widgetCommands";
 import * as workflows from "./artifactWorkflows";
 import * as schedules from "../automations/artifactSchedules";
 export { handlesGlobalArtifactCommand } from "../../contracts/artifacts/global-artifact-control";
@@ -98,15 +99,30 @@ export const callTool = Effect.fn("GlobalArtifacts.callTool")(function* (
 });
 
 /**
- * `artifacts.call`: a tool of the backend logic or of an open view. The backend logic comes first,
- * because it answers the same whether a view is open or not. `view` always means that view.
+ * `artifacts.call`: a command of the widget, or a tool of the backend logic or of an open view, in
+ * this order. The first two answer the same whether a view is open or not. `view` always means that
+ * view.
  */
 const callArtifact = Effect.fn("GlobalArtifacts.callArtifact")(function* (
-  { view: chosen, ...call }: typeof ArtifactCallInput.Type,
+  { view: chosen, expectedVersion, ...call }: typeof ArtifactCallInput.Type,
   callingSessionId?: string,
   windowConnectionId?: number,
 ) {
   yield* rejectArtifactRuntimeReentry(call.lineageId, "call");
+  if (
+    chosen === undefined &&
+    (yield* widgetCommands.has(callingSessionId, call.lineageId, call.name))
+  )
+    return yield* widgetCommands.call({
+      ...call,
+      sessionId: callingSessionId,
+      ...(expectedVersion === undefined ? null : { expectedVersion }),
+    });
+  if (expectedVersion !== undefined)
+    return yield* new ArtifactRuntimeError({
+      operation: "call",
+      message: `${call.name} is not a command of ${call.lineageId}, so expectedVersion has no meaning here.`,
+    });
   const target = yield* resolveRuntimeTarget(call.lineageId);
   if (chosen === undefined && target?.runtime.tools.some(({ name }) => name === call.name))
     return yield* callTool(call, callingSessionId, windowConnectionId);
@@ -114,7 +130,7 @@ const callArtifact = Effect.fn("GlobalArtifacts.callArtifact")(function* (
   if (view) return yield* callViewTool(view, call.name, call.input);
   return yield* new ArtifactRuntimeError({
     operation: "resolve",
-    message: `Neither the backend logic nor an open view of ${call.lineageId} has a tool ${call.name}. A view's tools exist only while it is open; artifacts.tools lists what can be called now.`,
+    message: `${call.lineageId} has no command ${call.name}, and neither its backend logic nor an open view has such a tool. A view's tools exist only while it is open; artifacts.tools lists what can be called now.`,
   });
 });
 
@@ -384,6 +400,7 @@ export const invokeGlobalArtifactCommand = Effect.fn("GlobalArtifacts.invoke")(f
     return toJsonValue({
       lineageId,
       revision: revision.metadata.revision,
+      commands: yield* widgetCommands.list(callingSessionId, lineageId),
       tools: target ? yield* (yield* ArtifactRuntime).listTools(target) : [],
       views: yield* (yield* ArtifactViews).withTools(lineageId),
     });

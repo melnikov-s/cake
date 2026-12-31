@@ -7,6 +7,8 @@ import {
 } from "./artifact-lineage";
 import { ArtifactRuntimeDescriptor, ArtifactRuntimeTool } from "./artifact-runtime-descriptor";
 import { ArtifactRuntimeStatus } from "./artifact-runtime";
+import { ArtifactState } from "./artifact-state";
+import { WidgetCommand } from "../widgets/widget-commands";
 import {
   ArtifactSchedule,
   ArtifactScheduleConfigureInput,
@@ -23,6 +25,11 @@ export const ArtifactToolCallInput = Schema.Struct({
 /** `view` chooses one open view of `artifacts.tools`. Only its own tools are meant then. */
 export const ArtifactCallInput = Schema.Struct({
   ...ArtifactToolCallInput.fields,
+  expectedVersion: Schema.optionalKey(
+    ArtifactState.fields.version.annotate({
+      description: "Only for a widget's commands: refuse if the saved data has another version.",
+    }),
+  ),
   view: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
 });
 export const ArtifactCommandDiscoveryInput = Schema.Struct({
@@ -51,6 +58,7 @@ const GlobalArtifactListOutput = Schema.Struct({
 const ArtifactToolListOutput = Schema.Struct({
   ...ArtifactIdentityInput.fields,
   revision: ArtifactRevisionNumber,
+  commands: Schema.Array(WidgetCommand),
   tools: Schema.Array(ArtifactRuntimeTool),
   views: Schema.Array(ArtifactOpenView),
 });
@@ -112,13 +120,14 @@ export const globalArtifactOperationContracts = [
   },
   {
     command: "artifacts.tools",
-    summary: "Discover semantic tools/schemas of the backend logic and of the open views",
+    summary:
+      "Discover a widget's commands and the tools/schemas of the backend logic and of the open views",
     inputSchema: ArtifactIdentityInput,
     outputSchema: ArtifactToolListOutput,
   },
   {
     command: "artifacts.call",
-    summary: "Call semantic tool; `view` chooses an open view",
+    summary: "Run a widget's command or a semantic tool; `view` chooses an open view",
     inputSchema: ArtifactCallInput,
     outputSchema: Schema.Json,
   },

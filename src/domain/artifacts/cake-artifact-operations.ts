@@ -20,6 +20,7 @@ import { createSelectedDesignOperations } from "./cake-selected-design-operation
 import { readPrototypeSource } from "../../services/widgets/prototype-source";
 import { Schema } from "effect";
 import { WidgetGuide } from "../../contracts/widgets/widget-guide";
+import { WidgetCommandsSource } from "../../contracts/widgets/widget-commands";
 import { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import { inlineWidgetLanguageSchema } from "../../contracts/widgets/inline-widget-contract";
 import { retainedWidgetPreviewEvidence } from "../../contracts/widgets/widget-view-evidence";
@@ -49,6 +50,12 @@ import {
   createAuthoredWidgets,
   widgetSourceVariants,
 } from "../widgets/authoredWidgets";
+import {
+  hasGuideOf,
+  prepareGuide,
+  withGuide,
+  type WidgetGuideChange,
+} from "../widgets/widgetGuides";
 import { widgetConversationFromOperation } from "../widgets/widgetOperationContext";
 import { widgetProgressReporter } from "../widgets/widgetProgress";
 import {
@@ -88,6 +95,7 @@ const widgetFields = {
   brief: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262_144)),
   initialState: Schema.optionalKey(jsonValueSchema),
   guide: Schema.optionalKey(WidgetGuide),
+  commands: Schema.optionalKey(WidgetCommandsSource),
   fallback: Schema.Struct({ markdown: markdownSchema }),
 };
 const widgetSchema = Schema.Struct({ ...widgetFields, data: Schema.optionalKey(Schema.Unknown) });
@@ -204,11 +212,22 @@ const guideField = {
         "The widget's guide for agents that use it. Omit to keep the current one; null removes it.",
     }),
   ),
+  commands: Schema.optionalKey(
+    Schema.NullOr(WidgetCommandsSource).annotate({
+      description:
+        "The widget's commands for agents, as in widgets.present. Omit to keep the current ones; null removes them.",
+    }),
+  ),
 };
-/** Changes nothing else, so the widget needs no source, build or picture. */
+/** Change nothing else, so the widget needs no source, build or picture. */
 const guideReplaceSchema = Schema.Struct({
   ...replacementFields,
+  ...guideField,
   guide: Schema.NullOr(WidgetGuide),
+});
+const commandsReplaceSchema = Schema.Struct({
+  ...replacementFields,
+  commands: Schema.NullOr(WidgetCommandsSource),
 });
 const widgetInstructionsFields = {
   ...replacementFields,
@@ -221,6 +240,7 @@ const artifactReplaceSchema = Schema.Union([
   fileReplaceSchema,
   Schema.Struct(widgetInstructionsFields),
   guideReplaceSchema,
+  commandsReplaceSchema,
 ]);
 const artifactReplaceOrBuildSchema = Schema.Union([
   ...artifactReplaceSchema.members,
@@ -236,6 +256,7 @@ const authoredReplaceSchema = Schema.Union([
     state: Schema.optionalKey(jsonValueSchema),
   }),
   guideReplaceSchema,
+  commandsReplaceSchema,
 ]);
 const authoredReplaceOrBuildSchema = Schema.Union([
   ...authoredReplaceSchema.members,
@@ -310,6 +331,8 @@ function artifactPage(metadata: readonly ArtifactProjectionMetadata[], input: Ag
 
 const widgetGuideGuidance =
   "guide tells agents how to use the finished widget. Write one if it has saved state that agents will read or change: what the data means, the best way to read and change it (paths, IDs, order, limits), what to avoid. A few lines, at most 8,000 characters. Cake gives it to each agent that starts to use the widget, in any project. Leave out how the widget was made.";
+const widgetCommandsGuidance =
+  "commands are small functions with which agents read and change the saved data: one short call instead of many edits. Worth it when the data is large or an edit touches several places. They run in Cake's sandbox, also while the widget is not open, and agents find them with the guide. See the widget authoring guide.";
 const noChosenModel = "Another model can’t build widgets in this session. Leave out model.";
 const exampleModel = {
   integration: "cake.codex",
@@ -351,13 +374,6 @@ function assertPrototypeKept(current: { language: string; source: string }, next
 }
 
 type WidgetPayload = Extract<CakeArtifactV1, { kind: "widget" }>["payload"];
-/** Undefined keeps the guide and null removes it. */
-function withGuide(payload: WidgetPayload, guide: string | null | undefined): WidgetPayload {
-  if (guide === undefined) return payload;
-  const { guide: _previous, ...rest } = payload;
-  return guide === null ? rest : { ...rest, guide };
-}
-
 const templateOrigin = (skill: string, source: string): WidgetTemplateOrigin => ({
   skill,
   sourceDigest: createHash("sha256").update(source).digest("hex"),
@@ -500,7 +516,7 @@ export function createCakeArtifactOperations(
       if (
         template.language === widget.payload.language &&
         template.source === widget.payload.source &&
-        (template.guide ?? widget.payload.guide) === widget.payload.guide
+        hasGuideOf(widget.payload, template)
       )
         return { updateAvailable: false, exactRef, template: name };
       const { cwd } = options;
@@ -510,7 +526,7 @@ export function createCakeArtifactOperations(
         (cwd === undefined || (isInside(cwd, template.folder) && cwd !== workspacePath))
       )
         return none(
-          `The program or guide differs from template ${JSON.stringify(name)} in this session's folder, but the widget got it in ${workspacePath}. Which one is newer is unknown.`,
+          `The program, guide or commands differ from template ${JSON.stringify(name)} in this session's folder, but the widget got it in ${workspacePath}. Which one is newer is unknown.`,
           name,
         );
       return { updateAvailable: true, exactRef, template: name };
@@ -899,7 +915,7 @@ export function createCakeArtifactOperations(
         authored
           ? "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: the complete revised source, plus state only to change saved data. It returns a screenshot and a candidate to publish with widgets.present {accept}; see widgets.present.help. Language stays fixed."
           : "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: revision instructions; rendered/reviewed before publication, returns PNG. Language stays fixed.",
-        "A widget keeps its guide for agents through new source. guide with the change replaces it. guide alone publishes only that, without source, build or screenshot; write or correct one when you learn how to work with a widget well.",
+        "A widget keeps its guide for agents through new source. guide with the change replaces it. guide alone publishes only that, without source, build or screenshot; write or correct one when you learn how to work with a widget well. The same goes for commands.",
         ...(builds ? chosenModelGuidance.replace : []),
       ],
       inputSchema: builds
@@ -945,6 +961,13 @@ export function createCakeArtifactOperations(
         const runtime = runtimeContext(context);
         const sessionId = runtime.sessionId;
         const revision = update.expectedRevision + 1;
+        const guide = await prepareGuide(
+          {
+            ...("guide" in update ? { guide: update.guide } : null),
+            ...("commands" in update ? { commands: update.commands } : null),
+          },
+          context.signal,
+        );
         let artifact: CakeArtifactV1;
         let stagedState: Parameters<CakeArtifactOperationOptions["persistArtifact"]>[1];
         if ("markdown" in update) {
@@ -975,7 +998,7 @@ export function createCakeArtifactOperations(
         } else {
           if (current.artifact.kind !== "widget")
             throw new Error(
-              `Artifact ${update.lineageId} is ${current.artifact.kind}; ${"instructions" in update ? "revision instructions are" : "widget source and guides are"} only valid for widgets`,
+              `Artifact ${update.lineageId} is ${current.artifact.kind}; ${"instructions" in update ? "revision instructions are" : "widget source, guides and commands are"} only valid for widgets`,
             );
           if (!("instructions" in update || "source" in update || "files" in update)) {
             const record = await persist(
@@ -983,7 +1006,7 @@ export function createCakeArtifactOperations(
                 ...current.artifact,
                 sessionId,
                 revision,
-                payload: withGuide(current.artifact.payload, update.guide),
+                payload: withGuide(current.artifact.payload, guide),
                 ...(update.title === undefined ? null : { title: update.title }),
                 ...(update.description === undefined ? null : { description: update.description }),
               },
@@ -1002,6 +1025,7 @@ export function createCakeArtifactOperations(
             return builds.revision(
               {
                 ...update,
+                guide,
                 sessionId,
                 origin,
                 widget,
@@ -1037,7 +1061,7 @@ export function createCakeArtifactOperations(
                   ...widget,
                   sessionId,
                   revision,
-                  payload: withGuide({ ...retained, ...payload }, update.guide),
+                  payload: withGuide({ ...retained, ...payload }, guide),
                   ...(update.title === undefined ? null : { title: update.title }),
                   ...(update.description === undefined
                     ? null
@@ -1097,7 +1121,7 @@ export function createCakeArtifactOperations(
                 preview: generated.preview,
                 browser: generated.browser,
               },
-              update.guide,
+              guide,
             ),
           };
           if (update.title) artifact = { ...artifact, title: update.title };
@@ -1283,6 +1307,7 @@ export function createCakeArtifactOperations(
           let reference: string;
           let implementation: WidgetTemplate;
           let template: WidgetTemplateOrigin | undefined;
+          let guide: WidgetGuideChange;
           if ("reference" in instance) {
             reference = stableReference(instance.reference);
             const original = (await resolveArtifact(reference)).record.artifact;
@@ -1290,8 +1315,13 @@ export function createCakeArtifactOperations(
               throw new Error("Widget instantiation requires a linked widget template");
             if (original.id === instance.id)
               throw new Error("Widget instantiation requires a new lineage ID");
-            implementation = original.payload;
-            template = original.payload.template;
+            const { commands, ...program } = original.payload;
+            implementation = program;
+            template = program.template;
+            guide = {
+              ...(program.guide === undefined ? null : { guide: program.guide }),
+              ...(commands === undefined ? null : { commands }),
+            };
           } else {
             if (!findTemplate)
               throw new Error(
@@ -1306,6 +1336,7 @@ export function createCakeArtifactOperations(
             }
             reference = `${implementation.library ? "template" : "skill"}:${instance.template}`;
             template = templateOrigin(instance.template, implementation.source);
+            guide = await prepareGuide(implementation, context.signal);
           }
           const preview = await captureWidgetInstance({
             sessionId: runtime.sessionId,
@@ -1321,7 +1352,6 @@ export function createCakeArtifactOperations(
             brief: `Reused implementation from ${reference}. The caller supplied independent initialState; artifact-scoped mutable state is authoritative for this document.`,
             preview,
             ...(template ? { template } : null),
-            ...(implementation.guide === undefined ? null : { guide: implementation.guide }),
           };
           if (implementation.generationSessionId)
             payload = { ...payload, generationSessionId: implementation.generationSessionId };
@@ -1336,7 +1366,7 @@ export function createCakeArtifactOperations(
               ...(instance.description === undefined
                 ? null
                 : { description: instance.description }),
-              payload,
+              payload: withGuide(payload, guide),
               fallback: instance.fallback,
               interaction: { mode: "present" },
             },
@@ -1371,12 +1401,12 @@ export function createCakeArtifactOperations(
         summary: "Update widget to its current template",
         inputSchema: widgetTemplateUpdateSchema,
         guidance: [
-          "For a widget made with widgets.instantiate {template}, when the template was fixed or extended. It gets the template's current program and guide as a new revision and keeps its ID, links, attachments, backend runtime and saved state. Open views change to it.",
+          "For a widget made with widgets.instantiate {template}, when the template was fixed or extended. It gets the template's current program, guide and commands as a new revision and keeps its ID, links, attachments, backend runtime and saved state. Open views change to it.",
           "Cake finds the template by its recorded name, as widgets.instantiate does: first the skills whose templates this chat can use, then Cake's own templates. It reads the files again and compiles them. So a widget from a skill also finds one of Cake's own templates that has the skill's name.",
           "Before publishing, Cake renders the new program with the current saved state. If the template is missing, does not compile or fails to render, nothing changes and the error says why. Check the returned picture too: a program can render and still misread older data.",
           "Cake never converts saved state. If the new program needs another format, change the data with artifacts.state.update.",
           "A widget that no template made, or whose source was changed since, is refused. Pass template with a name to adopt that template anyway: it replaces the widget's own program, including those changes, and keeps the saved state. Ask the user first unless they already want that.",
-          "The user has the same as an Update button on Cake's toolbar of the widget. check: true says whether it shows, without compiling or rendering: only the source and the guide are compared, so newer widget libraries or a newer widget runtime alone are no update there.",
+          "The user has the same as an Update button on Cake's toolbar of the widget. check: true says whether it shows, without compiling or rendering: only the source, the guide and the commands are compared, so newer widget libraries or a newer widget runtime alone are no update there.",
           "To undo, publish the previous revision again with artifacts.restore, where available. Saved state is not part of a revision.",
         ],
         examples: [
@@ -1406,14 +1436,13 @@ export function createCakeArtifactOperations(
               `Artifact ${update.lineageId} is ${widget.kind}. Only widgets can be updated from a template.`,
             );
           const skill = update.template ?? (await unchangedTemplate(widget));
-          const { language, source, browser, guide } = await findTemplate(skill, {
-            current: true,
-          });
+          const found = await findTemplate(skill, { current: true });
+          const { language, source, browser } = found;
           if (context.signal.aborted) throw new Error("Widget update was cancelled");
           if (
             language === widget.payload.language &&
             source === widget.payload.source &&
-            (guide ?? widget.payload.guide) === widget.payload.guide &&
+            hasGuideOf(widget.payload, found) &&
             browser.digest === widget.payload.browser.digest
           )
             return {
@@ -1421,9 +1450,10 @@ export function createCakeArtifactOperations(
               template: skill,
               exactRef: current.metadata.exactRef,
               notice:
-                "The widget already has the template's current program and guide. Nothing was published.",
+                "The widget already has the template's current program, guide and commands. Nothing was published.",
             };
           assertPrototypeKept(widget.payload, source);
+          const guide = await prepareGuide(found, context.signal);
           const state = await options.readArtifactState(widget.id);
           const preview = await captureWidgetInstance({
             sessionId,
@@ -1440,15 +1470,17 @@ export function createCakeArtifactOperations(
               ...widget,
               sessionId,
               revision: widget.revision + 1,
-              payload: {
-                ...retained,
-                language,
-                source,
-                browser,
-                preview,
-                template: templateOrigin(skill, source),
-                ...(guide === undefined ? null : { guide }),
-              },
+              payload: withGuide(
+                {
+                  ...retained,
+                  language,
+                  source,
+                  browser,
+                  preview,
+                  template: templateOrigin(skill, source),
+                },
+                guide,
+              ),
             },
             sessionId,
             undefined,
@@ -1479,6 +1511,7 @@ export function createCakeArtifactOperations(
         ...authoredWidgetGuidance,
         ...(builds ? chosenModelGuidance.widget : []),
         widgetGuideGuidance,
+        widgetCommandsGuidance,
         "brief records the purpose, audience and facts for later revisions. initialState is the widget's first saved JSON.",
         "Data: artifacts.state.read/update. Show again: artifacts.present. Independent copy: widgets.instantiate. Change source or behavior: artifacts.replace with the new source.",
       ],
@@ -1512,8 +1545,9 @@ export function createCakeArtifactOperations(
         const { sessionId } = runtimeContext(context);
         if ("model" in request) {
           if (!builds) throw new Error(noChosenModel);
+          const guide = await prepareGuide(request.widget, context.signal);
           return builds.widget(
-            { ...request, sessionId, origin: conversationRow(context) },
+            { ...request, guide, sessionId, origin: conversationRow(context) },
             context,
           );
         }
@@ -1524,7 +1558,8 @@ export function createCakeArtifactOperations(
           return publishedWidget(record, origin);
         }
         const { widget } = request;
-        const { id, title, description, brief, fallback, initialState, guide } = widget;
+        const { id, title, description, brief, fallback, initialState } = widget;
+        const guide = await prepareGuide(widget, context.signal);
         return authored.stage(
           {
             source: widget,
@@ -1569,6 +1604,7 @@ export function createCakeArtifactOperations(
         "Speech: globalThis.cakeSpeech (HTML) or useSpeech (React); speak/pause/resume/stop, sentence progress. Request in brief. One speaker; closes stop it.",
         ...(builds ? chosenModelGuidance.widget : []),
         widgetGuideGuidance,
+        widgetCommandsGuidance,
         "Specialist uses domain skills/installed libraries. initialState is artifact JSON. Describe relationships/interactions, not pixel coordinates.",
         "Already shown inline. Show again with artifacts.present, not regeneration/duplicate embeds. Exact refs preserve historical content.",
       ],
@@ -1608,13 +1644,15 @@ export function createCakeArtifactOperations(
           return builds.widget(
             {
               ...request,
+              guide: await prepareGuide(request.widget, context.signal),
               sessionId: runtimeContext(context).sessionId,
               origin: conversationRow(context),
             },
             context,
           );
         }
-        const { guide, ...widget } = request.widget;
+        const { guide: _guide, commands: _commands, ...widget } = request.widget;
+        const guide = await prepareGuide(request.widget, context.signal);
         const serialized = JSON.stringify(widget);
         if (new TextEncoder().encode(serialized).byteLength > 262_144)
           throw new Error("Widget brief exceeds the 262144-byte limit");
@@ -1646,15 +1684,17 @@ export function createCakeArtifactOperations(
             kind: "widget",
             title: widget.title,
             ...(widget.description === undefined ? null : { description: widget.description }),
-            payload: {
-              language: generated.language,
-              source: generated.source,
-              brief: serialized,
-              generationSessionId: generated.generationSessionId,
-              preview: generated.preview,
-              browser: generated.browser,
-              ...(guide === undefined ? null : { guide }),
-            },
+            payload: withGuide(
+              {
+                language: generated.language,
+                source: generated.source,
+                brief: serialized,
+                generationSessionId: generated.generationSessionId,
+                preview: generated.preview,
+                browser: generated.browser,
+              },
+              guide,
+            ),
             fallback: widget.fallback,
             interaction: { mode: "present" },
           },

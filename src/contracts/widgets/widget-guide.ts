@@ -10,9 +10,12 @@ export const WidgetGuide = Schema.String.check(
     "Short guide for agents that use the widget: what its saved data means, the best way to read and change it, what to avoid. Not how to make a new one.",
 });
 
+/** At least one of `text` and `commands`. */
 export interface AgentWidgetGuide {
   readonly exactRef: string;
-  readonly text: string;
+  readonly text?: string;
+  /** The widget's commands and their inputs. */
+  readonly commands?: string;
 }
 
 export const aboutWidgetGuide = (exactRef: string) =>
@@ -25,14 +28,34 @@ export const aboutWidgetGuide = (exactRef: string) =>
 export const withoutGuideTags = (text: string) =>
   text.replace(/<(?=\/?(?:widget-guide|system-reminder)\b)/giu, "\\u003c");
 
-/** Cake adds this after a result, once for each widget. */
-export const widgetGuideNote = ({ exactRef, text }: AgentWidgetGuide) =>
-  `<widget-guide from="${exactRef}">\n${aboutWidgetGuide(exactRef)} You get it once; artifacts.guide returns it again.\n\n${withoutGuideTags(text.trim())}\n</widget-guide>`;
+/** What an agent has to know, apart from the revision that it comes from. */
+export const widgetGuideBody = ({ text, commands }: AgentWidgetGuide) =>
+  withoutGuideTags(
+    [
+      ...(text === undefined ? [] : [text.trim()]),
+      ...(commands === undefined
+        ? []
+        : [
+            `Commands for the saved data, with artifacts.call {lineageId, name, input}. They also work while the widget is not open:\n\n${commands}`,
+          ]),
+    ].join("\n\n"),
+  );
 
-const GuideWrite = Schema.Struct({ guide: Schema.Unknown });
-/** Whether an operation's input would write a guide, for a widget or a template. */
+/** Cake adds this after a result, once for each widget. */
+export const widgetGuideNote = (guide: AgentWidgetGuide) =>
+  `<widget-guide from="${guide.exactRef}">\n${aboutWidgetGuide(guide.exactRef)} You get it once; artifacts.guide returns it again.\n\n${widgetGuideBody(guide)}\n</widget-guide>`;
+
+const GuideWrite = Schema.Union([
+  Schema.Struct({ guide: Schema.Unknown }),
+  Schema.Struct({ commands: Schema.Unknown }),
+  Schema.Struct({ commandsPath: Schema.Unknown }),
+]);
+/** Whether an operation would write a guide or commands, for a widget or a template. */
 export const writesWidgetGuide = Schema.is(
-  Schema.Union([GuideWrite, Schema.Struct({ widget: GuideWrite })]),
+  Schema.Struct({
+    command: Schema.String.check(Schema.isPattern(/^(?:artifacts|widgets)\./)),
+    input: Schema.Union([GuideWrite, Schema.Struct({ widget: GuideWrite })]),
+  }),
 );
 
 /** These don't start the use of the widget that they name. */
