@@ -45,6 +45,11 @@ export function privateWorkers(scenario: string, home: string, project: string) 
     const last = messages.at(-1);
     const text = JSON.stringify(last.content);
     if (last.role === "tool") {
+      const progress = /^progress-(global|project)$/.exec(last.tool_call_id);
+      if (progress) {
+        assert.match(text, /noResult.*true/);
+        return fixtureTextReply(answer(progress[1]!));
+      }
       launches.push(text);
       if (missing && /unavailable/i.test(text) && text.includes(scripted.integration))
         return fixtureTextReply(answer(launches.length === 1 ? "global" : "project"));
@@ -53,7 +58,9 @@ export function privateWorkers(scenario: string, home: string, project: string) 
     for (const label of ["global", "project"]) {
       if (text.includes(marker) && text.includes(task(label))) {
         completions.push(text);
-        return fixtureTextReply(answer(label));
+        // This is an internal check. Decide it here, so a reminder with the task's title
+        // cannot be mistaken for a second Pi assignment.
+        return fixtureCakeCall(`progress-${label}`, { command: "messages.no-result", input: {} });
       }
       if (text.includes(task(label))) {
         piTasks.push(text);

@@ -5,6 +5,7 @@ import {
   launch,
   lookUp,
   match,
+  onlyProgress,
   received,
   run,
   shows,
@@ -41,7 +42,7 @@ it("indexes a Project Chat worker once through resume and quiet delivery without
   const prompt = "Count mosaic borders.";
   const follow = await launch(
     cake,
-    resume,
+    await onlyProgress(cake, resume),
     "subagents.follow-up",
     { handleId, prompt, continuation: "none" },
     prompt,

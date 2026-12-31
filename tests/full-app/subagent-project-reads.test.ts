@@ -14,6 +14,7 @@ import {
   inProjectChat,
   launch,
   match,
+  onlyProgress,
   received,
   run,
   search,
@@ -350,7 +351,7 @@ it("gives a Claude subagent the same reads and refusals", async () => {
   const claudeSays = async (command: string, input: object) => {
     const text = `Call ${JSON.stringify({ command, input })}`;
     turn = handleId
-      ? await run(cake, turn, "subagents.follow-up", { handleId, text })
+      ? await run(cake, await onlyProgress(cake, turn), "subagents.follow-up", { handleId, text })
       : await run(cake, turn, "subagents.start", {
           task: text,
           projectPath: cake.folders.project("north"),
@@ -378,7 +379,7 @@ it("gives a Claude subagent the same reads and refusals", async () => {
   expect(
     await claudeSays("todos.update", { id: northTodo, expectedRevision: 0, state: "done" }),
   ).toMatch(refused);
-  await finish(turn);
+  await finish(await onlyProgress(cake, turn));
 });
 
 it("gives a chat's read-only fork the same reads and refusals", async () => {

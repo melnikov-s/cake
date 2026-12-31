@@ -11,6 +11,7 @@ import {
   finish,
   lookUp,
   match,
+  onlyProgress,
   received,
   run,
   shows,
@@ -47,7 +48,7 @@ it("finds a subagent's assignment, follow-up, public progress and answers under 
   const prompt = "Count mosaic borders.";
   const follow = await launch(
     cake,
-    resumed,
+    await onlyProgress(cake, resumed),
     "subagents.follow-up",
     { handleId, prompt, continuation: "resume" },
     prompt,
@@ -58,6 +59,16 @@ it("finds a subagent's assignment, follow-up, public progress and answers under 
   const done = await cake.model.nextTurn();
   expect(received(done)).toContain("Two mosaic borders.");
   done.say("Inspection complete.").end();
+  // The parent forgot to show its result. Cake asks once, without replaying the report.
+  const reminder = await cake.model.nextTurn();
+  expect(received(reminder)).toContain("No user message and no new report");
+  expect(received(reminder)).toContain(handleId);
+  expect(received(reminder)).not.toContain("Two mosaic borders.");
+  const topicId = /\btopic-[a-z0-9]+\b/.exec(received(start))?.[0];
+  expect(topicId, received(start)).toBeTruthy();
+  const result = await run(cake, reminder, "messages.show-result", { topicId });
+  result.say("The mosaic has seven tiles and two borders.").end();
+  await shows("The mosaic has seven tiles and two borders.");
   await showsInBackground(cake, "Inspection complete.");
   const { turn, found } = await lookUp(cake, "mosaic", "Two mosaic borders.");
   const subjectId = topicOf(found, "Inspect the mosaic");
@@ -118,7 +129,7 @@ it("counts two intentional identical agent requests and replies, not their hando
   for (let i = 0; i < 2; i++) {
     const pair = await launch(
       cake,
-      report,
+      await onlyProgress(cake, report),
       "sessions.send",
       { sessionId, text: request, resultDelivery: "reply" },
       request,
@@ -128,7 +139,14 @@ it("counts two intentional identical agent requests and replies, not their hando
     report = await cake.model.nextTurn();
     expect(received(report)).toContain(answer);
   }
-  report.say("Readings complete.").end();
+  const gauge = (await cake.savedState()).projects[0]!.todos!.items.find(
+    (item) => item.title === "Gauge check",
+  );
+  expect(gauge).toBeDefined();
+  report.say("Readings complete.");
+  const result = await run(cake, report, "messages.show-result", { todoId: gauge!.id });
+  result.say("Both gauge readings were seven psi.").end();
+  await shows("Both gauge readings were seven psi.");
   await showsInBackground(cake, "Readings complete.");
   const { turn, found } = await lookUp(cake, "gauge", answer);
   const heading = subjectOf(found, first);

@@ -17,6 +17,7 @@ import {
   shows,
   showsInBackground,
   composer,
+  onlyProgress,
   received,
   inSession,
   inProjectChat,
@@ -372,7 +373,7 @@ it("keeps delegated dialogue and public progress without duplicating the assignm
   (await run(cake, worker, "projects.list", {})).say("Ivory paint fits best.").end();
   const report = await cake.model.nextTurn();
   expect(received(report)).toContain("Ivory paint fits best.");
-  report.say("Good to know.").end();
+  (await onlyProgress(cake, report)).say("Good to know.").end();
   await showsInBackground(cake, "Good to know.");
   await cake.user.click(
     (await showSessions(cake)).getByRole("button", { name: /^Check the walls/ }),

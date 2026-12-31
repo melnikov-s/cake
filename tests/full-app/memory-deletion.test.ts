@@ -13,6 +13,7 @@ import {
   lookUp,
   match,
   openSession,
+  onlyProgress,
   received,
   run,
   showTodo,
@@ -144,7 +145,7 @@ it("erases exclusively filed delegated and chat dialogue, not independently link
   (await run(cake, worker, "projects.list", {})).say(conclusion).end();
   const report = await cake.model.nextTurn();
   expect(received(report)).toContain(conclusion);
-  report.say("Selection complete.").end();
+  (await onlyProgress(cake, report)).say("Selection complete.").end();
   await showsInBackground(cake, "Selection complete.");
   const association = (await cake.savedState()).projects[0]!.todos!.items.find(
     (item) => item.id === id,

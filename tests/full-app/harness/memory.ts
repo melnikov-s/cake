@@ -64,6 +64,13 @@ async function run(cake: RunningCake, turn: Turn, command: string, input: object
   return cake.model.nextTurn();
 }
 
+/** The parent is still coordinating work, not delivering a result to the user. */
+async function onlyProgress(cake: RunningCake, turn: Turn) {
+  const next = await run(cake, turn, "messages.no-result", {});
+  expect(received(next)).toContain('"noResult":true');
+  return next;
+}
+
 /**
  * The agent that is answering searches until the result has `expected`, because Cake may save a
  * message a moment after it was said. Only a matching message row counts.
@@ -226,6 +233,7 @@ export {
   startSession,
   openSession,
   run,
+  onlyProgress,
   search,
   askProjectChat,
   lookUp,
