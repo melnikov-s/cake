@@ -34,7 +34,11 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { PhoneActionsButton } from "@/components/ui/phone-actions-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
-import { ChatConversationControls, VoiceStopNotice, VoiceWaitingNotice } from "./chat-conversation-controls";
+import {
+  ChatConversationControls,
+  VoiceStopNotice,
+  VoiceWaitingNotice,
+} from "./chat-conversation-controls";
 import { RecordingBar, RecordingButton, RecordingNotice } from "./recorded-dictation";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { ActivityButton, ComposerActivity } from "./conversation-activity";

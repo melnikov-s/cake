@@ -83,17 +83,20 @@ export class WidgetConversationStore
     this.stretches = speech.text ? [...others, { id, ...speech }] : others;
   }
 
-  async submit() {
+  async submit(capture?: AbortSignal) {
     const taken = this.stretches;
     const { deliver, undelivered } = this.props;
     const id = `live-${this.props.id}-${++this.turn}`;
     const message = await this.messageOf(id, taken);
     // The widget can leave while it writes. Then the words are the user's again.
     if (this.signal.aborted) throw new Error(left);
+    // A mute cancels the automatic send even if the user unmuted before the widget replied.
+    if (capture?.aborted) return false;
     // What the user says from here on belongs to the next turn.
     this.stretches = this.stretches.filter((stretch) => !taken.includes(stretch));
     try {
       await deliver(message);
+      return true;
     } catch (error) {
       if (this.signal.aborted) undelivered(taken.map(({ text }) => text).join(" "));
       else this.stretches = [...taken, ...this.stretches];

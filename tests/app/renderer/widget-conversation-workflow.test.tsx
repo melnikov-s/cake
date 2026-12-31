@@ -615,6 +615,44 @@ describe("mute on the board", () => {
     expect(test.sent()).toEqual(["draw a queue please"]);
   });
 
+  it("cancels a late finished verdict and judges the combined turn after unmuting", async () => {
+    const answer = Promise.withResolvers<ReturnType<typeof chosen>>();
+    const model = speechEndFixture(() => answer.promise);
+    using test = await setup({ speechEnd: model });
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    await test.user.wait(800);
+    expect(model.asked()).toEqual(["move this"]);
+    await click(test, "Mute");
+    await act(async () => answer.resolve(chosen("finished", 0.95)));
+    await test.user.wait(PAUSE_MS * 2);
+    await click(test, "Unmute");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual([]);
+    await test.user.say("to the right");
+    await test.user.wait(1500);
+    expect(model.asked()).toEqual(["move this", "move this to the right"]);
+    expect(test.sent()).toEqual(["move this to the right"]);
+  });
+
+  it("keeps a turn that the widget was still preparing when muted", async () => {
+    using test = await setup();
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    await click(test, "Mute");
+    await click(test, "Unmute");
+    await act(async () => writing.resolve());
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual([]);
+    await test.user.say("over here");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move this over here"]);
+  });
+
   it("keeps the last words when the user unmutes before they are recognized", async () => {
     using test = await setup();
     const { recognition } = test.root.conversationModeStore.props;
@@ -743,7 +781,7 @@ it("waits for the rest of an unfinished turn, and asks about it", async () => {
   await test.user.say("the left");
   expect(test.status()).toBe("Listening");
   await test.user.wait(1_500);
-  expect(test.sent()).toEqual(["move this to[^1] the left"]);
+  expect(test.sent()).toEqual(["move this to the[^1] left"]);
   expect(model.asked()).toEqual(["move this to", "move this to the left"]);
 });
 

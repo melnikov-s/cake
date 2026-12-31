@@ -55,7 +55,7 @@ export const VoiceWaitingNotice = observer(function VoiceWaitingNotice({
       <span className="min-w-0">{WAITING_QUESTION}</span>
       <Button
         type="button"
-        variant="ghost"
+        variant="outline"
         size="sm"
         className={noticeButtonClass}
         onClick={() => void conversation.sendNow()}

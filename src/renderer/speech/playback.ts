@@ -1,6 +1,6 @@
 import type { SpeechOutputAudio } from "../../contracts/speech/speech-output-data";
 import { recordVoiceDiagnostic } from "./diagnostics";
-import { playWaitingSound } from "./waiting-sound";
+import { waitingSound } from "./waiting-sound";
 
 const RESUME_TIMEOUT_MS = 5000;
 
@@ -45,7 +45,13 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
   const wake = () => {
     for (const resolve of waiters) resolve();
   };
+  let cue: AudioBufferSourceNode | undefined;
+  const stopCue = () => {
+    cue?.disconnect();
+    cue = undefined;
+  };
   const stop = () => {
+    stopCue();
     generation++;
     detach?.();
     detach = undefined;
@@ -97,9 +103,31 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
   };
   return {
     stop,
-    cue: playWaitingSound,
+    cue() {
+      if (nodes.size || paused) return;
+      try {
+        // An interruption can have closed the voice output. Don't wait for it or count this as speech.
+        const audio = (context ??= open());
+        if (audio.state !== "running") return;
+        const samples = waitingSound(rate);
+        const buffer = audio.createBuffer(1, samples.length, rate);
+        buffer.getChannelData(0).set(samples);
+        const source = audio.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audio.destination);
+        cue = source;
+        source.onended = () => {
+          if (cue === source) stopCue();
+        };
+        source.start(audio.currentTime);
+      } catch {
+        // A missing cue must never end the conversation or lose the waiting draft.
+        stopCue();
+      }
+    },
     async start(signal) {
       signal.throwIfAborted();
+      stopCue();
       // Keep the context opened on entry instead of closing/recreating it for
       // every output batch. Rebind cancellation to the current output owner.
       detach?.();

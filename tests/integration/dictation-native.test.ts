@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { waitingSound } from "../../src/renderer/speech/waiting-sound";
 import { voiceProfiles } from "../../src/services/dictation/voice-profiles";
 import vadManifest from "../../native/dictation/vad-manifest.json";
 import { framePackets } from "../../src/contracts/dictation/opus-packets";
@@ -745,6 +746,25 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       expect(await f.transcribe({ utteranceId: "short-command", pcm: "", final: true })).toMatch(
         /\bstop\b/i,
       );
+    }, 180_000);
+
+    test("does not detect the unfinished-sentence sound as speech", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const cue = waitingSound(16000);
+      // Even direct loopback, without acoustic echo cancellation, at different frame boundaries.
+      for (const delay of [0, 1024, 2048, 3072]) {
+        const audio = new Float32Array(4096 * 4);
+        audio.set(cue, delay);
+        for (let offset = 0; offset < audio.length; offset += 4096) {
+          expect(
+            await f.worker.detectSpeech({
+              captureId: `cue-${delay}`,
+              pcm: Buffer.from(audio.buffer, offset * 4, 4096 * 4).toString("base64"),
+            }),
+          ).toBe(false);
+        }
+      }
     }, 180_000);
 
     test("detects and transcribes quieter speech without changing words or clipping endpoints", async () => {

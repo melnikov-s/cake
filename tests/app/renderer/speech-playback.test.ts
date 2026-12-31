@@ -64,6 +64,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("streaming speech playback", () => {
+  it("plays a quiet waiting cue on the same output and silences it for an answer", async () => {
+    const contexts = webAudio();
+    const playback = createSpeechPlayback();
+    const signal = new AbortController().signal;
+    await playback.start(signal);
+    playback.cue!();
+    const output = contexts[0]!;
+    const cue = output.nodes[0]!;
+    const peak = Math.max(...cue.buffer!.data);
+    expect(peak).toBeGreaterThan(0);
+    expect(peak).toBeLessThan(0.1);
+    await playback.start(signal);
+    expect(cue.disconnect).toHaveBeenCalledOnce();
+    await playback.enqueue(audio([10]), signal);
+    playback.cue!();
+    expect(output.nodes).toHaveLength(2);
+    expect(contexts).toHaveLength(1);
+    playback.stop();
+  });
   it("schedules mono signed little-endian PCM in chunk order without waiting for the whole reply", async () => {
     const contexts = webAudio(),
       playback = createSpeechPlayback(),

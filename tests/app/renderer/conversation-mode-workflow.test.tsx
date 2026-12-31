@@ -669,7 +669,7 @@ describe("Project Session voice mode", () => {
     using f = fixture();
     render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
     await f.user.click(screen.getByRole("button", { name: "Advanced speech input" }));
-    expect(screen.getAllByRole("slider")).toHaveLength(10);
+    expect(screen.getAllByRole("slider")).toHaveLength(9);
     fireEvent.change(screen.getByRole("slider", { name: "Speech detection sensitivity" }), {
       target: { value: "0.3" },
     });
@@ -2836,7 +2836,7 @@ describe("end-of-speech model", () => {
     using f = fixture({ transcribe: async () => words, speechEnd: model });
     await f.enter();
     await f.detectorFrames(0.1, 4);
-    await f.detectorFrames(0, 6);
+    await f.detectorFrames(0, 3);
     await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
     await mute(f, true);
     await act(async () => answer.resolve(chosen("finished", 0.99)));
@@ -2880,7 +2880,9 @@ describe("end-of-speech model", () => {
     using f = fixture({ transcribe: async () => words });
     await f.enter();
     await f.detectorFrames(0.1, 4);
-    await f.detectorFrames(0, 8);
+    // The ear cancels automatic sending once the countdown starts. Mute just before it.
+    await f.detectorFrames(0, 3);
+    expect(composer().value).toBe(words);
     await mute(f, true);
     await f.detectorFrames(0, 30);
     await mute(f, false);

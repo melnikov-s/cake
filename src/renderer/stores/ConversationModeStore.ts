@@ -81,8 +81,8 @@ export interface ConversationTurns {
   readonly unsent: string;
   /** Replaces what this stretch said before. */
   heard(stretch: string, speech: SpokenStretch): void;
-  /** Sends one turn. What was said stays in `unsent` if that fails. */
-  submit(): Promise<void>;
+  /** False if the microphone closed while the widget prepared an automatic send. Keeps the words. */
+  submit(capture?: AbortSignal): Promise<boolean>;
 }
 /** What voice mode does right now. It hears the user in all of them. */
 export type ConversationActivity = "starting" | "listening" | "sending" | "thinking" | "answering";
@@ -784,7 +784,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   /** Voice mode goes on in the chat. What no turn has taken stays with the user, in the composer. */
   leave(turns: ConversationTurns): void {
     if (this.turns !== turns) return;
-    this.endPause("not-sent");
+    // An unfinished stretch is still unfinished when it moves to the composer.
+    if (this.pause?.verdict !== "unfinished") this.endPause("not-sent");
     const { unsent } = turns;
     if (unsent && this.target && !this.signal.aborted) returnToComposer(this.target, unsent);
     const open = [...this.finalizing, ...(this.utterance ? [this.utterance] : [])];
@@ -997,7 +998,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     }
     for (const said of this.finalizing) {
       said.muted = true;
-      if (this.pause?.utterance === said.id && this.pause.verdict === "unfinished") said.unfinished = true;
+      if (this.pause?.utterance === said.id && this.pause.verdict === "unfinished")
+        said.unfinished = true;
       said.autoSend = false;
     }
     void this.pumpRecognition();
@@ -1189,7 +1191,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     return quiet - this.pauseSeconds * 16000;
   }
   private get pauseSeconds() {
-    return this.pause?.seconds(this.preferences.sendPauseSeconds) ?? this.preferences.sendPauseSeconds;
+    return (
+      this.pause?.seconds(this.preferences.sendPauseSeconds) ?? this.preferences.sendPauseSeconds
+    );
   }
   private beginPause(run: Utterance) {
     if (
@@ -1236,6 +1240,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (this.pause !== pause) return;
     pause.answered(answer);
     if (this.utterance === run) this.endUtterance(run);
+    else if (pause.verdict === "unfinished") {
+      // The last recognition pass or a stroke may still be holding a turn at the normal deadline.
+      run.unfinished = true;
+      run.autoSend = false;
+      this.endPause("not-sent");
+      if (!this.finalizing.includes(run)) this.waitForMore();
+    }
     this.updateSendProgress(run);
     void this.pumpRecognition();
     this.sendDueTurn();
@@ -1265,16 +1276,16 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       (turns.held && finished < HELD_LIMIT_SAMPLES)
     )
       return;
-    void this.sendTurn(turns);
+    void this.sendTurn(turns, this.captureController?.signal);
   }
-  private async sendTurn(turns: ConversationTurns) {
+  private async sendTurn(turns: ConversationTurns, capture?: AbortSignal) {
     const { revision, turnTrace = new VoiceTrace() } = this;
     this.endPause("sent");
     this.endWaiting();
     this.sendingTurn = true;
     this.submitting = turnTrace;
     try {
-      await turns.submit();
+      if (!(await turns.submit(capture))) return;
       turnTrace.stage("accepted");
       if (revision !== this.revision || this.turns !== turns) return;
       this.transcript = "";
@@ -1387,8 +1398,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private endUtterance(run: Utterance) {
     const over = this.finishedTalking(run.quiet) >= 0;
     const unfinished = this.pause?.verdict === "unfinished";
-    const tooLong =
-      !unfinished && run.duration >= this.preferences.maximumUtteranceSeconds * 16000;
+    const tooLong = !unfinished && run.duration >= this.preferences.maximumUtteranceSeconds * 16000;
     // The user sent or edited it by hand. What they say next needs a stretch of its own.
     const taken =
       Boolean(this.pause) && !run.turns && !this.target?.draft().endsWith(run.draftText);
@@ -1520,7 +1530,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.keepSaid(run);
         if (run.unfinished && !run.draftInvalid) {
           this.waitForMore();
-          if (this.waitingForMore && this.quietAround) this.props.playback.cue?.();
+          if (!run.muted && this.waitingForMore && this.quietAround) this.props.playback.cue?.();
         }
         if (run.turns) {
           this.turnTrace = run.trace;
