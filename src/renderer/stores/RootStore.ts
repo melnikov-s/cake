@@ -1,3 +1,4 @@
+import { speechEndPausedMessage } from "../../contracts/dictation/speech-end";
 import { ActivityHistoryStore } from "./ActivityHistoryStore";
 import { SourceUpdateStore } from "./SourceUpdateStore";
 import { AutoMergeStore } from "./AutoMergeStore";
@@ -1352,6 +1353,24 @@ export class RootStore extends Store<{
       speech: this.client.speechOutput,
       recognition: this.client.dictation,
       postProcess: (input, options) => this.client.workspaces.postProcessDictation(input, options),
+      speechEnd: {
+        enabled: () => this.settingsStore.speechEndModel.model !== undefined,
+        judge: (question, options) => this.client.workspaces.judgeSpeechEnd(question, options),
+        onPaused: (problem) =>
+          this.toastStore.show({
+            tone: "warning",
+            title: "End-of-speech model paused",
+            message: speechEndPausedMessage(problem),
+            coalesceKey: "speech-end-paused",
+            action: {
+              label: "Open setting",
+              run: () => {
+                this.settingsStore.requestTarget("models", "speech-end-model-title");
+                this.navigationStore.showSettings();
+              },
+            },
+          }),
+      },
       textProcessingMode: () => this.dictationStore.textProcessingMode,
       microphone: this.props.microphone ?? microphone,
       playback: this.props.speechPlayback ?? this.defaultSpeechPlayback,

@@ -470,6 +470,7 @@ test("speech input sliders support keyboard input, scope labels, persistence and
         minimumSpeechMs: 1000,
         prerollMs: 0,
         sendPauseSeconds: 1,
+        unfinishedWaitSeconds: 5,
         countdownDelaySeconds: 0.25,
         dictationVoiceSend: false,
         dictationSendPhrase: "send it",

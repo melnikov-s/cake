@@ -371,3 +371,32 @@ it.effect("write failures warn on the console without failing backend work or re
     expect(warnings[0]?.[0]).toBe("Cake diagnostic log write failed");
   }).pipe(Effect.provide(platform)),
 );
+
+it.effect("keeps the verdict, probability and times of every pause in voice mode", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "cake-voice-log-" });
+    const { target } = consoleFixture();
+    const judged = {
+      run: "0600482e-bab2-4dad-a107-6937bc62d64b",
+      step: "speech-end",
+      outcome: "sent",
+      verdict: "finished",
+      probability: 92,
+      askedMs: 340,
+      answeredMs: 480,
+      elapsedMs: 1_080,
+    };
+    const { verdict: _verdict, probability: _probability, ...unjudged } = judged;
+    const failed = { ...unjudged, reason: "no-credit" };
+    yield* Effect.forEach([judged, judged, failed, failed], (event) =>
+      Effect.logInfo("Voice mode", event),
+    ).pipe(Effect.provide(makeBackendLoggingLive(directory, "desktop", { console: target })));
+    const records = (yield* fs.readFileString(path.join(directory, "desktop.log")))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).message[1]);
+    expect(records).toEqual([judged, judged, failed, failed]);
+  }).pipe(Effect.provide(platform)),
+);

@@ -1,3 +1,4 @@
+import { SpeechEndModel } from "../../contracts/dictation/speech-end";
 import { Effect, Schema } from "effect";
 import {
   normalizeLeftToolbarPreferences,
@@ -135,6 +136,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return state.utilityModel ?? null;
     case "models.memoryRecall":
       return state.memoryRecallModel ?? null;
+    case "models.speechEnd":
+      return state.speechEndModel ?? null;
     case "models.mergeQueue":
       return state.mergeQueueModel ?? { source: "default" };
     case "models.imagePreference":
@@ -394,6 +397,11 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     case "models.memoryRecall": {
       const model = yield* typed(Schema.NullOr(UtilityModel), key, value);
       yield* application.setMemoryRecallModel(model ?? undefined);
+      return;
+    }
+    case "models.speechEnd": {
+      const model = yield* typed(Schema.NullOr(SpeechEndModel), key, value);
+      yield* application.setSpeechEndModel(model ?? undefined);
       return;
     }
     case "models.mergeQueue":

@@ -1,3 +1,9 @@
+import {
+  SpeechEndAnswer,
+  SpeechEndModel,
+  SpeechEndQuestion,
+  SpeechEndStatus,
+} from "../dictation/speech-end";
 import { ArtifactWindowTarget } from "../artifacts/artifact-window";
 import { WidgetCaptureViewport } from "../widgets/widget-capture-viewport";
 import { BrowserMenu, BrowserMenuAction } from "../browser/browser-menu";
@@ -806,6 +812,9 @@ export const cakeRpcPayloadSchemas = {
     model: Schema.optional(utilityModelSchema),
   }),
   "set-merge-queue-model": Schema.Struct({ choice: MergeQueueModelChoice }),
+  "set-speech-end-model": Schema.Struct({ model: Schema.optional(SpeechEndModel) }),
+  "judge-speech-end": SpeechEndQuestion,
+  "speech-end-status": Schema.Struct({}),
   "set-dictation-cleanup-minimum-characters": Schema.Struct({
     minimumCharacters: DictationCleanupMinimumCharacters,
   }),
@@ -1090,6 +1099,9 @@ export const cakeRpcSuccessSchemas = {
   "set-utility-model": cakeRpcResultSchemas["application-state-updated"],
   "set-memory-recall-model": cakeRpcResultSchemas["application-state-updated"],
   "set-merge-queue-model": cakeRpcResultSchemas["application-state-updated"],
+  "set-speech-end-model": cakeRpcResultSchemas["application-state-updated"],
+  "judge-speech-end": SpeechEndAnswer,
+  "speech-end-status": SpeechEndStatus,
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],
   "set-left-toolbar-preferences": cakeRpcResultSchemas["application-state-updated"],
   "change-browser-preferences": cakeRpcResultSchemas["application-state-updated"],

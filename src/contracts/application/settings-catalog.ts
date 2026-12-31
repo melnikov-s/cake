@@ -1,3 +1,4 @@
+import { SpeechEndModel } from "../dictation/speech-end";
 import { toDraft07JsonSchema } from "../serialization/json-contract";
 import { Schema } from "effect";
 import { piSettingUpdateSchema, type PiSettingUpdate } from "../conversations/session-contract";
@@ -360,6 +361,14 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     description:
       "Model that looks things up in past conversations for memory.recall; null uses the utility model.",
     value: Schema.NullOr(UtilityModel),
+  }),
+  setting({
+    key: "models.speechEnd",
+    category: "Models",
+    label: "End-of-speech model",
+    description:
+      "Judges at each pause in voice mode whether the user has finished talking: finished sends after about 1 s, unfinished waits up to the longest wait (voice setting unfinishedWaitSeconds). kind classifier or chat; null is off, so the pause setting alone decides. The user's words and the end of the last reply go to this model's provider at each pause. settings.providers.list {type} has the models.",
+    value: Schema.NullOr(SpeechEndModel),
   }),
   setting({
     key: "models.mergeQueue",

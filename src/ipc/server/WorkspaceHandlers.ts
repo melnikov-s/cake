@@ -5,6 +5,7 @@ import * as application from "../../domain/application/application";
 import * as browserPreferences from "../../domain/browser/browserPreferences";
 import { postProcessPrompt } from "../../domain/application/postProcessPrompt";
 import { postProcessDictation } from "../../domain/dictation/post-process";
+import { judgeSpeechEnd, speechEndStatus } from "../../domain/dictation/speech-end";
 import * as projects from "../../domain/projects/projects";
 import { generateProjectIcon } from "../../domain/projects/projectIconGeneration";
 import { WorkspaceRpc } from "../protocol/WorkspaceRpc";
@@ -43,6 +44,10 @@ export const workspaceHandlers = WorkspaceRpc.of({
     settingsResult("setMemoryRecallModel", application.setMemoryRecallModel(model)),
   "workspaces.set-merge-queue-model": ({ choice }) =>
     settingsResult("setMergeQueueModel", application.setMergeQueueModel(choice)),
+  "workspaces.set-speech-end-model": ({ model }) =>
+    settingsResult("setSpeechEndModel", application.setSpeechEndModel(model)),
+  "workspaces.judge-speech-end": (question) => judgeSpeechEnd(question),
+  "workspaces.speech-end-status": () => speechEndStatus(),
   "workspaces.set-dictation-cleanup-minimum-characters": ({ minimumCharacters }) =>
     settingsResult(
       "setDictationCleanupMinimumCharacters",

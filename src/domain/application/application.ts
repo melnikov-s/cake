@@ -1,3 +1,4 @@
+import type { SpeechEndModel } from "../../contracts/dictation/speech-end";
 import { DateTime, Effect, Schema, Struct } from "effect";
 import type { MergeQueueModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
@@ -515,6 +516,17 @@ export const setMemoryRecallModel = Effect.fn("Application.setMemoryRecallModel"
   return yield* update((current) => ({
     ...Struct.omit(current, ["memoryRecallModel"]),
     ...(model ? { memoryRecallModel: model } : null),
+  }));
+});
+
+export const setSpeechEndModel = Effect.fn("Application.setSpeechEndModel")(function* (
+  model: SpeechEndModel | undefined,
+) {
+  if (isRetiredModel(model))
+    return yield* new ApplicationPolicyError({ message: retiredModelMessage });
+  return yield* update((current) => ({
+    ...Struct.omit(current, ["speechEndModel"]),
+    ...(model ? { speechEndModel: model } : null),
   }));
 });
 

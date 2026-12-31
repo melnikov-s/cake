@@ -1,3 +1,4 @@
+import type { SpeechEndModel } from "../../../src/contracts/dictation/speech-end";
 import type { CakeEvent } from "../../../src/contracts/application/cake-rpc-contract";
 import type { AgentControlSource } from "../../../src/renderer/app-control/app-control-data";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -327,6 +328,7 @@ async function fixture(
                 resolve: (selection) => Effect.succeed(selection),
                 complete: () => Effect.die("Unexpected completion"),
                 generateImage: () => Effect.die("Unexpected image"),
+                classify: () => Effect.die("Unexpected classification"),
               }),
             ),
             Effect.provide(
@@ -844,6 +846,19 @@ describe("Agent Settings through the real application-control/Client/domain boun
       });
       await h.call("settings.update", { key: "models.memoryRecall", value: null });
       expect(h.saved().memoryRecallModel).toBeUndefined();
+      const judges: readonly SpeechEndModel[] = [
+        { kind: "classifier", provider: "fixture", modelId: "judge" },
+        { kind: "chat", provider: "fixture", modelId: "utility", thinkingLevel: "off" },
+      ];
+      for (const model of judges) {
+        await h.call("settings.update", { key: "models.speechEnd", value: model });
+        expect(h.saved().speechEndModel).toEqual(model);
+        expect(value(await h.call("settings.get", { key: "models.speechEnd" }))).toMatchObject({
+          value: model,
+        });
+      }
+      await h.call("settings.update", { key: "models.speechEnd", value: null });
+      expect(h.saved().speechEndModel).toBeUndefined();
       await h.call("settings.update", {
         key: "instructions.global",
         value: "  Personal fixture instructions  ",

@@ -27,6 +27,7 @@ const backendPlaces: BackendPlaces = {
   "models.temporaryDefaults": place("models", "model-presets-title"),
   "models.utility": place("models", "utility-model-title"),
   "models.memoryRecall": place("models", "memory-recall-model-title"),
+  "models.speechEnd": place("models", "speech-end-model-title"),
   "models.mergeQueue": place("models", "setting-merge-queue-model"),
   "models.imagePreference": place("images", "setting-image-preference"),
   "models.classifierPreference": place("classifiers", "setting-classifier-preference"),

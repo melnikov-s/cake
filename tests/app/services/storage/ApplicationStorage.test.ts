@@ -545,6 +545,10 @@ describe("ApplicationStorage", () => {
                 value: { provider: "example", modelId: "recall", thinkingLevel: "off" },
               },
               {
+                key: "models.speechEnd",
+                value: { kind: "classifier", provider: "example", modelId: "judge" },
+              },
+              {
                 key: "models.mergeQueue",
                 value: {
                   source: "model",

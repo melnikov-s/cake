@@ -63,6 +63,7 @@ import { SettingsAgentNavigationSection } from "./settings-agent-navigation-sect
 import { SettingsSignOut } from "./settings-sign-out";
 import { SettingsHelper } from "./settings-helper";
 import { SettingsHelperContext } from "./settings/settings-change-mark";
+import { SettingsSpeechEndSection } from "./settings-speech-end-section";
 import { SettingsUtilityModelSection } from "./settings-utility-model-section";
 import { SettingsModelChoiceField } from "./settings-model-choice-field";
 import { mergeQueueModelHelp } from "../lib/merge-batch-settings";
@@ -411,6 +412,10 @@ const SettingsPageContent = observer(function SettingsPageContent({
                 description="Looks things up in past conversations."
                 placeholder="Same as utility model"
                 store={settings.memoryRecallModel}
+                catalog={providers.catalog}
+              />
+              <SettingsSpeechEndSection
+                store={settings.speechEndModel}
                 catalog={providers.catalog}
               />
               <SettingsSection titleId="merge-queue-model-title" title="Merge queue">

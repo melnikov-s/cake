@@ -43,6 +43,29 @@ may be ignored while the agent speaks. Interrupted answers remain readable. If r
 then takes the words back, so that no message is sent, the next answer is spoken again. Voice mode
 speaks new assistant prose rather than replaying history, code blocks or tool output.
 
+## The end-of-speech model
+
+**Settings → Models → End-of-speech model** is off by default. Then the pause setting alone decides
+when a turn is sent. With a chat model or a classifier, Cake asks at each pause whether the user has
+finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three verdicts:
+
+| Verdict                                  | Sent after the last word                                     |
+| ---------------------------------------- | ------------------------------------------------------------ |
+| Finished: for a classifier, at least 70% | 1 second, or the normal pause if that is shorter             |
+| Unsure                                   | The normal pause                                             |
+| Unfinished                               | **Longest wait for unfinished speech**, 5 seconds by default |
+
+- The question goes out after the first quiet piece of 256 ms. Before that, `flush` makes the
+  recognizer read everything heard so far, because its running text can lack the last word.
+- A late verdict still counts until the turn is sent. When speech goes on, the verdict is void and
+  its request is canceled. In a widget, `finishedTalking` uses the same verdict, and drawing can
+  still put off the turn.
+- While Cake waits for an unfinished sentence, the button says **Waiting for the rest**. Click it to
+  cancel the send. Sending by hand works, and what follows starts a new message.
+- Without an answer before the normal pause ends, that pause ends as if the model were off. After
+  three failures in a row, `SpeechEndHealth` asks no more for a minute, and then one pause tries
+  again. A notice says why, once for each stretch of failures, and Settings says it too.
+
 ## Voice mode with a widget
 
 A widget can join voice mode, for example a drawing on which the user marks what they talk about.
@@ -151,6 +174,9 @@ Microphone audio and Parakeet recognition stay local. Accepted text becomes norm
 input and follows the selected chat provider's policy. Utility cleanup may separately
 send the spoken insertion to the configured utility provider and incur costs.
 
+An end-of-speech model gets the last 1,000 characters of what was said and the last 300 of the
+previous reply, at every pause, also when the user goes on talking. Typed text is not sent.
+
 Speech output runs on this Mac and is offline after installation. Remote-backend desktop sessions use the viewing desktop's speech services.
 Browser/headless clients do not offer native voice mode.
 
@@ -177,7 +203,9 @@ each thing it heard, and for each reply. If it did not react to speech, look bet
 A reply has one outcome: `spoken`, `partly-spoken` or `silent`, with a reason unless all of
 it was spoken. The reasons are in `src/contracts/speech/voice-trace.ts`. The schema accepts only
 fixed words, numbers, flags and random IDs, so text, audio, paths and device names cannot get in.
-When an answer was not spoken, look for its `reply` line first.
+When an answer was not spoken, look for its `reply` line first. A `speech-end` line is one pause
+that a model was asked about: its verdict and probability, or the reason for the normal pause, and
+the times from the last sound to the question, the answer and the send.
 
 Use **Settings → Voice & Dictation → Copy voice diagnostics** after an attempt. Window-local
 metadata is also logged under `[cake.voice]`; it records capture/playback transitions,

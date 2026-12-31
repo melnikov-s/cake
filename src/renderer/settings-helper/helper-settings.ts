@@ -261,6 +261,7 @@ export class HelperSettings {
       ![
         "models.utility",
         "models.memoryRecall",
+        "models.speechEnd",
         "models.mergeQueue",
         "cakeChat.subagentDefaultModel",
       ].includes(key)
@@ -268,6 +269,13 @@ export class HelperSettings {
       return undefined;
     const { catalog } = this.settings.providers;
     await catalog.ensureLoaded();
+    if (key === "models.speechEnd")
+      return [
+        ...catalog.classifiersByProvider.flatMap(({ models }) =>
+          models.map(({ provider, id, name }) => `classifier ${provider}/${id} = ${name}`),
+        ),
+        ...catalog.models.map(({ provider, id, name }) => `chat ${provider}/${id} = ${name}`),
+      ];
     return catalog.models.map(({ provider, id, name }) => `${provider}/${id} = ${name}`);
   }
 

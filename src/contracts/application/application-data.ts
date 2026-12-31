@@ -4,6 +4,7 @@ import { ProjectTodo, ProjectTodos } from "../projects/project-todos";
 import { TodoRecommendations } from "../projects/todo-recommendations";
 import { WidgetAttachment } from "../widgets/widget-attachment";
 import { SessionPluginControls } from "./session-plugin-controls";
+import { SpeechEndModel } from "../dictation/speech-end";
 import { ThinkingLevel } from "../models/catalog";
 import { integrationSelectionFields, validModelIdentity } from "../models/integration-model-data";
 import { SESSION_LABEL_COLORS } from "../../utils/session-label-palette";
@@ -325,6 +326,8 @@ const RendererApplicationFields = {
   utilityModel: Schema.optionalKey(UtilityModel),
   /** Answers memory.recall. Absent means the utility model. */
   memoryRecallModel: Schema.optionalKey(UtilityModel),
+  /** Absent means off: a pause in voice mode always lasts as long as the user has set. */
+  speechEndModel: Schema.optionalKey(SpeechEndModel),
   /** Runs the sessions that merge queues start, in projects without a choice of their own. Absent
    * starts them like any new session. */
   mergeQueueModel: Schema.optionalKey(MergeQueueModelChoice),

@@ -39,6 +39,7 @@ const texts = new Map<string, RegExp>([
     "phase",
     "status",
     "outcome",
+    "verdict",
     "reason",
     "failure",
     "source",

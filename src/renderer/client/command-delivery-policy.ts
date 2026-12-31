@@ -314,6 +314,9 @@ const deliveries = {
   "workspaces.set-utility-model": "action",
   "workspaces.set-memory-recall-model": "action",
   "workspaces.set-merge-queue-model": "action",
+  "workspaces.set-speech-end-model": "action",
+  "workspaces.judge-speech-end": "read",
+  "workspaces.speech-end-status": "read",
 } satisfies Record<BackendOperation, Delivery>;
 
 const deliveryByOperation = new Map<string, Delivery>(Object.entries(deliveries));

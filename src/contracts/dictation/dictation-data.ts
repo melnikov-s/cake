@@ -102,6 +102,8 @@ export const DictationAudio = Schema.Struct({
   utteranceId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
   pcm: Schema.String.check(Schema.isMaxLength(854_000), Schema.isPattern(/^[A-Za-z0-9+/]*={0,2}$/)),
   final: Schema.Boolean,
+  /** The user has paused: include their last words in this result, and keep the utterance open. */
+  flush: Schema.optionalKey(Schema.Boolean),
   speakerRoundId: Schema.optionalKey(SpeakerRoundId),
   voiceIds: Schema.optionalKey(DictationVoiceIds),
   settings: Schema.optionalKey(SpeechRecognitionSettings),

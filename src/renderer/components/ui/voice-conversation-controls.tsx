@@ -13,6 +13,8 @@ export interface VoiceConversationControlsProps {
   muted: boolean;
   disabled: boolean;
   sendProgress?: number;
+  /** The user seems to have more to say, so sending waits longer than usual. */
+  waitingForMore?: boolean;
   onCancelSend?(): void;
   onEnter(): void;
   onMute(muted: boolean): void;
@@ -63,7 +65,9 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
             <IconButton
               tooltip={
                 props.sendProgress !== undefined
-                  ? "Sending after pause — cancel send"
+                  ? props.waitingForMore
+                    ? "Waiting for you to finish — cancel send"
+                    : "Sending after pause — cancel send"
                   : props.muted
                     ? "Input muted — unmute input"
                     : "Listening — mute input"
@@ -93,7 +97,7 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
                   <CountdownRingIcon progress={props.sendProgress} />
                 )}
               </span>
-              {props.muted ? "Mic off" : "Mic on"}
+              {props.muted ? "Mic off" : props.waitingForMore ? "Waiting for the rest" : "Mic on"}
             </IconButton>
           )}
           {props.loadingVoice && (

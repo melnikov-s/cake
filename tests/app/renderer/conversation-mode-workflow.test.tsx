@@ -30,6 +30,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { speechCleanupFixture } from "../helpers/speechCleanup";
+import { chosen, speechEndFixture } from "../helpers/speechEnd";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -80,6 +81,7 @@ function fixture(
     prepare?: Client["dictation"]["prepare"];
     transcribe?: Client["dictation"]["transcribe"];
     postProcess?: Client["workspaces"]["postProcessDictation"];
+    speechEnd?: ReturnType<typeof speechEndFixture>;
     detectSpeech?: Client["dictation"]["detectSpeech"];
     synthesize?: Client["speechOutput"]["synthesize"];
     enqueue?: SpeechPlayback["enqueue"];
@@ -153,11 +155,15 @@ function fixture(
         setSpeed,
       },
       sessionChats: { prompt, abort },
-      workspaces: { postProcessDictation: options.postProcess ?? (async (text) => text) },
+      workspaces: {
+        postProcessDictation: options.postProcess ?? (async (text) => text),
+        ...options.speechEnd?.workspaces,
+      },
     },
   });
   const { root } = rootFixture;
   root.speechSettingsStore.applySettings(speechOutputSettings());
+  if (options.speechEnd) root.settingsStore.applyApplicationState(1, options.speechEnd.state);
   const session = root.sessionRegistry.load("one", "/project");
   root.navigationStore.selectProjectSession("one");
   root.projectWorkbenchStore.showLoadedSession("one");
@@ -662,7 +668,7 @@ describe("Project Session voice mode", () => {
     using f = fixture();
     render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
     await f.user.click(screen.getByRole("button", { name: "Advanced speech input" }));
-    expect(screen.getAllByRole("slider")).toHaveLength(9);
+    expect(screen.getAllByRole("slider")).toHaveLength(10);
     fireEvent.change(screen.getByRole("slider", { name: "Speech detection sensitivity" }), {
       target: { value: "0.3" },
     });
@@ -2561,5 +2567,291 @@ describe("every answer is spoken or has a reason", () => {
     expect(f.root.conversationModeStore.phase).toBe("error");
     expect(screen.getByRole("alert").textContent).toMatch(/stopped (responding|moving)/);
     expect(f.traced().at(-1)).toMatchObject({ step: "ended", reason });
+  });
+});
+
+describe("end-of-speech model", () => {
+  /** Quiet detector frames of 256 ms until each kind of pause is over, with the usual 3 seconds. */
+  const PAUSE = { finished: 4, usual: 12, longest: 20 };
+  const composer = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+  const sent = (f: ReturnType<typeof fixture>) => f.prompt.mock.calls.map(([input]) => input.text);
+  const judged = (f: ReturnType<typeof fixture>) =>
+    f.traced().filter((event) => event.step === "speech-end");
+  /** Until a pause makes it look at everything, recognition is behind by the last word. */
+  const transcribe: Client["dictation"]["transcribe"] = async ({ final, flush }) =>
+    final || flush ? "Put it in the kitchen" : "Put it in the";
+  /** Quiet for a pause: still open one frame before its end, and over with the last one. */
+  async function expectSentAfter(f: ReturnType<typeof fixture>, frames: number) {
+    for (let index = 0; index < frames - 2; index++) await f.detectorFrames(0, 1);
+    await settleTranscriptFrames();
+    expect(sent(f)).toEqual([]);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen"]));
+  }
+
+  it("sends a finished turn after one second, judged with its last words and the last reply", async () => {
+    const model = speechEndFixture(async () => chosen("finished", 0.92));
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    expect(composer().value).toBe("Put it in the");
+    expect(model.provider).not.toHaveBeenCalled();
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    expect(model.provider.mock.calls[0]![0].state).toEqual({
+      assistant: "Historical answer",
+      user: "Put it in the kitchen",
+    });
+    await expectSentAfter(f, PAUSE.finished);
+    const [event, ...others] = judged(f);
+    expect(others).toEqual([]);
+    expect(event).toMatchObject({ outcome: "sent", verdict: "finished", probability: 92 });
+    expect(event).not.toHaveProperty("reason");
+    expect(Schema.decodeUnknownSync(VoiceTraceEvent)(event)).toEqual(event);
+    expect(JSON.stringify(f.traced())).not.toContain("kitchen");
+  });
+
+  it("keeps the usual pause when unsure", async () => {
+    const model = speechEndFixture(async () => chosen("finished", 0.6));
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    await expectSentAfter(f, PAUSE.usual);
+    expect(screen.queryByText("Waiting for the rest")).toBeNull();
+    expect(judged(f)).toMatchObject([{ outcome: "sent", verdict: "unsure", probability: 60 }]);
+  });
+
+  it("waits longer for an unfinished sentence and says so", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0.02));
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    await f.detectorFrames(0, 2);
+    // A finished turn would not have been sent yet either.
+    expect(screen.queryByText("Waiting for the rest")).toBeNull();
+    await f.detectorFrames(0, 1);
+    expect(screen.getByText("Waiting for the rest")).toBeTruthy();
+    await expectSentAfter(f, PAUSE.longest - 3);
+    expect(screen.queryByText("Waiting for the rest")).toBeNull();
+    expect(judged(f)).toMatchObject([{ outcome: "sent", verdict: "unfinished", probability: 2 }]);
+  });
+
+  it("uses the longest wait of the settings", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0));
+    using f = fixture({ transcribe, speechEnd: model });
+    act(() => f.root.speechInputSettingsStore.setNumber("unfinishedWaitSeconds", 4));
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    await expectSentAfter(f, 16);
+  });
+
+  it("still uses a verdict that comes late in the pause", async () => {
+    const answer = deferred<ReturnType<typeof chosen>>();
+    const model = speechEndFixture(() => answer.promise);
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 8);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    expect(sent(f)).toEqual([]);
+    // Two seconds are over already, so it is sent with the verdict and not with the next sound.
+    await act(async () => answer.resolve(chosen("finished", 0.9)));
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen"]));
+  });
+
+  it("forgets the verdict and cancels the question when speech goes on", async () => {
+    const first = deferred<ReturnType<typeof chosen>>();
+    const answers = [first.promise, Promise.resolve(chosen("unfinished", 0.1))];
+    const signals: (AbortSignal | undefined)[] = [];
+    const model = speechEndFixture(() => answers.shift()!);
+    const judge = model.workspaces.judgeSpeechEnd;
+    model.workspaces.judgeSpeechEnd = (question, options) => {
+      signals.push(options?.signal);
+      return judge(question, options);
+    };
+    let words = "Put it in the kitchen";
+    using f = fixture({ transcribe: async () => words, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    words = "Put it in the kitchen and then";
+    await f.detectorFrames(0.1, 3);
+    expect(signals[0]?.aborted).toBe(true);
+    await act(async () => first.resolve(chosen("finished", 0.99)));
+    await f.detectorFrames(0, 1);
+    await waitFor(() =>
+      expect(model.asked()).toEqual(["Put it in the kitchen", "Put it in the kitchen and then"]),
+    );
+    await f.detectorFrames(0, 14);
+    expect(sent(f)).toEqual([]);
+    expect(judged(f)).toMatchObject([{ outcome: "resumed" }]);
+    expect(judged(f)[0]).not.toHaveProperty("verdict");
+    // An unfinished sentence goes on after a long wait, still as one message.
+    words = "Put it in the kitchen and then open the window";
+    answers.push(Promise.resolve(chosen("finished", 0.95)));
+    await f.detectorFrames(0.1, 3);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(3));
+    await f.detectorFrames(0, 3);
+    await waitFor(() => expect(sent(f)).toEqual([words]));
+    expect(new Set(f.transcribe.mock.calls.map(([input]) => input.utteranceId)).size).toBe(1);
+  });
+
+  it("does not cut off speech that follows a long wait at the longest utterance", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0));
+    using f = fixture({ transcribe, speechEnd: model });
+    act(() => {
+      f.root.speechInputSettingsStore.setNumber("maximumUtteranceSeconds", 5);
+      f.root.speechInputSettingsStore.setNumber("unfinishedWaitSeconds", 10);
+    });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    await expectSentAfter(f, 40);
+  });
+
+  it("lets the user send by hand while it waits, and hears what they say next", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0));
+    let words = "Put it in the kitchen";
+    using f = fixture({ transcribe: async () => words, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 6);
+    await waitFor(() => expect(screen.getByText("Waiting for the rest")).toBeTruthy());
+    await f.user.type(composer(), "{Enter}");
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen"]));
+    await f.detectorFrames(0, 1);
+    expect(screen.queryByText("Waiting for the rest")).toBeNull();
+    words = "And the lamp";
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, PAUSE.longest);
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen", "And the lamp"]));
+  });
+
+  it("keeps the words when the user cancels the waiting send", async () => {
+    const model = speechEndFixture(async () => chosen("unfinished", 0));
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 6);
+    await waitFor(() => expect(screen.getByText("Waiting for the rest")).toBeTruthy());
+    await f.user.click(screen.getByRole("button", { name: "Cancel automatic send" }));
+    expect(screen.queryByText("Waiting for the rest")).toBeNull();
+    await f.detectorFrames(0, 20);
+    expect(sent(f)).toEqual([]);
+    expect(composer().value).toBe("Put it in the kitchen");
+    expect(judged(f)).toMatchObject([{ outcome: "not-sent", verdict: "unfinished" }]);
+  });
+
+  it("asks nobody when it is off", async () => {
+    const model = speechEndFixture(async () => chosen("finished", 1), null);
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await expectSentAfter(f, PAUSE.usual);
+    expect(model.provider).not.toHaveBeenCalled();
+    expect(f.transcribe.mock.calls.some(([input]) => input.flush)).toBe(false);
+    expect(judged(f)).toEqual([]);
+  });
+
+  for (const [name, message, problem] of [
+    ["no credit", "402 Insufficient credits", "no-credit"],
+    ["a sign-out", "401 No auth credentials found", "signed-out"],
+    ["no connection", "fetch failed", "offline"],
+    ["a removed model", "404 No endpoints found for fixture/judge", "model-missing"],
+    ["an error", "500 Internal error", "failed"],
+  ] as const)
+    it(`sends after the usual pause with ${name}`, async () => {
+      const model = speechEndFixture(() => Promise.reject(new Error(message)));
+      using f = fixture({ transcribe, speechEnd: model });
+      await f.enter();
+      await f.detectorFrames(0.1, 4);
+      await f.detectorFrames(0, 1);
+      await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+      await expectSentAfter(f, PAUSE.usual);
+      expect(judged(f)).toMatchObject([{ outcome: "sent", reason: problem }]);
+      expect(screen.queryByText("End-of-speech model paused")).toBeNull();
+    });
+
+  it("sends after the usual pause when the answer does not come in time", async () => {
+    const model = speechEndFixture(() => new Promise(() => {}));
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    await expectSentAfter(f, PAUSE.usual);
+    expect(judged(f)).toMatchObject([{ outcome: "sent", reason: "too-slow" }]);
+  });
+
+  it("sends after the usual pause when Cake's backend does not answer", async () => {
+    const model = speechEndFixture(async () => chosen("finished", 1));
+    const judge = vi.fn(() => Promise.reject(new Error("Connection lost")));
+    using f = fixture({
+      transcribe,
+      speechEnd: { ...model, workspaces: { ...model.workspaces, judgeSpeechEnd: judge } },
+    });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(judge).toHaveBeenCalledTimes(1));
+    await expectSentAfter(f, PAUSE.usual);
+    expect(judged(f)).toMatchObject([{ outcome: "sent", reason: "failed" }]);
+  });
+
+  it("says once that the model is paused, and uses it again when it works", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    let working = false;
+    const model = speechEndFixture(() =>
+      working
+        ? Promise.resolve(chosen("finished", 0.9))
+        : Promise.reject(new Error("402 Insufficient credits")),
+    );
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    const turn = async (frames: number) => {
+      const before = sent(f).length;
+      await f.detectorFrames(0.1, 4);
+      await f.detectorFrames(0, 1);
+      await settleTranscriptFrames();
+      await f.detectorFrames(0, frames - 1);
+      await waitFor(() => expect(sent(f)).toHaveLength(before + 1));
+    };
+    await turn(PAUSE.usual);
+    await turn(PAUSE.usual);
+    expect(screen.queryByText("End-of-speech model paused")).toBeNull();
+    await turn(PAUSE.usual);
+    expect(await screen.findByText("End-of-speech model paused")).toBeTruthy();
+    expect(screen.getByText(/Its provider has no credit left/)).toBeTruthy();
+    act(() => f.root.toastStore.dismiss(f.root.toastStore.toasts[0]!.id));
+    await turn(PAUSE.usual);
+    expect(model.provider).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText("End-of-speech model paused")).toBeNull();
+
+    working = true;
+    now += 60_000;
+    await turn(PAUSE.finished);
+    await turn(PAUSE.finished);
+    expect(model.provider).toHaveBeenCalledTimes(5);
+    expect(judged(f).at(-1)).toMatchObject({ outcome: "sent", verdict: "finished" });
+
+    working = false;
+    for (let index = 0; index < 3; index++) await turn(PAUSE.usual);
+    await f.user.click(await screen.findByRole("button", { name: "Open setting" }));
+    expect(f.root.settingsStore).toMatchObject({
+      activePage: "models",
+      scrollRequest: { targetId: "speech-end-model-title" },
+    });
+    await waitFor(() => expect(f.root.settingsStore.speechEndModel.problem).toBe("no-credit"));
   });
 });

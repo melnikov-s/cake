@@ -62,6 +62,21 @@ export interface PiModelsAdapter {
     observeUsage?: ProviderUsageObservation,
   ) => Effect.Effect<string, PiSdkError | PiModelCompletionError>;
   readonly generateImage?: PiModels["Service"]["generateImage"];
+  readonly classify?: PiModels["Service"]["classify"];
+}
+
+/** Asks a classifier for one of several choices. */
+export interface ClassificationInput {
+  readonly model: NonChatModelReference;
+  readonly state: Readonly<Record<string, string>>;
+  readonly instructions: string;
+  /** What each choice means. */
+  readonly choices: Readonly<Record<string, string>>;
+}
+export interface Classification {
+  readonly choice: string;
+  /** From 0 to 1 for each choice. */
+  readonly probabilities: Readonly<Record<string, number>>;
 }
 
 export class PiModels extends Context.Service<
@@ -101,6 +116,10 @@ export class PiModels extends Context.Service<
       model: NonChatModelReference,
       prompt: string,
     ) => Effect.Effect<IntegrationImage, PiSdkError>;
+    /** One request to the provider, billed by it. Never repeated here. */
+    readonly classify: (
+      input: ClassificationInput,
+    ) => Effect.Effect<Classification, PiModelCompletionError>;
   }
 >()("cake/services/pi/PiModels") {}
 
@@ -293,6 +312,15 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     generateImage:
       adapter.generateImage ??
       (() => Effect.fail(piSdkError("generateImage")("Pi cannot make images here"))),
+    classify:
+      adapter.classify ??
+      (() =>
+        Effect.fail(
+          new PiModelCompletionError({
+            message: "Pi cannot use classifiers here",
+            category: "configuration",
+          }),
+        )),
   });
 };
 

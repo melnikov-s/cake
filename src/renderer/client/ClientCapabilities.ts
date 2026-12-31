@@ -277,6 +277,24 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["set-merge-queue-model"]({ choice }),
           options,
         ).then((response) => response.state),
+      setSpeechEndModel: (model, options) =>
+        execute(
+          "workspaces.set-speech-end-model",
+          (client) => client.workspaces["set-speech-end-model"]({ model }),
+          options,
+        ).then((response) => response.state),
+      judgeSpeechEnd: (question, options) =>
+        execute(
+          "workspaces.judge-speech-end",
+          (client) => client.workspaces["judge-speech-end"](question),
+          options,
+        ),
+      speechEndStatus: (options) =>
+        execute(
+          "workspaces.speech-end-status",
+          (client) => client.workspaces["speech-end-status"]({}),
+          options,
+        ),
       setDictationCleanupMinimumCharacters: (minimumCharacters, options) =>
         execute(
           "workspaces.set-dictation-cleanup-minimum-characters",

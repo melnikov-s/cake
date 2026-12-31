@@ -1,3 +1,4 @@
+import { SpeechEndHealth } from "../../../src/services/dictation/SpeechEndHealth";
 import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import {
@@ -109,6 +110,7 @@ const makeBackend = Effect.fn("RpcEndpoint.test.makeBackend")(function* (
   const context = yield* Layer.buildWithScope(
     Layer.mergeAll(
       modelPresetPromptsTestLayer,
+      SpeechEndHealth.layer,
       inMemoryDeliveredMessages,
       AgentControlTestLive,
       ApplicationState.layer.pipe(Layer.provide(storage)),

@@ -28,6 +28,7 @@ import { ResourceUseStore } from "./ResourceUseStore";
 import { SignOutStore } from "./SignOutStore";
 import { WidgetPackageSettingsStore } from "./WidgetPackageSettingsStore";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
+import { SpeechEndModelSettingsStore } from "./SpeechEndModelSettingsStore";
 import { UtilityModelSettingsStore } from "./UtilityModelSettingsStore";
 import { HotkeySettingsStore } from "./HotkeySettingsStore";
 import { GlobalLabelSettingsStore } from "./GlobalLabelSettingsStore";
@@ -170,6 +171,11 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   @child get memoryRecallModel(): UtilityModelSettingsStore {
     return createStore(UtilityModelSettingsStore, { setting: "memoryRecallModel" });
   }
+  @child get speechEndModel(): SpeechEndModelSettingsStore {
+    return createStore(SpeechEndModelSettingsStore, {
+      visible: () => this.props.visible() && this.activePage === "models",
+    });
+  }
   @child get mergeQueueModel(): MergeQueueModelSettingsStore {
     return createStore(MergeQueueModelSettingsStore);
   }
@@ -268,6 +274,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
       ...settingsSectionError(this.nonChatModels.errorSection, this.nonChatModels),
       ...settingsSectionError("models", this.utilityModel),
       ...settingsSectionError("models", this.memoryRecallModel),
+      ...settingsSectionError("models", this.speechEndModel),
       ...settingsSectionError("models", this.mergeQueueModel),
       ...settingsSectionError("models", this.modelPresets),
       ...settingsSectionError(this.cakePrompts.errorSection, this.cakePrompts),
@@ -345,6 +352,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     this.resourceUse.applyApplicationState(state);
     this.utilityModel.applyApplicationState(revision, state);
     this.memoryRecallModel.applyApplicationState(revision, state);
+    this.speechEndModel.applyApplicationState(revision, state);
     this.mergeQueueModel.applyApplicationState(revision, state);
     this.nonChatModels.applyApplicationState(revision, state);
     this.modelPresets.applyApplicationState(revision, state);

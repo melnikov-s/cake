@@ -97,6 +97,10 @@ function invokeSmokeCommand(client: CakeIpcClientService, type: string, payload:
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-merge-queue-model"])(
         payload,
       ).pipe(Effect.flatMap(client.workspaces["set-merge-queue-model"]));
+    case "set-speech-end-model":
+      return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-speech-end-model"])(
+        payload,
+      ).pipe(Effect.flatMap(client.workspaces["set-speech-end-model"]));
     case "set-cake-prompts":
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-cake-prompts"])(payload).pipe(
         Effect.flatMap(client.workspaces["set-cake-prompts"]),

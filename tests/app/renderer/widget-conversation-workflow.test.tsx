@@ -14,6 +14,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { boardWidget } from "../../fixtures/board-widget";
 import { speechOutputSettings } from "../../helpers/speech-output";
+import { chosen, speechEndFixture } from "../helpers/speechEnd";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { liveMicrophone } from "./fixtures/live-microphone";
 import { runningWidgets } from "./fixtures/running-widgets";
@@ -60,7 +61,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setup({ browserHost = false, activeSession = "planning" } = {}) {
+async function setup({
+  browserHost = false,
+  activeSession = "planning",
+  speechEnd,
+}: {
+  browserHost?: boolean;
+  activeSession?: string;
+  speechEnd?: ReturnType<typeof speechEndFixture>;
+} = {}) {
   const user = liveMicrophone();
   const widgets = runningWidgets(boardWidget);
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -93,6 +102,7 @@ async function setup({ browserHost = false, activeSession = "planning" } = {}) {
       speechOutput: { synthesize, trace },
       inlineWidgets: { open: widgets.open },
       sessionChats: { prompt },
+      ...(speechEnd ? { workspaces: speechEnd.workspaces } : null),
       electron: { setFullscreenSurfaceOpen: async () => undefined },
       artifacts: {
         stateRead: async () => ({ lineageId, version: 0, value: null }),
@@ -103,6 +113,7 @@ async function setup({ browserHost = false, activeSession = "planning" } = {}) {
   });
   const { root } = fixture;
   root.speechSettingsStore.applySettings(speechOutputSettings());
+  if (speechEnd) root.settingsStore.applyApplicationState(1, speechEnd.state);
   const session = root.sessionRegistry.load("planning", "/project");
   root.sessionRegistry.load("release", "/project");
   root.navigationStore.selectProjectSession(activeSession);
@@ -690,4 +701,58 @@ describe("mute on the board", () => {
     expect(test.prompt).not.toHaveBeenCalled();
     expect(test.status()).toBeUndefined();
   });
+});
+
+it("sends a finished turn after one second, unless the user is drawing", async () => {
+  const model = speechEndFixture(async () => chosen("finished", 0.9));
+  using test = await setup({ speechEnd: model });
+  await test.press("Voice mode");
+  await test.user.say("what is this");
+  await test.user.wait(700);
+  expect(test.prompt).not.toHaveBeenCalled();
+  await test.user.wait(700);
+  expect(test.sent()).toEqual(["what is this"]);
+
+  await test.user.say("and this");
+  await test.pen.down();
+  await test.user.wait(1_500);
+  expect(test.sent()).toHaveLength(1);
+  await test.pen.up();
+  await test.user.wait(1_200);
+  expect(test.sent()[1]).toBe("and this [^1 later]");
+  expect(model.asked()).toEqual(["what is this", "and this"]);
+});
+
+it("waits for the rest of an unfinished turn, and says so", async () => {
+  const answers = [chosen("unfinished", 0.1), chosen("finished", 0.9)];
+  const model = speechEndFixture(async () => answers.shift()!);
+  using test = await setup({ speechEnd: model });
+  await test.press("Voice mode");
+  await test.user.say("move this to");
+  await test.user.wait(PAUSE_MS + 1_000);
+  expect(test.prompt).not.toHaveBeenCalled();
+  expect(test.status()).toBe("Waiting for the rest");
+  await test.user.say("the left");
+  expect(test.status()).toBe("Listening");
+  await test.user.wait(1_500);
+  expect(test.sent()).toEqual(["move this to the left"]);
+  expect(model.asked()).toEqual(["move this to", "move this to the left"]);
+});
+
+it("sends an unfinished turn after the longest wait, and a failed check after the usual pause", async () => {
+  const model = speechEndFixture(async () => chosen("unfinished", 0.1));
+  using test = await setup({ speechEnd: model });
+  await test.press("Voice mode");
+  await test.user.say("move this to");
+  await test.user.wait(4_600);
+  expect(test.prompt).not.toHaveBeenCalled();
+  await test.user.wait(900);
+  expect(test.sent()).toEqual(["move this to"]);
+
+  model.provider.mockRejectedValue(new Error("fetch failed"));
+  await test.user.say("and rename it");
+  await test.user.wait(PAUSE_MS - 500);
+  expect(test.sent()).toHaveLength(1);
+  await test.user.wait(1_000);
+  expect(test.sent()[1]).toBe("and rename it");
 });

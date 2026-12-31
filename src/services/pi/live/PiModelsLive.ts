@@ -29,7 +29,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
-import { makePiModels, PiModels } from "../PiModels";
+import { makePiModels, PiModels, type ClassificationInput } from "../PiModels";
 import { piSdkError } from "../PiSdkError";
 import type { AuthenticationInteraction as PiProviderAuthInteraction } from "../../../integration-sdk";
 import type {
@@ -638,6 +638,56 @@ export const makePiModelsLive = (agentDirectory: string) =>
         });
       });
 
+      const classify = Effect.fn("PiModelsLive.classify")(
+        function* (input: ClassificationInput) {
+          const runtime = yield* getRuntime();
+          const { provider, modelId } = input.model;
+          const model = runtime.getModelOfType("classifier", provider, modelId);
+          if (!model)
+            return yield* new PiModelCompletionError({
+              message: `Unknown classifier ${provider}/${modelId}`,
+              category: "configuration",
+            });
+          if (!runtime.hasConfiguredAuth(provider))
+            return yield* new PiModelCompletionError({
+              message: `${provider} is signed out`,
+              category: "authentication",
+            });
+          return yield* Effect.tryPromise({
+            try: async (signal) => {
+              const { answers, stopReason, errorMessage } = await runtime.classify(
+                model,
+                {
+                  state: input.state,
+                  questions: {
+                    choice: {
+                      type: "choice",
+                      instructions: input.instructions,
+                      criteria: input.choices,
+                    },
+                  },
+                },
+                { signal, maxRetries: 0 },
+              );
+              const { choice: answer } = answers;
+              if (stopReason !== "stop" || answer?.type !== "choice")
+                throw new Error(errorMessage ?? "The classifier gave no answer");
+              return { choice: answer.choice, probabilities: answer.probabilities };
+            },
+            catch: (cause) =>
+              new PiModelCompletionError({
+                message: cause instanceof Error ? cause.message : String(cause),
+                category: "completion-failed",
+              }),
+          });
+        },
+        Effect.catchTag("PiSdkError", (cause) =>
+          Effect.fail(
+            new PiModelCompletionError({ message: cause.message, category: "completion-failed" }),
+          ),
+        ),
+      );
+
       return makePiModels({
         defaults: Effect.fn("PiModelsLive.defaults")(() =>
           Effect.sync(() => {
@@ -661,6 +711,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
         logout,
         complete,
         generateImage,
+        classify,
       });
     }),
   );

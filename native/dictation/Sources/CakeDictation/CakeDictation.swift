@@ -87,8 +87,10 @@ private final class Recognition {
     return captureSpeech
   }
 
+  /// `keepsWords`: hearing nothing does not take back what was recognized before.
   private func decode(
-    atCapacity: Bool = false, endpoint: Bool = false, provisional: [Float] = []
+    atCapacity: Bool = false, endpoint: Bool = false, keepsWords: Bool = false,
+    provisional: [Float] = []
   ) async throws {
     decodedProvisional = !provisional.isEmpty
     var audio = transcript.audio + provisional
@@ -104,7 +106,7 @@ private final class Recognition {
       }
     }
     transcript.update(
-      words, atCapacity: atCapacity, endpoint: endpoint, restoresLostWords: speakerRoundId != nil)
+      words, atCapacity: atCapacity, endpoint: endpoint || keepsWords, restoresLostWords: speakerRoundId != nil)
     newSamples = 0
     decodeDue = false
   }
@@ -309,8 +311,12 @@ private final class Recognition {
     }
     let provisional = request.final ? [] : try await provisionalSpeech()
     if !provisional.isEmpty { speakerPassedSpeech = true }
-    if request.final || decodeDue || newSamples >= 12_800 || decodedProvisional || !provisional.isEmpty {
-      try await decode(endpoint: request.final || decodeDue, provisional: provisional)
+    let ends = request.final || decodeDue
+    let paused = request.flush == true && !ends
+    if ends || paused || newSamples >= 12_800 || decodedProvisional || !provisional.isEmpty {
+      try await decode(endpoint: ends, keepsWords: paused, provisional: provisional)
+      // The lookahead of an endpoint can hide a single short word, or be what reveals it.
+      if paused && transcript.text.isEmpty { try await decode(endpoint: true, provisional: provisional) }
     }
     var response: [String: Any] = ["text": transcript.text]
     if let speakerPassedSpeech { response["speakerPassedSpeech"] = speakerPassedSpeech }

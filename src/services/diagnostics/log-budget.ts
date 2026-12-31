@@ -67,7 +67,9 @@ export function logAdmission() {
       event?.startsWith("Cake landing") ||
       event === "Cake renderer lifecycle" ||
       event === "Cake startup" ||
-      event === "Saved an operation trace"
+      event === "Saved an operation trace" ||
+      // Each pause has times of its own, and only a speaking user makes them.
+      (event === "Voice mode" && fields.step === "speech-end")
     )
       return true;
     // Turning the microphone off and on again is what a person does when it does not hear them.

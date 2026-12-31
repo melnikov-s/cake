@@ -15,6 +15,8 @@ public struct AudioRequest: Decodable, Sendable {
   /// A phone recording's packets, instead of PCM. See OpusPackets.
   public let opus: String?
   public let final: Bool
+  /// The speaker has paused: recognize everything heard so far now, and keep the utterance open.
+  public let flush: Bool?
   public let settings: SpeechRecognitionSettings?
   public let vocabulary: [VocabularyEntry]?
   public let speakerRoundId: String?

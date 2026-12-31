@@ -1,3 +1,4 @@
+import { SpeechEndModel } from "../dictation/speech-end";
 import { Schema } from "effect";
 import {
   InstallIntegration,
@@ -62,6 +63,7 @@ export const SpeechInputPreferencesView = Schema.Struct({
   minimumSpeechMs: Schema.Finite,
   prerollMs: Schema.Finite,
   sendPauseSeconds: Schema.Finite,
+  unfinishedWaitSeconds: Schema.Finite,
   countdownDelaySeconds: Schema.Finite,
   maximumUtteranceSeconds: Schema.Finite,
   interruptionWords: Schema.Finite,
@@ -132,6 +134,8 @@ const modelsView = Schema.Struct({
   utilityModel: Schema.NullOr(UtilityModel),
   /** Null means the utility model. */
   memoryRecallModel: Schema.NullOr(UtilityModel),
+  /** Null means off. */
+  speechEndModel: Schema.NullOr(SpeechEndModel),
   nonChatPreferences: NonChatModelPreferences,
 });
 const speechView = Schema.Struct({ ...SpeechOutputSettings.fields, enabled: Schema.Boolean });

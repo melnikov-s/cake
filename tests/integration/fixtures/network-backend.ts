@@ -1,3 +1,4 @@
+import { SpeechEndHealth } from "../../../src/services/dictation/SpeechEndHealth";
 import { fakeSavedImages } from "../../helpers/fakes/linkedImages";
 import { AgentControlTestLive } from "../../app/helpers/agentControlTestLayer";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -336,6 +337,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     host,
     runtimes,
     SessionCatalogChanges.layer,
+    SpeechEndHealth.layer,
     SubagentCoordinatorLive.pipe(
       Layer.provideMerge(
         makeSubagentStorageLive(join(tmpdir(), `cake-test-workers-${randomUUID()}`)).pipe(

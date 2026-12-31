@@ -126,6 +126,19 @@ export class ModelCatalogStore extends Store {
     });
   }
 
+  /** Pi's classifiers that are ready to use. */
+  get classifiersByProvider() {
+    return this.groupModels(
+      this.nonChatModels.filter(
+        (model) =>
+          model.type === "classifier" &&
+          (model.integration ?? "pi") === "pi" &&
+          model.available &&
+          !model.unavailable,
+      ),
+    );
+  }
+
   get allModelsByProvider() {
     return this.groupModels([
       ...this.models.filter((model) => (model.integration ?? "pi") === "pi"),

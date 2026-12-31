@@ -77,6 +77,18 @@ export const speechInputControls = [
     description: "Quiet time after recognized speech before Cake sends it.",
   },
   {
+    key: "unfinishedWaitSeconds",
+    scope: "Voice mode only",
+    group: "Automatic send",
+    label: "Longest wait for unfinished speech",
+    min: 2,
+    max: 30,
+    step: 0.5,
+    unit: "seconds",
+    description:
+      "Used only with an end-of-speech model (Settings → Models). Cake sends after this much quiet even if you don’t seem finished.",
+  },
+  {
     key: "countdownDelaySeconds",
     scope: "Voice mode only",
     group: "Automatic send",
@@ -138,6 +150,7 @@ export const defaultSpeechInputPreferences: SpeechInputPreferences = {
   minimumSpeechMs: 200,
   prerollMs: 600,
   sendPauseSeconds: 3,
+  unfinishedWaitSeconds: 5,
   countdownDelaySeconds: 1,
   maximumUtteranceSeconds: 30,
   interruptionWords: 4,

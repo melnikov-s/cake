@@ -47,6 +47,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords: "look up past conversations history search",
           },
           {
+            label: "End-of-speech model",
+            targetId: "speech-end-model-title",
+            keywords: "voice mode finished talking pause detector classifier turn",
+          },
+          {
             label: "Merge queue model",
             targetId: "setting-merge-queue-model",
             keywords: "failed check repair batch agent",

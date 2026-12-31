@@ -142,6 +142,7 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
           temporaryDefaults: state.temporaryModelDefaults ?? [],
           utilityModel: state.utilityModel ?? null,
           memoryRecallModel: state.memoryRecallModel ?? null,
+          speechEndModel: state.speechEndModel ?? null,
           nonChatPreferences: state.nonChatModelPreferences ?? {},
         };
       }

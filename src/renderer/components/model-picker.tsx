@@ -113,6 +113,8 @@ export interface ModelPickerProps {
   onSelectPreset?(preset: ModelPreset): void;
   onClear?(): void;
   allowClear?: boolean;
+  /** What clearing does, where no model means that something is off. */
+  clearLabel?: string;
   showFastMode?: boolean;
   openPresetSettings?(): void;
   placeholder?: string;
@@ -203,6 +205,7 @@ export const ModelPicker = observer(function ModelPicker({
   onSelectPreset,
   onClear,
   allowClear = false,
+  clearLabel,
   showFastMode = true,
   openPresetSettings,
   placeholder = "Choose model",
@@ -797,7 +800,7 @@ export const ModelPicker = observer(function ModelPicker({
                         onClear?.();
                       }}
                     >
-                      Clear selection
+                      {clearLabel ?? "Clear selection"}
                     </Button>
                   )}
                   {settings.length > 0 && applyButtons}
@@ -948,7 +951,7 @@ export const ModelPicker = observer(function ModelPicker({
                     onClear();
                   }}
                 >
-                  Clear model
+                  {clearLabel ?? "Clear model"}
                 </Button>
               )}
             </>

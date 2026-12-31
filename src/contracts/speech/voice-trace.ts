@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { SpeechEndProblem, SpeechEndVerdict } from "../dictation/speech-end";
 
 /** Why voice mode ended. */
 export const VoiceExitReason = Schema.Literals([
@@ -107,6 +108,20 @@ export const VoiceTraceEvent = Schema.Union([
     step: Schema.Literal("microphone-retry"),
     attempt: Count,
     code: Schema.Literals(["ended", "busy", "engine", "connection"]),
+  }),
+  Schema.Struct({
+    ...context,
+    /** One pause in which Cake looked whether the user had finished. Times count from their last sound. */
+    step: Schema.Literal("speech-end"),
+    outcome: Schema.Literals(["sent", "resumed", "not-sent"]),
+    verdict: Schema.optionalKey(SpeechEndVerdict),
+    /** Percent that they had finished, from a classifier. */
+    probability: Schema.optionalKey(Count),
+    /** Why the usual pause decided instead. */
+    reason: Schema.optionalKey(SpeechEndProblem),
+    askedMs: Schema.optionalKey(Count),
+    answeredMs: Schema.optionalKey(Count),
+    elapsedMs: Count,
   }),
   Schema.Struct({
     ...context,

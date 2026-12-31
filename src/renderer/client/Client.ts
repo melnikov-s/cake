@@ -1,3 +1,9 @@
+import type {
+  SpeechEndAnswer,
+  SpeechEndModel,
+  SpeechEndQuestion,
+  SpeechEndStatus,
+} from "../../contracts/dictation/speech-end";
 import type { FastTrackResult, SetFastTrackInput } from "../../contracts/worktrees/fast-track";
 import type {
   AddToMergeBatchInput,
@@ -389,6 +395,16 @@ interface WorkspaceCommands {
     choice: MergeQueueModelChoice,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
+  setSpeechEndModel(
+    model: SpeechEndModel | undefined,
+    options?: ClientCommandOptions,
+  ): Promise<ApplicationState>;
+  /** Cancel it once the user goes on talking. */
+  judgeSpeechEnd(
+    question: SpeechEndQuestion,
+    options?: ClientCommandOptions,
+  ): Promise<SpeechEndAnswer>;
+  speechEndStatus(options?: ClientCommandOptions): Promise<SpeechEndStatus>;
   setDictationCleanupMinimumCharacters(
     minimumCharacters: number,
     options?: ClientCommandOptions,

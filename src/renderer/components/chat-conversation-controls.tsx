@@ -22,6 +22,7 @@ export const ChatConversationControls = observer(function ChatConversationContro
       reconnecting={selected && conversation.reconnecting}
       loadingVoice={selected && conversation.loadingVoice}
       muted={conversation.muted}
+      waitingForMore={selected && conversation.waitingForMore}
       sendProgress={selected ? conversation.sendProgress : undefined}
       onCancelSend={() => conversation.cancelPendingSend()}
       disabled={!target.canEnter()}

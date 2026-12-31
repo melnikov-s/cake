@@ -642,6 +642,48 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       expect(final.match(/local voice input in cake/gi)).toHaveLength(1);
     }, 180_000);
 
+    test("a pause shows the last words at once and leaves the utterance open", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const frame = 4096 * 4;
+      const cut = (pcm: Buffer) => {
+        let end = pcm.length;
+        while (end > 4 && Math.abs(pcm.readFloatLE(end - 4)) < 0.003) end -= 4;
+        const speech = Buffer.alloc(Math.ceil(end / frame) * frame);
+        pcm.copy(speech, 0, 0, end);
+        return speech;
+      };
+      const say = async (speech: Buffer, utteranceId = "paused") => {
+        for (let offset = 0; offset < speech.length; offset += frame)
+          await f.transcribe({
+            utteranceId,
+            pcm: speech.subarray(offset, offset + frame).toString("base64"),
+            final: false,
+          });
+        return f.transcribe({
+          utteranceId,
+          pcm: Buffer.alloc(frame).toString("base64"),
+          final: false,
+          flush: true,
+        });
+      };
+      const first = cut(
+        await syntheticSpeech(f.root, "first", "Please move the table to the kitchen"),
+      );
+      expect(await say(first)).toMatch(/table to the kitchen/i);
+      const second = cut(await syntheticSpeech(f.root, "second", "and the lamp to the bedroom"));
+      expect(await say(second)).toMatch(/table to the kitchen.*lamp to the bedroom/i);
+      const final = await f.transcribe({ utteranceId: "paused", pcm: "", final: true });
+      expect(final.match(/kitchen/gi)).toHaveLength(1);
+      expect(final).toMatch(/lamp to the bedroom/i);
+
+      // Read with an endpoint's lookahead, this word is not heard at all.
+      const lead = Buffer.alloc(8_000 * 4);
+      const word = cut(Buffer.concat([lead, await syntheticSpeech(f.root, "word", "Two.")]));
+      expect(await say(word, "word")).toMatch(/two|2/i);
+      expect(await f.transcribe({ utteranceId: "word", pcm: "", final: true })).toMatch(/two|2/i);
+    }, 180_000);
+
     test("re-decodes a sentence across a long thinking pause without freezing a false sentence ending", async () => {
       await using f = await fixture();
       await f.worker.ready;

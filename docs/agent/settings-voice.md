@@ -9,6 +9,8 @@ At the user's request, update with {action:"voice-submit",enabled:true,phrase:"s
 speech-input-number uses key/value (for example minimumSpeechMs:250) with the UI's bounds, rounding and coupled limits; read effective values. short-commands uses enabled; reset-speech-input restores defaults; processing uses mode:raw|utility.
 These use the UI authority and durable window snapshot. Voice-submit changes seal pending speech/restart capture; recognition tuning affects subsequent generations. Filters apply live.
 
+The model that judges whether the user has finished talking in voice mode is a backend setting, models.speechEnd (null is off). Its longest wait is the speech-input-number key unfinishedWaitSeconds.
+
 ## Submission matching
 
 Submission commands must be the entire finalized recognized utterance. Quiet separation is 1.5 seconds rounded up to 256ms audio frames, not punctuation. Starting capture/editing the draft starts a fresh utterance with no extra leading wait; resumed speech restarts the quiet countdown.

@@ -20,6 +20,10 @@ private func decodesMonoFloat32Audio() throws {
   let value = try request([0, 0.5, -0.5, 1, -1], final: true)
   try check(value.samples() == [0, 0.5, -0.5, 1, -1], "Float32 samples round trip")
   try check(value.final, "Final request flag survives decoding")
+  try check(value.flush == nil, "A request need not flush")
+  let paused = try AudioRequest.decode(
+    "{\"utteranceId\":\"focus-1\",\"pcm\":\"\",\"final\":false,\"flush\":true}")
+  try check(paused.flush == true && !paused.final, "A flush leaves the utterance open")
   try check(request([]).samples().isEmpty, "Empty final flush is valid")
 }
 

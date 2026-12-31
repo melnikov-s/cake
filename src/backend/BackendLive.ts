@@ -1,3 +1,4 @@
+import { SpeechEndHealth } from "../services/dictation/SpeechEndHealth";
 import { makeAppearanceStorageLive } from "../services/storage/AppearanceStorage";
 import { makeAutomationNotesLive } from "../services/storage/AutomationNotes";
 import { makeStateOwnershipLive } from "../services/storage/StateOwnership";
@@ -294,6 +295,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     makeGeneratedImagesLive(paths.generatedImages),
     SessionCatalogChanges.layer,
     CakeChatComposerPresence.layer,
+    SpeechEndHealth.layer,
   ).pipe(Layer.provide(BootstrapLive));
 
   const ModelsLive = makePiModelsLive(paths.piAgent);
