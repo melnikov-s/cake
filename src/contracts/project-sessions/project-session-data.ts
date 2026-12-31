@@ -286,5 +286,7 @@ export class ProjectSessionError extends Schema.TaggedError<ProjectSessionError>
     message: Schema.String,
     /** Set when no session has this ID, so a caller can say so in its own words. */
     missing: Schema.optional(Schema.Literal(true)),
+    /** The agent may have taken the message although sending it failed. */
+    acceptanceUnknown: Schema.optional(Schema.Literal(true)),
   },
 ) {}

@@ -58,6 +58,9 @@ export const asError = (operation: string) =>
             : error instanceof Error
               ? error.message
               : String(error),
+        ...(error instanceof SessionRuntimeError && error.acceptanceUnknown
+          ? { acceptanceUnknown: true as const }
+          : null),
       }),
   );
 

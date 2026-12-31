@@ -34,6 +34,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── session-families.<id>.journal
 │   ├── disk-writes.json           # Counts per file for the last day; no contents
 │   ├── recovery-intents/
+│   ├── session-launches/          # Sessions that an agent is starting, until its call has a result
 │   ├── session-bindings/          # Which integration owns each custom session, and its title
 │   ├── integration-data/<id>/     # Private to one integration; Cake never reads it
 │   ├── limited-shells/            # Programs that stop slow commands in permanent chats; made again when missing
@@ -910,6 +911,25 @@ These guarantees apply to new admissions under this implementation. Old process-
 cannot be reconstructed after they have already been lost. Queued extension commands
 and native subprocess lifetimes retain their
 separate recovery limitations; this journal does not turn them into replay-safe operations.
+
+### Session launches that Cake closed in
+
+`state/session-launches/<sha256-of-session-id>.json` holds what `sessions.create` or
+`session.create` was asked to start: the prompt, model, name, to-do and requester. Cake saves it
+before the first step and removes it when the call ends, also when the user stops the call. Git
+branch and worktree are added as they are made. If Cake quits or crashes in between, the next
+start finds the file. `sessionLaunches.resume` then does one of these:
+
+- No prompt in the recovery journal: it runs the same launch again with the same session ID. A
+  worktree whose setup had not finished is made again.
+- The prompt is in the journal: it adds only the missing to-do. The journal resumes the turn.
+- It can't tell, because the integration has no `recover`: it does not send the prompt again.
+- The launch fails: it removes the worktree, branch, session and to-do link.
+
+In each case the calling agent gets one message with the outcome, and with the session ID
+unless the launch was undone. The prompt's message ID is the session ID, so the usual receipts prevent
+a second delivery. Widgets have no chat and automation runs end with their turn, so neither gets
+a message. `sessions.fork` does not use this file.
 
 ### Private-worker restart recovery
 

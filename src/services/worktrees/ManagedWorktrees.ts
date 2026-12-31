@@ -316,6 +316,13 @@ export interface ManagedWorktreesService extends MergeBatchesService {
   readonly rebase: (
     worktreePath: string,
   ) => Effect.Effect<WorktreeRebaseOutcome, ManagedWorktreeError>;
+  /** Removes the checkout, branch and record of an unfinished creation, whichever of them exist.
+   * Only for a branch that nobody has worked on. */
+  readonly undoCreation: (
+    projectPath: string,
+    branch: string,
+    lifecycle: WorktreeLifecycle,
+  ) => Effect.Effect<void, ManagedWorktreeError>;
   readonly discard: (
     worktreePath: string,
     keepBranch: boolean,

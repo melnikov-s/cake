@@ -1,5 +1,5 @@
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
-import { Cause, DateTime, Effect, Exit } from "effect";
+import { Cause, DateTime, Effect, Exit, Option } from "effect";
 import { widgetReadsResults } from "../../contracts/widgets/widget-address";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import type { ResultDelivery } from "../../contracts/conversations/result-delivery";
@@ -20,6 +20,12 @@ import type {
   LandingHold,
   SessionRequester,
 } from "../../contracts/project-sessions/session-reporting";
+import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
+import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
+import {
+  SessionLaunchStorage,
+  type SessionLaunch,
+} from "../../services/storage/SessionLaunchStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   encodeCrossSessionMessage,
@@ -41,6 +47,169 @@ import { remoteWorkspaceIntegration } from "../../services/integrations/remoteWo
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { cakeModelCatalog } from "../model-presets/cake-model-selection";
 import { requireIntegrationModel } from "../model-presets/integration-model-control";
+
+const asCreationError = Effect.mapError(
+  (error: { readonly message: string }) =>
+    new ProjectSessionError({ operation: "createPrompted", message: error.message }),
+);
+
+/** Cake closed during the launch, so the next start finishes it. A stopped launch is over. */
+const isCutShort = (storage: SessionLaunchStorage["Service"], exit: Exit.Exit<unknown, unknown>) =>
+  storage.isClosing() && Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause);
+
+/** Does what is left of a saved launch. Each step can run again under the same session ID. */
+export const launch = Effect.fn("ProjectSessions.launch")(function* (saved: SessionLaunch) {
+  const { sessionId, purpose, resultDelivery, todoId } = saved;
+  const launches = yield* Effect.serviceOption(SessionLaunchStorage);
+  let current = saved;
+  const note = (step: Pick<SessionLaunch, "branch" | "worktreePath">) =>
+    Effect.suspend(() => {
+      current = { ...current, ...step };
+      return Option.isSome(launches) ? launches.value.update(current) : Effect.void;
+    });
+  const cutShort = (exit: Exit.Exit<unknown, unknown>) =>
+    Option.isSome(launches) && isCutShort(launches.value, exit);
+  const todoScope = todoId
+    ? yield* existingTaskScope(
+        saved.projectPath,
+        todoId,
+        saved.source?.sessionId ?? saved.requester?.sessionId,
+      ).pipe(asCreationError)
+    : undefined;
+  const association = { kind: "session" as const, sessionId, title: saved.name };
+  let started = false;
+  let attached = false;
+  return yield* Effect.gen(function* () {
+    if (todoScope && todoId)
+      attached = yield* attachExisting(todoScope, todoId, association).pipe(asCreationError);
+    const record =
+      saved.worktreeName && !saved.worktreePath
+        ? yield* managedWorktrees.create({
+            projectPath: saved.projectPath,
+            worktreeName: saved.worktreeName,
+            backgroundSetup: true,
+            onPlanned: (branch) =>
+              note({ branch }).pipe(
+                Effect.mapError(
+                  ({ operation, message }) => new ManagedWorktreeError({ operation, message }),
+                ),
+              ),
+          })
+        : undefined;
+    if (record) {
+      // Until here, a restart makes the worktree again: its setup commands can have stopped halfway.
+      yield* (yield* ManagedWorktrees).awaitSetup(record.worktreePath);
+      yield* note({ worktreePath: record.worktreePath }).pipe(asCreationError);
+    }
+    const workingDirectory = saved.worktreePath ?? record?.worktreePath ?? saved.projectPath;
+    if (saved.source)
+      yield* inheritTaskInputProtection(saved.source.sessionId, sessionId).pipe(asCreationError);
+    const requester =
+      saved.requester?.kind === "cake-chat" && isCakeChatSessionId(saved.requester.sessionId)
+        ? saved.requester
+        : undefined;
+    const sender = requester ?? saved.source;
+    const expectsResponse = resultDelivery !== "ignore";
+    const storage = yield* SessionFamilyStorage;
+    const parentSessionId = saved.source?.sessionId ?? requester?.sessionId;
+    if (parentSessionId)
+      yield* storage.registerParent({ sessionId, parentSessionId, projectPath: saved.projectPath });
+    if (requester)
+      yield* storage.registerSpawn({
+        sessionId,
+        projectPath: saved.projectPath,
+        workingDirectory,
+        requester,
+        ...(saved.landingHold ? { landingHold: saved.landingHold } : null),
+        ...(saved.fastTrack ? { fastTrack: true as const } : null),
+        title: saved.name,
+        reportDelivered: false,
+        resultDelivery,
+        launchedAt: DateTime.formatIso(yield* DateTime.now),
+        // Without an initial obligation there is no handoff to wait for or recover.
+        handoffSettled: !expectsResponse,
+      });
+    const text = sender
+      ? encodeCrossSessionMessage(saved.prompt, {
+          version: 1,
+          messageId: sessionId,
+          threadId: sessionId,
+          sequence: 1,
+          expectsResponse,
+          resultDelivery,
+          sender: { sessionId: sender.sessionId, title: sender.title, kind: sender.kind },
+        })
+      : saved.prompt;
+    yield* projectSessionOperations
+      .start(
+        {
+          sessionId,
+          purpose,
+          workingDirectory,
+          projectPath: saved.projectPath,
+          text,
+          attachments: [...saved.attachments],
+          renderUserMessageAsMarkdown: saved.markdown,
+          name: saved.name.slice(0, SESSION_TITLE_MAX_LENGTH),
+          configuration: saved.model,
+        },
+        () => {
+          started = true;
+        },
+      )
+      .pipe(
+        Effect.onExit((exit) =>
+          !sender || !expectsResponse || Exit.isSuccess(exit) || cutShort(exit)
+            ? Effect.void
+            : Effect.gen(function* () {
+                if ((yield* storage.state()).turns.some((turn) => turn.sessionId === sessionId))
+                  return;
+                yield* storage.recordTurn({
+                  sessionId,
+                  senderSessionId: sender.sessionId,
+                  turnId: sessionId,
+                  requestMessageId: sessionId,
+                  threadId: sessionId,
+                  reported: false,
+                  resultDelivery,
+                  outcome: Cause.hasInterrupts(exit.cause) ? "aborted" : "failed",
+                  ...(!Cause.hasInterrupts(exit.cause)
+                    ? {
+                        report: {
+                          outcome: "failed" as const,
+                          text: Cause.pretty(exit.cause).slice(0, 100_000),
+                        },
+                      }
+                    : null),
+                });
+              }),
+        ),
+      );
+    // Reuse the Project's automatic owner (or an explicit owner that won admission).
+    // Global fallback bookkeeping must never create a second owner for the same session.
+    if (requester?.sessionId === CAKE_CHAT_SESSION_ID)
+      yield* ensureSessionTodo(CAKE_CHAT_TODO_SCOPE, sessionId, saved.name, saved.prompt);
+    return {
+      ok: true as const,
+      command: "sessions.create" as const,
+      workspacePath: workingDirectory,
+      sessionId,
+      deepLink: sessionLink(sessionId),
+      title: saved.name,
+      status: "started" as const,
+      ...(record ? { managedWorktree: record } : null),
+      ...(saved.landingHold ? { landingHold: saved.landingHold } : null),
+      ...(saved.fastTrack ? { fastTrack: true as const } : null),
+      ...(todoId ? { todoId } : null),
+    };
+  }).pipe(
+    Effect.onExit((exit) =>
+      !started && attached && Exit.isFailure(exit) && !cutShort(exit) && todoScope && todoId
+        ? detachAdmission(todoScope, todoId, association).pipe(Effect.orDie)
+        : Effect.void,
+    ),
+  );
+});
 
 /** One backend admission for independent sessions; presentation is never part of creation. */
 export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(function* (input: {
@@ -147,157 +316,66 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       (error) => new ProjectSessionError({ operation: "createPrompted", message: error.message }),
     ),
   );
-  const { todoId, todoScope } = yield* Effect.gen(function* () {
-    const todoId =
-      input.todoId ??
-      (input.source && !input.newTodo
-        ? yield* inheritedTodo(input.projectPath, input.source.sessionId)
-        : undefined);
-    const todoScope = todoId
-      ? yield* existingTaskScope(
-          input.projectPath,
-          todoId,
-          input.source?.sessionId ?? input.requester?.sessionId,
-        )
-      : undefined;
-    return { todoId, todoScope };
-  }).pipe(
-    Effect.mapError(
-      (error) => new ProjectSessionError({ operation: "createPrompted", message: error.message }),
-    ),
-  );
-  const association = { kind: "session" as const, sessionId, title: input.name };
-  let started = false;
-  let attached = false;
-  return yield* Effect.gen(function* () {
-    if (todoScope && todoId)
-      attached = yield* attachExisting(todoScope, todoId, association).pipe(
-        Effect.mapError(
-          (error) =>
-            new ProjectSessionError({ operation: "createPrompted", message: error.message }),
-        ),
-      );
-    const record = input.worktreeName
-      ? yield* managedWorktrees.create({
-          projectPath: input.projectPath,
-          worktreeName: input.worktreeName,
-          backgroundSetup: true,
-        })
-      : undefined;
-    const workingDirectory = record?.worktreePath ?? input.projectPath;
-    if (input.source)
-      yield* inheritTaskInputProtection(input.source.sessionId, sessionId).pipe(
-        Effect.mapError(
-          (error) =>
-            new ProjectSessionError({ operation: "createPrompted", message: error.message }),
-        ),
-      );
-    const requester =
-      input.requester?.kind === "cake-chat" && isCakeChatSessionId(input.requester.sessionId)
-        ? input.requester
-        : undefined;
-    const sender = requester ?? input.source;
-    const resultDelivery =
+  const todoId =
+    input.todoId ??
+    (input.source && !input.newTodo
+      ? yield* inheritedTodo(input.projectPath, input.source.sessionId).pipe(asCreationError)
+      : undefined);
+  const saved: SessionLaunch = {
+    sessionId,
+    projectPath: input.projectPath,
+    purpose,
+    name: input.name,
+    prompt: initialPrompt,
+    attachments: input.attachments ?? [],
+    markdown: input.markdown !== false,
+    model: input.model,
+    resultDelivery:
       input.resultDelivery ??
-      (purpose === "user" || fromWidget ? "ignore" : review ? "reply" : "notification");
-    const expectsResponse = resultDelivery !== "ignore";
-    const storage = yield* SessionFamilyStorage;
-    const parentSessionId = input.source?.sessionId ?? requester?.sessionId;
-    if (parentSessionId)
-      yield* storage.registerParent({ sessionId, parentSessionId, projectPath: input.projectPath });
-    if (requester)
-      yield* storage.registerSpawn({
-        sessionId,
-        projectPath: input.projectPath,
-        workingDirectory,
-        requester,
-        ...(input.landingHold ? { landingHold: input.landingHold } : null),
-        ...(input.fastTrack ? { fastTrack: true as const } : null),
-        title: input.name,
-        reportDelivered: false,
-        resultDelivery,
-        launchedAt: DateTime.formatIso(yield* DateTime.now),
-        // Without an initial obligation there is no handoff to wait for or recover.
-        handoffSettled: !expectsResponse,
-      });
-    const text = sender
-      ? encodeCrossSessionMessage(initialPrompt, {
-          version: 1,
-          messageId: sessionId,
-          threadId: sessionId,
-          sequence: 1,
-          expectsResponse,
-          resultDelivery,
-          sender: { sessionId: sender.sessionId, title: sender.title, kind: sender.kind },
-        })
-      : initialPrompt;
-    yield* projectSessionOperations
-      .start(
-        {
-          sessionId,
-          purpose,
-          workingDirectory,
-          projectPath: input.projectPath,
-          text,
-          attachments: [...(input.attachments ?? [])],
-          renderUserMessageAsMarkdown: input.markdown !== false,
-          name: input.name.slice(0, SESSION_TITLE_MAX_LENGTH),
-          configuration: input.model,
-        },
-        () => {
-          started = true;
-        },
-      )
+      (purpose === "user" || fromWidget ? "ignore" : review ? "reply" : "notification"),
+    ...(todoId ? { todoId } : null),
+    ...(input.source ? { source: input.source } : null),
+    ...(input.requester ? { requester: input.requester } : null),
+    ...(input.landingHold ? { landingHold: input.landingHold } : null),
+    ...(input.fastTrack ? { fastTrack: true as const } : null),
+    ...(input.worktreeName ? { worktreeName: input.worktreeName } : null),
+  };
+  const launches = yield* Effect.serviceOption(SessionLaunchStorage);
+  if (Option.isNone(launches)) return yield* launch(saved);
+  const storage = launches.value;
+  // The caller lost the result of its call, so it can make the same call again.
+  const twin = (yield* storage.interrupted().pipe(asCreationError)).find(
+    (item) =>
+      item.failure === undefined &&
+      item.source?.sessionId === saved.source?.sessionId &&
+      item.name === saved.name &&
+      item.prompt === saved.prompt,
+  );
+  if (twin)
+    return yield* new ProjectSessionError({
+      operation: "createPrompted",
+      message: `Nothing was started: Cake restarted during your earlier call for this session, and is finishing that one as session ${twin.sessionId}. A message tells you how it ended.`,
+    });
+  return yield* Effect.uninterruptibleMask((restore) =>
+    storage
+      .begin(saved)
       .pipe(
-        Effect.onExit((exit) =>
-          !sender || !expectsResponse || Exit.isSuccess(exit)
-            ? Effect.void
-            : Effect.gen(function* () {
-                if ((yield* storage.state()).turns.some((turn) => turn.sessionId === sessionId))
-                  return;
-                yield* storage.recordTurn({
-                  sessionId,
-                  senderSessionId: sender.sessionId,
-                  turnId: sessionId,
-                  requestMessageId: sessionId,
-                  threadId: sessionId,
-                  reported: false,
-                  resultDelivery,
-                  outcome: Cause.hasInterrupts(exit.cause) ? "aborted" : "failed",
-                  ...(!Cause.hasInterrupts(exit.cause)
-                    ? {
-                        report: {
-                          outcome: "failed" as const,
-                          text: Cause.pretty(exit.cause).slice(0, 100_000),
-                        },
-                      }
-                    : null),
-                });
-              }),
+        asCreationError,
+        Effect.andThen(
+          restore(launch(saved)).pipe(
+            Effect.onExit((exit) =>
+              isCutShort(storage, exit)
+                ? Effect.void
+                : storage
+                    .remove(sessionId)
+                    .pipe(
+                      Effect.catch((error) =>
+                        Effect.logError("Could not remove a finished session launch", error),
+                      ),
+                    ),
+            ),
+          ),
         ),
-      );
-    // Reuse the Project's automatic owner (or an explicit owner that won admission).
-    // Global fallback bookkeeping must never create a second owner for the same session.
-    if (requester?.sessionId === CAKE_CHAT_SESSION_ID)
-      yield* ensureSessionTodo(CAKE_CHAT_TODO_SCOPE, sessionId, input.name, input.initialPrompt);
-    return {
-      ok: true as const,
-      command: "sessions.create" as const,
-      workspacePath: workingDirectory,
-      sessionId,
-      deepLink: sessionLink(sessionId),
-      title: input.name,
-      status: "started" as const,
-      ...(record ? { managedWorktree: record } : null),
-      ...(input.landingHold ? { landingHold: input.landingHold } : null),
-      ...(input.fastTrack ? { fastTrack: true as const } : null),
-      ...(todoId ? { todoId } : null),
-    };
-  }).pipe(
-    Effect.onExit((exit) =>
-      !started && attached && Exit.isFailure(exit) && todoScope && todoId
-        ? detachAdmission(todoScope, todoId, association).pipe(Effect.orDie)
-        : Effect.void,
-    ),
+      ),
   );
 });

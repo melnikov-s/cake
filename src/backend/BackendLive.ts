@@ -119,6 +119,11 @@ import { WorktreeLandingCoordinatorLive } from "../services/worktrees/WorktreeLa
 import { loadReviewSessionProjection } from "../services/pi/runtime/sidecar-runtime";
 import { BootstrapLive } from "../main/BootstrapLive";
 import { initializeBackend } from "./initializeBackend";
+import * as sessionLaunches from "../domain/project-sessions/sessionLaunches";
+import {
+  makeSessionLaunchStorageLive,
+  SessionLaunchStorage,
+} from "../services/storage/SessionLaunchStorage";
 import { makeBackendRecoveryLive } from "../services/startup/BackendRecovery";
 import * as localMcp from "../domain/mcp/localMcp";
 import { LocalMcpServer } from "../services/local-mcp/LocalMcpServer";
@@ -266,6 +271,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     AutomationRecords.layer.pipe(Layer.provide(automationStorage)),
     AutomationEvents.layer,
     makeRuntimeRecoveryStorageLive(paths.state),
+    makeSessionLaunchStorageLive(paths.state),
     makeDesktopChatStorageLive(paths.state),
     makeSubagentStorageLive(paths.state),
     makeSessionCoordinationStorageLive(join(paths.state, "session-coordination.json")),
@@ -492,6 +498,9 @@ export const makeBackendLive = <HostServices, HostError>(
       const recovery = yield* RuntimeRecoveryStorage;
       const coordination = yield* SessionCoordination;
       const workers = yield* SubagentStorage;
+      const launches = yield* SessionLaunchStorage;
+      // This runs before the sessions close, which interrupts the calls of their agents.
+      yield* Effect.addFinalizer(() => launches.close);
       // Missing/corrupt recovery evidence must never be interpreted as no
       // unfinished work. Keep the app usable, but start no automatic work or
       // orphan-abort reconciliation until all recovery authorities can be read.
@@ -504,6 +513,7 @@ export const makeBackendLive = <HostServices, HostError>(
               .list()
               .pipe((effect) => startupDiagnostics.measure("recovery-records-list", effect)),
             workers.list(),
+            launches.interrupted(),
           ]),
         )
         .pipe(Effect.result);
@@ -520,6 +530,9 @@ export const makeBackendLive = <HostServices, HostError>(
         sessionId: string,
         turnId?: string,
       ) {
+        // Its prompt can still go out, or be reported as undone.
+        if ((yield* launches.interrupted()).some((launch) => launch.sessionId === sessionId))
+          return true;
         const binding = yield* bindings.get(sessionId);
         if (binding)
           return (
@@ -552,6 +565,13 @@ export const makeBackendLive = <HostServices, HostError>(
         runtimeRecovery.initialize().pipe(Effect.orDie),
       );
       yield* startupDiagnostics.measure("subagent-resume-workers", resumeWorkers);
+      // After the callers go on, so that they can be told. A worktree's setup can take minutes.
+      yield* sessionLaunches.resume().pipe(
+        Effect.catch((error) =>
+          Effect.logError("Interrupted session launches were not finished", error),
+        ),
+        Effect.forkScoped,
+      );
       yield* sessionFamilies.runWorker.pipe(Effect.forkScoped);
       yield* autoMerge.runPass().pipe(
         Effect.catch((error) => Effect.logError("Auto-merge pass failed", error)),

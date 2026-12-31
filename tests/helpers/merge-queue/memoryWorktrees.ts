@@ -845,6 +845,7 @@ export const memoryWorktrees = (
         land,
         cancelLanding: () => unstubbed("ManagedWorktrees.cancelLanding"),
         rebase,
+        undoCreation: () => unstubbed("ManagedWorktrees.undoCreation"),
         discard: () => unstubbed("ManagedWorktrees.discard"),
         cleanupResolved,
         inspectResolvedCleanup: () => unstubbed("ManagedWorktrees.inspectResolvedCleanup"),

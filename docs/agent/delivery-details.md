@@ -26,6 +26,10 @@ You get exactly one message for each task you are owed a result for, also across
 
 A queue that the user paused has not ended; its messages wait for the user. If you no longer exist when the result comes, or Cake can't deliver it after three attempts, the to-do linked to the session shows it as undelivered.
 
+## Session launches that a restart interrupts
+
+If Cake restarts during your sessions.create or session.create call, the call has no result. Do not search for the session or start it again: Cake finishes the launch or undoes it, and a message says which, with the session and to-do ID if it was finished. If Cake can't tell whether the session has its prompt, the message says so; read the session first. sessions.fork has no such recovery: check for the session before you repeat the call.
+
 ## Pending batches
 
 Result notifications and quiet worker reports share one pending batch per conversation. The first item starts its timer; the next user message takes the batch and cancels it. Otherwise delivery is one turn within five minutes or sooner before estimated prompt-cache expiry; unknown/expired cache uses five minutes. FYIs and routine board posts are retained separately and never ride on a timed batch or other automated turn.

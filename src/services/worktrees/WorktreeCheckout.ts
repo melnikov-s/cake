@@ -383,5 +383,13 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
 
     return yield* restore(worktreePath);
   });
-  return { factsOf, removeCheckout, runSetup, createRecord, restoreResolved };
+  return {
+    factsOf,
+    checkoutForBranch,
+    removeCheckout,
+    runSetup,
+    createRecord,
+    rollbackCreation,
+    restoreResolved,
+  };
 });

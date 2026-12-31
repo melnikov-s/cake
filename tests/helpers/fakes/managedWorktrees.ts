@@ -19,6 +19,7 @@ const neutralManagedWorktrees = (): Service => ({
   land: () => unstubbed("ManagedWorktrees.land"),
   cancelLanding: () => Effect.void,
   rebase: () => unstubbed("ManagedWorktrees.rebase"),
+  undoCreation: () => unstubbed("ManagedWorktrees.undoCreation"),
   discard: () => unstubbed("ManagedWorktrees.discard"),
   cleanupResolved: () => Effect.succeed(false),
   inspectResolvedCleanup: () => Effect.succeed(false),

@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { screen, waitFor } from "@testing-library/react";
@@ -8,8 +10,10 @@ import { ArtifactLineageId } from "../../src/contracts/artifacts/artifact-lineag
 import type { ArtifactRuntimeDescriptor } from "../../src/contracts/artifacts/artifact-runtime-descriptor";
 import type { JsonObject } from "../../src/contracts/serialization/json-contract";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
+import * as ledger from "../../src/services/diagnostics/disk-write-ledger";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
 import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStorageLive";
+import { readStateDocument } from "../helpers/state-document";
 import { connectClient } from "../integration/fixtures/network-client";
 import { composer, finish, inProjectChat, match, received, run, search } from "./harness/memory";
 import { openCakeChat, openProjectChat, openSettings } from "./harness/navigation";
@@ -222,6 +226,35 @@ it("reads another project's memory and uses a session from a view without a chat
   expect(await call("sessions.info", lock)).toMatchObject({
     session: { projectPath: cake.folders.project("north") },
   });
+});
+
+it("recovers a widget launch without addressing a result to the widget", async () => {
+  const cake = await startCake({ files: withWidget() });
+  const call = await openWidget(cake);
+  const input = {
+    workspacePath: cake.folders.project(),
+    name: "Gate",
+    initialPrompt: "Is it shut?",
+  };
+  await expect(call("sessions.create", { ...input, resultDelivery: "reply" })).rejects.toThrow(
+    /no chat that a result could wake/,
+  );
+  const writes = vi.spyOn(ledger, "countDiskWrite");
+  onTestFinished(() => void writes.mockRestore());
+  const { sessionId } = Schema.decodeUnknownSync(Created)(await call("sessions.create", input));
+  const [file, content] = writes.mock.calls.find(([path]) =>
+    dirname(path).endsWith("session-launches"),
+  )!;
+  expect(JSON.parse(String(content)).data).toMatchObject({ sessionId, resultDelivery: "ignore" });
+  (await cake.model.nextTurn()).say("Yes.").end();
+  await waitFor(async () =>
+    expect(await call("sessions.info", { sessionId })).toMatchObject({ status: "idle" }),
+  );
+  // As if Cake closed after admission but before removing the launch record.
+  await cake.restart(() => writeFile(file, content));
+  await vi.waitFor(() => expect(existsSync(file)).toBe(false));
+  const families = await readStateDocument(join(cake.folders.state, "session-families.json"));
+  expect(families.data.passiveNotices ?? []).toEqual([]);
 });
 
 it("does the same in a scheduled handler, and still can't do what is kept from widgets", async () => {

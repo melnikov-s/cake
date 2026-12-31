@@ -156,6 +156,7 @@ function services(options: {
     cancelLanding: (_workspacePath, _operationId, onlyIfQueued) =>
       options.cancel?.(onlyIfQueued) ?? Effect.sync(() => void options.events.push("cancel")),
     rebase: () => (options.rebase ? Effect.sync(options.rebase) : Effect.fail(failure("rebase"))),
+    undoCreation: () => Effect.fail(failure("undoCreation")),
     discard: () => Effect.fail(failure("discard")),
     cleanupResolved: () => Effect.fail(failure("cleanupResolved")),
     inspectResolvedCleanup: () => Effect.fail(failure("inspectResolvedCleanup")),

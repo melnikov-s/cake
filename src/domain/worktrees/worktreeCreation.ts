@@ -30,6 +30,8 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
   backgroundSetup = false,
   /** Makes the merge queue's own checkout, for merging into this branch. */
   mergeTarget?: string,
+  /** Runs before Git creates the branch. */
+  onPlanned?: (branch: string) => Effect.Effect<void, ManagedWorktreeError>,
 ) {
   const worktrees = yield* ManagedWorktrees;
   const invalid = (message: string) =>
@@ -139,6 +141,7 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
       };
       if (parent) Object.assign(plan, { parentWorktreePath: parent.worktreePath });
       if (mergeTarget) Object.assign(plan, { mergeBatch: true });
+      if (onPlanned) yield* onPlanned(plan.branch);
       return plan;
     },
     Effect.mapError((cause) => invalid(cause.message)),

@@ -129,7 +129,8 @@ export const ManagedWorktreesLive: Layer.Layer<
       mutateRecords,
       updateRecord,
     );
-    const { factsOf, removeCheckout, runSetup, createRecord } = checkout;
+    const { factsOf, checkoutForBranch, removeCheckout, runSetup, createRecord, rollbackCreation } =
+      checkout;
 
     const landingQueue = yield* makeWorktreeLandingQueue(repositoryIdentity);
     const { landingState, acquireLanding, cancelLandingInternal } = landingQueue;
@@ -785,6 +786,33 @@ export const ManagedWorktreesLive: Layer.Layer<
                   : ({ outcome: "rebased" } as const);
               }),
             );
+          }),
+        ),
+      ),
+      undoCreation: Effect.fn("ManagedWorktrees.undoCreation")((projectPath, branch, lifecycle) =>
+        mapError(
+          "ManagedWorktrees.undoCreation",
+          Effect.gen(function* () {
+            const registered = path.resolve(projectPath);
+            const root = yield* fileSystem.realPath(yield* repositoryRoot(projectPath));
+            const record = (yield* Ref.get(recordsRef)).find(
+              (entry) => entry.projectPath === registered && entry.branch === branch,
+            );
+            const subpath = (yield* git(registered, "rev-parse", "--show-prefix"))
+              .trim()
+              .replace(/\/+$/, "");
+            const facts = {
+              projectPath: registered,
+              branch,
+              baseBranch: record?.baseBranch ?? "",
+              baseCommit: record?.baseCommit ?? "",
+              checkoutPath: "",
+              worktreePath: "",
+            };
+            yield* rollbackCreation(root, facts, subpath, lifecycle);
+            const left = yield* checkoutForBranch(registered, branch);
+            if (left) return yield* internalError(`Cake could not remove the worktree at ${left}`);
+            if (record) yield* publish(record.worktreePath);
           }),
         ),
       ),

@@ -75,6 +75,8 @@ export const create = Effect.fn("ManagedWorktrees.create")(function* (input: {
   readonly worktreeName?: string;
   readonly firstUserMessage?: string;
   readonly backgroundSetup?: boolean;
+  /** Runs before Git creates the branch. */
+  readonly onPlanned?: (branch: string) => Effect.Effect<void, ManagedWorktreeError>;
 }) {
   yield* requireAllowed(input.projectPath);
   const state = yield* getState();
@@ -94,12 +96,23 @@ export const create = Effect.fn("ManagedWorktrees.create")(function* (input: {
     worktreeName,
     settings,
     input.backgroundSetup,
+    undefined,
+    input.onPlanned,
   );
   const access = yield* ProjectAccess;
   yield* access
     .allow(record.worktreePath)
     .pipe(Effect.mapError((cause) => policyError("ManagedWorktrees.create", cause)));
   return record;
+});
+
+/** Undoes `create`, also one that Cake closed in. */
+export const undoCreation = Effect.fn("ManagedWorktrees.undoCreation")(function* (
+  projectPath: string,
+  branch: string,
+) {
+  const { lifecycle } = yield* worktreeLifecycle.forProject(projectPath);
+  yield* (yield* ManagedWorktrees).undoCreation(projectPath, branch, lifecycle);
 });
 
 export const discard = Effect.fn("ManagedWorktrees.discard")(function* (
