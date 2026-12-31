@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { backendBundle } from "./fixtures/backend-bundle";
 import { unexpectedNodeStderr } from "./fixtures/node-stderr";
+import { fixtureCakeCall } from "../electron/fixtures/fixture-model";
 import {
   readOnlySubagentSystemPrompt,
   subagentSystemPrompt,
@@ -17,6 +18,17 @@ const backend = backendBundle("restart-backend");
 const workerPromptMarkers = [subagentSystemPrompt(), readOnlySubagentSystemPrompt()].map(
   (prompt) => prompt.split("\n")[0] ?? prompt,
 );
+/** The parent's turn that a worker's report started, before the parent did anything with it. */
+const receivesReport = (body: string) => {
+  const { messages, tools } = JSON.parse(body) as {
+    messages: { role: string; content: unknown }[];
+    tools?: unknown[];
+  };
+  return (
+    Boolean(tools?.length) &&
+    JSON.stringify(messages.at(-1)?.content).includes("Background subagent complete:")
+  );
+};
 const chunk = (text: string, stop = false) =>
   `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: stop ? "stop" : null }] })}\n\n`;
 
@@ -50,6 +62,7 @@ it.each([
     let requests = 0;
     let workerRequests = 0;
     let parentHeld = false;
+    let unseenQuestions = 0;
     let finishWorker = () => {};
     const server = createServer((request, response) => {
       let body = "";
@@ -63,6 +76,7 @@ it.each([
         // Identify the worker, never assume the second HTTP request is its turn.
         const workerRequest = workerPromptMarkers.some((marker) => body.includes(marker));
         const busyParent = body.includes("Keep the parent busy while the worker completes");
+        if (body.includes("neither showed nor flagged these reports")) unseenQuestions++;
         if (workerRequest && ++workerRequests === 1 && !neverStarted) {
           if (shutdown === "uncertain tool") {
             response.write(
@@ -84,6 +98,12 @@ it.each([
           parentHeld = true;
           response.write(chunk("Parent is busy"));
           finishWorker();
+        } else if (surface === "worker-global" && !workerRequest && receivesReport(body)) {
+          // Without this decision Cake asks about the report in one more turn. The backend can exit
+          // before that turn ends, and its next start then rightly runs it again.
+          response.end(
+            fixtureCakeCall("report-progress", { command: "messages.no-result", input: {} }),
+          );
         } else {
           response.write(
             chunk(
@@ -350,6 +370,7 @@ it.each([
       });
       expect(again.stdout).toContain('"status":"complete","disposition":"notified"');
       expect(requests).toBe(expectedRequests);
+      expect(unseenQuestions).toBe(0);
       if (shutdown === "uncertain tool")
         expect(await readFile(join(root, "mutation-count"), "utf8")).toBe("1");
     } finally {
