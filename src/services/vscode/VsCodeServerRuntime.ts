@@ -40,7 +40,8 @@ export const VSCODE_SERVER_IDLE_TTL = "3 minutes";
 const MAX_RUNNING_SERVERS = 3;
 const START_TIMEOUT = 45_000;
 const STOP_TIMEOUT = 2_000;
-const COMPANION_START_TIMEOUT = 5_000;
+/** On a slow Mac the first start after an installation takes longer than five seconds. */
+const COMPANION_START_TIMEOUT = 45_000;
 const COMPANION_SCRIPT_TIMEOUT = 30_000;
 const COMPANION_REQUEST_TIMEOUT = 5_000;
 const NETWORK_EDITOR_REQUIREMENT =
