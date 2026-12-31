@@ -39,8 +39,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 /** The transcript list finishes its scroll settling in animation frames and may then arm a 2s
- * fallback timer. Run pending frames on real time before faking timers, so that list timer
- * never lands in assertions about conversation-mode timers. */
+ * fallback timer. Let those frames run before checking conversation-mode timers. */
 function settleTranscriptFrames() {
   return act(
     () =>
@@ -1751,8 +1750,10 @@ describe("Project Session conversation mode", () => {
     expect(f.prompt).toHaveBeenCalledTimes(1);
     expect(f.release).toHaveBeenCalledTimes(releases);
     expect(f.microphone.open).toHaveBeenCalledTimes(1);
-    // The transcript list settles its row order shortly after updates (<1s).
-    await act(async () => vi.advanceTimersByTimeAsync(600));
+    // The fresh prompt scrolls the transcript. Its final frame starts Legend List's
+    // one-second wheel listener reset. A leaked speech timer would still have two seconds left.
+    await settleTranscriptFrames();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
   });

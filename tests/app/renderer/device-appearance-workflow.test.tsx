@@ -303,6 +303,8 @@ it("keeps the schedule in one piece, and lets the phone's own mode end one that 
   expect(phone.changedHere()).toEqual(["Dynamic Theme"]);
   act(() => mac.appearance.setDarkTime("end", "05:00"));
   await waitFor(() => expect(mac.appearance.darkEnd).toBe("05:00"));
+  // The Mac shows its pending edit immediately; wait for the saved schedule to reach the phone.
+  await waitFor(() => expect(phone.appearance.followed.values.darkEnd).toBe("05:00"));
   expect(phone.appearance).toMatchObject({ darkStart: "22:00", darkEnd: "23:59" });
   await phone.follow("Dynamic Theme");
   expect(phone.appearance).toMatchObject({ darkStart: "00:00", darkEnd: "05:00" });
