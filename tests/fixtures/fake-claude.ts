@@ -61,8 +61,8 @@ export interface FakeClaudeState {
   uncounted?: number;
   /** The step of a long task at which it waits for the signal `step`. */
   waitsAt?: number;
-  /** How long it takes to end a turn that a hook stopped, in milliseconds. */
-  leavesAfter?: number;
+  /** Hold a hook-stopped turn open for the user's interrupt. */
+  waitForInterruptAfterHook?: boolean;
   /** Save no notes about the system prompt, tools and skills, or save them in another format. */
   requestNotes?: "none" | "unknown";
   /** Never answer when it is given settings. */
@@ -546,8 +546,14 @@ async function afterStep(call: Fields) {
       });
     }
     if (answer.continue !== false) continue;
-    // test-time: process — Model the lifetime requested by the background job fixture.
-    await pause(limits.leavesAfter ?? 0);
+    if (limits.waitForInterruptAfterHook && turn) {
+      const { signal } = turn.controller;
+      log({ event: "hook-stopped" });
+      if (!signal.aborted)
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+    }
     throw new HookStopped(String(answer.stopReason));
   }
   for (const message of turn?.unread?.splice(0) ?? []) fold(message);

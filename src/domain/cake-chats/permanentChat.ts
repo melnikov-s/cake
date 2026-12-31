@@ -505,8 +505,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
     const rows = withQuietStart(chatRows(received), times);
     const known = new Set(rows.map(({ id }) => id));
+    // Even the repeated request hidden by sourceRows can arrive live after this snapshot,
+    // when the turn has settled and repeatsRequest no longer sees it running.
     savedMessages = new Set(
-      received.map(messageKeys()).flatMap((message) => (message?.saved ? [message.key] : [])),
+      base.parts.map(messageKeys()).flatMap((message) => (message?.saved ? [message.key] : [])),
     );
     const whole = base.historyCursor === undefined;
     const from = whole

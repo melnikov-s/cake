@@ -4270,10 +4270,12 @@ const claudeLimit = Effect.gen(function* () {
   });
   yield* stopping(yield* leaving());
   yield* fill(160_000);
-  fake.set({ window: 200_000, leavesAfter: 600 });
+  fake.set({ window: 200_000, waitForInterruptAfterHook: true });
   const steps = events("step").length;
   const ending = yield* chat.prompt("Work in 4 steps of 50000 tokens");
   yield* heard("the last step", "step", steps + 3);
+  // Earlier replies also say “Step 3 is done”. Wait for this turn's limit hook to stop Claude.
+  yield* heard("the limit hook", "hook-stopped", 1);
   yield* until(
     "the last result",
     chat.snapshot(),

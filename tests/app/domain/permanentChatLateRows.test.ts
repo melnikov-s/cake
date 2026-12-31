@@ -11,6 +11,7 @@ import type {
   CakeSessionRuntimeAcquireOptions,
   SessionRuntimeUpdate,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
+import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
 import { partsFromMessage } from "../../../src/services/pi/runtime/message-projection";
 import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -69,9 +70,20 @@ const saved = (...parts: readonly UiPart[]): SessionRuntimeUpdate => ({
 });
 
 /** How many messages and attachments the interface shows after each update of the session. */
-const counts = (updates: readonly SessionRuntimeUpdate[]) =>
+const counts = (updates: readonly SessionRuntimeUpdate[], previous?: readonly UiPart[]) =>
   withPermanentChats(
     Effect.gen(function* () {
+      if (previous)
+        yield* (yield* ChatMemoryStorage).startSource(
+          {
+            ...chat,
+            sessionId: "continued",
+            integration: "pi",
+            reason: "context-limit",
+            startedAt: 2,
+          },
+          { instructions: "", continues: "turn" },
+        );
       const done = yield* Deferred.make<void>();
       const shown = new Map<string, string>();
       const history: string[] = [];
@@ -111,7 +123,7 @@ const counts = (updates: readonly SessionRuntimeUpdate[]) =>
         .pipe(
           Effect.provide(
             fakeCakeSessionRuntimes({
-              inspect: () => Effect.succeed(snapshotOf([])),
+              inspect: () => Effect.succeed(snapshotOf(previous ?? [])),
               // SAFETY: the chat only reads and observes its session here, which is all that the fake has.
               acquire: () => Effect.succeed(handle as CakeSessionHandle),
             }),
@@ -143,6 +155,21 @@ describe("a live row that comes after its saved one", () => {
         whole,
       ]);
     }),
+  );
+
+  it.effect(
+    "shows a continued request only in its first session, even if live rows arrive after settlement",
+    () =>
+      Effect.gen(function* () {
+        const original = message(1, [image]);
+        const repeated = message(2, [image]);
+        const next = message(3, [image]);
+        const history = yield* counts(
+          [saved(...repeated.saved), ...repeated.live.map(live), ...next.live.map(live)],
+          original.saved,
+        );
+        expect(history).toEqual(["1 text, 1 attached", "2 text, 1 attached", "2 text, 2 attached"]);
+      }),
   );
 
   it.effect("keeps what the user attached twice, in one message or in two", () =>
