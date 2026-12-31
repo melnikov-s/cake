@@ -1090,6 +1090,7 @@ test("typechecks and light checks have their own lanes; tests, builds and watche
   assert.deepEqual(inLane("light"), [
     "format",
     "format:check",
+    "check:changed",
     "lint",
     "lint:electron-specs",
     "lint:knip",

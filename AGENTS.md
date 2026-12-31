@@ -31,9 +31,7 @@ Choose acceptance checks up front by behavior/risk. Scope beyond the standing pr
 
 - Use canonical `pnpm` validation scripts: they share one local queue across Cake worktrees (`pnpm validation:queue status|capacity <n>`). Wrap raw tools with `pnpm validation:run -- <command> ...`; use `pnpm test:electron:run ...` for built E2E. Never acquire `electron:run` before a gated validator. See `docs/development/agent-verification.md#shared-local-validation-lane`.
 - A task branch checks only its own change:
-  - Every change: `git add` new files, then format and lint only the changed files:
-    - `git diff --name-only --diff-filter=d --merge-base main | xargs pnpm validation:run -- oxfmt --no-error-on-unmatched-pattern`
-    - `git diff --name-only --diff-filter=d --merge-base main -- src | xargs pnpm validation:run -- oxlint --no-error-on-unmatched-pattern`
+  - Every change: `pnpm check:changed`. It formats the changed files, runs the fast lint rules of the merge check on `src` and `tests`, and takes seconds. Commit what it formats. It leaves out Knip, loading the Electron specs, and Oxlint on unchanged files.
   - Code: the test files that cover the change, `pnpm test <files>`.
   - Any TypeScript change, also in tests and scripts: `pnpm typecheck` once, when the implementation is complete, just before you declare readiness. Repeat it only after a fix that changes code, or after a rebase where the new work touches the same files. Fix every error your change causes; report one that `main` has by itself, don't fix it.
   - Styling and layout only: one `pnpm visual:capture` screenshot per changed screen instead of tests. Add one to a code change if the look changed.

@@ -299,16 +299,26 @@ check is the one exception.
 
 #### Changed files
 
-`git add` new files first, so that Git lists them. Then:
-
 ```sh
-git diff --name-only --diff-filter=d --merge-base main | xargs pnpm validation:run -- oxfmt --no-error-on-unmatched-pattern
-git diff --name-only --diff-filter=d --merge-base main -- src | xargs pnpm validation:run -- oxlint --no-error-on-unmatched-pattern
+pnpm check:changed
 ```
 
-They cover everything since the branch left `main`, committed or not. The first one
-formats the files; commit what it changes. The second one covers `src`, as `pnpm lint`
-does: `tests` and `scripts` have old lint errors.
+It covers everything since the branch left `main`: committed, uncommitted and new files. It
+always runs all three steps and fails if one of them fails:
+
+1. Oxfmt formats the changed files. Commit what it changes.
+2. `scripts/test-time.mjs` looks for real waits and live clock assertions in all of `tests`,
+   which takes 3 seconds.
+3. Oxlint checks the changed files that `pnpm lint` gives it: those in `src` and three
+   fixtures in `tests`. This takes about 10 seconds and is skipped if none of them changed.
+   The other tests and `scripts` have old Oxlint errors, so `pnpm lint` leaves them out too.
+
+These parts of `pnpm lint` run only in the merge check:
+
+- Oxlint on unchanged files, which takes minutes. A changed type or lint rule can cause an
+  error there.
+- `pnpm lint:electron-specs`, which loads every Electron spec, in about 15 seconds.
+- `pnpm lint:knip`, which looks for unused code in the whole repository, in about 10 seconds.
 
 ### Repo-wide checks
 

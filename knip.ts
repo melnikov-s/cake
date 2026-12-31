@@ -56,6 +56,7 @@ export default {
     // Forked dynamically by the Node validation-queue suite.
     "tests/fixtures/validation-queue-client.mjs",
     "tests/fixtures/validation-queue-job.mjs",
+    "tests/tooling/check-changed.test.mjs",
     "tests/tooling/effect-tooling.test.mjs",
     "tests/tooling/test-time.test.mjs",
     "tests/tooling/typecheck.test.mjs",

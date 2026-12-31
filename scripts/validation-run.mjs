@@ -6,6 +6,14 @@ import { lockCheckout } from "./checkout-lock.mjs";
 import { captureWork } from "./visual-capture/arguments.ts";
 import { isValidationRun, runInherited, runValidationCommand } from "./validation-queue.mjs";
 
+/** What `pnpm lint` gives to Oxlint. `pnpm check:changed` lints the changed files among these. */
+export const oxlintPaths = [
+  "src",
+  "tests/fixtures/scripted-integration.ts",
+  "tests/fixtures/queued-integration.ts",
+  "tests/fixtures/rich-integration.ts",
+];
+
 // One source of truth for maintained validation commands. Steps are sequential;
 // nested pnpm scripts inherit the same admission. Extra CLI args go to the final
 // step, matching the old shell-script semantics without quoting/interpolation.
@@ -44,6 +52,11 @@ export const validationCommands = {
   },
   format: { lane: "light", priority: 0, steps: [["oxfmt", "."]] },
   "format:check": { lane: "light", priority: 0, steps: [["oxfmt", "--check", "."]] },
+  "check:changed": {
+    lane: "light",
+    priority: 0,
+    steps: [["node", "scripts/check-changed.mjs"]],
+  },
   lint: {
     lane: "light",
     priority: 1,
@@ -65,14 +78,7 @@ export const validationCommands = {
     priority: 0,
     steps: [
       ["node", "scripts/test-time.mjs"],
-      [
-        "oxlint",
-        "--threads=1",
-        "src",
-        "tests/fixtures/scripted-integration.ts",
-        "tests/fixtures/queued-integration.ts",
-        "tests/fixtures/rich-integration.ts",
-      ],
+      ["oxlint", "--threads=1", ...oxlintPaths],
     ],
   },
   "lint:anti-slop:audit": { lane: "light", priority: 1, steps: [["oxlint", "--threads=1", "."]] },
@@ -123,6 +129,7 @@ export const validationCommands = {
         "--test",
         "--test-concurrency=1",
         "tests/tooling/validation-queue.test.mjs",
+        "tests/tooling/check-changed.test.mjs",
         "tests/tooling/effect-tooling.test.mjs",
         "tests/tooling/test-time.test.mjs",
         "tests/tooling/typecheck.test.mjs",
