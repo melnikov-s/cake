@@ -36,7 +36,10 @@ export class WorkspaceNavigatorStore extends Store<{
       }
     | undefined;
 }> {
-  @snapshot accessoryVisible = true;
+  /** Whether the accessory is open in Main, remembered separately for an upright and a wide window. */
+  @snapshot verticalAccessoryVisible = true;
+  @snapshot horizontalAccessoryVisible = true;
+  private orientation: "vertical" | "horizontal" = "horizontal";
   @snapshot companionTab: "chat" | WorkspaceNavigatorMode = "chat";
   @snapshot mode: WorkspaceNavigatorMode = "todos";
   /** The widget the tab is bound to; it outlives switches to other tabs. */
@@ -85,7 +88,7 @@ export class WorkspaceNavigatorStore extends Store<{
 
   private activateWidgets() {
     this.widgetActive = true;
-    this.accessoryVisible = true;
+    this.setAccessoryVisible(true);
     this.props.companionSession()?.showWorkspaceChatSidebar();
   }
 
@@ -190,6 +193,21 @@ export class WorkspaceNavigatorStore extends Store<{
       : this.accessoryVisible;
   }
 
+  setOrientation(orientation: "vertical" | "horizontal") {
+    this.orientation = orientation;
+  }
+
+  get accessoryVisible() {
+    return this.orientation === "vertical"
+      ? this.verticalAccessoryVisible
+      : this.horizontalAccessoryVisible;
+  }
+
+  private setAccessoryVisible(visible: boolean) {
+    if (this.orientation === "vertical") this.verticalAccessoryVisible = visible;
+    else this.horizontalAccessoryVisible = visible;
+  }
+
   /** Only a visible built-in session tab demands list data. */
   get sessionListMode() {
     return this.visible && !this.showingWidget && this.mode !== "todos" ? this.mode : undefined;
@@ -203,7 +221,7 @@ export class WorkspaceNavigatorStore extends Store<{
   togglePane() {
     const session = this.props.companionSession();
     if (session) session.toggleWorkspaceChatSidebar();
-    else this.accessoryVisible = !this.accessoryVisible;
+    else this.setAccessoryVisible(!this.accessoryVisible);
   }
 
   /** Selects the companion's Chat tab without opening the pane or forgetting its widget. */
@@ -243,7 +261,7 @@ export class WorkspaceNavigatorStore extends Store<{
   show(mode: WorkspaceNavigatorMode) {
     this.widgetActive = false;
     this.mode = mode;
-    this.accessoryVisible = true;
+    this.setAccessoryVisible(true);
     this.companionTab = mode;
     this.props.companionSession()?.showWorkspaceChatSidebar();
   }
@@ -256,7 +274,7 @@ export class WorkspaceNavigatorStore extends Store<{
 
   close() {
     if (this.inCompanion) this.selectCompanionChat();
-    else this.accessoryVisible = false;
+    else this.setAccessoryVisible(false);
   }
 
   widthFor(mode: ProjectSessionPresentationMode) {

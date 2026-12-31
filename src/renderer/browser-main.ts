@@ -21,6 +21,10 @@ import { observeUserActions } from "./diagnostics/user-actions";
 import { mountRootStore } from "./bootstrap/mount-root-store";
 import { startAppearance } from "./bootstrap/start-appearance";
 import { keepDeviceAppearance, savedDeviceAppearance } from "./persistence/device-appearance";
+import {
+  keepDeviceWorkspaceVisibility,
+  withDeviceWorkspaceVisibility,
+} from "./persistence/device-workspace-visibility";
 import { browserInitialSnapshot } from "./bootstrap/browser-initial-snapshot";
 import { observeBrowserThemeColor } from "./lib/browser-theme-color";
 import { isPhoneLayout } from "./lib/phone-layout";
@@ -39,6 +43,7 @@ import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
 import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
 import { observeRecordedDictation } from "./observers/recorded-dictation";
+import { observeWindowOrientation } from "./observers/window-orientation";
 import { observeTerminalEvents } from "./observers/terminal-events";
 import "streamdown/styles.css";
 import "./styles.css";
@@ -146,7 +151,7 @@ const client = makeClient(runtime, {
 });
 const rootStore = mountRootStore(
   client,
-  browserInitialSnapshot(snapshot, isPhoneLayout()),
+  browserInitialSnapshot(withDeviceWorkspaceVisibility(snapshot, localStorage), isPhoneLayout()),
   async () => tab.save(() => toSnapshot(rootStore)),
   projection,
   undefined,
@@ -160,6 +165,8 @@ const rootStore = mountRootStore(
   undefined,
   pageHasEditor(document, window.location),
 );
+// Before the address opens or closes the Workspace.
+const stopOrientation = observeWindowOrientation(rootStore);
 const { appearance } = rootStore.settingsStore;
 const saved = savedDeviceAppearance(localStorage);
 startAppearance(rootStore, snapshot, undefined);
@@ -171,6 +178,10 @@ const stopKeepingAppearance = keepDeviceAppearance(appearance, localStorage, (er
     title: "Appearance could not be saved",
     message: error instanceof Error ? error.message : String(error),
   }),
+);
+const stopKeepingWorkspaceVisibility = keepDeviceWorkspaceVisibility(
+  rootStore.workspaceNavigatorStore,
+  localStorage,
 );
 const history: BrowserHistoryStore = mount(
   createStore(BrowserHistoryStore, {
@@ -300,6 +311,8 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopApplicationState();
     stopCakeAppearance();
     stopKeepingAppearance();
+    stopKeepingWorkspaceVisibility();
+    stopOrientation();
     stopDiscussedTodos();
     stopAgentAvailability();
     stopSourceUpdate();

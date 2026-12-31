@@ -180,8 +180,9 @@ describe("startup without a saved workspace choice", () => {
       // The first rendered composer is already bound to the global conversation.
       expect(globalComposer()).toHaveProperty("value", "");
       expect(fixture.root.workspaceNavigatorStore.mode).toBe("todos");
-      expect(fixture.root.workspaceNavigatorStore.visible).toBe(true);
+      expect(fixture.root.workspaceNavigatorStore.visible).toBe(false);
       expect(fixture.root.workspaceNavigatorStore.chatWidth).toBe(376);
+      await fixture.user.click(screen.getByRole("button", { name: "Open Workspace" }));
       expect(screen.getByRole("button", { name: /^To-dos / }).getAttribute("aria-pressed")).toBe(
         "true",
       );

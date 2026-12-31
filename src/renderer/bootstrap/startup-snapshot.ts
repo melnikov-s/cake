@@ -6,6 +6,7 @@ import { withKnownPresentationModes } from "../persistence/known-presentation-mo
 import { migrateCaptureShortcut } from "../persistence/migrate-capture-shortcut";
 import { migrateNavigation } from "../persistence/migrate-navigation";
 import { migrateWorkspaceSidebarWidths } from "../persistence/migrate-workspace-sidebar-widths";
+import { migrateWorkspaceVisibility } from "../persistence/migrate-workspace-visibility";
 
 /**
  * Start with a safe Global Chat fallback. The main desktop validates the remembered workspace
@@ -18,7 +19,9 @@ export function startupSnapshot(
   const snapshot = withKnownPresentationModes(
     boundSavedHistory(
       migrateCaptureShortcut(
-        migrateWorkspaceSidebarWidths(migrateNavigation(withoutEarlierAppearance(saved ?? {}))),
+        migrateWorkspaceVisibility(
+          migrateWorkspaceSidebarWidths(migrateNavigation(withoutEarlierAppearance(saved ?? {}))),
+        ),
       ),
     ),
   );
@@ -42,12 +45,12 @@ export function startupSnapshot(
     ...snapshot,
     children: {
       ...snapshot.children,
-      // Normal launch deliberately resets accessory selection/visibility, not its size
+      // Normal launch deliberately resets the accessory's selection, not its visibility, its size
       // or any conversation data. Explicit navigation after mount remains authoritative.
       workspaceNavigatorStore: {
         state: {
           ...navigator?.state,
-          ...(keepPanel ? null : { mode: "todos", accessoryVisible: true }),
+          ...(keepPanel ? null : { mode: "todos" }),
         },
         children: navigator?.children ?? {},
       },

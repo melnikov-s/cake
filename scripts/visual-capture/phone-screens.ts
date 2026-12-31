@@ -62,6 +62,8 @@ export const phoneScreensScenario = {
     "draft",
     "draft-actions",
     "keyboard",
+    "workspace-turned",
+    "workspace-turned-back",
   ],
 } as const;
 
@@ -495,6 +497,51 @@ export async function preparePhoneScreen(page: Page, state: string) {
     if (state === "todo-open") await row.click();
     if (state === "todo-actions")
       await workspace.getByRole("button", { name: /^More actions: Speed up/ }).click();
+  } else if (state.startsWith("workspace-turned")) {
+    // Closed in this orientation and open in the other one, on a page that is really turned.
+    const upright = page.viewportSize()!;
+    const turned = { width: upright.height, height: upright.width };
+    await openProjectChat();
+    await toggle.click();
+    await expect(workspace).toHaveCount(0);
+    // What each frame shows, so that a frame with the other state fails.
+    await page.evaluate(() => {
+      const frames: string[] = [];
+      const record = () => {
+        const orientation = innerHeight >= innerWidth ? "vertical" : "horizontal";
+        const open = document.querySelector("#workspace-navigator") !== null;
+        frames.push(`${orientation} ${open ? "open" : "closed"}`);
+        requestAnimationFrame(() => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = record;
+          port2.postMessage(undefined);
+        });
+      };
+      Object.assign(window, { workspaceFrames: frames });
+      record();
+    });
+    await page.setViewportSize(turned);
+    await expect(workspace).toBeVisible();
+    if (state === "workspace-turned-back") {
+      await page.setViewportSize(upright);
+      await expect(workspace).toHaveCount(0);
+    }
+    const seen = await page.evaluate(() => [
+      ...new Set((window as unknown as { workspaceFrames: string[] }).workspaceFrames),
+    ]);
+    const first = upright.height >= upright.width ? "vertical" : "horizontal";
+    const other = first === "vertical" ? "horizontal" : "vertical";
+    expect(seen).toEqual([`${first} closed`, `${other} open`]);
+    if (state === "workspace-turned-back") {
+      // A new tab has none of this tab's state, like a Home Screen app after it was closed.
+      const tab = await page.context().newPage();
+      await tab.goto(page.url());
+      await expect(tab.locator('[data-slot="shell-workspace-toggle"]')).toBeVisible();
+      await expect(tab.locator("#workspace-navigator")).toHaveCount(0);
+      await tab.setViewportSize(turned);
+      await expect(tab.locator("#workspace-navigator")).toBeVisible();
+      await tab.close();
+    }
   } else if (state === "model-menu") {
     await openSession();
     await page.getByRole("button", { name: "Model configuration", exact: true }).click();

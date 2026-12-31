@@ -29,6 +29,7 @@ import {
 import { observeDesktopSharing } from "../observers/desktop-sharing";
 import { observeDictation } from "../observers/dictation";
 import { observeSignedInBrowsers } from "../observers/signed-in-browsers";
+import { observeWindowOrientation } from "../observers/window-orientation";
 import { observeSpeechOutput } from "../observers/speech-output";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
 import { checkpoint, WindowStatePersistence } from "../persistence/WindowStatePersistence";
@@ -158,6 +159,7 @@ async function mountDesktop(
     connection,
     connection.remote ? connection.link : undefined,
   );
+  const stopObservingOrientation = observeWindowOrientation(rootStore);
   startAppearance(rootStore, snapshot, await cakeAppearance);
   // Finish before controls, links or the first composer can select another destination.
   if (!overlay) await rootStore.restoreDesktopConversation();
@@ -288,6 +290,7 @@ async function mountDesktop(
     "pagehide",
     () => {
       stopObservingConnection();
+      stopObservingOrientation();
       stopObservingSharing();
       stopObservingSignedInBrowsers();
       stopObservingEvents();

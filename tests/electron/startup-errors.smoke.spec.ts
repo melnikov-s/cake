@@ -225,6 +225,8 @@ test("cold launch opens global To-dos instead of restoring Sessions, then opens 
       0,
     );
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
+    await expect(workspace).toHaveCount(0);
+    await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
     const todos = workspace.getByRole("button", { name: /^To-dos / });
     const sessions = workspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ });
     await expect(todos).toHaveAttribute("aria-pressed", "true");

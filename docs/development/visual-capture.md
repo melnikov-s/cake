@@ -119,7 +119,7 @@ and `--capture window` for a tooltip that extends past it.
 
 `browser-phone-screens` shows every main screen of the browser app with realistic content; capture it at
 390x844, and the chat also at 320x640, 430x932 and 844x390. `keyboard` shortens the viewport to the space above
-an iPhone keyboard; it is not a real keyboard. `message-links` shows titles and other words linked to Cake items in a paragraph, list, table and bold text, and `message-links-hover` a link's tooltip. Set `CAKE_VISUAL_PHONE_AUDIT=1` to print controls that are too
+an iPhone keyboard; it is not a real keyboard. `workspace-turned` closes the Workspace and turns an iPad-sized page, where it is open; `workspace-turned-back` turns it back. Both fail if a frame shows the state of the other orientation. `message-links` shows titles and other words linked to Cake items in a paragraph, list, table and bold text, and `message-links-hover` a link's tooltip. Set `CAKE_VISUAL_PHONE_AUDIT=1` to print controls that are too
 small to tap, cut off, or a page that scrolls sideways.
 
 `passkey-settings` shows the desktop app's passkeys: one that works beside one from an earlier address
