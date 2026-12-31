@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect, FiberMap, Layer, Schedule, SubscriptionRef } from "effect";
+import { Context, Effect, FiberMap, Layer, Schedule, SubscriptionRef } from "effect";
 import { describe, expect, vi } from "vitest";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -12,8 +12,10 @@ import { defaultProjectSettings } from "../../../src/contracts/application/appli
 import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import * as mergeQueue from "../../../src/domain/worktrees/mergeQueue";
+import { assignRepair } from "../../../src/domain/worktrees/mergeQueueDecisions";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import { MergeQueueStorage } from "../../../src/services/storage/MergeQueueStorage";
 import { WorktreeLandingAgent } from "../../../src/services/worktrees/WorktreeLandingAgent";
 import { WorktreeLandingCompletion } from "../../../src/services/worktrees/WorktreeLandingCompletion";
 import { WorktreeLandingCoordinator } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
@@ -490,12 +492,25 @@ describe("delegated sessions without a next step", () => {
     }),
   );
 
+  const checkouts = fakeManagedWorktrees({
+    records: () =>
+      Effect.succeed([
+        {
+          projectPath: project,
+          worktreePath: project,
+          branch: "work",
+          baseBranch: "main",
+          createdAt: "1970-01-01T00:00:00.000Z",
+        },
+      ]),
+  });
   /** Declares the work of an idle session and runs the real merge queue, whose batch ended so. */
   const queueWork = Effect.fn("queueWork")(function* (
     cake: Cake,
     worker: string,
     { batch, by }: { batch: "stopped" | "running"; by?: "user" },
   ) {
+    const queue = Context.get(yield* Layer.build(emptyMergeQueueStorage()), MergeQueueStorage);
     yield* cake.run(
       Effect.gen(function* () {
         const landing = yield* WorktreeLandingCoordinator;
@@ -533,7 +548,11 @@ describe("delegated sessions without a next step", () => {
                     stopped: {
                       requestIds,
                       ...(by ? { by } : null),
-                      problem: { summary: "Check fails on main", detail: "One test failed." },
+                      problem: {
+                        summary: "Check fails on main",
+                        detail: "One test failed.",
+                        cause: "batch" as const,
+                      },
                     },
                   }
                 : { running: { batchId: "batch", requestIds, activity: "checking" as const } },
@@ -550,25 +569,24 @@ describe("delegated sessions without a next step", () => {
           // test-time: virtual — TestClock drives the repeated worker pass.
           Effect.repeat(Schedule.spaced("1 second")),
           Effect.provide([
-            fakeManagedWorktrees({
-              records: () =>
-                Effect.succeed([
-                  {
-                    projectPath: project,
-                    worktreePath: project,
-                    branch: "work",
-                    baseBranch: "main",
-                    createdAt: "1970-01-01T00:00:00.000Z",
-                  },
-                ]),
-            }),
+            checkouts,
             Layer.mock(WorktreeLandingAgent, {}),
             Layer.mock(WorktreeLandingCompletion, {}),
-            emptyMergeQueueStorage(),
+            Layer.succeed(MergeQueueStorage, queue),
           ]),
         ),
       )
       .pipe(Effect.forkScoped);
+    return {
+      /** As Project Chat does it with worktrees.assignQueueRepair. */
+      assignRepair: (repairing: string) =>
+        cake.run(
+          assignRepair(
+            { by: "project-chat", projectPath: project, sessionId: chatId },
+            repairing,
+          ).pipe(Effect.provide([checkouts, Layer.succeed(MergeQueueStorage, queue)])),
+        ),
+    };
   });
   const stops = (cake: Cake) =>
     cake.turnsOf(chatId).filter(({ text }) => text.includes("Check fails on main"));
@@ -594,6 +612,37 @@ describe("delegated sessions without a next step", () => {
       });
       expect(cake.turnsOf(chatId)).toHaveLength(2);
       expect(cake.turnsOf(worker)).toHaveLength(1);
+    }),
+  );
+
+  // Recurrence: the notice asked to link the repair to these to-dos, which todos.update refuses.
+  it.effect("leaves the waiting work alone while a named session repairs the stopped queue", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.handled();
+      const queue = yield* queueWork(cake, worker, { batch: "stopped" });
+      yield* cake.pass(WAKE);
+      expect(stops(cake)[0]?.text).toContain("worktrees.assignQueueRepair");
+      const repair = yield* cake.launch({ worktree: true });
+      const before = yield* cake.todoOf(worker);
+      expect((yield* cake.todoOf(repair))?.id).not.toBe(before?.id);
+      yield* queue.assignRepair(repair);
+      yield* cake.answer(chatId, "A session repairs it.");
+      yield* cake.pass(WAKE * 2);
+      expect(yield* cake.todoOf(worker)).toEqual(before);
+      expect(cake.turnsOf(chatId)).toHaveLength(2);
+
+      yield* cake.answer(repair, "I could not repair it.");
+      // Project Chat hears of it before the user is asked.
+      yield* cake.pass(310);
+      expect(yield* cake.todoOf(worker)).toEqual(before);
+      expect(cake.turnsOf(chatId)).toHaveLength(3);
+      yield* cake.answer(chatId, "Noted.");
+      yield* cake.pass(WAKE);
+      expect(yield* cake.todoOf(worker)).toMatchObject({
+        needsAttention: true,
+        attentionReason: expect.stringContaining("merge queue stopped: Check fails on main"),
+      });
     }),
   );
 

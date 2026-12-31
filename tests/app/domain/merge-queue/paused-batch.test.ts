@@ -95,8 +95,10 @@ it("pauses a batch for a failure of main, tells Project Chat, and goes on by its
         "fast track",
         "worktrees.assignQueueRepair",
         "Do not restart it",
+        "While a session that you named works on the repair, the waiting work has its next step",
       ])
         expect(told).toContain(part);
+      expect(told).not.toContain("link that session");
       expect(yield* cake.stuck).toEqual(["alpha"]);
 
       // Nothing checks again what is known to fail, also not with work that joins later.

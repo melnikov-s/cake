@@ -344,6 +344,8 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
       readonly purpose?: "user" | "delegated";
       /** Only one such session at a time, in a worktree of its own. */
       readonly landingHold?: LandingHold;
+      /** The same worktree, without a hold. */
+      readonly worktree?: boolean;
     } = {},
   ) {
     const requester = {
@@ -358,14 +360,13 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
         initialPrompt: "Refactor the parser and run its checks.",
         model: { provider: "p", modelId: "m", thinkingLevel: "off", fastMode: false },
         purpose: settings.purpose ?? "delegated",
-        ...(settings.landingHold
-          ? { landingHold: settings.landingHold, worktreeName: "parser" }
-          : null),
+        ...(settings.landingHold ? { landingHold: settings.landingHold } : null),
+        ...(settings.landingHold || settings.worktree ? { worktreeName: "parser" } : null),
         source: requester,
         requester,
       }),
     );
-    if (settings.landingHold) worktreeSessionId = sessionId;
+    if (settings.landingHold || settings.worktree) worktreeSessionId = sessionId;
     yield* pass(3);
     return sessionId;
   });

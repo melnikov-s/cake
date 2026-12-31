@@ -734,7 +734,12 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
               projects,
             )}\n\n`
           : `${goOn} `
-      }If a session repairs it, link that session to the to-dos of the waiting work. Without a next step they go to Needs attention.`,
+      }${
+        // Only then does worktrees.assignQueueRepair accept a session from Project Chat.
+        paused || (problem.cause && restart !== "manager")
+          ? `${paused ? "" : "If a session repairs it, name it with worktrees.assignQueueRepair {sessionId}. "}While a session that you named works on the repair, the waiting work has its next step. Link nothing to its to-dos for that. If nobody repairs it and the queue does not go on, they go to Needs attention.`
+          : "If the queue does not go on, the to-dos of the waiting work go to Needs attention."
+      }`,
       ...(problem.output ? { output: problem.output } : null),
     };
     yield* storage.recordMergeQueueStop(

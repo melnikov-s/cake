@@ -3,6 +3,7 @@ import { expect } from "vitest";
 import { Effect, Result, Schema } from "effect";
 import {
   CAKE_CHAT_TODO_SCOPE,
+  PROJECT_TODO_LINK_LIMIT,
   ProjectTodos,
   emptyProjectTodos,
   type ProjectTodo,
@@ -70,6 +71,46 @@ it.effect(
       expect(failure.message).toContain("open outcome");
       expect((yield* ApplicationState).snapshot()).toEqual(before);
     }).pipe(Effect.provide(projectTodoLayer())),
+);
+
+it.effect("a to-do with the most links says how new work can start, and takes it after that", () =>
+  Effect.gen(function* () {
+    const ids = Array.from(
+      { length: PROJECT_TODO_LINK_LIMIT },
+      (_, index) => `00000000-0000-4000-8000-${String(100 + index).padStart(12, "0")}`,
+    );
+    const [first = "", ...rest] = ids;
+    const task = yield* create(project, ids);
+    const before = yield* todos.list(project);
+    const failure = yield* todos.attachExisting(project, task.id, link(a)).pipe(Effect.flip);
+    for (const part of [
+      "Nothing was started",
+      '"Work" has 20 links, and a to-do can have at most 20',
+      "newTodo: true",
+      "todos.update {id, expectedRevision, associations}",
+    ])
+      expect(failure.message).toContain(part);
+    // Work that names no to-do would join the same one.
+    const inherited = yield* todos.inheritedTodo(project, first).pipe(Effect.flip);
+    expect(inherited.message).toBe(failure.message);
+    const subagent = yield* todos
+      .attachExisting(project, task.id, {
+        kind: "subagent",
+        parentSessionId: first,
+        handleId: "reviewer",
+        title: "Review",
+      })
+      .pipe(Effect.flip);
+    expect(subagent.message).toContain("Repeat the call without todoId.");
+    expect(yield* todos.list(project)).toEqual(before);
+
+    yield* todos.update(project, {
+      id: task.id,
+      expectedRevision: task.revision,
+      associations: rest.map(link),
+    });
+    expect(yield* todos.attachExisting(project, task.id, link(a))).toBe(true);
+  }).pipe(Effect.provide(projectTodoLayer())),
 );
 
 it.effect("same-owner links are idempotent while one item can own several sessions", () =>

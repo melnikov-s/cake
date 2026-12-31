@@ -402,6 +402,10 @@ it("shows who repairs a stopped queue until a batch merges", async () => {
       expect(yield* why(chat.assignRepair("fixer"))).toContain("no problem of this queue");
       const queue = yield* cake.until((item) => item?.stopped !== undefined);
       expect(queue).toMatchObject({ stopped: "problem", problem: { cause: "batch" } });
+      const [notice] = yield* cake.notices;
+      expect(notice?.autoMergeOutcome?.instructions).toContain(
+        "name it with worktrees.assignQueueRepair",
+      );
       const [batch] = yield* cake.batches;
       expect(batch?.checks.map(({ of, result }) => [of, result])).toEqual([["batch", "exit"]]);
       expect(batch?.checks[0]?.steps).toMatchObject([

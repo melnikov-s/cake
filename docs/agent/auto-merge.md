@@ -181,6 +181,7 @@ A failure can come from the target branch itself, for example from work that mer
 
 While a batch is paused, no batch takes work for that branch, also not work that joins later. Work for other branches goes on, and so does the fast track. The queue view and the session rows say Paused. The pause survives a restart of Cake.
 
+- **While a named session is at it,** the waiting work has its next step, and its to-dos stay out of Needs attention. Link nothing to them. With nobody named, they move there once Project Chat was told and is idle.
 - **If a named session ends without a repair,** because it does nothing for a minute or was closed, Cake wakes Project Chat again and says so. A session that waits for an answer of the user, or whose finished work is held or being merged, still counts as being at it.
 - **If the repair waits in the queue** instead of being on the fast track, and its session is named, the next batch takes it along with the paused work.
 - **If the failure was a fluke,** `worktrees.restartMergeQueue {}` or Start again in the view checks the work again at once.
@@ -242,7 +243,7 @@ It is the project’s saved Auto-merge preference: on means Automatically. So a 
 
 A stop is not a [pause](#when-the-target-branch-already-fails), after which the batch goes on by itself. Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The user reads the notice too, so it says in plain words why the queue stopped, how that happened, what it means for the work and what happens next. `instructions` has the session IDs, also the one of the batch's closed agent, and what you can do, `output` the end of the raw output with the log path. The view and `worktrees.mergeQueue` give the same facts. The notice comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
 
-After a stop, the waiting sessions have no next step. If Project Chat does not get the queue going or link a working repair session to their to-dos, those move to Needs attention.
+After a stop, the waiting sessions have no next step until Project Chat gets the queue going or names a working session with `worktrees.assignQueueRepair {sessionId}`. Without either, their to-dos move to Needs attention. The command accepts a session if a check or its batch failed, not if the queue waits for something else, such as files in the target checkout. Do not link the repair to the to-dos of the waiting work: a session belongs to one to-do.
 
 `worktrees.restartMergeQueue {}` starts the stopped work again at once, with the same checks as before. Only Project Chat has it, for its own project. Remove the cause first. If the check failed by chance, crashed or ran out of time, it can be called at once. With When I start it, call it when the user asks to go on; it then starts only the stopped work. It is refused in a project with a merge manager, and when no batch has stopped. If the queue then stops again, Cake wakes Project Chat again, also for the same reason.
 
@@ -311,4 +312,4 @@ Only the user can do the rest:
 - Send the same commit back a second time. Project Chat is refused, so that it does not send work around in circles; `sessions.send` still reaches the session.
 - Release a landing hold of Project Chat in a project with a merge manager. The merge manager asks Project Chat to do it.
 
-After a stop, give a session the repair and name it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs what. Cake takes the task from the failed check. The repair joins the queue like other work, or merges on the [fast track](#fast-track) if the user wants that for repairs. For a paused batch, always put the repair on the fast track.
+After a stop, give a session the repair and name it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs what, and while that session works, the waiting work has its next step. Cake takes the task from the failed check. The repair joins the queue like other work, or merges on the [fast track](#fast-track) if the user wants that for repairs. For a paused batch, always put the repair on the fast track.

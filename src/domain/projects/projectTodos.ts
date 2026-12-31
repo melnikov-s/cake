@@ -1504,6 +1504,13 @@ function admissionError(item: ProjectTodo, kind: AssociationKind) {
   );
 }
 
+const linkLimitError = (item: ProjectTodo, kind: AssociationKind) =>
+  error(
+    `Nothing was started: to-do ${shortId(item.id)} ${JSON.stringify(item.title)} has ${item.associations.length} links, and a to-do can have at most ${PROJECT_TODO_LINK_LIMIT}. Links to resolved sessions count too. Repeat the call ${
+      kind === "session" ? "with newTodo: true and no todoId" : "without todoId"
+    }. To keep the work on this to-do, first remove a link that it no longer needs with todos.update {id, expectedRevision, associations}, such as one to a resolved session. That does not change the session.`,
+  );
+
 /** The open to-do that work started by this session joins if its agent names none. Without it, the
  * to-do would neither hear about that work nor wait for it. Cake asks when there is no single answer. */
 export const inheritedTodo = Effect.fn("ProjectTodos.inheritedTodo")(function* (
@@ -1526,9 +1533,7 @@ export const inheritedTodo = Effect.fn("ProjectTodos.inheritedTodo")(function* (
         .join(", ")}. ${choose}`,
     );
   if (item.associations.length >= PROJECT_TODO_LINK_LIMIT)
-    return yield* error(
-      `Nothing was started: the to-do of this session, ${shortId(item.id)} ${JSON.stringify(item.title)}, can take no more links. ${choose}`,
-    );
+    return yield* linkLimitError(item, "session");
   return item.id;
 });
 
@@ -1582,7 +1587,7 @@ export const attachExisting = Effect.fn("ProjectTodos.attachExisting")(function*
       const key = projectTodoAssociationKey(association);
       if (item.associations.some((link) => projectTodoAssociationKey(link) === key)) return value;
       if (item.associations.length >= PROJECT_TODO_LINK_LIMIT)
-        return yield* error("To-do association list is full");
+        return yield* linkLimitError(item, association.kind);
       attached = true;
       const reopen = item.state === "done";
       const updated = commit(

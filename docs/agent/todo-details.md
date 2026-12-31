@@ -45,5 +45,6 @@ For research, kind:source links the exact original result-message ref from retai
 Associations replace the complete list; retain required sessions and existing subagents. session is required work/lifecycle; source is context only. Project Chat targets stay within its project; global list may span registered projects.
 Subagent associations use parentSessionId and public handleId/title, validated against retained records. Public links are cake://subagent/<encoded-parent>/<handle>, not private Pi session IDs. If metadata was released, link the exact retained parent report instead. Subagent completion/error/abort/release never auto-closes work.
 Source links may target exact messages/reports, subagent chats/reports, attachments, artifacts, web or workspace files. Omit optional links when none are useful.
+A to-do holds at most 20 links of all kinds, also to resolved sessions. When it is full, start new work with `newTodo: true`, or first remove a link that it no longer needs with `todos.update`. Removing a link does not change the session.
 
 Cake does not link the chat's own replies: the to-do's conversation in Focus shows them. Add explicit sources, such as findings from other sessions. Older to-dos can still show automatic **Agent response** links from before that; they are separate from editable associations.

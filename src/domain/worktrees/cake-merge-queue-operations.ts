@@ -280,6 +280,7 @@ export function createCakeMergeQueueOperations(
       guidance: [
         deciderOnly,
         "After the queue stopped or a batch paused and you gave a session the repair, name that session here. The user then sees it under Merge queue with what it repairs, which Cake takes from the failed check. It gives the session no permission and sends it nothing.",
+        "While that session works, the waiting work has its next step, so its to-dos stay out of Needs attention. Do not link the repair to them: a session belongs to one to-do.",
         "A paused batch waits for the session you name. If it ends without a fix on the target branch, Cake tells you.",
         "A manager can set repairTarget: true for a session investigating or repairing the target. It is shown until it finishes work of its own, closes, or a batch merges.",
       ],

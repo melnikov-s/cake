@@ -239,6 +239,26 @@ function holdContinues(
   );
 }
 
+/** Its merge queue stopped, and a session that Project Chat named repairs the cause. The end of that
+ * session wakes Project Chat. While a batch is paused instead, its work still counts as landing. */
+function queueRepairContinues(
+  { sessionId, projectPath }: Delegation,
+  { landing, busy, pending }: Pick<Facts, "landing" | "busy" | "pending">,
+) {
+  return (
+    landing.stoppedWork?.has(sessionId) === true &&
+    landing.mergeQueueWork?.some(
+      (work) =>
+        work.projectPath === projectPath &&
+        work.workers.some(
+          (worker) =>
+            (worker.role === "repair-target" || worker.role === "repair-batch") &&
+            (busy.has(worker.sessionId) || pending.has(worker.sessionId)),
+        ),
+    ) === true
+  );
+}
+
 /** What moves this session on without anyone's help, or undefined if nothing does. */
 function nextStep(delegation: Delegation, facts: Facts): string | undefined {
   const { sessionId, chatId, todo } = delegation;
@@ -251,6 +271,7 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
   if (pending) return pending;
   if (landingPending(sessionId, facts)) return "landing";
   if (holdContinues(delegation, facts)) return "held";
+  if (queueRepairContinues(delegation, facts)) return "queue repair";
   const reference = shortId(sessionId);
   if (
     scheduled.some(

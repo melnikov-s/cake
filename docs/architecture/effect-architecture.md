@@ -1049,7 +1049,8 @@ that waits until somebody starts it, which is a next step for the first and the 
 
 Every pass derives which queued work nothing will merge until somebody acts. `stoppedWork` in the
 coordinator state holds those sessions. `delegatedStalls` does not count them as landing. It takes
-the queue's notice for their wake, so its next step is Needs attention. `reportStops` adds one digest
+the queue's notice for their wake, so its next step is Needs attention, unless a session named with
+`worktrees.assignQueueRepair` still works on the cause (`mergeQueueWork`). `reportStops` adds one digest
 item per project and stop, which the ordinary update batch delivers. Its ID comes from the project,
 the problem and the target commit, and the declarations keep it as `stopNoticeId`, so the same stop
 wakes nobody twice, also after a restart. A pass takes back a notice whose stop ended before delivery.
