@@ -109,7 +109,22 @@ async function setup(backendTool?: string) {
     Layer.mergeAll(
       RendererRequestCoordinatorLive.pipe(Layer.provideMerge(connections)),
       ArtifactViewsLive.pipe(Layer.provide(ClientConnectionsLive)),
-      Layer.mock(ArtifactStorage, { read: () => Effect.succeed(revision) }),
+      Layer.mock(ArtifactStorage, {
+        read: () => Effect.succeed(revision),
+        catalog: () =>
+          Effect.succeed({
+            lineages: [
+              {
+                id: lineageId,
+                global: true,
+                createdAt: "2026-01-01T00:00:00Z",
+                latestRevision: revision.metadata.revision,
+                revisions: [revision.metadata],
+              },
+            ],
+            links: [],
+          }),
+      }),
       Layer.mock(ArtifactRuntime, {
         listTools: ({ runtime }) => Effect.succeed(runtime.tools),
         call: () => Effect.succeed("from the backend"),
@@ -223,7 +238,9 @@ async function setup(backendTool?: string) {
 
 it("lets an agent read the live state of an open view", async () => {
   await using test = await setup();
-  await expect(test.call()).rejects.toThrow("Neither the backend logic nor an open view");
+  await expect(test.call()).rejects.toThrow(
+    "neither its backend logic nor an open view has such a tool",
+  );
   await test.show();
   const [view] = await test.offered(1);
   expect(view).toMatchObject({ surface: "artifacts", sessionId: "planning", revision: 3 });
