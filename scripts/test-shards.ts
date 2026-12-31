@@ -89,6 +89,7 @@ export const macosTests = [
   ...macOnlySpecs,
   ...specs([
     "background-windows",
+    "chat-first-navigation",
     "hotkeys",
     "interview-open",
     "message-selection",
