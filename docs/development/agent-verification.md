@@ -441,7 +441,8 @@ that commit. The trial reports real failures in Actions but never decides a merg
   `pnpm test:merge e2e --all --list --base HEAD` and either `--macos` or `--shard 1/8`.
 
 The trial uses `CAKE_ELECTRON_OFFSCREEN=1` under Xvfb: hidden X11 windows otherwise stall on
-screenshots. Pointer input in cross-origin widget frames is still unreliable.
+screenshots. For cross-process iframe input, use the
+[native hidden window](electron-testing.md#background-execution-and-native-focus) instead.
 
 The Linux shards partition the regular spec files except `macOnlySpecs` in
 `scripts/test-shards.ts`. The Mac runs those and whole files with additional Mac assertions.

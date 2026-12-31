@@ -7,6 +7,8 @@ export const _electron: {
       alongsideCurrentApplication?: boolean;
       /** Lets the test show and focus windows. Requires CAKE_ELECTRON_FOREGROUND_TESTS=1. */
       foreground?: boolean;
+      /** Use the native hidden window for real pointer input to sandboxed frames on Linux. */
+      framePointer?: boolean;
     },
   ): ReturnType<PlaywrightLaunch>;
 };

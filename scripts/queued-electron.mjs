@@ -23,7 +23,12 @@ export const _electron = {
    * closed the Mac's speakers report running but never advance it. Without an output device,
    * Chromium uses its own clock.
    */
-  async launch({ alongsideCurrentApplication = false, foreground = false, ...options } = {}) {
+  async launch({
+    alongsideCurrentApplication = false,
+    foreground = false,
+    framePointer = false,
+    ...options
+  } = {}) {
     if (foreground && process.env.CAKE_ELECTRON_FOREGROUND_TESTS !== "1")
       throw new Error(
         "A foreground launch puts a window on the user's screen. Ask the user first, then set CAKE_ELECTRON_FOREGROUND_TESTS=1.",
@@ -46,9 +51,13 @@ export const _electron = {
           ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
           : {}),
         ...(options.env ?? process.env),
-        ...(process.platform === "linux" && process.env.CAKE_ELECTRON_OFFSCREEN === "1"
-          ? { CAKE_ELECTRON_OFFSCREEN: "1" }
-          : {}),
+        // Electron offscreen rendering doesn't route pointer events to child frame views.
+        CAKE_ELECTRON_OFFSCREEN:
+          process.platform === "linux" &&
+          !framePointer &&
+          process.env.CAKE_ELECTRON_OFFSCREEN === "1"
+            ? "1"
+            : "",
         ...recording.env,
         CAKE_ELECTRON_SMOKE: "1",
         CAKE_ELECTRON_FOREGROUND_TESTS: foreground ? "1" : "",

@@ -112,8 +112,11 @@ Every automated launch stays off the user's screen: tests, visual captures, perf
   a regular app for the first few hundredths of a second.
 
 DOM input focus and real fake-device microphone capture work in hidden windows.
-Pointer input to an iframe can get lost there for a whole test: use `press("Enter")` on a control
-in a widget instead of `click()` when the pointer is not what the test is about.
+For real clicks inside sandboxed widgets, launch with `framePointer: true`. This keeps the native
+hidden window even in the [Linux trial](agent-verification.md#trying-electron-shards-without-gating-merges).
+Use `clickInFrame` from `tests/electron/fixtures/widget-pointer.ts` when a frame first appears or
+moves. It waits for pointer delivery before clicking once. Use `captureWidgetWindow` for full-window
+screenshots in these tests.
 `tests/electron/background-windows.smoke.spec.ts` covers the guard.
 
 `pnpm dev`, `dev:manual`, `start` and `start:direct` are for a person who wants to see the app, and

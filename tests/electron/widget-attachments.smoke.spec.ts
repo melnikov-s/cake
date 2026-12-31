@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, captureWidgetWindow } from "./fixtures/widget-pointer";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -18,6 +19,7 @@ for (const theme of ["light", "dark"] as const)
     };
     await widgetAttachmentsScenario.seed(paths, theme);
     const app = await electron.launch({
+      framePointer: true,
       args: [repository],
       cwd: repository,
       env: {
@@ -38,7 +40,7 @@ for (const theme of ["light", "dark"] as const)
       const left = page.locator('[data-widget-attachment="dashboard-left"]');
       const frame = left.locator("iframe").contentFrame();
       await expect(frame.locator("output")).toHaveText("Structured JSON: object");
-      await frame.getByRole("button", { name: "Save count" }).click();
+      await clickInFrame(frame.getByRole("button", { name: "Save count" }));
       for (const slot of ["top", "bottom", "left", "right"]) {
         const widget = page
           .locator(`[data-widget-attachment="dashboard-${slot}"] iframe`)
@@ -65,10 +67,7 @@ for (const theme of ["light", "dark"] as const)
       expect(homeBounds!.y).toBeGreaterThanOrEqual(leftBounds!.y);
       expect(homeBounds!.x).toBeGreaterThanOrEqual(leftBounds!.x + leftBounds!.width);
       expect(homeBounds!.x + homeBounds!.width).toBeLessThanOrEqual(rightBounds!.x);
-      await page.screenshot({
-        scale: "css",
-        path: testInfo.outputPath(`widgets-four-slots-${theme}.png`),
-      });
+      await captureWidgetWindow(app, page, testInfo.outputPath(`widgets-four-slots-${theme}.png`));
       // Paired preferred sizes must allocate deterministically when the window is narrower/shorter.
       for (const [width, height, first, second, axis] of [
         [850, 1000, "left", "right", "width"],
@@ -170,11 +169,9 @@ for (const theme of ["light", "dark"] as const)
       await expect(
         left.locator("iframe").contentFrame().getByText("Shared count: 1"),
       ).toBeVisible();
-      await left
-        .locator("iframe")
-        .contentFrame()
-        .getByRole("button", { name: "Crash widget" })
-        .click();
+      await clickInFrame(
+        left.locator("iframe").contentFrame().getByRole("button", { name: "Crash widget" }),
+      );
       await expect(left.getByText("Widget stopped")).toBeVisible();
       await expect(left.locator("iframe")).toHaveCount(0);
       await expect(left.getByRole("button", { name: "Repair", exact: true })).toBeVisible();
@@ -184,10 +181,7 @@ for (const theme of ["light", "dark"] as const)
           .contentFrame()
           .getByText("Shared count: 1"),
       ).toBeVisible();
-      await page.screenshot({
-        scale: "css",
-        path: testInfo.outputPath(`widget-crash-${theme}.png`),
-      });
+      await captureWidgetWindow(app, page, testInfo.outputPath(`widget-crash-${theme}.png`));
       await left.getByRole("button", { name: "Retry", exact: true }).click();
       await expect(
         left.locator("iframe").contentFrame().getByText("Shared count: 1"),

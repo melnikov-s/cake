@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, captureWidgetWindow } from "./fixtures/widget-pointer";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import { openSessionById } from "./fixtures/workspace-navigation";
 import { readStateDocument } from "../helpers/state-document";
@@ -43,6 +44,7 @@ for (const scenario of ["session", "project-chats", "mixed"] as const) {
     await writeFile(statePath, JSON.stringify(state));
     const attachments = async () => (await readStateDocument(statePath)).data.widgetAttachments;
     const app = await electron.launch({
+      framePointer: true,
       args: [repository],
       cwd: repository,
       env: {
@@ -72,7 +74,7 @@ for (const scenario of ["session", "project-chats", "mixed"] as const) {
       const viewer = page.getByRole("complementary", { name: "Shared dashboard", exact: true });
       const frame = viewer.locator("iframe").contentFrame();
       await expect(frame.getByRole("button", { name: "Save count" })).toBeEnabled();
-      await frame.getByRole("button", { name: "Save count" }).click();
+      await clickInFrame(frame.getByRole("button", { name: "Save count" }));
       await expect(frame.getByText("Shared count: 1", { exact: true })).toBeVisible();
       const originalFrame = await viewer.locator("iframe").elementHandle();
       await viewer.getByRole("button", { name: "Attach Shared dashboard to", exact: true }).click();
@@ -95,10 +97,7 @@ for (const scenario of ["session", "project-chats", "mixed"] as const) {
         await expect(
           page.locator('[data-slot="widget-tab-host"] [data-widget-attachment]'),
         ).toHaveCount(0);
-        await page.screenshot({
-          scale: "css",
-          path: testInfo.outputPath(`scope-conflict-${scenario}.png`),
-        });
+        await captureWidgetWindow(app, page, testInfo.outputPath(`scope-conflict-${scenario}.png`));
       } else {
         await expect(
           page.getByRole("status").filter({ hasText: "Attached to Workspace tab." }),
@@ -113,10 +112,7 @@ for (const scenario of ["session", "project-chats", "mixed"] as const) {
           (await attachments()).find((entry: { id: string }) => entry.id === outside.id),
         ).toEqual(outside);
         expect(await attachments()).toHaveLength(2);
-        await page.screenshot({
-          scale: "css",
-          path: testInfo.outputPath("scope-success-mixed.png"),
-        });
+        await captureWidgetWindow(app, page, testInfo.outputPath("scope-success-mixed.png"));
       }
       expect(await originalFrame!.evaluate((node) => node.isConnected)).toBe(true);
       await expect(frame.getByText("Shared count: 1", { exact: true })).toBeVisible();
@@ -134,10 +130,7 @@ for (const scenario of ["session", "project-chats", "mixed"] as const) {
         expect(
           (await attachments()).find((entry: { id: string }) => entry.id === outside.id),
         ).toEqual(outside);
-        await page.screenshot({
-          scale: "css",
-          path: testInfo.outputPath("scope-success-workspace.png"),
-        });
+        await captureWidgetWindow(app, page, testInfo.outputPath("scope-success-workspace.png"));
       }
     } finally {
       await app.close();

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame } from "./fixtures/widget-pointer";
 import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario, seedArtifact } from "../../scripts/visual-capture/scenarios";
 import { compileFixtureInlineWidget } from "./fixtures/inline-widget";
@@ -85,6 +86,7 @@ export default function Links() {
       new Date(0).toISOString(),
     );
     const app = await electron.launch({
+      framePointer: true,
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -131,7 +133,7 @@ export default function Links() {
               .cakeTestExternalUrls,
         );
       await expect(frame.locator("html")).toHaveAttribute("data-cake-widget-ready", "true");
-      await frame.getByRole("link", { name: "External link" }).click();
+      await clickInFrame(frame.getByRole("link", { name: "External link" }));
       await expect.poll(opened).toEqual(["https://example.com/artifact"]);
       await frame.getByRole("button", { name: "Add link" }).click();
       await frame.getByRole("link", { name: "Dynamic link" }).press("Enter");
