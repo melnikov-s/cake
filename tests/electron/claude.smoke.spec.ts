@@ -248,6 +248,12 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
     for (const width of [1280, 900, 760, 480, 420, 360]) {
       await page.setViewportSize({ width, height: 900 });
+      // The narrow overlay remembers its own visibility independently of
+      // the wide Workspace. Close it before testing the controls underneath.
+      if (width === 480) {
+        await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+        await expect(workspace).toBeHidden();
+      }
       await expect(async () => {
         const toolbar = page.locator('[data-slot="session-pane"] [data-slot="composer-toolbar"]');
         const frame = (await toolbar.boundingBox())!;

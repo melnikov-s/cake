@@ -217,9 +217,15 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
       const fullscreenSize = await imageSize(enlarged);
       await capture(enlarged, "03-fullscreen-at-rest");
 
-      // Cake reserves plain Tab for writing; Option+Tab uses native focus navigation.
-      await viewer.getByRole("button", { name: `Exit fullscreen ${secondImageName}` }).focus();
-      await page.keyboard.press("Alt+Tab");
+      // Cake reserves plain Tab for writing. On Linux Alt+Tab does not move
+      // focus in Chromium, so traverse back into the viewer from the next control.
+      if (process.platform === "linux") {
+        await viewer.locator("xpath=following::button[not(@disabled)][1]").focus();
+        await page.keyboard.press("Shift+Tab");
+      } else {
+        await viewer.getByRole("button", { name: `Exit fullscreen ${secondImageName}` }).focus();
+        await page.keyboard.press("Alt+Tab");
+      }
       await expect(fullscreenRemove).toBeFocused();
       await expect(fullscreenRemove).toHaveCSS("outline-style", "solid");
       await expect(fullscreenRemove).toHaveCSS("outline-width", "2px");

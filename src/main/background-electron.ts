@@ -49,10 +49,11 @@ function hidden<Window extends typeof BaseWindow | typeof BrowserWindow>(constru
   return proxy;
 }
 
-// An embedded browser has its own compositor. Setting offscreen on the hidden
-// parent alone leaves Page.captureScreenshot waiting for a frame on X11.
+// Only CDP screenshot tests need the embedded browser's own offscreen
+// compositor. Other tests capture the native child at its actual view bounds.
 function backgroundView() {
-  if (!useOffscreen()) return WebContentsView;
+  if (!useOffscreen() || process.env.CAKE_ELECTRON_OFFSCREEN_BROWSER !== "1")
+    return WebContentsView;
   return new Proxy(WebContentsView, {
     construct(target, [options]: [Electron.WebContentsViewConstructorOptions?], newTarget) {
       const webPreferences = {

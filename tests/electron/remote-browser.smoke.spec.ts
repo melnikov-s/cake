@@ -266,6 +266,8 @@ test("remote Pi Browser Mode controls desktop Chromium and previews backend loca
       env: {
         ...process.env,
         CAKE_ELECTRON_SMOKE: "1",
+        // On hidden X11, Page.captureScreenshot needs frames from the child view too.
+        CAKE_ELECTRON_OFFSCREEN_BROWSER: "1",
         CAKE_ELECTRON_USER_DATA: userData,
         CAKE_HOME: join(root, "desktop-must-not-start-backend"),
         PI_CODING_AGENT_DIR: join(root, "desktop-must-not-start-backend", "pi"),

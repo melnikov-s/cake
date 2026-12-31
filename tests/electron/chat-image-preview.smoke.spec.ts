@@ -5,7 +5,12 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
 import { readClipboardImage, withSystemClipboard } from "./clipboard-harness";
-import { fixtureDefaultPreset, writeFixtureModels } from "./fixtures/fixture-model";
+import {
+  fixtureDefaultPreset,
+  fixtureTextReply,
+  startFixtureModelServer,
+  writeFixtureModels,
+} from "./fixtures/fixture-model";
 import { createSessionInProject } from "./fixtures/workspace-navigation";
 import { expectPresentationFitsRail } from "./artifact-layout-assertions";
 
@@ -38,8 +43,10 @@ test("opens attached images fullscreen from the uniform composer tile and from t
       ],
     }),
   );
-  // The model never answers: this only needs the sent message in the transcript.
-  await writeFixtureModels(cakeHome, { baseUrl: "http://127.0.0.1:1/v1" });
+  const server = await startFixtureModelServer({
+    assistant: () => fixtureTextReply("Received the image."),
+  });
+  await writeFixtureModels(cakeHome, { baseUrl: server.baseUrl, input: ["text", "image"] });
   const application = await electron.launch({
     args: [repositoryRoot],
     cwd: repositoryRoot,
@@ -149,9 +156,18 @@ test("opens attached images fullscreen from the uniform composer tile and from t
     await expect(composer).toHaveValue("Inspect this image");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(composer).toHaveValue("");
+    // A rejected request removes the optimistic message and its context menu.
+    // Exercise the actual sent image after the provider acknowledges this turn.
+    const transcript = page.locator(".transcript");
+    await expect(transcript.getByText("Received the image.", { exact: true })).toBeVisible();
+    await expect(transcript.getByText("Inspect this image", { exact: true })).toBeVisible();
+    const sentImage = transcript.getByRole("img", { name: "wide.png", exact: true });
+    await expect
+      .poll(() => sentImage.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBe(320);
     await withSystemClipboard(application, async () => {
       await clearClipboard();
-      await preview.getByRole("img").click({ button: "right" });
+      await sentImage.click({ button: "right" });
       await page.getByRole("menuitem", { name: "Copy image" }).click();
       await expect
         .poll(() => application.evaluate(({ clipboard }) => clipboard.has("image/png")))
@@ -164,6 +180,7 @@ test("opens attached images fullscreen from the uniform composer tile and from t
     await expect(fullscreen).toHaveCount(0);
   } finally {
     await application.close();
+    await server.close();
     await rm(temporaryRoot, { recursive: true, force: true });
   }
 });

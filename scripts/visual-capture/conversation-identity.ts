@@ -187,6 +187,12 @@ export function createConversationIdentityScenario(
       const title = await identity.textContent();
       const input = page.getByRole("combobox", { name: /^Message(?: Project Chat| Cake Chat)?$/ });
       await input.fill("Keep this draft");
+      // Switching to Browser moves the title into the narrower companion.
+      // Let its layout measurement update the truncation before reading all bounds.
+      if (state === "browser")
+        await expect
+          .poll(() => identity.evaluate((nav) => nav.scrollWidth - nav.clientWidth))
+          .toBeLessThanOrEqual(1);
       const geometry = await identity.evaluate((nav) => {
         const titleBar = document.querySelector('[data-slot="workspace-native-header"]')!;
         const header = nav.closest('[data-slot="chat-header"]')!;

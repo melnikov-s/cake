@@ -178,8 +178,13 @@ for (const theme of ["light", "dark"] as const) {
         await expect.poll(width).toBe(0);
         await settings();
       }
+      await page.mouse.move(600, 200);
       await page.reload();
       await expect(composer).toBeVisible({ timeout: 20_000 });
+      // The first frame can still show the default rail while the saved
+      // auto-hide preference is being applied. Reveal the restored rail.
+      await expect(rail).toHaveAttribute("data-auto-hide", "true");
+      await expect.poll(width).toBe(0);
       await settings();
       await expect(page.getByRole("switch", { name: "Auto-hide", exact: true })).toBeChecked();
       await expect(page.getByLabel("Layout", { exact: true })).toHaveValue("slim");

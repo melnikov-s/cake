@@ -7,7 +7,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { clickInFrame, captureWidgetWindow } from "./fixtures/widget-pointer";
+import {
+  clickInFrame,
+  captureWidgetWindow,
+  keepWidgetFramesPainting,
+} from "./fixtures/widget-pointer";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import {
   defaultApplicationState,
@@ -202,6 +206,7 @@ test("Project Chat generates a unified widget paginator with durable pages, expl
   });
   try {
     const page = await app.firstWindow();
+    await keepWidgetFramesPainting(page);
     await page.setViewportSize({ width: 1400, height: 1000 });
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await page
@@ -314,7 +319,7 @@ test("Project Chat generates a unified widget paginator with durable pages, expl
           `[data-widget-attachment="${owner === sessionId ? "open-todos" : "global-todos"}"] iframe`,
         )
         .contentFrame();
-      await scoped.getByRole("button", { name: "Explain fixture", exact: true }).click();
+      await clickInFrame(scoped.getByRole("button", { name: "Explain fixture", exact: true }));
       await expect(
         page
           .locator('[data-slot="message-content"]')

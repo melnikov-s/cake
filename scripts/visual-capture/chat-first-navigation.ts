@@ -743,6 +743,15 @@ export function createChatFirstNavigationScenario(
             // menu lists only side chats (3eebcea3).
             await expect(page.getByRole("button", { name: /^3 working/ })).toBeVisible();
           }
+          if (state === "sessions-unread") {
+            // Leave after the parent's final turn, not just its first visible text.
+            // Otherwise that reply can become unread and mask the inherited
+            // running dot from its three held workers.
+            await expect(
+              workspace.getByRole("button", { name: /^(?:Project|All) Sessions, 0 running,/ }),
+            ).toBeVisible();
+            await expect(page.getByRole("button", { name: /^3 working/ })).toBeVisible();
+          }
           runningStarted = true;
           if (
             state === "sessions" ||

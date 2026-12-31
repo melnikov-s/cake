@@ -336,18 +336,20 @@ for (const timing of ["next-user", "timer"] as const)
       await expect(selected()).toHaveAttribute("data-session-id", passiveId);
       await openCakeChat(page);
       await submit("Message Cake Chat", "Run prompt fixture");
+      // Check each round trip in order: create the project, deliver the message,
+      // then open its chat. A failure should name the missing tool receipt.
+      const promptId = projectChatSessionId(promptProject);
+      await expect.poll(() => ids.get(promptProject)).toBe(shortId(promptId));
+      await expect
+        .poll(() => receipts.filter((receipt) => receipt.command === "sessions.send").at(-1))
+        .toMatchObject({
+          status: "accepted",
+          transcriptDelivery: "unverified",
+          target: { sessionId: shortId(promptId) },
+        });
       await expect
         .poll(() => receipts.filter((receipt) => receipt.command === "sessions.open").length)
         .toBe(initialOpens + 1);
-      const promptId = projectChatSessionId(promptProject);
-      expect(ids.get(promptProject)).toBe(shortId(promptId));
-      expect(
-        receipts.filter((receipt) => receipt.command === "sessions.send").at(-1),
-      ).toMatchObject({
-        status: "accepted",
-        transcriptDelivery: "unverified",
-        target: { sessionId: shortId(promptId) },
-      });
       expect(
         receipts.filter((receipt) => receipt.command === "sessions.open").at(-1),
       ).toMatchObject({
