@@ -21,6 +21,7 @@ test("remote Pi Browser Mode controls desktop Chromium and previews backend loca
   const project = join(root, "project");
   const sessionId = "00000000-0000-4000-8000-000000000088";
   const requests: string[] = [];
+  let captureScale = 1;
   let releaseEvaluate: (() => void) | undefined;
   const readyToEvaluate = new Promise<void>((done) => {
     releaseEvaluate = done;
@@ -61,7 +62,7 @@ test("remote Pi Browser Mode controls desktop Chromium and previews backend loca
                       params: {
                         format: "png",
                         captureBeyondViewport: true,
-                        clip: { x: 0, y: 0, width: 1200, height: 900, scale: 1 },
+                        clip: { x: 0, y: 0, width: 1200, height: 900, scale: captureScale },
                       },
                     },
                   };
@@ -348,6 +349,9 @@ test("remote Pi Browser Mode controls desktop Chromium and previews backend loca
           new URL(url.replace(/^ws/, "http")).origin,
         ),
       ).toBe("blocked");
+      // Pi leaves small PNGs untouched. Capture at least 2400 pixels across, even
+      // on a 1x display, so the request exercises real PNG-to-JPEG resizing.
+      captureScale = await page.evaluate(() => Math.max(1, 2 / window.devicePixelRatio));
       releaseEvaluate?.();
       await expect(page.getByText("Remote browser CDP complete")).toBeVisible({ timeout: 25_000 });
       await expect.poll(contents).toMatchObject({ text: { source: "CHANGED BY CDP" } });

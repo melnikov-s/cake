@@ -7,6 +7,7 @@ import {
   Menu,
   Notification,
   shell,
+  WebContentsView,
   type BrowserWindowConstructorOptions,
 } from "electron";
 
@@ -26,23 +27,42 @@ function suppress(call: string) {
   console.info("[cake:background] suppressed", JSON.stringify({ call }));
 }
 
+function useOffscreen() {
+  return process.platform === "linux" && process.env.CAKE_ELECTRON_OFFSCREEN === "1";
+}
+
 function hidden<Window extends typeof BaseWindow | typeof BrowserWindow>(constructor: Window) {
   const proxy: Window = new Proxy(constructor, {
     construct(target, [options]: [BrowserWindowConstructorOptions?], newTarget) {
       const hiddenOptions = { ...options, show: false, fullscreen: false, kiosk: false };
       // Hidden X11 windows under Xvfb don't reliably paint for Playwright screenshots.
       if (
-        process.platform === "linux" &&
+        useOffscreen() &&
         constructor === BrowserWindow &&
         // Native widget review already specifies its own offscreen device scale.
-        options?.webPreferences?.offscreen === undefined &&
-        process.env.CAKE_ELECTRON_OFFSCREEN === "1"
+        options?.webPreferences?.offscreen === undefined
       )
         hiddenOptions.webPreferences = { ...options?.webPreferences, offscreen: true };
       return Reflect.construct(target, [hiddenOptions], newTarget === proxy ? target : newTarget);
     },
   });
   return proxy;
+}
+
+// An embedded browser has its own compositor. Setting offscreen on the hidden
+// parent alone leaves Page.captureScreenshot waiting for a frame on X11.
+function backgroundView() {
+  if (!useOffscreen()) return WebContentsView;
+  return new Proxy(WebContentsView, {
+    construct(target, [options]: [Electron.WebContentsViewConstructorOptions?], newTarget) {
+      const webPreferences = {
+        backgroundThrottling: false,
+        offscreen: true,
+        ...options?.webPreferences,
+      };
+      return Reflect.construct(target, [{ ...options, webPreferences }], newTarget);
+    },
+  });
 }
 
 function refuseVisibleWindows() {
@@ -163,6 +183,7 @@ function hideNewWindows() {
       ...Object.getOwnPropertyDescriptors(require("electron")),
       BaseWindow: { enumerable: true, value: hidden(BaseWindow) },
       BrowserWindow: { enumerable: true, value: hidden(BrowserWindow) },
+      WebContentsView: { enumerable: true, value: backgroundView() },
     },
   );
   for (const name of ["electron", "electron/main"]) {
