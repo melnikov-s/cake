@@ -487,7 +487,7 @@ async function check() {
   ]);
   const findings = parts.flat();
   const names = [
-    ...(onGitHub ? [`${retry ? 1 : completeJobs.length} jobs on GitHub`] : []),
+    ...(onGitHub ? [retry ? "1 job on GitHub" : `${completeJobs.length} jobs on GitHub`] : []),
     ...(onThisMac ? [macosJob] : []),
   ].join(" and ");
   const time = minutes(from, Date.now());
