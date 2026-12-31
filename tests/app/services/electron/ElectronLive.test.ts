@@ -175,7 +175,7 @@ afterEach(() => {
 });
 
 const windowLifecycle = {
-  flushWindowState: () => Effect.succeed([]),
+  flushWindowState: () => Effect.succeed({}),
   onWindowCloseRequested: () => {},
   backToAgentForWindow: () => false,
   onWindowClosed: () => {},
@@ -919,7 +919,7 @@ describe("ElectronLive client state", () => {
       );
       const electron = Context.get(context, Electron);
       yield* electron.start({
-        flushWindowState: () => Effect.succeed([]),
+        flushWindowState: () => Effect.succeed({}),
         onWindowCloseRequested: () => {},
         backToAgentForWindow: () => false,
         onWindowClosed: () => {},
@@ -958,7 +958,7 @@ describe("ElectronLive client state", () => {
           flushWindowState: () =>
             Deferred.succeed(saveStarted, undefined).pipe(
               Effect.andThen(Deferred.await(saving)),
-              Effect.as([]),
+              Effect.as({}),
             ),
           onWindowCloseRequested: (id) => {
             Queue.offerUnsafe(requested, id);
@@ -983,33 +983,41 @@ describe("ElectronLive client state", () => {
       }),
   );
 
-  it.effect("closes the surface in front of the window first, but not one of a replaced page", () =>
-    Effect.gen(function* () {
-      native.destroyed = false;
-      native.fromId.mockReturnValue({ isDestroyed: () => false });
-      const context = yield* Layer.build(live);
-      const electron = Context.get(context, Electron);
-      const onWindowCloseRequested = vi.fn();
-      yield* electron.start({ ...windowLifecycle, onWindowCloseRequested });
-      Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
-      const window = electron.windowsForWorkspace("/project")[0]![1];
-      const setOpen = (open: boolean) =>
-        electron.setFullscreenSurfaceOpen(1, { requestId: "request", surfaceId: "usage", open });
-
-      yield* setOpen(true);
-      window.close();
-      expect(native.destroyed).toBe(false);
-      expect(onWindowCloseRequested).not.toHaveBeenCalled();
-
-      window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
-      window.close();
-      expect(onWindowCloseRequested).not.toHaveBeenCalled();
-
-      window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
-      window.close();
-      expect(onWindowCloseRequested).toHaveBeenCalledExactlyOnceWith(1);
-      yield* electron.stop();
-    }),
+  it.effect(
+    "a close that only leaves a view keeps the window, but quitting is never stopped by it",
+    () =>
+      Effect.gen(function* () {
+        native.destroyed = false;
+        native.confirm.mockClear();
+        const context = yield* Layer.build(live);
+        const electron = Context.get(context, Electron);
+        const requested = yield* Queue.unbounded<number>();
+        let viewOpen = true;
+        yield* electron.start({
+          ...windowLifecycle,
+          flushWindowState: (_id, closing) =>
+            Effect.sync(() => {
+              if (!closing || !viewOpen) return {};
+              viewOpen = false;
+              return { leftView: true };
+            }),
+          onWindowCloseRequested: (id) => {
+            Queue.offerUnsafe(requested, id);
+          },
+        });
+        Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
+        const window = electron.windowsForWorkspace("/project")[0]![1];
+        expect(yield* electron.prepareToQuit({ unattended: false })).toBe(true);
+        expect(viewOpen).toBe(true);
+        window.close();
+        yield* electron.closeWindow(yield* Queue.take(requested));
+        expect(native.destroyed).toBe(false);
+        // The next click is a new request, which closes the window.
+        window.close();
+        yield* electron.closeWindow(yield* Queue.take(requested));
+        expect(native.destroyed).toBe(true);
+        expect(native.confirm).not.toHaveBeenCalled();
+      }),
   );
 
   it.effect(
@@ -1053,7 +1061,7 @@ describe("ElectronLive client state", () => {
       const recording = new Map<number, string[]>();
       yield* electron.start({
         ...windowLifecycle,
-        flushWindowState: (id) => Effect.succeed(recording.get(id) ?? []),
+        flushWindowState: (id) => Effect.succeed({ recordings: recording.get(id) ?? [] }),
       });
       native.fromId.mockReturnValue({ isDestroyed: () => false });
       native.ids = { window: 2, contents: 43 };
@@ -1098,7 +1106,7 @@ describe("ElectronLive client state", () => {
       const workspaces = Context.get(context, ClientWorkspaces);
       const onWindowClosed = vi.fn();
       yield* electron.start({
-        flushWindowState: () => Effect.succeed([]),
+        flushWindowState: () => Effect.succeed({}),
         onWindowCloseRequested: () => {},
         backToAgentForWindow: () => false,
         onWindowClosed,
@@ -1252,7 +1260,7 @@ describe("ElectronLive client state", () => {
         channel: "vscode",
       });
       yield* electron.start({
-        flushWindowState: () => Effect.succeed([]),
+        flushWindowState: () => Effect.succeed({}),
         onWindowCloseRequested: () => {},
         backToAgentForWindow: () => false,
         onWindowClosed: () => {},

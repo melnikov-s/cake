@@ -138,6 +138,8 @@ const cakeEventSchemas = {
   "window-state-flush-requested": Schema.Struct({
     type: Schema.Literal("window-state-flush-requested"),
     requestId: Schema.String,
+    /** The user closes this window; false when Cake quits. */
+    closing: Schema.Boolean,
   }),
   "fullscreen-surface-close-requested": Schema.Struct({
     type: Schema.Literal("fullscreen-surface-close-requested"),

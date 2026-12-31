@@ -53,10 +53,13 @@ describe("native request correlation and deadlines", () => {
           );
         yield* Queue.take(events);
         for (const outcome of ["success", "failure", "timeout", "disconnect"] as const) {
-          const flushing = yield* coordinator.requestWindowStateFlush(11).pipe(Effect.forkChild);
+          const flushing = yield* coordinator
+            .requestWindowStateFlush(11, true)
+            .pipe(Effect.forkChild);
           const event = yield* Queue.take(events);
           if (event.type !== "window-state-flush-requested")
             throw new Error("Expected flush request");
+          expect(event.closing).toBe(true);
           expect(
             Exit.isFailure(
               yield* coordinator.respondWindowStateFlush(22, event.requestId, {}).pipe(Effect.exit),
@@ -74,7 +77,8 @@ describe("native request correlation and deadlines", () => {
             );
           const result = yield* Fiber.await(flushing);
           expect(Exit.isSuccess(result)).toBe(outcome === "success");
-          if (Exit.isSuccess(result)) expect(result.value).toEqual(["Minutes", "Agenda"]);
+          if (Exit.isSuccess(result))
+            expect(result.value).toEqual({ recordings: ["Minutes", "Agenda"] });
           // A late receipt cannot satisfy the next close attempt.
           yield* coordinator.respondWindowStateFlush(11, event.requestId, {});
         }
@@ -91,12 +95,12 @@ describe("native request correlation and deadlines", () => {
           ),
         );
         const coordinator = Context.get(context, RendererRequestCoordinator);
-        yield* coordinator.requestWindowStateFlush(11);
+        yield* coordinator.requestWindowStateFlush(11, true);
         yield* Context.get(context, ClientEvents)
           .surfaces(11)
           .pipe(Stream.take(1), Stream.runDrain);
         expect(
-          Exit.isFailure(yield* coordinator.requestWindowStateFlush(11).pipe(Effect.exit)),
+          Exit.isFailure(yield* coordinator.requestWindowStateFlush(11, true).pipe(Effect.exit)),
         ).toBe(true);
       }),
   );

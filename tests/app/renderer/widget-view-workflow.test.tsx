@@ -856,7 +856,12 @@ it.each([
   try {
     const quit = async (requestId: string) => {
       act(
-        () => void Queue.offerUnsafe(events, { type: "window-state-flush-requested", requestId }),
+        () =>
+          void Queue.offerUnsafe(events, {
+            type: "window-state-flush-requested",
+            requestId,
+            closing: false,
+          }),
       );
       await waitFor(() =>
         expect(test.respondFlush).toHaveBeenLastCalledWith(expect.objectContaining({ requestId })),
@@ -896,7 +901,11 @@ it("lets Cake quit without asking for the window state of the drop-down chat", a
   const answer = async (savesWindowState: boolean) => {
     test.respondFlush.mockClear();
     const surfaces = () =>
-      Stream.make({ type: "window-state-flush-requested" as const, requestId: "quit" });
+      Stream.make({
+        type: "window-state-flush-requested" as const,
+        requestId: "quit",
+        closing: false,
+      });
     const cancel = observeSurfaceEvents(
       observerRuntime(observerClient({ events: { surfaces } })),
       test.root,

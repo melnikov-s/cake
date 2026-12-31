@@ -442,12 +442,9 @@ const makeElectronService = (
       window.webContents.once("did-finish-load", () => reportStartup("window-load-finished"));
     }
     window.webContents.on("did-start-navigation", (event) => {
-      if (!event.isMainFrame || event.isSameDocument) return;
-      // A replaced page can no longer close its surfaces; they would keep the window open.
-      const hadSurfaces = fullscreenSurfaces.delete(ownerId);
-      if (!failedRenderers.delete(ownerId) && !hadSurfaces) return;
+      if (!event.isMainFrame || event.isSameDocument || !failedRenderers.delete(ownerId)) return;
       for (const listener of fullscreenSurfaceListeners)
-        listener({ connectionId: ownerId, open: false });
+        listener({ connectionId: ownerId, open: Boolean(fullscreenSurfaces.get(ownerId)?.size) });
     });
     windows.set(window.id, window);
     lastFocusedWindow = window;
@@ -690,9 +687,10 @@ const makeElectronService = (
   ) {
     if (window.isDestroyed() || failedRenderers.has(connectionForWindow(window))) return true;
     return yield* lifecycle()
-      .flushWindowState(connectionForWindow(window))
+      .flushWindowState(connectionForWindow(window), !quitting)
       .pipe(
-        Effect.flatMap((recordings) => {
+        Effect.flatMap(({ recordings = [], leftView }) => {
+          if (leftView) return Effect.succeed(false);
           // Closing one window asks in its page. Quitting destroys the windows without that.
           if (!recordings.length || !quitting) return Effect.succeed(true);
           if (unattended)

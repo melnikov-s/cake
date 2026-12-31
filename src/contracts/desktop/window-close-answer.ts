@@ -6,5 +6,7 @@ export const WindowCloseAnswer = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
   /** The widgets with a recording that is neither sent nor discarded. It ends with the window. */
   recordings: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Closing only left the view that covered the workspace, so the window stays. */
+  leftView: Schema.optionalKey(Schema.Boolean),
 });
 export interface WindowCloseAnswer extends Schema.Schema.Type<typeof WindowCloseAnswer> {}

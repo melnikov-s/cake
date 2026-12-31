@@ -100,10 +100,11 @@ export interface RendererRequestCoordinatorService {
     callId: string,
     result: WidgetViewToolResult,
   ) => Effect.Effect<void, RendererRequestCoordinatorError>;
-  /** Returns the widgets whose recordings would end with the window. */
+  /** Asks the page to save before its window closes (`closing`) or Cake quits. */
   readonly requestWindowStateFlush: (
     connectionId: number,
-  ) => Effect.Effect<readonly string[], RendererRequestCoordinatorError>;
+    closing: boolean,
+  ) => Effect.Effect<Omit<WindowCloseAnswer, "error">, RendererRequestCoordinatorError>;
   readonly respondWindowStateFlush: (
     connectionId: number,
     requestId: string,
@@ -1220,9 +1221,9 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         (sessionId) => Effect.sync(() => boundConnection(targetOf(sessionId))),
       ),
       requestWindowStateFlush: Effect.fn("RendererRequestCoordinator.requestWindowStateFlush")(
-        function* (connectionId) {
+        function* (connectionId, closing) {
           // A window that is still loading has nothing to save, and nobody to answer.
-          if (!clientEvents.hasListenedForSurfaces(connectionId)) return [];
+          if (!clientEvents.hasListenedForSurfaces(connectionId)) return {};
           const requestId = crypto.randomUUID();
           const completion = yield* Deferred.make<JsonValue | undefined>();
           const entry: PendingRequest = {
@@ -1238,15 +1239,16 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
                 publishProjectEvent(connectionId, {
                   type: "window-state-flush-requested",
                   requestId,
+                  closing,
                 }).pipe(Effect.andThen(awaitPending(requestId, entry, undefined, 5_000))),
               ).pipe(Effect.ensuring(removePending(requestId)));
             }),
           );
-          const { error, recordings = [] }: WindowCloseAnswer = Schema.is(WindowCloseAnswer)(result)
+          const { error, ...answer }: WindowCloseAnswer = Schema.is(WindowCloseAnswer)(result)
             ? result
             : { error: "The window did not finish saving its settings" };
           if (error !== undefined) return yield* coordinatorError("requestWindowStateFlush", error);
-          return recordings;
+          return answer;
         },
       ),
       respondWindowStateFlush: Effect.fn("RendererRequestCoordinator.respondWindowStateFlush")(

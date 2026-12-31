@@ -214,7 +214,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
   }
 });
 
-test("the macOS close button leaves Usage and Settings for the conversation they cover, then closes the window", async ({}, testInfo) => {
+test("the macOS close button leaves Usage, Settings and Automations for the conversation they cover, then closes the window", async ({}, testInfo) => {
   test.skip(process.platform !== "darwin", "Only macOS keeps the close button over these views.");
   test.setTimeout(120_000);
   const temporary = await mkdtemp(join(tmpdir(), "cake-close-application-view-"));
@@ -240,34 +240,57 @@ test("the macOS close button leaves Usage and Settings for the conversation they
     const browser = page.getByRole("region", { name: "Browser workspace", exact: true });
     await expect(browser).toBeVisible();
 
-    // What the backend answers after the view opened shows that it knows about the view too.
-    const openUsage = async () => {
-      await page.getByRole("button", { name: "Plan usage", exact: true }).click();
-      await expect(page.getByText("No plan limits to show.", { exact: true })).toBeVisible();
+    const header = page.locator('[data-slot="workspace-header"]');
+    const views = [
+      ["Plan usage", "Usage"],
+      ["Settings", "Settings"],
+      ["Automations", "Automations"],
+    ] as const;
+    const expectWorkspace = async () => {
+      await expect(header).toHaveCount(0);
+      await expect(draft).toHaveValue("Keep this draft");
+      await expect(browser).toBeVisible();
+      expect(await windowCount()).toBe(1);
     };
-    const openSettings = async () => {
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await page.getByRole("button", { name: "MCP servers", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Add MCP server", exact: true })).toBeEnabled();
-    };
-    for (const [title, open] of [
-      ["Usage", openUsage],
-      ["Settings", openSettings],
-    ] as const) {
-      await open();
-      const header = page.locator('[data-slot="workspace-header"]');
+    // Runs in the main process, so the close follows the very DOM change that shows the view. A
+    // notice from the page that the view is open would arrive too late.
+    const openAndCloseAtOnce = (name: string, title: string) =>
+      application.evaluate(
+        async ({ BrowserWindow }, [name, title]) => {
+          const window = BrowserWindow.getAllWindows()[0]!;
+          await window.webContents.executeJavaScript(`new Promise((shown) => {
+            const observer = new MutationObserver(() => {
+              const heading = document.querySelector('[data-slot="workspace-header"] strong');
+              if (heading?.textContent !== ${JSON.stringify(title)}) return;
+              observer.disconnect();
+              shown();
+            });
+            observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+            [...document.querySelectorAll("button")]
+              .find((button) => (button.ariaLabel ?? button.textContent.trim()) === ${JSON.stringify(name)})
+              .click();
+          })`);
+          window.close();
+        },
+        [name, title] as const,
+      );
+    for (const [name, title] of [...views, ...views]) {
+      await openAndCloseAtOnce(name, title);
+      await expectWorkspace();
+    }
+
+    for (const [name, title] of views) {
+      await page.getByRole("button", { name, exact: true }).click();
       await expect(header.getByText(title, { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`${title}-open.png`) });
       await pressCloseButton();
-      await expect(draft).toHaveValue("Keep this draft");
-      await expect(browser).toBeVisible();
-      await expect(header).toHaveCount(0);
+      await expectWorkspace();
       await page.screenshot({ path: testInfo.outputPath(`${title}-closed.png`) });
-      expect(await windowCount()).toBe(1);
     }
 
     // A reload starts at a conversation, whatever view the page had open.
-    await openUsage();
+    await page.getByRole("button", { name: "Plan usage", exact: true }).click();
+    await expect(header.getByText("Usage", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("button", { name: "Plan usage", exact: true })).toBeVisible();
     await pressCloseButton();

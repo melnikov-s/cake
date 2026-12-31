@@ -1,4 +1,5 @@
 import type { WindowCloseAnswer } from "../../contracts/desktop/window-close-answer";
+import { isMacPlatform } from "../lib/platform";
 import type { Runtime } from "../runtime";
 import type { RootStore } from "../stores/RootStore";
 
@@ -15,6 +16,18 @@ const answerClose = (root: RootStore, requestId: string, save: () => Promise<voi
       }),
     )
     .then((answer) => root.props.client.windowState.respondFlush({ requestId, ...answer }));
+
+/**
+ * On macOS, closing leaves a view that covers the workspace instead of the window. Cake asks when
+ * the user closes, so this holds from the moment the view opens.
+ */
+const closeLeavesView = (root: RootStore) => isMacPlatform && root.appShellStore.coversLeftBar;
+
+const leaveView = async (root: RootStore, requestId: string) => {
+  // Cake ignores another close until it has the answer, which must not wait for the workspace.
+  await root.props.client.windowState.respondFlush({ requestId, leftView: true });
+  root.navigationStore.returnToWorkbench();
+};
 
 /** A window that shows one artifact saves nothing, but a widget in it can have a recording. */
 export const observeArtifactWindowClose = (runtime: Runtime, root: RootStore) =>
@@ -44,15 +57,19 @@ export const observeSurfaceEvents = (
       if (event.type === "screen-capture-attachment-requested")
         void root.screenCaptureStore.attach(event);
       if (event.type === "window-state-flush-requested")
-        void answerClose(root, event.requestId, async () => {
-          await Promise.all([
-            root.projectWorkbenchStore.acknowledgeSelectedSession(),
-            root.dictationStore.voices.flush(),
-            root.settingsStore.modelPresets.flush(),
-            root.settingsStore.appearance.saved(),
-          ]);
-          if (savesWindowState) await root.props.flushWindowState();
-        }).catch((error: unknown) =>
+        void (
+          event.closing && closeLeavesView(root)
+            ? leaveView(root, event.requestId)
+            : answerClose(root, event.requestId, async () => {
+                await Promise.all([
+                  root.projectWorkbenchStore.acknowledgeSelectedSession(),
+                  root.dictationStore.voices.flush(),
+                  root.settingsStore.modelPresets.flush(),
+                  root.settingsStore.appearance.saved(),
+                ]);
+                if (savesWindowState) await root.props.flushWindowState();
+              })
+        ).catch((error: unknown) =>
           root.projectWorkbenchStore.setError(error, "Window close acknowledgement"),
         );
       if (event.type === "fullscreen-surface-close-requested")

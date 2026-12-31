@@ -16,65 +16,62 @@ vi.mock("../../../src/renderer/lib/platform", async (original) => ({
 
 afterEach(cleanup);
 
-type SetOpen = Client["electron"]["setFullscreenSurfaceOpen"];
+type SurfaceEvent = Schema.Schema.Type<typeof surfaceEventSchema>;
 
-function openAlpha(browserHost = false) {
-  const setOpen = vi.fn<SetOpen>(async () => undefined);
+function openAlpha() {
+  const respondFlush = vi.fn<Client["windowState"]["respondFlush"]>(async () => undefined);
   const app = renderAppShellNavigation(
-    {
-      electron: { setFullscreenSurfaceOpen: setOpen },
-      planUsage: { list: async () => [] },
-    },
-    { history: ["beta", "alpha"], browserHost },
+    { windowState: { respondFlush }, planUsage: { list: async () => [] } },
+    { history: ["beta", "alpha"] },
   );
-  return { ...app, setOpen };
+  const { root } = app;
+  const events = Effect.runSync(Queue.unbounded<SurfaceEvent>());
+  const cancel = observeSurfaceEvents(
+    observerRuntime(observerClient({ events: { surfaces: () => Stream.fromQueue(events) } })),
+    root,
+  );
+  return {
+    ...app,
+    show: {
+      usage: () => root.navigationStore.showUsage(),
+      settings: () => root.navigationStore.showSettings(),
+      automations: () => root.navigationStore.showAutomations(),
+    },
+    async ask(requestId: string, closing: boolean) {
+      act(
+        () =>
+          void Queue.offerUnsafe(events, {
+            type: "window-state-flush-requested",
+            requestId,
+            closing,
+          }),
+      );
+      await waitFor(() =>
+        expect(respondFlush).toHaveBeenLastCalledWith(expect.objectContaining({ requestId })),
+      );
+      return respondFlush.mock.lastCall![0];
+    },
+    [Symbol.dispose]: cancel,
+  };
 }
 
 it.each(["usage", "settings", "automations"] as const)(
-  "the native close button leaves %s for the conversation it covers",
+  "closing the window leaves %s for the conversation it covers, and quitting does not",
   async (surface) => {
-    const { root, setOpen } = openAlpha();
-    const events = Effect.runSync(Queue.unbounded<Schema.Schema.Type<typeof surfaceEventSchema>>());
-    const cancel = observeSurfaceEvents(
-      observerRuntime(observerClient({ events: { surfaces: () => Stream.fromQueue(events) } })),
-      root,
+    using app = openAlpha();
+    act(() => app.show[surface]());
+    expect(await app.ask("quit", false)).toEqual({ requestId: "quit" });
+    expect(app.root.appShellStore.surface).toBe(surface);
+
+    expect(await app.ask("close view", true)).toEqual({ requestId: "close view", leftView: true });
+    await waitFor(() =>
+      expect(app.root.appShellStore.activeConversation).toEqual({
+        kind: "project-session",
+        sessionId: "alpha",
+      }),
     );
-    try {
-      expect(setOpen).not.toHaveBeenCalled();
-      act(() => {
-        if (surface === "usage") root.navigationStore.showUsage();
-        else if (surface === "settings") root.navigationStore.showSettings();
-        else root.navigationStore.showAutomations();
-      });
-      expect(setOpen).toHaveBeenCalledExactlyOnceWith(expect.any(String), true);
-      const surfaceId = setOpen.mock.calls[0]![0];
-      act(
-        () =>
-          void Queue.offerUnsafe(events, { type: "fullscreen-surface-close-requested", surfaceId }),
-      );
-      await waitFor(() =>
-        expect(root.appShellStore.activeConversation).toEqual({
-          kind: "project-session",
-          sessionId: "alpha",
-        }),
-      );
-      expect(screen.queryByRole("button", { name: "Back to chat" })).toBeNull();
-      expect(setOpen).toHaveBeenCalledTimes(2);
-      expect(setOpen).toHaveBeenLastCalledWith(surfaceId, false);
-    } finally {
-      cancel();
-    }
+    expect(screen.queryByRole("button", { name: "Back to chat" })).toBeNull();
+
+    expect(await app.ask("close window", true)).toEqual({ requestId: "close window" });
   },
 );
-
-it("keeps Escape in Settings as it was, and leaves a browser tab's close button alone", async () => {
-  const desktop = openAlpha();
-  act(() => desktop.root.navigationStore.showSettings());
-  await desktop.user.keyboard("{Escape}");
-  expect(desktop.root.appShellStore.surface).toBe("settings");
-  cleanup();
-
-  const browser = openAlpha(true);
-  act(() => browser.root.navigationStore.showSettings());
-  expect(browser.setOpen).not.toHaveBeenCalled();
-});

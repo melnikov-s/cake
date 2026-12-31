@@ -552,7 +552,11 @@ for (const kind of ["project-session"] as const) {
       try {
         await fixture.openSession("older");
         expect(fixture.setSessionUnread).not.toHaveBeenCalled();
-        Queue.offerUnsafe(events, { type: "window-state-flush-requested", requestId: "close" });
+        Queue.offerUnsafe(events, {
+          type: "window-state-flush-requested",
+          requestId: "close",
+          closing: true,
+        });
         await waitFor(() =>
           expect(fixture.respondFlush).toHaveBeenCalledExactlyOnceWith({ requestId: "close" }),
         );
