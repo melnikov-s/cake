@@ -256,10 +256,10 @@ it.effect("after routine entries used their share, errors are kept and the gap i
       expect((yield* page({ level: "info" })).gaps).toBeUndefined();
       yield* Effect.logInfo("Routine");
       yield* settle;
-      yield* TestClock.adjust("5 hours");
+      // Search a full hour that excludes the original notice.
+      yield* TestClock.adjust("65 minutes");
       yield* Effect.logError("Thing broke");
-      yield* settle;
-      const found = yield* page({ since: "1h", level: "info", kinds: ["log"] });
+      const found = yield* writtenPage({ since: "1h", level: "info", kinds: ["log"] });
       expect(found.entries.map(({ summary }) => summary)).toEqual(["error: Thing broke"]);
       expect(found.gaps).toEqual([
         "desktop.log reached its daily size limit for routine entries at 2026-12-26T10:00:00.000Z. Until 2026-12-27T00:00:00.000Z, info entries were left out, so a missing one proves nothing.",
@@ -280,9 +280,10 @@ it.effect("a search over the time after the log was full says that silence prove
       yield* Effect.logError("Lost");
       yield* settle;
     }).pipe(Effect.provide(cake(directory)));
-    // Also after a restart, which must not let the file outgrow its limit.
+    // Restart before midnight. Move the clock while the logger is closed rather than
+    // running its 250 ms batch timer through fourteen idle hours.
+    yield* TestClock.setTime(Date.parse("2026-12-26T23:55:00Z"));
     yield* Effect.gen(function* () {
-      yield* TestClock.adjust("5 hours");
       for (let index = 0; index < 20; index++) yield* Effect.logError(`Lost ${index}`);
       yield* settle;
       const found = yield* page({ since: "1h", kinds: ["log"] });
@@ -297,8 +298,7 @@ it.effect("a search over the time after the log was full says that silence prove
       expect((yield* page({ until: "2026-12-26T09:59:00Z", since: "1d" })).gaps).toBeUndefined();
       expect((yield* page({ since: "1h", kinds: ["trace"] })).gaps).toBeUndefined();
       yield* fail("Things.write");
-      yield* settle;
-      const [saved] = (yield* page({ kinds: ["trace"], operation: "Things.write" })).entries;
+      const [saved] = (yield* writtenPage({ kinds: ["trace"], operation: "Things.write" })).entries;
       expect(yield* searchDiagnostics({ id: saved!.id })).toMatchObject({ notes: [gap] });
 
       const { size } = yield* (yield* FileSystem.FileSystem).stat(
@@ -307,8 +307,8 @@ it.effect("a search over the time after the log was full says that silence prove
       expect(Number(size)).toBeLessThanOrEqual(logLimits.operational);
       yield* TestClock.setTime(Date.parse("2026-12-27T00:00:01Z"));
       yield* Effect.logError("Recorded again");
-      yield* settle;
-      const next = yield* page({ since: "2026-12-27T00:00:00Z", kinds: ["log"] });
+      // The first entry of a new day waits for the previous day's files to rotate.
+      const next = yield* writtenPage({ since: "2026-12-27T00:00:00Z", kinds: ["log"] });
       expect(next.entries.map(({ summary }) => summary)).toEqual(["error: Recorded again"]);
       expect(next.gaps).toBeUndefined();
       expect((yield* page({ since: "1d" })).gaps).toEqual([gap]);

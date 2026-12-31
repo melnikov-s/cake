@@ -953,7 +953,6 @@ describe("a widget whose template has a newer version", () => {
     });
     return { state, checkTemplate, updateFromTemplate, restore };
   }
-  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
   it.each(apps)(
     "is updated with one click on Cake's toolbar, and can go back (%s)",
@@ -983,8 +982,9 @@ describe("a widget whose template has a newer version", () => {
       // The publication moves open views to the new revision.
       chat.update({ presentation: "inline", record: record("minutes", 4) });
       panel.update({ record: record("minutes", 4) });
-      await settle();
-      expect(screen.queryByRole("button", { name: /^Updat(e|ing) Minutes$/ })).toBeNull();
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /^Updat(e|ing) Minutes$/ })).toBeNull(),
+      );
 
       await userEvent.click(screen.getByRole("button", { name: "Undo" }));
       expect(backend.restore).toHaveBeenCalledExactlyOnceWith(
@@ -1000,7 +1000,9 @@ describe("a widget whose template has a newer version", () => {
     using test = setup({ artifacts: backend });
     const view = await test.show();
     await waitFor(() => expect(backend.checkTemplate).toHaveBeenCalledTimes(1));
-    await settle();
+    await act(async () => {
+      await backend.checkTemplate.mock.results[0]!.value;
+    });
     expect(view.ui.queryByRole("button", { name: "Update Minutes" })).toBeNull();
 
     // Something says that templates changed, for example after an update of Cake.
@@ -1009,8 +1011,7 @@ describe("a widget whose template has a newer version", () => {
     await waitFor(() =>
       expect(view.ui.getByRole("button", { name: "Update Minutes" })).toBeTruthy(),
     );
-    view.update({ record: record("minutes", 2) });
-    await settle();
+    await act(async () => view.update({ record: record("minutes", 2) }));
     expect(view.ui.queryByRole("button", { name: "Update Minutes" })).toBeNull();
     view.update({});
     await waitFor(() =>
@@ -1034,8 +1035,9 @@ describe("a widget whose template has a newer version", () => {
     await waitFor(() => expect(backend.checkTemplate).toHaveBeenCalledTimes(1));
     view.unmount();
     await test.show();
-    window.dispatchEvent(new Event("focus"));
-    await settle();
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
     expect(backend.checkTemplate).toHaveBeenCalledTimes(1);
     const now = performance.now();
     vi.spyOn(performance, "now").mockReturnValue(now + 61_000);
@@ -1089,8 +1091,7 @@ describe("a widget whose template has a newer version", () => {
     await act(async () =>
       published.resolve({ updated: true, exactRef: "cake://artifact/minutes@r4" }),
     );
-    panel.update({ record: record("minutes", 4) });
-    await settle();
+    await act(async () => panel.update({ record: record("minutes", 4) }));
     expect(panel.container.querySelector("iframe")).toBe(panel.frame);
     expect(test.audio.listening).toBe(true);
     await act(async () => panel.api.dictation.cancel());

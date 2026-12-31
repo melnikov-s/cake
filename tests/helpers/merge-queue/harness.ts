@@ -38,7 +38,7 @@ import type {
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { setProjectSettings } from "../../../src/domain/projects/projects";
 import * as autoMerge from "../../../src/domain/worktrees/autoMerge";
-import { initialize } from "../../../src/domain/worktrees/autoMergeReadiness";
+import { initialize, type setEnabled } from "../../../src/domain/worktrees/autoMergeReadiness";
 import * as mergeBatchHistory from "../../../src/domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
 import * as mergeQueue from "../../../src/domain/worktrees/mergeQueue";
@@ -84,7 +84,11 @@ export type QueueServices = Effect.Services<
     | typeof worktreeMerges.merge
   >
 >;
-type QueueError = ManagedWorktreeError | SessionFamilyStorageError | WorktreeLandingError;
+type QueueError =
+  | ManagedWorktreeError
+  | SessionFamilyStorageError
+  | WorktreeLandingError
+  | Effect.Error<ReturnType<typeof setEnabled>>;
 /** Something that happens at one moment of the queue's work. */
 export type Act = Effect.Effect<unknown, QueueError, QueueServices>;
 

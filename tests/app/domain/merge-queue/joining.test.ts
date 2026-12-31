@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { StartMergeBatchInput } from "../../../../src/contracts/worktrees/merge-manager";
 import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import {
+  type Act,
   fresh,
   gate,
   lastCheck,
@@ -99,7 +100,9 @@ it.each([
     const project = setupSteps();
     const names = Array.from({ length: waiting }, (_, index) => `later-${index}`);
     // The kept step takes 6 of 8 seconds.
+    // test-time: virtual — The memory harness drives this step's simulated cost with TestClock.
     project.program(project.steps.types, () => Effect.sleep("6 seconds").pipe(Effect.as({})));
+    // test-time: virtual — The remaining two seconds run on the same TestClock.
     project.program(project.steps.build, () => Effect.sleep("2 seconds").pipe(Effect.as({})));
     await project.start((cake) =>
       Effect.gen(function* () {
@@ -211,13 +214,7 @@ it.each<{ what: string; files: Files }>([
 
 it.each<{
   what: string;
-  before?: (
-    cake: Cake,
-  ) => Effect.Effect<
-    unknown,
-    { readonly message: string },
-    Effect.Services<ReturnType<Cake["user"]["start"]>>
-  >;
+  before?: (cake: Cake) => Act;
   chosen?: true;
 }>([
   { what: "somebody holds it", before: (cake) => cake.user.hold(["later"], true, "Not yet") },

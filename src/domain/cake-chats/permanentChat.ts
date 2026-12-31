@@ -147,6 +147,8 @@ interface Current {
   readonly givenTurns: Set<string>;
   /** How the IDs of the repeated request's live rows start, once the session has reported it. */
   requestRows?: string;
+  /** Pi's stable key for the continued request when a reopened session replays it without a turn ID. */
+  requestRenderKey?: string;
 }
 interface Earlier {
   readonly parts: readonly UiPart[];
@@ -499,18 +501,25 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const present = (inner: ConversationSnapshot | undefined): IntegrationSnapshot => {
     const base = inner ?? emptySnapshot(chat, idleCommands);
     contextWindow = base.usage?.context?.contextWindow ?? contextWindow;
-    const received = sourceRows(
-      base.parts,
-      current?.setup?.continues !== undefined && base.historyCursor === undefined,
-    );
+    const whole = base.historyCursor === undefined;
+    const continued = whole && current?.setup?.continues !== undefined;
+    const received = sourceRows(base.parts, continued);
+    if (continued && current && !current.requestRenderKey) {
+      // Only the first request is repeated. A report or an attachment-only request must
+      // not make the next user's message look like the continued one.
+      const request = base.parts.find(
+        (part) =>
+          isAttachedRow(part) ||
+          (isUser(reportMessage(part)) && !(part.kind === "text" && part.queuedInput)),
+      );
+      if (request?.kind === "text" && request.renderKey)
+        current.requestRenderKey = request.renderKey;
+    }
     const rows = withQuietStart(chatRows(received), times);
     const known = new Set(rows.map(({ id }) => id));
-    // Even the repeated request hidden by sourceRows can arrive live after this snapshot,
-    // when the turn has settled and repeatsRequest no longer sees it running.
     savedMessages = new Set(
-      base.parts.map(messageKeys()).flatMap((message) => (message?.saved ? [message.key] : [])),
+      received.map(messageKeys()).flatMap((message) => (message?.saved ? [message.key] : [])),
     );
-    const whole = base.historyCursor === undefined;
     const from = whole
       ? current && current.earlier.parts.length + (current.earlier.cursor?.length ?? 0) > 0
         ? current.source.startedAt
@@ -752,11 +761,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** The transcript shows a request once, although the session that finishes its reply got it too. */
   const repeatsRequest = (owner: Current, part: UiPart) => {
     const turnId = owner.setup?.continues;
-    if (turnId === undefined || !owner.givenTurns.has(turnId)) return false;
+    if (turnId === undefined) return false;
     if (owner.requestRows !== undefined) return part.id.startsWith(owner.requestRows);
     if (!isUser(reportMessage(part)) && !isAttachedRow(part)) return false;
-    // Reports and attachments do not name their turn, but the request is the first message there.
-    if (part.kind === "text" && part.turnId !== turnId) return false;
+    // A late text identifies the request by its turn or, after reopening, its saved render key.
+    // An unnamed report or attachment can only be inferred if we gave this session the turn.
+    if (part.kind !== "text") {
+      if (!owner.givenTurns.has(turnId)) return false;
+    } else if (part.turnId !== undefined) {
+      if (part.turnId !== turnId) return false;
+    } else if (!part.renderKey || part.renderKey !== owner.requestRenderKey) return false;
     owner.requestRows = messageStart(part) ?? part.id;
     return true;
   };

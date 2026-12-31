@@ -585,8 +585,10 @@ it.live(
         Effect.promise(
           () =>
             new Promise<void>((resolve) =>
+              // test-time: measurement — Start the real freeze sampler and leave the test runner's stack before blocking Node.
               setTimeout(() => {
                 wait(execFileSync, 4_500);
+                // test-time: measurement — Let the separate sampler observe recovery after the blocked process responds.
                 setTimeout(resolve, 2_500);
               }, 1_500),
             ),
