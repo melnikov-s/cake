@@ -51,6 +51,7 @@ import {
 } from "./widget-composer-attach";
 import { createWidgetTemplateUpdateScenario } from "./widget-template-update";
 import { createWidgetRecordingScenario } from "./widget-recording";
+import { createWidgetVoiceModeScenario } from "./widget-voice-mode";
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
 import { mainScreenScenarios } from "./main-screens";
@@ -11386,6 +11387,11 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
     openSession: openSeededSession,
   }),
   createWidgetRecordingScenario({
+    seedArtifact: seedArtifactScenario,
+    retainBrowser: retainArtifactBrowser,
+    openSession: openSeededSession,
+  }),
+  createWidgetVoiceModeScenario({
     seedArtifact: seedArtifactScenario,
     retainBrowser: retainArtifactBrowser,
     openSession: openSeededSession,

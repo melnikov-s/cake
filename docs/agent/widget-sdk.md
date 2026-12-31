@@ -101,7 +101,7 @@ onSelect: async () => {
 - Icons: `check`, `copy`, `edit`, `erase`, `hand`, `info`, `link`, `microphone`, `move`, `pause`, `play`, `plus`, `refresh`, `remove`, `search`, `send`, `settings`, `star`, `undo`, `voice`, `zoom-in`, `zoom-out`.
 - What does not fit goes into a More menu. `prominent` actions stay visible longest, then the first ones.
 - If `onSelect` throws or rejects, Cake shows the user its message.
-- Fullscreen, Open in its own window, Update (when the widget's template has a newer version), the recording status with Stop and Discard, and the voice mode status with End voice mode are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording”, “End voice mode”, “Discard” and “Update” are refused; name what your button does, for example “Finish minutes”.
+- Fullscreen, Open in its own window, Update (when the widget's template has a newer version), the recording status with Stop and Discard, and the voice mode status with Mute and End voice mode are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording”, “End voice mode”, “Discard” and “Update” are refused; name what your button does, for example “Finish minutes”.
 
 ### Dictation
 

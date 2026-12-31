@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { StoreProvider } from "r-state-tree/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-contract";
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
@@ -509,4 +509,159 @@ it.each([
   await test.press("Voice mode");
   expect(document.body.textContent).toContain(reason);
   expect(test.user.listening).toBe(false);
+});
+
+describe("mute on the board", () => {
+  const click = async (test: Awaited<ReturnType<typeof setup>>, name: string) => {
+    await act(async () => test.ui.getByRole("button", { name }).click());
+    // The microphone opens and closes at once, without waiting for sound.
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+  };
+
+  it("hears nothing before the first word, and shares its state with the chat", async () => {
+    using test = await setup();
+    const { conversationModeStore: voice } = test.root;
+    await test.press("Voice mode");
+    await click(test, "Mute");
+    expect(test.status()).toBe("Muted");
+    expect(voice.muted).toBe(true);
+    expect(test.user.listening).toBe(false);
+    await test.user.say("private words");
+    await test.stroke();
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
+
+    // The chat's button changes the same state.
+    await act(() => voice.setMuted(false));
+    expect(test.status()).toBe("Listening");
+    await act(() => voice.setMuted(true));
+    expect(test.status()).toBe("Muted");
+
+    await click(test, "Unmute");
+    expect(test.user.listening).toBe(true);
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move[^1] this"]);
+  });
+
+  it("keeps words and marks from before and during the mute for the next spoken turn", async () => {
+    using test = await setup();
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    await test.stroke();
+    // Muted in the middle of the speech, before the last word was recognized.
+    await test.user.say("over there");
+    await click(test, "Mute");
+    await test.user.say("private words");
+    await test.stroke();
+    await test.pen.down();
+    await test.user.wait(PAUSE_MS * 2);
+    await test.pen.up();
+    await test.user.wait(PAUSE_MS);
+    expect(test.status()).toBe("Muted");
+    expect(test.prompt).not.toHaveBeenCalled();
+
+    // Silence after the unmute sends nothing either.
+    await click(test, "Unmute");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.say("and rename it");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move this over[^1] there and[^2][^3] rename it"]);
+    expect(test.composer.text).toBe("");
+  });
+
+  it("keeps a finished sentence that was not sent yet", async () => {
+    using test = await setup();
+    await test.press("Voice mode");
+    await test.user.say("draw a queue");
+    await test.user.wait(PAUSE_MS - 500);
+    await click(test, "Mute");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await click(test, "Unmute");
+    await test.user.say("please");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["draw a queue please"]);
+  });
+
+  it("keeps the last words when the user unmutes before they are recognized", async () => {
+    using test = await setup();
+    const { recognition } = test.root.conversationModeStore.props;
+    const { transcribeWords } = recognition;
+    const recognizing = Promise.withResolvers<void>();
+    vi.spyOn(recognition, "transcribeWords").mockImplementation(async (audio, options) => {
+      await recognizing.promise;
+      return transcribeWords(audio, options);
+    });
+    await test.press("Voice mode");
+    await test.user.say("move this over there");
+    await click(test, "Mute");
+    await click(test, "Unmute");
+    await test.stroke();
+    await test.user.say("and rename it");
+    await act(async () => recognizing.resolve());
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move this over there and[^1] rename it"]);
+  });
+
+  it("lets the answer play on, also when the user mutes while talking over it", async () => {
+    using test = await setup();
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public API.", 1);
+    test.stopPlayback.mockClear();
+    await click(test, "Mute");
+    expect(test.status()).toBe("Muted · Answering");
+    await test.stroke();
+    await test.user.wait(1_000);
+    await click(test, "Unmute");
+    // An interruption needs four words, and the fourth is not recognized yet.
+    await test.user.wait(600);
+    await test.user.say("no I mean this");
+    await click(test, "Mute");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.status()).toBe("Muted · Answering");
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.prompt).toHaveBeenCalledOnce();
+
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(1_000);
+    expect(test.status()).toBe("Muted");
+    await click(test, "Unmute");
+    await test.user.say("one here");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()[1]).toBe("no[^1] I mean this one here");
+  });
+
+  it("does not say that it listens before the microphone is open", async () => {
+    using test = await setup();
+    const { microphone } = test.user;
+    const { open } = microphone;
+    await test.press("Voice mode");
+    await click(test, "Mute");
+    const opening = Promise.withResolvers<void>();
+    microphone.open = async (...options) => {
+      await opening.promise;
+      return open(...options);
+    };
+    await click(test, "Unmute");
+    expect(test.status()).toBe("Starting");
+    await act(async () => opening.resolve());
+    expect(test.status()).toBe("Listening");
+  });
+
+  it("gives the words to the composer when the user ends voice mode while muted", async () => {
+    using test = await setup();
+    await test.press("Voice mode");
+    await test.user.say("not finished yet");
+    await click(test, "Mute");
+    await test.user.wait(500);
+    await click(test, "End voice mode");
+    expect(test.composer.text).toBe("not finished yet");
+    expect(test.prompt).not.toHaveBeenCalled();
+    expect(test.status()).toBeUndefined();
+  });
 });

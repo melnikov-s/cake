@@ -22,6 +22,8 @@ import {
   AudioLinesIcon,
   CheckIcon,
   CopyIcon,
+  EarIcon,
+  EarOffIcon,
   EditIcon,
   EraserIcon,
   HandIcon,
@@ -233,7 +235,10 @@ const ConversationStatus = observer(function ConversationStatus({
   const voice = view.props.views.props.voice!.mode;
   const activity = voice.activity ?? "starting";
   const listening = activity === "listening";
-  const silent = voice.muted || voice.reconnecting;
+  const { muted } = voice;
+  const silent = muted || voice.reconnecting;
+  const name =
+    listening && voice.reconnecting ? "Reconnecting microphone" : activityNames[activity];
   return (
     <>
       <span
@@ -253,12 +258,18 @@ const ConversationStatus = observer(function ConversationStatus({
             <LoadingSpinner />
           </span>
         )}
-        {listening && voice.reconnecting
-          ? "Reconnecting microphone"
-          : listening && voice.muted
-            ? "Microphone off"
-            : activityNames[activity]}
+        {!muted ? name : listening ? "Muted" : `Muted · ${name}`}
       </span>
+      <Button
+        size="sm"
+        variant={muted ? "default" : "outline"}
+        className="shrink-0 gap-1"
+        disabled={voice.phase !== "active"}
+        onClick={() => void voice.setMuted(!muted)}
+      >
+        {muted ? <EarOffIcon /> : <EarIcon />}
+        {muted ? "Unmute" : "Mute"}
+      </Button>
       <Button
         size="sm"
         variant="outline"

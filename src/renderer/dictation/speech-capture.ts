@@ -4,6 +4,11 @@ import { encodePcm, type Microphone, type MicrophoneCapture } from "./microphone
 const FRAME_SAMPLES = 4096;
 const MAX_PENDING_SAMPLES = 128_000;
 
+export interface SpeechCapture extends MicrophoneCapture {
+  /** The sound that arrived and that `onAudio` did not get yet. It won't get it anymore. */
+  takeUnheard(): readonly Float32Array[];
+}
+
 export class SpeechCaptureBacklogError extends Error {
   constructor(readonly queuedSeconds: number) {
     super("Dictation cannot keep up with microphone audio.");
@@ -22,11 +27,12 @@ export async function openSpeechCapture(
   deviceId: string,
   onEnded: () => void,
   onSamples?: (samples: Float32Array) => void,
-): Promise<MicrophoneCapture> {
+): Promise<SpeechCapture> {
   const captureId = crypto.randomUUID();
   let buffered = new Float32Array(0);
   const queue: Float32Array[] = [];
   let queuedSamples = 0;
+  let detecting: Float32Array | undefined;
   let pending: Promise<void> | undefined;
   let stopped = false;
   let capture: MicrophoneCapture | undefined;
@@ -45,9 +51,11 @@ export async function openSpeechCapture(
       while (queue.length && !stopped && !signal.aborted) {
         const samples = queue.shift();
         if (!samples) return;
+        detecting = samples;
         const speech = await detect({ captureId, pcm: encodePcm([samples]) }, { signal });
         if (!stopped && !signal.aborted) {
           queuedSamples -= samples.length;
+          detecting = undefined;
           await onAudio(samples, speech);
         }
       }
@@ -103,6 +111,11 @@ export async function openSpeechCapture(
     }
     return {
       stop,
+      takeUnheard() {
+        const unheard = [...(detecting ? [detecting] : []), ...queue, buffered];
+        stop();
+        return unheard.filter(({ length }) => length > 0);
+      },
       async finish() {
         await capture?.finish();
         if (!stopped && buffered.length) {

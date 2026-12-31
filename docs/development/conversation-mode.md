@@ -62,6 +62,13 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
   speech. A stroke begun in the uncertain time counts as drawn after the word, so that it stays.
 - When a widget joins, Cake loads the local voice with a word that nobody hears. Otherwise the first
   answer waits 6 to 8 seconds for it.
+- **Mute** in the widget's toolbar and the ear in the chat change the same state. Muting closes the
+  microphone; the answer goes on, and the user can keep drawing. What was said before the mute is
+  still recognized for the widget and waits, also through silence after **Unmute**, until the user says
+  something new. Both go out as one turn, with the marks made meanwhile. Words recognized only after
+  the mute don't interrupt the answer. In the chat, the composer keeps the words recognized so far,
+  and the last ones that were not recognized yet are dropped.
+- After **Unmute** the status says Starting until the microphone is open.
 - **End voice mode** in the widget's toolbar ends voice mode everywhere. If the widget closes or
   reloads, voice mode goes on in the chat. Words that no turn has taken go to the composer.
 - The web app has no voice mode, so widgets there say why they can't join.

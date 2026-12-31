@@ -8,9 +8,9 @@ import {
 } from "../../contracts/speech/speech-output-data";
 import { localSpeechEngines } from "../../contracts/speech/local-speech-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
-import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
+import { encodePcm, type Microphone } from "../dictation/microphone";
 import { AudioClock } from "../dictation/audio-clock";
-import { openSpeechCapture } from "../dictation/speech-capture";
+import { openSpeechCapture, type SpeechCapture } from "../dictation/speech-capture";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
 import type { SpeechPlayback } from "../speech/playback";
 import { retimeWords } from "../screen-capture/capture-narration";
@@ -266,10 +266,13 @@ interface Utterance {
   turns?: ConversationTurns;
   /** The engine keeps the sound of an utterance, so it is asked the same way until the end. */
   readonly timed: boolean;
-  /** Where it begins in the sound of this capture. */
+  readonly clock: AudioClock;
+  /** Where it begins in the sound of its capture. */
   readonly startMs: number;
   /** The last moment at which it was certainly still speech: the beginning of that piece of sound. */
   spokenMs: number;
+  /** The user muted while saying it. */
+  muted: boolean;
   draftInvalid: boolean;
   interruption?: {
     state: "pending" | "confirmed" | "rejected";
@@ -327,7 +330,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private revision = 0;
   private controller: AbortController | undefined;
   private captureController: AbortController | undefined;
-  private capture: MicrophoneCapture | undefined;
+  private capture: SpeechCapture | undefined;
+  /** Aborted when nobody wants what was said until then. */
+  private recognizing = new AbortController();
+  /** The user muted, so what they said before waits until they say something new. */
+  private awaitsWords = false;
   private outputController: AbortController | undefined;
   private outputRevision = 0;
   private outputRunning = false;
@@ -464,7 +471,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (this.phase !== "active") return undefined;
     if (this.sendingTurn) return "sending";
     if (this.speaking) return "answering";
-    return this.awaitsAnswer && !this.utterance ? "thinking" : "listening";
+    if (this.awaitsAnswer && !this.utterance) return "thinking";
+    // After an unmute, the microphone takes a moment to open.
+    return this.listening || this.muted || this.reconnecting ? "listening" : "starting";
   }
   private get reportGap() {
     return this.reports.length > 0 && !this.speaking && !this.outputRunning && this.clearForReport;
@@ -476,7 +485,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !this.utterance &&
       !this.finalizing.length &&
       !this.recognitionRunning &&
-      !this.turns?.unsent &&
+      (this.awaitsWords || !this.turns?.unsent) &&
       !this.phrases.length &&
       !this.foregroundStreaming &&
       !this.target?.busy?.() &&
@@ -712,9 +721,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.sentTurns = 0;
     this.answeredTurns = 0;
     this.answerBegan = false;
+    this.awaitsWords = false;
     this.level = 0;
   }
-  private stopInput() {
+  private stopInput(keepSpeech = false) {
     this.provisionalText = undefined;
     clearTimeout(this.captureTimer);
     this.captureTimer = undefined;
@@ -724,13 +734,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.captureController = undefined;
     this.capture?.stop();
     this.capture = undefined;
-    const runs = [...this.finalizing, ...(this.utterance ? [this.utterance] : [])];
-    for (const run of runs) {
-      this.clearInterruptionTimer(run);
-      if (run.interruption && run.interruption.state !== "confirmed") this.transcript = "";
+    if (!keepSpeech) {
+      this.recognizing.abort();
+      this.recognizing = new AbortController();
+      const runs = [...this.finalizing, ...(this.utterance ? [this.utterance] : [])];
+      for (const run of runs) {
+        this.clearInterruptionTimer(run);
+        if (run.interruption && run.interruption.state !== "confirmed") this.transcript = "";
+      }
+      this.utterance = undefined;
+      this.finalizing.splice(0);
     }
-    this.utterance = undefined;
-    this.finalizing.splice(0);
     this.preroll.splice(0);
     this.onset = 0;
     this.listening = false;
@@ -749,8 +763,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       run.turns.heard(run.id, {
         text: run.draftText,
         words: run.words,
-        endMs: run.words?.at(-1)?.endMs ?? this.clock.timeAt(run.spokenMs),
+        endMs: run.words?.at(-1)?.endMs ?? run.clock.timeAt(run.spokenMs),
       });
+      if (run.draftText && !run.muted) this.awaitsWords = false;
       return;
     }
     const draft = this.target.draft();
@@ -809,7 +824,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (this.phase !== "active" || this.muted === muted) return;
     this.muted = muted;
     recordVoiceDiagnostic("input-mute", { state: muted ? "muted" : "unmuted" });
-    this.stopInput();
+    // The composer shows what was recognized so far. What has joined gets the last words as well.
+    const keepSpeech = Boolean(this.turns);
+    if (muted) this.awaitsWords = true;
+    if (muted && keepSpeech) this.endSpeech();
+    this.stopInput(keepSpeech);
     this.captureAttempts = 0;
     this.releaseHold();
     if (!muted) {
@@ -821,6 +840,23 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         if (this.phase === "active" && !this.muted) this.captureFailed(error, recoveryCode(error));
       }
     }
+  }
+  /** Closes what the user is saying, with the sound that arrived until now. Nothing sends it. */
+  private endSpeech() {
+    const speech = this.utterance ? !this.utterance.quiet : this.onset > 0;
+    if (this.utterance || speech)
+      for (const samples of this.capture?.takeUnheard() ?? []) this.audio(samples, speech);
+    const run = this.utterance;
+    if (run) {
+      run.finishing = true;
+      this.finalizing.push(run);
+      this.utterance = undefined;
+    }
+    for (const said of this.finalizing) {
+      said.muted = true;
+      said.autoSend = false;
+    }
+    void this.pumpRecognition();
   }
   /** Opens a microphone that dropped out again, as dictation does. The voice keeps speaking. */
   private captureFailed(error: unknown, code: string) {
@@ -1016,6 +1052,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !turns?.unsent ||
       this.phase !== "active" ||
       this.sendingTurn ||
+      this.awaitsWords ||
       this.onset ||
       this.utterance ||
       this.finalizing.length ||
@@ -1081,8 +1118,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         samples: prerollSamples,
         turns: this.turns,
         timed: Boolean(this.turns),
+        clock: this.clock,
         startMs: (this.capturedSamples - prerollSamples) / 16,
         spokenMs: 0,
+        muted: false,
         duration: 0,
         quiet: 0,
         finishing: false,
@@ -1144,12 +1183,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (!run || (!run.finishing && run.samples < RECOGNITION_BATCH_SAMPLES) || !this.controller)
       return;
     const revision = this.revision;
-    const inputSignal = this.captureController?.signal;
-    const signal = AbortSignal.any([
-      this.controller.signal,
-      inputSignal ?? this.signal,
-      this.signal,
-    ]);
+    const signal = AbortSignal.any([this.controller.signal, this.recognizing.signal, this.signal]);
     // Drain into the recognition request while retaining the live input buffer.
     const chunks = run.chunks.splice(0);
     run.samples = 0;
@@ -1170,9 +1204,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         settings: speechRecognitionSettings(this.preferences),
       };
       // Let an in-flight request drain; cancellation would kill the shared model.
-      // The capture signal/revision below still discards stale words immediately.
+      // The signal and revision below still discard stale words immediately.
       const options = { signal: this.signal };
-      const { clock } = this;
+      const { clock } = run;
       const heard: Pick<SpokenStretch, "text" | "words"> = run.timed
         ? await recognition.transcribeWords(audio, options)
         : { text: await recognition.transcribe(audio, options) };
@@ -1206,7 +1240,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         else if (isSpeechInterruption(text, this.preferences)) {
           this.clearInterruptionTimer(run);
           run.interruption.state = "confirmed";
-          this.interrupt(true);
+          // The answer goes on while the user is muted.
+          if (!run.muted) this.interrupt(true);
         } else if (final) this.rejectInterruption(run);
       }
       if (final && run.interruption?.state === "confirmed" && !text.trim())
