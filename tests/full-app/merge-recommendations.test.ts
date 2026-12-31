@@ -12,6 +12,8 @@ const recommendationsOf = (project: Awaited<ReturnType<typeof startProject>>) =>
     );
   };
   return {
+    /** The chat is about the to-do it delegated last, which its composer never recommends. */
+    changeSubject: () => project.ask(cakeCall("memory.set-subject", { newTopic: "Lunch" })),
     shows: async (title: string, reason: string) => {
       expect(await order()).toEqual([`${title}: ${reason}`]);
       await eventually(() => {
@@ -35,6 +37,7 @@ it(
     await project.configure();
     await project.delegate({ Alpha: [] }, "notification");
     await project.settle();
+    await recommendation.changeSubject();
     // Nothing to land, so only the user can go on with it.
     await recommendation.shows("Alpha work", workEnded);
 
@@ -68,6 +71,7 @@ it(
     await project.configure();
     await project.ask(cakeCall("worktrees.setMergeBatchStart", { start: "manual" }));
     await project.enqueue({ Alpha: [commit("alpha", "BROKEN")] });
+    await recommendation.changeSubject();
     await recommendation.shows(
       "Alpha work",
       "Its finished work waits in the merge queue, and only you start batches.",
