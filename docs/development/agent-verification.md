@@ -383,6 +383,37 @@ retry runs only the failed files of all of them.
   or an error between tests, the check writes nothing and Cake retries nothing.
   `scripts/merge-check-plan.ts` has the rules.
 
+#### Merge check on GitHub
+
+`pnpm check:github` runs format, lint, types and every app and integration test on GitHub's
+machines instead of this Mac. As the project's check command it needs nothing before it, not even
+installed packages. To check locally again, set the check command back to the local one:
+
+```sh
+{ [ ! -L node_modules ] || rm node_modules; } && pnpm install --frozen-lockfile && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge app integration --all
+```
+
+It pushes the commit to a temporary branch `merge-check/…`, which starts
+`.github/workflows/merge-check.yml`, waits, prints what failed and deletes the branch. **This makes
+the commit public.** GitHub refuses a push with a secret that it recognizes.
+
+- **It passes** only if every job in `completeJobs` in `scripts/github-check-plan.ts` succeeded for
+  exactly this commit.
+- **Exit code 1** means that the commit failed. **170** means that GitHub gave no result: no
+  network, a job that was cancelled, lost or missing, or a failed download. Cake's queue takes that
+  as a crash, so it stops and blames no session.
+- **A retry** starts a run with only the failed files, on the system where they failed. The name of
+  its branch says which. With more than 25 failed files, or any other failure, there is no retry.
+- **When it is stopped,** a separate process cancels the run and deletes the branch. If that is
+  killed too, as in a restart of the Mac, the run ends by itself, and a later check deletes the
+  branch.
+- **Machines:** all tests run on Linux. The files in `macosTests` in `scripts/test-shards.ts` have
+  parts that only macOS runs, so they run there as well.
+- **Even parts:** `scripts/test-times.json` says how long each slow test file takes. Renew it after
+  a complete run with `pnpm check:github --save-times <run ID>` if some jobs take much longer than
+  others. To change the number of parts, change the workflow and `completeJobs`.
+- **Storage:** it saves no artifacts, and only reads the package cache that CI saves on `main`.
+
 #### Recording of the end-to-end tests
 
 Every spec starts the whole app, so imports don't tell which spec a change can break. Instead

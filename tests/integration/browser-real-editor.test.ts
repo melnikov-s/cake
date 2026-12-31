@@ -109,7 +109,7 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
     });
     const exited = new Promise<void>((done) => backend.once("exit", () => done()));
     // test-time: watchdog — Kill the editor backend if the browser hangs.
-    const watchdog = setTimeout(() => backend.kill("SIGKILL"), 110_000);
+    const watchdog = setTimeout(() => backend.kill("SIGKILL"), 170_000);
     try {
       const origin = await new Promise<string>((done, fail) => {
         backend.stdout.on("data", (chunk: Buffer) => {
@@ -180,8 +180,9 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
         const editor = frame.contentFrame();
         await expect(editor.locator(".monaco-workbench")).toBeVisible({ timeout: 30_000 });
         try {
+          // The first start of the editor's extensions on a new machine takes this long.
           await expect(editor.locator(".tab.active")).toContainText("qualification.ts", {
-            timeout: 20_000,
+            timeout: 60_000,
           });
         } catch (error) {
           throw new Error(
@@ -321,5 +322,5 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
       await rm(root, { recursive: true, force: true });
     }
   },
-  120_000,
+  180_000,
 );

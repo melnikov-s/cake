@@ -63,8 +63,24 @@ function startClock() {
   });
 }
 
+/**
+ * The HTTP client ends a request after five minutes without data, by the clock that a test lets
+ * jump. Pi then sends the request again, so the model would get one message twice.
+ */
+function keepSilentRequests() {
+  const client: { dispatch: (options: object, handler: unknown) => boolean } = Reflect.get(
+    globalThis,
+    Symbol.for("undici.globalDispatcher.2"),
+  );
+  const { dispatch } = client;
+  client.dispatch = (options, handler) =>
+    dispatch.call(client, { ...options, headersTimeout: 0, bodyTimeout: 0 }, handler);
+  onTestFinished(() => void (client.dispatch = dispatch));
+}
+
 export async function startProject(settings: object = {}, baseText = "base") {
   startClock();
+  keepSilentRequests();
   // Outside Cake's folders, so that a crash does not undo it.
   const outside = await realpath(await mkdtemp(join(tmpdir(), "cake-merge-batches-")));
   onTestFinished(() => rm(outside, { recursive: true, force: true }));

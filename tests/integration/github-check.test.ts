@@ -59,6 +59,8 @@ async function setup() {
     status: "completed",
     cancelled: false,
     down: false,
+    /** A branch of another check, whose run goes on. */
+    active: "",
   };
   let branch = "";
   const server = createServer((request, response) => {
@@ -81,7 +83,7 @@ async function setup() {
     if (github.down) return answer(503);
     if (request.method === "DELETE") {
       const name = path.replace("git/refs/heads/", "");
-      if (branches() !== name) return answer(422);
+      if (!branches().split("\n").includes(name)) return answer(422);
       git(origin, "update-ref", "-d", `refs/heads/${name}`);
       return answer(204);
     }
@@ -90,9 +92,20 @@ async function setup() {
       seen.push(path);
       return answer(202);
     }
+    if (path === "git/matching-refs/heads/merge-check/")
+      return answer(
+        200,
+        branches()
+          .split("\n")
+          .filter(Boolean)
+          .map((name) => ({ ref: `refs/heads/${name}` })),
+      );
     if (path.startsWith("actions/runs?")) {
-      branch = branches() || branch;
-      return answer(200, { workflow_runs: branch ? [run] : [] });
+      branch = new URL(request.url!, "http://github").searchParams.get("branch")!;
+      const pushed = branches().split("\n").includes(branch) || seen.includes(branch);
+      if (pushed) seen.push(branch);
+      const found = branch === github.active ? { ...run, status: "in_progress" } : run;
+      return answer(200, { workflow_runs: pushed ? [found] : [] });
     }
     if (path === "actions/runs/7") {
       seen.push("run");
@@ -146,6 +159,7 @@ async function setup() {
     seen,
     commit,
     branches,
+    leave: (name: string) => git(checkout, "push", "-q", "origin", `HEAD:refs/heads/${name}`),
     lastBranch: () => branch,
     readNote: () => readFileSync(note, "utf8"),
     start,
@@ -213,6 +227,19 @@ it("never passes without a result, and does not blame the code", async () => {
   const down = await check();
   expect(down.code).toBe(170);
   expect(down.output).toContain("GitHub does not answer: HTTP 503");
+});
+
+it("deletes the branch of an earlier check that could not clean up", async () => {
+  const { github, check, leave, branches } = await setup();
+  leave("merge-check/left");
+  expect((await check()).code).toBe(0);
+  expect(branches()).toBe("");
+
+  // Another check can still wait for this one.
+  github.active = "merge-check/active";
+  leave(github.active);
+  expect((await check()).code).toBe(0);
+  expect(branches()).toBe("merge-check/active");
 });
 
 it("cancels the run and deletes the branch after it was killed", async () => {

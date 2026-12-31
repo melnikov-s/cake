@@ -137,6 +137,19 @@ async function cleanUp() {
   }
 }
 
+/**
+ * Deletes branches of checks that could not clean up, for example because the computer restarted.
+ * A branch whose run still goes on can belong to a check that waits for it.
+ */
+async function deleteLeftBranches(connection: Connection) {
+  const refs = await get<{ ref: string }[]>(connection, "git/matching-refs/heads/merge-check/");
+  for (const { ref } of refs) {
+    const runs = await runsOf(connection, ref.replace("refs/heads/", ""));
+    if (runs.length > 0 && runs.every((run) => run.status === "completed"))
+      await request(connection, `git/${ref}`, "DELETE");
+  }
+}
+
 function prepareCleanUp(connection: Connection, branch: string) {
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--clean-up"], {
     detached: true,
@@ -238,6 +251,7 @@ async function check() {
     throw new Error("Commit your changes first: GitHub checks exactly one commit.");
 
   const connection = connect();
+  await deleteLeftBranches(connection);
   const required = requiredJobs(retry);
   const branch = branchName(commit, randomBytes(3).toString("hex"), retry);
   const finish = prepareCleanUp(connection, branch);
