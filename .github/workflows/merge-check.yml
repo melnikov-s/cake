@@ -1,0 +1,136 @@
+# The check of Cake's merge queue. scripts/github-check.ts starts it by pushing a temporary branch,
+# and knows its jobs and steps by name.
+name: Merge check
+
+on:
+  push:
+    branches: ["merge-check/**"]
+
+permissions:
+  contents: read
+
+env:
+  # merge-check.ts compares with this commit. The checkout has no main.
+  BASE: HEAD
+
+jobs:
+  static:
+    name: Format, lint and types
+    if: ${{ !contains(github.ref_name, '/retry-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        id: set-up
+        uses: ./.github/actions/set-up
+      - name: Format
+        run: pnpm format:check
+      - name: Lint
+        if: ${{ !cancelled() && steps.set-up.outcome == 'success' }}
+        run: pnpm lint
+      - name: Types
+        if: ${{ !cancelled() && steps.set-up.outcome == 'success' }}
+        run: pnpm typecheck
+
+  app:
+    name: App tests ${{ matrix.shard }}/7
+    if: ${{ !contains(github.ref_name, '/retry-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: ./.github/actions/set-up
+      - name: Tests
+        run: pnpm test:merge app --all --shard ${{ matrix.shard }}/7 --base "$BASE"
+
+  integration:
+    name: Integration tests ${{ matrix.shard }}/3
+    if: ${{ !contains(github.ref_name, '/retry-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: ./.github/actions/set-up
+      - name: Install browsers
+        run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Tests
+        run: pnpm test:merge integration --all --shard ${{ matrix.shard }}/3 --base "$BASE"
+
+  macos:
+    name: macOS tests
+    if: ${{ !contains(github.ref_name, '/retry-') }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: ./.github/actions/set-up
+      - name: Install browsers
+        run: pnpm exec playwright install chromium
+      - name: Install code-server
+        run: brew install code-server
+      - name: Tests
+        run: pnpm test:merge app integration --all --macos --base "$BASE"
+
+  retry-linux:
+    name: Failed tests (Linux)
+    if: ${{ contains(github.ref_name, '/retry-') && contains(github.ref_name, '-linux-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: ./.github/actions/set-up
+      - name: Install browsers
+        run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Tests
+        run: |
+          node scripts/github-check.ts --failed-files linux > "$RUNNER_TEMP/failed-files"
+          CAKE_MERGE_CHECK_FAILURE="$RUNNER_TEMP/failed-files" CAKE_MERGE_CHECK_RETRY=1 pnpm test:merge --base "$BASE"
+
+  retry-macos:
+    name: Failed tests (macOS)
+    if: ${{ contains(github.ref_name, '/retry-') && contains(github.ref_name, '-macos-') }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: ./.github/actions/set-up
+      - name: Install browsers
+        run: pnpm exec playwright install chromium
+      - name: Install code-server
+        run: brew install code-server
+      - name: Tests
+        run: |
+          node scripts/github-check.ts --failed-files macos > "$RUNNER_TEMP/failed-files"
+          CAKE_MERGE_CHECK_FAILURE="$RUNNER_TEMP/failed-files" CAKE_MERGE_CHECK_RETRY=1 pnpm test:merge --base "$BASE"

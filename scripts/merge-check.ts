@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import type { TestModule } from "vitest/node";
 import { changesFor, type Changes } from "./affected-changes.ts";
 import { quickIntegrationTests, type TestSuite } from "./affected-test-rules.ts";
 import { chooseTests, openSuite } from "./affected-tests.ts";
 import { recordSpecs, runSpecs, type SuiteResult } from "./electron-check.ts";
 import { planCheck, takeFailureNote, type SuitePlan } from "./merge-check-plan.ts";
+import { divide, macosTests, parseShard, readTimes } from "./test-shards.ts";
 import { chooseSpecs, electronSpecs } from "./used-code/choose-specs.ts";
 
 const usage = `pnpm test:merge [app] [integration] [e2e] [--all] [--record] [--list] [--base REF]
@@ -16,7 +18,10 @@ and types first.
   --record     Run every test of every suite, and record which code the end-to-end tests use. Later
                checks choose end-to-end tests by the recording. \`pnpm check:main\` includes this.
   --list       Print the tests without running them.
-  --base REF   Compare with the point where this branch left REF. Default: main.`;
+  --base REF   Compare with the point where this branch left REF. Default: main.
+For the check on GitHub, with --all:
+  --shard I/N  Run one of N parts of each suite, which take about equally long.
+  --macos      Run only the test files with a part for macOS.`;
 
 const suiteNames: Record<TestSuite, string> = {
   app: "App tests",
@@ -42,6 +47,7 @@ async function selectVitest(
   changes: Changes,
   suite: "app" | "integration",
   plan: SuitePlan,
+  narrow: (files: readonly string[]) => readonly string[],
 ): Promise<Selection> {
   const { root } = changes;
   const file = ({ moduleId }: { readonly moduleId: string }) => relative(root, moduleId);
@@ -51,9 +57,8 @@ async function selectVitest(
   const vitest =
     affected?.vitest ?? (await openSuite(root, suite, undefined, quick ? { globalSetup: [] } : {}));
   const all = await vitest.globTestSpecifications();
-  const chosen =
-    affected?.chosen ??
-    (plan.run === "files" ? all.filter((test) => plan.files.includes(file(test))) : all);
+  const wanted = new Set(plan.run === "files" ? plan.files : narrow(all.map(file)));
+  const chosen = affected?.chosen ?? all.filter((test) => wanted.has(file(test)));
   return {
     chosen: [...new Set(chosen.map(file))],
     total: new Set(all.map(file)).size,
@@ -61,6 +66,7 @@ async function selectVitest(
     run: async () => {
       const { testModules, unhandledErrors } = await vitest.runTestSpecifications([...chosen]);
       const failed = testModules.filter((module) => !module.ok()).map(file);
+      if (process.env.GITHUB_ACTIONS) console.log(timesLine(testModules, file));
       return {
         passed: failed.length === 0 && unhandledErrors.length === 0,
         failed: unhandledErrors.length > 0 ? [] : [...new Set(failed)].sort(),
@@ -68,6 +74,19 @@ async function selectVitest(
     },
     close: () => vitest.close(),
   };
+}
+
+/** Read by `pnpm check:github --save-times`. */
+function timesLine(modules: readonly TestModule[], file: (module: TestModule) => string) {
+  const times: Record<string, number> = {};
+  for (const module of modules) {
+    const { environmentSetupDuration, prepareDuration, collectDuration, setupDuration, duration } =
+      module.diagnostic();
+    const total =
+      environmentSetupDuration + prepareDuration + collectDuration + setupDuration + duration;
+    times[file(module)] = Math.round(total / 100) / 10;
+  }
+  return `Test times: ${JSON.stringify(times)}`;
 }
 
 async function selectSpecs(
@@ -108,11 +127,15 @@ async function main() {
       record: { type: "boolean", default: false },
       list: { type: "boolean", default: false },
       base: { type: "string", default: "main" },
+      shard: { type: "string" },
+      macos: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
   if (values.help) return console.log(usage);
-  const { list, record } = values;
+  const { list, record, macos } = values;
+  const shard = values.shard === undefined ? undefined : parseShard(values.shard);
+  if ((shard || macos) && !values.all) throw new Error("--shard and --macos need --all.");
   const unknown = positionals.find((name) => !suiteArguments.has(name));
   if (unknown !== undefined) throw new Error(`There is no suite "${unknown}".\n${usage}`);
   const names = record
@@ -146,6 +169,10 @@ async function main() {
     record && !note.retry
       ? recordSpecs(root, git(root, "rev-parse", "HEAD"), specs, env)
       : runSpecs(root, specs, env);
+  const narrow = (files: readonly string[]) => {
+    const wanted = macos ? files.filter((file) => macosTests.includes(file)) : files;
+    return shard ? divide(wanted, readTimes(root), shard.count)[shard.index - 1]! : wanted;
+  };
   const failures: { suite: TestSuite; files: readonly string[] }[] = [];
   // All suites, also after one failed: a retry runs only what failed, and nothing else after it.
   for (const plan of plans) {
@@ -153,7 +180,7 @@ async function main() {
     const selection =
       suite === "electron"
         ? await selectSpecs(changes, plan, runElectron)
-        : await selectVitest(changes, suite, plan);
+        : await selectVitest(changes, suite, plan, narrow);
     try {
       const { chosen } = selection;
       if (plan.run === "files") {

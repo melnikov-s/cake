@@ -46,6 +46,7 @@
     "test": "node scripts/validation-run.mjs test",
     "check:changed": "node scripts/validation-run.mjs check:changed",
     "check:merge": "node scripts/validation-run.mjs check:merge",
+    "check:github": "node scripts/github-check.ts",
     "check:main": "node scripts/validation-run.mjs check:main",
     "test:merge": "node scripts/validation-run.mjs test:merge",
     "test:affected": "node scripts/validation-run.mjs test:affected",
