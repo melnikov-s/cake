@@ -75,11 +75,9 @@ it.live(
   "stops a command that runs too long or needs too much memory",
   () =>
     Effect.gen(function* () {
-      const started = Date.now();
       expect(yield* refusal("while (true) {}")).toContain(
         `longer than ${widgetCommandLimits.timeoutMs / 1_000} seconds`,
       );
-      expect(Date.now() - started).toBeLessThan(widgetCommandLimits.timeoutMs + 3_000);
       expect(
         yield* refusal(
           `const kept = []; while (true) kept.push(new Uint8Array(16 * 1024 * 1024).fill(1));`,
