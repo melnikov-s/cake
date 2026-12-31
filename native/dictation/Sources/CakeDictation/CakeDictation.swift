@@ -29,7 +29,9 @@ private final class Recognition {
   private var references: VoiceReferences?
   private let speakerDirectory: URL
   private var speakerRoundId: String?
-  private var speakerWindows = SpeakerWindows()
+  private var follower = VoiceFollower()
+  private var followerState = VadStreamState.initial()
+  private var decodedProvisional = false
   private var transcript = RollingTranscript()
   private var timeline = SpeechTimeline()
   private var newSamples = 0
@@ -45,6 +47,8 @@ private final class Recognition {
   private var captureState = VadStreamState.initial()
   private var captureSpeech = false
   private let lookaheadSamples = 6_400
+  /// Filtered speech without a word in it (800 ms) after which only that part is read again.
+  private let unheardSamples = 12_800
 
   init(directory: URL, vadURL: URL, vocabularyURL: URL) throws {
     boosting = VocabularyBoosting(directory: vocabularyURL)
@@ -83,10 +87,30 @@ private final class Recognition {
     return captureSpeech
   }
 
-  private func decode(atCapacity: Bool = false, endpoint: Bool = false) async throws {
-    guard !transcript.audio.isEmpty else { return }
-    var audio = transcript.audio
+  private func decode(
+    atCapacity: Bool = false, endpoint: Bool = false, provisional: [Float] = []
+  ) async throws {
+    decodedProvisional = !provisional.isEmpty
+    var audio = transcript.audio + provisional
+    // Provisional words can be all there was, and their audio withdrawn.
+    guard !audio.isEmpty else { return transcript.update([]) }
     if endpoint { audio.append(contentsOf: [Float](repeating: 0, count: lookaheadSamples)) }
+    var words = try await recognize(audio, from: transcript.startSample)
+    if speakerRoundId != nil {
+      let end = transcript.recognizedEnd(with: words)
+      let rest = Array(audio.dropFirst(end - transcript.startSample))
+      if rest.count(where: { $0 != 0 }) >= unheardSamples {
+        words = transcript.completing(words, with: try await recognize(rest, from: end))
+      }
+    }
+    transcript.update(
+      words, atCapacity: atCapacity, endpoint: endpoint, restoresLostWords: speakerRoundId != nil)
+    newSamples = 0
+    decodeDue = false
+  }
+
+  private func recognize(_ samples: [Float], from start: Int) async throws -> [RecognizedWord] {
+    var audio = samples
     // Parakeet requires at least 300 ms, including for an immediately submitted short command.
     if audio.count < 4_800 {
       audio.append(contentsOf: [Float](repeating: 0, count: 4_800 - audio.count))
@@ -101,15 +125,12 @@ private final class Recognition {
     let words = buildWordTimings(from: timings).map { word in
       RecognizedWord(
         text: word.word,
-        startSample: transcript.startSample + Int(word.startTime * 16_000),
-        endSample: transcript.startSample + Int(word.endTime * 16_000))
+        startSample: start + Int(word.startTime * 16_000),
+        endSample: start + Int(word.endTime * 16_000))
     }
     let corrections = try await boosting.corrections(
       text: result.text, timings: timings, audio: audio, words: words)
-    transcript.update(
-      applyingVocabularyCorrections(corrections, to: words), atCapacity: atCapacity, endpoint: endpoint)
-    newSamples = 0
-    decodeDue = false
+    return applyingVocabularyCorrections(corrections, to: words)
   }
 
   private func consume(_ events: [SpeechGate.Event]) async throws {
@@ -155,7 +176,9 @@ private final class Recognition {
     pendingSamples = []
     recognitionState = .initial()
     recognitionSpeech = false
-    speakerWindows = SpeakerWindows()
+    follower = VoiceFollower()
+    followerState = .initial()
+    decodedProvisional = false
   }
 
   func endRound(_ id: String) async throws {
@@ -193,6 +216,51 @@ private final class Recognition {
     }
   }
 
+  /// Everything is measured on the original input, so silence costs no model but the detector.
+  private func follow(
+    _ samples: [Float], final: Bool, filter: VoiceExtractor, references: VoiceReferences
+  ) async throws -> [Float] {
+    var follower = self.follower
+    try follower.append(samples)
+    let settled = try await follower.settle(
+      final: final,
+      speech: { try await self.speech(in: $0) },
+      compare: { try await filter.similarity($0, references: references) },
+      separate: { try await filter.answer($0, references: references) })
+    self.follower = follower
+    return settled
+  }
+
+  private func speech(in block: [Float]) async throws -> Float {
+    var speaking = 0
+    for start in stride(from: 0, to: block.count, by: SpeechGate.frameSamples) {
+      let frame = Array(block[start..<min(start + SpeechGate.frameSamples, block.count)])
+      let result = try await detector.classify(frame, state: followerState)
+      followerState = result.state
+      if result.probability >= settings.thresholds.continuation { speaking += frame.count }
+    }
+    return Float(speaking) / Float(block.count)
+  }
+
+  /// The speech in audio that isn't settled yet, without changing any stream state.
+  private func provisionalSpeech() async throws -> [Float] {
+    guard let audio = follower.provisional else { return [] }
+    var gate = self.gate
+    var state = recognitionState
+    var speaking = recognitionSpeech
+    var waiting = pendingSamples + audio
+    var speech: [Float] = []
+    while !waiting.isEmpty {
+      let frame = Array(waiting.prefix(SpeechGate.frameSamples))
+      waiting.removeFirst(frame.count)
+      let result = try await detector.classify(frame, state: state)
+      state = result.state
+      speaking = settings.thresholds.isSpeech(result.probability, previouslySpeaking: speaking)
+      for case .audio(let samples, _, _) in gate.append(frame, speech: speaking) { speech += samples }
+    }
+    return Array(speech.prefix(transcript.remainingSamples))
+  }
+
   private func samples(_ request: AudioRequest) throws -> [Float] {
     guard let encoded = request.opus else { return try request.samples() }
     let decoder = try opus ?? OpusDecoder()
@@ -228,20 +296,9 @@ private final class Recognition {
     var speakerPassedSpeech: Bool?
     if request.speakerRoundId != nil {
       guard let filter = speaker, let references else { throw ProtocolError.invalidRequest }
-      speakerPassedSpeech = false
-      try speakerWindows.append(samples)
-      var previous: [Float] = []
-      while let window = speakerWindows.next(final: request.final) {
-        // At most one speaker prediction in flight while recognition consumes the
-        // previous approved window. No unverified PCM is passed to the recognizer.
-        async let approved = filter.approved(window, references: references)
-        try await consumePCM(previous)
-        previous = try await approved
-        if speakerPassedSpeech == false && previous.contains(where: { $0 != 0 }) {
-          speakerPassedSpeech = true
-        }
-      }
-      try await consumePCM(previous)
+      let settled = try await follow(samples, final: request.final, filter: filter, references: references)
+      speakerPassedSpeech = settled.contains { $0 != 0 }
+      try await consumePCM(settled)
     } else {
       try await consumePCM(samples)
     }
@@ -250,8 +307,10 @@ private final class Recognition {
       pendingSamples = []
       try await consume(gate.finish())
     }
-    if request.final || decodeDue || newSamples >= 12_800 {
-      try await decode(endpoint: request.final || decodeDue)
+    let provisional = request.final ? [] : try await provisionalSpeech()
+    if !provisional.isEmpty { speakerPassedSpeech = true }
+    if request.final || decodeDue || newSamples >= 12_800 || decodedProvisional || !provisional.isEmpty {
+      try await decode(endpoint: request.final || decodeDue, provisional: provisional)
     }
     var response: [String: Any] = ["text": transcript.text]
     if let speakerPassedSpeech { response["speakerPassedSpeech"] = speakerPassedSpeech }

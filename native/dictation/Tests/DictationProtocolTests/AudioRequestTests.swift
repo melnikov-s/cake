@@ -325,30 +325,11 @@ private func voiceReferenceTests() throws {
   let wrong = try one.selected([nil, b], isolatedWord: true)
   try check(ordinary.isEmpty && competing.isEmpty && wrong.isEmpty && isolated == [0],
     "Short-word allowance is only for matching isolated single-track speech")
-
-  var windows = SpeakerWindows()
-  let size = SpeakerWindows.stride + SpeakerWindows.context
-  let samples = (0..<160_000).map(Float.init)
-  try windows.append(Array(samples.prefix(size - 1)))
-  try check(windows.next(final: false) == nil, "Hold the opening until lookahead is available")
-  try windows.append(Array(samples.dropFirst(size - 1)))
-  try rejects { try windows.append([0]) }
-  var output: [Float] = []
-  while let window = windows.next(final: true) {
-    try check(window.output.lowerBound <= SpeakerWindows.context
-      && window.audio.count - window.output.upperBound <= SpeakerWindows.context,
-      "Separation context stays bounded without adding lookahead")
-    output += window.audio[window.output]
-  }
-  try check(output == samples, "Lookahead never duplicates audio, including in the final drain")
-  try windows.append([1])
-  try check(windows.next(final: true)?.audio == [1], "A flushed span retains no old PCM")
-  try rejects { try windows.append([Float](repeating: 0, count: 160_001)) }
 }
 
 @main
 struct ProtocolTests {
-  static func main() throws {
+  static func main() async throws {
     try decodesMonoFloat32Audio()
     try rejectsMalformedOrUnboundedAudio()
     try opusPacketsAreBoundedAndMeasured()
@@ -362,6 +343,7 @@ struct ProtocolTests {
     try sharedLookbackAndSettingsDecodeAreValidated()
     try wordsKeepTheirMomentAcrossDroppedSilence()
     try voiceReferenceTests()
+    try await voiceFollowerTests()
     print("Native dictation: protocol, speech-boundary, speaker and rolling-revision tests passed")
   }
 }

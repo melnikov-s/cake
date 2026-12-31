@@ -103,6 +103,56 @@ func rollingTranscriptTests() throws {
   try check(
     unrecognized.remainingSamples > 0 && unrecognized.text.isEmpty,
     "Unrecognized audio cannot fill the buffer or invent text")
+
+  // Two words at the start and nothing recognized after them must not block the window.
+  var stuck = RollingTranscript()
+  try stuck.append(audio(14))
+  let opening = [word("Not", 1, 1.5), word("caring.", 1.9, 2.4)]
+  stuck.update(opening)
+  stuck.update(opening, atCapacity: true)
+  try check(
+    stuck.remainingSamples > 0 && stuck.text == "Not caring.",
+    "A full window with only early words advances and keeps them")
+
+  // Filtered recognition: a decode that skips a phrase doesn't erase it.
+  let phrase = [word("Do", 0, 0.3), word("you", 0.3, 0.6), word("hear?", 0.6, 1)]
+  let later = [word("In", 1, 2.4), word("silence", 2.4, 3)]
+  for restores in [false, true] {
+    var skipped = RollingTranscript()
+    try skipped.append(audio(2))
+    skipped.update(phrase, restoresLostWords: restores)
+    try skipped.append(audio(2))
+    skipped.update(later, restoresLostWords: restores)
+    try check(
+      skipped.text == (restores ? "Do you hear? In silence" : "In silence"),
+      "A skipped phrase returns only where that is asked for")
+    guard restores else { continue }
+    skipped.update(
+      [word("Did", 0, 0.3), word("she", 0.3, 0.6), word("hear?", 0.6, 1)] + later,
+      restoresLostWords: true)
+    try check(skipped.text == "Did she hear? In silence", "Other words in its place replace it")
+    skipped.update([], endpoint: true, restoresLostWords: true)
+    try check(skipped.text == "Did she hear? In silence", "An empty endpoint decode erases nothing")
+  }
+  var withdrawn = RollingTranscript()
+  try withdrawn.append(audio(1))
+  withdrawn.update(
+    phrase + [word("another", 1.1, 1.5), word("voice", 1.5, 1.8), word("here", 1.8, 2)],
+    restoresLostWords: true)
+  withdrawn.update([], endpoint: true, restoresLostWords: true)
+  try check(
+    withdrawn.text == "Do you hear?", "Words from audio that was withdrawn don't return")
+
+  // A decode that hears nothing after some point is completed by reading only the rest.
+  var deaf = RollingTranscript()
+  try deaf.append(audio(5))
+  deaf.update(phrase, restoresLostWords: true)
+  try check(deaf.recognizedEnd(with: []) == 16_000, "Words a decode lost still count as recognized")
+  let completed = deaf.completing([], with: [word("hear?", 1, 1.2), word("me", 1.2, 2)])
+  try check(completed.map(\.text) == ["me"], "The last word is not heard twice")
+  try check(
+    deaf.completing(phrase, with: later).count == phrase.count + later.count, "Other words are added")
+
   let reset = RollingTranscript()
   try check(
     reset.audio.isEmpty && reset.text.isEmpty,

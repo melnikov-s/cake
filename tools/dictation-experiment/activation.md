@@ -2,6 +2,8 @@
 
 This is a public-fixture replay into Cake’s stock Parakeet TDT v2/Core ML helper. It does not change live dictation, open Cake, use a microphone or profile, persist an embedding, or upload audio. The only network access needed is to get public assets and Python packages during setup.
 
+These results are from the helper up to commit `833809bfc`, whose filter separated every block. The current filter is compared in [Only my voice in a simulated room](room.md).
+
 ## Arms
 
 | Mode      | What reaches Parakeet                                                                                                                                                                        |

@@ -18,6 +18,12 @@ public struct VoiceReferences: Sendable {
     references = try embeddings.map(Self.unit)
   }
 
+  /// How well the best matching allowed voice fits one recording, as a cosine.
+  public func similarity(to embedding: [Float]) throws -> Float {
+    let unit = try Self.unit(embedding)
+    return references.map { Self.similarity($0, unit) }.max() ?? -1
+  }
+
   /// Compare separated tracks independently for each allowed identity. Two different
   /// enrolled speakers may both pass. An ambiguous split for one identity may not.
   public func selected(_ tracks: [[Float]?], isolatedWord: Bool = false) throws -> Set<Int> {

@@ -2,6 +2,8 @@
 
 This experiment replays mono PCM at microphone speed into Cake’s native Parakeet TDT v2/Core ML helper. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline.
 
+The enrolled filter has since changed: it now lets the user's original voice through and separates only overlaps. See [Only my voice in a simulated room](room.md) for the comparison. `filter` results on this page are from the helper before that change (up to commit `833809bfc`).
+
 See [speaker-verified starts](activation.md) for the separate public-fixture comparison of raw audio, continuous filtering, and verify-once activation with pause or speaker-absence reset.
 
 - `raw`: everyone, no speaker filtering.

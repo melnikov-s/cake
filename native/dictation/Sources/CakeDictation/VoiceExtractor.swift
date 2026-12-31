@@ -3,13 +3,21 @@ import DictationProtocol
 import FluidAudio
 import Foundation
 
-/// Only the center of a separated, verified track may reach the recognizer.
+/// Tells whose voice a recording contains, and separates two voices that talk at once.
 /// Track ordering can switch on every prediction. Never carry labels between windows.
 actor VoiceExtractor {
   private let separator: MLModel
   private let segmentation: MLModel
   private let embeddings: EmbeddingExtractor
   private let frameCount = 589
+  /// Separation hears 400 ms on both sides of a block.
+  private static let context = 6_400
+  private static let size = VoiceFollower.block + 2 * context
+  /// Below this similarity only an overlap can still hide an allowed voice.
+  private static let doubt: Float = 0.15
+  /// Level of a second voice, relative to the allowed one, from which rebuilt audio is
+  /// recognized better than the original (-6 dB).
+  private static let rival: Float = 0.5
 
   init(directory: URL) throws {
     let config = MLModelConfiguration()
@@ -23,7 +31,7 @@ actor VoiceExtractor {
   }
 
   func warmup() throws {
-    let probe = (0..<SpeakerWindows.size).map { Float(0.02) * sin(Float($0) * 0.1) }
+    let probe = (0..<Self.size).map { Float(0.02) * sin(Float($0) * 0.1) }
     _ = try separate(probe)
     _ = try embedding(probe)
   }
@@ -36,18 +44,31 @@ actor VoiceExtractor {
     return try MLDictionaryFeatureProvider(dictionary: ["audio": waveform])
   }
 
+  /// Several people talking at once in or right beside the block.
+  private func overlaps(_ question: VoiceFollower.Question) throws -> Bool {
+    let scores = try speakers(question.recent)
+    let near = (question.block.lowerBound - 3_200)..<(question.block.upperBound + 3_200)
+    let frames = scores.enumerated().filter { near.contains(495 + 270 * $0.offset) }
+    return frames.count(where: { $0.element[4...6].reduce(0, +) > 0.4 }) * 10 > frames.count
+  }
+
   /// pyannote powerset classes: silence, three individual speakers, three pairs.
-  /// Reject sustained overlap, a second participant or too little confident speech.
-  private func validateEnrollment(_ audio: [Float]) throws {
+  private func speakers(_ audio: [Float]) throws -> [[Float]] {
     let padded = audio + [Float](repeating: 0, count: 160_000 - audio.count)
     let result = try segmentation.prediction(from: input(padded))
     guard let scores = result.featureValue(for: "segments")?.multiArrayValue,
       scores.shape.map(\.intValue) == [1, frameCount, 7]
     else { throw ProtocolError.invalidRequest }
+    return (0..<max(1, (audio.count - 991) / 270 + 1)).map { frame in
+      (0..<7).map { exp(scores[[0, NSNumber(value: frame), NSNumber(value: $0)]].floatValue) }
+    }
+  }
+
+  /// Reject sustained overlap, a second participant or too little confident speech.
+  private func validateEnrollment(_ audio: [Float]) throws {
     var singles = [0, 0, 0]
     var overlap = 0
-    for frame in 0..<((audio.count - 991) / 270 + 1) {
-      let p = (0..<7).map { exp(scores[[0, NSNumber(value: frame), NSNumber(value: $0)]].floatValue) }
+    for p in try speakers(audio) {
       if p[4...6].reduce(0, +) >= 0.25 { overlap += 1 }
       for i in singles.indices where p[i + 1] >= 0.55 { singles[i] += 1 }
     }
@@ -117,11 +138,25 @@ actor VoiceExtractor {
     return start >= 1_600 && end < audio.count - 1_600 && (3_200...7_200).contains(end - start + 1)
   }
 
-  func approved(_ window: SpeakerWindows.Window, references: VoiceReferences) throws -> [Float] {
-    var output = [Float](repeating: 0, count: window.output.count)
-    let padded = [Float](repeating: 0, count: SpeakerWindows.context - window.output.lowerBound) + window.audio
-    guard rms(padded) > 0.00001 else { return output }
-    let sources = try separate(padded + [Float](repeating: 0, count: SpeakerWindows.size - padded.count))
+  /// How well the voice that leads a recording fits the best matching allowed voice.
+  func similarity(_ audio: [Float], references: VoiceReferences) throws -> Float {
+    guard rms(audio) > 0.00001 else { return -1 }
+    return try references.similarity(to: embedding(audio))
+  }
+
+  /// Separates a block only if it could matter. A quieter second voice hardly disturbs the
+  /// recognizer, but rebuilt audio does, so then the original is better.
+  func answer(_ question: VoiceFollower.Question, references: VoiceReferences) throws
+    -> VoiceFollower.Answer
+  {
+    if question.leads || question.score < Self.doubt, try !overlaps(question) {
+      return question.leads ? .original : .nobody
+    }
+    let start = question.block.lowerBound - Self.context
+    let audio = question.recent[max(0, start)..<min(question.recent.count, question.block.upperBound + Self.context)]
+    let padded = [Float](repeating: 0, count: max(0, -start)) + audio
+    guard rms(padded) > 0.00001 else { return .nobody }
+    let sources = try separate(padded + [Float](repeating: 0, count: Self.size - padded.count))
     let levels = sources.map(rms)
     let floor = max(0.00001, 0.10 * max(levels[0], levels[1]))
     let short = min(levels[0], levels[1]) < floor && isolatedWord(padded)
@@ -129,12 +164,19 @@ actor VoiceExtractor {
       levels[i] >= floor ? try embedding(sources[i], trim: short ? 0.005 : 0.04) : nil
     }
     let selected = try references.selected(tracks, isolatedWord: short)
-    for i in output.indices {
-      var sample: Float = 0
-      for index in selected { sample += sources[index][SpeakerWindows.context + i] }
-      let ramp = min(1, Float(min(i, output.count - i - 1)) / 80)
-      output[i] = min(1, max(-1, sample)) * ramp
+    guard let voice = selected.first else { return question.leads ? .original : .nobody }
+    let block = Self.context..<(Self.context + question.block.count)
+    if short { return .word(Array(padded[block])) }
+    let levelInBlock = sources.map { rms(Array($0[block])) }
+    // Two allowed voices don't have to be separated from each other.
+    if selected.count == sources.count || levelInBlock[1 - voice] < Self.rival * levelInBlock[voice] {
+      return .original
     }
-    return output
+    var output = [Float](repeating: 0, count: block.count)
+    for i in output.indices {
+      let ramp = min(1, Float(min(i, output.count - i - 1)) / 80)
+      output[i] = min(1, max(-1, sources[voice][block.lowerBound + i])) * ramp
+    }
+    return .separated(output)
   }
 }

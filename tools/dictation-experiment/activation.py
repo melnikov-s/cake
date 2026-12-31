@@ -7,7 +7,7 @@ import numpy as np
 
 from benchmark import HOP, RATE, encoded_pcm, percentile_ms
 
-# Match native SpeakerWindows: 800 ms centers, 400 ms right context. The first
+# Match the windows of the native filter up to 833809bfc: 800 ms centers, 400 ms right context. The first
 # request supplies 1200 ms, subsequent requests exactly one center each.
 CENTER = 12_800
 LOOKAHEAD = 6_400

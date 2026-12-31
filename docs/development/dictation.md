@@ -148,18 +148,43 @@ a policy. A failed read blocks dictation; retry in Allowed voices.
 No enrollment audio is saved to disk, uploaded or logged. Optional utility cleanup
 and submission are separate provider operations on accepted text.
 
-For filtered input the helper separates **two** mono sources from 1.6 seconds of
-16 kHz PCM, with 400 ms on each side of the 800 ms center. Each enabled reference
-scores each sufficiently strong source independently. The normal cosine threshold
-is 0.42 with a margin of 0.08 over any competing track. A weaker 0.38 match needs
-a distinct second source and a margin of 0.25. For an isolated 200–450 ms burst
-with quiet on both sides and no strong second track, Cake retains more of the
-sound for comparison and uses 0.30. This can admit more false positives on short
-words. Only matched separated audio reaches recognition; ambiguous windows emit silence.
-These are empirical thresholds, not probabilities. Three or more talkers, music,
-room acoustics and changing microphones can defeat the two-source assumption.
+While voices are filtered, the models only decide who is talking. As long as an allowed
+voice leads, its original audio reaches recognition unchanged, because rebuilt audio costs
+words. [`VoiceFollower`](../../native/dictation/Sources/DictationProtocol/VoiceFollower.swift)
+decides for every 800 ms of input:
+
+- **Compare.** The newest 1.6 seconds are compared with each enabled reference once per 800 ms,
+  so two comparisons cover each block. Silence is not compared.
+- **Start.** The first match, or one after ten seconds without the voice, needs a mean cosine of
+  0.45, or 0.30 now together with 0.48 over 3.2 seconds. Later ones need 0.40. Audio from up to
+  four seconds before a match is recognized with it if it scored 0.30, or 0.17 right beside it, so
+  the first words are not lost.
+- **While talking.** A short dip or a quiet edge beside a confirmed block is kept, but two weak
+  blocks in a row close it. Original audio keeps another 200 ms on both sides.
+- **Overlap.** Below 0.60 the segmentation model looks for two people talking at once. Only then,
+  or if the match is unclear, Conv-TasNet separates the block. The allowed voice's own track is
+  used if the other one is louder than −6 dB beside it, otherwise the original. Until the voice
+  was heard, one separated match can be chance; it takes two within four seconds.
+- **Everybody else** becomes silence.
+
+A block is settled 800 ms after its end. Until then it is recognized as provisional audio if the
+newest comparison fits, so words appear about as early as without a filter. If the block turns
+out to be somebody else, the next result removes its words again.
+
+The recognizer reads the recent audio again with every request and sometimes skips a phrase it had
+already recognized, mostly beside a pause or another voice. In filtered rounds
+`RollingTranscript` puts a phrase of three or more words back unless other words were heard in
+its place. After a fragment of a word the recognizer can also hear nothing in the whole rest of the
+window. If 800 ms of approved speech have no words, the helper reads that part again by itself.
+
+An isolated 200–450 ms burst with quiet on both sides uses 0.30, which can admit more false
+positives on short words. These are empirical thresholds from public voices in simulated rooms, not
+probabilities. A voice that resembles an allowed one can pass, and a few words of another person
+can remain where turns meet or in pauses over a quieter voice. Three or more talkers, music, room acoustics and changing
+microphones can defeat the separation.
 The eight-second capture backlog still fails visibly rather than bypassing the
-filter. See [replay methodology and limitations](../../tools/dictation-experiment/README.md).
+filter. See the [room comparison](../../tools/dictation-experiment/room.md) and the
+[replay methodology and limitations](../../tools/dictation-experiment/README.md).
 
 ## Native build and distribution
 

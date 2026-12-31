@@ -362,6 +362,58 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
     );
 
     test.skipIf(!librispeech)(
+      "keeps an enrolled voice across pauses over a quieter voice that goes on after it",
+      async () => {
+        if (!librispeech) throw new Error("CAKE_DICTATION_TEST_LIBRISPEECH is required");
+        await using f = await fixture();
+        await f.worker.ready;
+        const [a, aAgain, b, bAgain] = await Promise.all(
+          ["6930-75918-0000", "6930-75918-0002", "1320-122617-0022", "1320-122617-0024"].map((id) =>
+            recordedSpeech(f.root, librispeech, id),
+          ),
+        );
+        await f.worker.prepareSpeaker([await enroll(f.worker, f.root, normal)]);
+        const pause = Buffer.alloc(24_000 * 4);
+        const user = Buffer.concat([a!, pause, aAgain!]);
+        const other = Buffer.concat([b!, bAgain!, b!, bAgain!, b!]);
+        const length = user.length / 4 + 6 * 16_000;
+        const room = generatedPcm(
+          length,
+          (i) =>
+            0.7 * (i * 4 < user.length ? user.readFloatLE(i * 4) : 0) +
+            0.15 * (i * 4 < other.length ? other.readFloatLE(i * 4) : 0),
+        );
+        const partials = await stream(f.worker, "room", room, [], "room");
+        const { text } = await f.worker.transcribe({
+          utteranceId: "room",
+          speakerRoundId: "room",
+          voiceIds: ["me"],
+          pcm: "",
+          final: true,
+        });
+        // Shown while the user is still in the first sentence, not after it.
+        expect(partials.slice(0, 3).some((partial) => /concord/i.test(partial))).toBe(true);
+        expect(text).toMatch(/concord returned to its place amidst the tents/i);
+        expect(text).toMatch(/congratulations were poured in/i);
+        expect(text).toMatch(/journey/i);
+        // Six more seconds of the other voice add no more than a few words.
+        const tail = text.split(/journey\W*/i).at(-1)!;
+        expect(tail.split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(4);
+
+        await stream(f.worker, "alone", Buffer.concat([b!, bAgain!]), [], "alone");
+        const alone = await f.worker.transcribe({
+          utteranceId: "alone",
+          speakerRoundId: "alone",
+          voiceIds: ["me"],
+          pcm: "",
+          final: true,
+        });
+        expect(alone).toEqual({ text: "", speakerPassedSpeech: false });
+      },
+      90_000,
+    );
+
+    test.skipIf(!librispeech)(
       "retains a short word after a pause without carrying a different voice through it",
       async () => {
         if (!librispeech) throw new Error("CAKE_DICTATION_TEST_LIBRISPEECH is required");

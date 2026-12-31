@@ -33,6 +33,8 @@ public struct RollingTranscript: Sendable {
   private var boundary = 0
   private var previous: [RecognizedWord] = []
   private var pending: [RecognizedWord] = []
+  /// End of the audio behind `pending` that can't be withdrawn, unlike provisional audio.
+  private var settled = 0
 
   public init() {}
   public var remainingSamples: Int { Self.maximumSamples - audio.count }
@@ -50,11 +52,13 @@ public struct RollingTranscript: Sendable {
   /// Budget pressure commits old words even if they disagree; it never commits the recent
   /// tail. Normal updates require two matching hypotheses, including case/punctuation.
   public mutating func update(
-    _ words: [RecognizedWord], atCapacity: Bool = false, endpoint: Bool = false
+    _ words: [RecognizedWord], atCapacity: Bool = false, endpoint: Bool = false,
+    restoresLostWords: Bool = false
   ) {
+    defer { settled = startSample + audio.count }
     // An empty endpoint decode of the same audio plus a short tail can fail to
     // recognize the whole passage. Keep the last hypothesis instead of erasing it.
-    if endpoint && !atCapacity && words.isEmpty { return }
+    if endpoint && !atCapacity && words.isEmpty && !restoresLostWords { return }
     var current = words
     if let anchor {
       // Retained left context must not be emitted twice. Match the last committed word
@@ -72,6 +76,7 @@ public struct RollingTranscript: Sendable {
         current = current.filter { $0.midpoint > boundary }
       }
     }
+    if restoresLostWords { current = restoringLostWords(in: current) }
     let cutoff = startSample + audio.count - Self.revisionSamples
     var common = 0
     while common < min(previous.count, current.count),
@@ -82,11 +87,19 @@ public struct RollingTranscript: Sendable {
     let eligible = current.prefix { $0.endSample <= cutoff }.count
     // Always leave at least one word revisable; the following word's start gives a
     // safe seam for trimming audio without cutting the next word in half.
-    let count = min(atCapacity ? eligible : min(common, eligible), max(0, current.count - 1))
+    var count = min(atCapacity ? eligible : min(common, eligible), max(0, current.count - 1))
+    // A full window must advance, even if its only words are at the start and the recognizer
+    // heard nothing in the audio after them.
+    while atCapacity, count < current.count,
+      current[count].startSample - Self.contextSamples <= startSample
+    {
+      count += 1
+    }
     if count > 0 {
       confirmed.append(contentsOf: current.prefix(count))
-      anchor = current[count - 1]
-      boundary = (current[count - 1].endSample + current[count].startSample) / 2
+      let last = current[count - 1]
+      anchor = last
+      boundary = count < current.count ? (last.endSample + current[count].startSample) / 2 : last.endSample
       current.removeFirst(count)
     }
     pending = current
@@ -101,5 +114,47 @@ public struct RollingTranscript: Sendable {
     let drop = max(0, min(audio.count, trimTo - startSample))
     audio.removeFirst(drop)
     startSample += drop
+  }
+
+  /// Where recognized speech ends, including words this decode lost. The recognizer can also go
+  /// deaf after a fragment of a word and hear nothing in the whole rest of the window.
+  public func recognizedEnd(with words: [RecognizedWord]) -> Int {
+    max(startSample, lastWord(with: words)?.endSample ?? startSample)
+  }
+
+  /// Adds what a second reading heard after `recognizedEnd`. It can start inside the last word.
+  public func completing(_ words: [RecognizedWord], with rest: [RecognizedWord]) -> [RecognizedWord] {
+    guard let first = rest.first, let last = lastWord(with: words), first.core == last.core,
+      first.startSample - last.endSample < Self.sampleRate / 4
+    else { return words + rest }
+    return words + rest.dropFirst()
+  }
+
+  private func lastWord(with words: [RecognizedWord]) -> RecognizedWord? {
+    (restoringLostWords(in: words) + [anchor].compactMap(\.self)).max { $0.endSample < $1.endSample }
+  }
+
+  /// Another decode of the same audio can skip a whole phrase, mostly beside a pause or another
+  /// voice. A phrase is only replaced by words heard in its place, never by nothing.
+  private func restoringLostWords(in words: [RecognizedWord]) -> [RecognizedWord] {
+    // The recognizer stretches a word over silence before it, so count only its last half second.
+    let heard = words.map { word in
+      min(max(word.startSample, word.endSample - Self.sampleRate / 2), word.endSample - 1)..<word.endSample
+    }
+    // One or two words are usually corrections, not a lost phrase.
+    let keep = words.isEmpty ? 1 : 3
+    var lost: [RecognizedWord] = []
+    var phrase: [RecognizedWord] = []
+    for word in previous where word.endSample <= settled && word.startSample >= startSample {
+      let range = word.startSample..<max(word.startSample + 1, word.endSample)
+      if heard.contains(where: { $0.overlaps(range) }) {
+        if phrase.count >= keep { lost += phrase }
+        phrase = []
+      } else {
+        phrase.append(word)
+      }
+    }
+    if phrase.count >= keep { lost += phrase }
+    return lost.isEmpty ? words : (words + lost).sorted { $0.startSample < $1.startSample }
   }
 }
