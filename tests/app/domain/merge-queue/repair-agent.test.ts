@@ -266,6 +266,77 @@ it("waits for a session of the batch that is briefly busy, and ends when the age
   expect(project.subjects()).toEqual(["Base"]);
 });
 
+it("tells the user and agents what the agent waits for, and when nothing would wake it", async () => {
+  const project = setupSteps();
+  const command = "vitest a.test.ts";
+  const running = gate();
+  const deciding = gate();
+  project.program(command, () => running.wait.pipe(Effect.as({ output: "on main\n" })));
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      let run = "";
+      project.agent.act = () =>
+        Effect.gen(function* () {
+          if (project.agent.asked.length === 1)
+            run = (yield* cake.as("agent").diagnose(command)).batchId;
+          else {
+            project.busy.add(project.agent.worktree);
+            yield* deciding.wait;
+            yield* cake.as("agent").giveUp("Main is broken");
+          }
+          return "complete" as const;
+        });
+      const read = cake.as(projectChatSessionId(project.root)).inspect;
+      const worker = read.pipe(
+        Effect.map(({ work }) => work?.workers[0]),
+        Effect.provideContext(yield* Effect.context<Effect.Services<typeof read>>()),
+      );
+
+      yield* cake.until(() => worker.pipe(Effect.map((item) => item?.run !== undefined)));
+      const waiting = yield* worker;
+      expect(waiting).toMatchObject({
+        sessionId: "agent",
+        role: "repair-batch",
+        run: {
+          id: run,
+          command,
+          targetBranch: "main",
+          sessionIds: [],
+          repeats: "failed-tests",
+          startedAt: expect.any(Number),
+        },
+      });
+      // However long it runs, the agent is not stuck.
+      yield* cake.wait(10 * 60_000);
+      yield* cake.pass;
+      expect(yield* worker).toEqual(waiting);
+
+      running.open();
+      yield* cake.until(() => Effect.sync(() => project.agent.asked.length === 2));
+      yield* cake.wait(10_000);
+      yield* cake.pass;
+      const working = yield* worker;
+      expect(working).toMatchObject({ sessionId: "agent" });
+      expect(working).not.toHaveProperty("run");
+      expect(working).not.toHaveProperty("idleSince");
+
+      // Its session does nothing any more, and Cake never heard how the turn ended.
+      project.busy.clear();
+      yield* cake.until(() => worker.pipe(Effect.map((item) => item?.idleSince !== undefined)));
+      const idle = yield* worker;
+      yield* cake.wait(60_000);
+      yield* cake.pass;
+      expect(yield* worker).toEqual(idle);
+
+      project.busy.add(project.agent.worktree);
+      yield* cake.until(() => worker.pipe(Effect.map((item) => item?.idleSince === undefined)));
+      deciding.open();
+      yield* cake.until((queue) => queue?.stopped !== undefined);
+    }),
+  );
+});
+
 it("lets the agent look at main and send work back before the rest goes on", async () => {
   const project = setupSteps();
   const correcting = gate();

@@ -2,7 +2,7 @@ import { Clock, Effect, Option, Struct, SubscriptionRef } from "effect";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { isOpenWorktree } from "../../contracts/worktrees/managed-worktree-data";
 import type { MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
-import type { MergeQueueWorker } from "../../contracts/worktrees/merge-queue-work";
+import type { MergeAgentRun, MergeQueueWorker } from "../../contracts/worktrees/merge-queue-work";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
@@ -49,6 +49,23 @@ const sharedFailure = (
     ? {}
     : undefined;
 };
+
+/** What a command runs again of the failed check. A file of a failed test in it is enough. */
+export function repeatedFailure(
+  checks: FailedChecks,
+  script: string,
+  command: string,
+): MergeAgentRun["repeats"] {
+  for (const { reason, step, failedTests } of checks) {
+    if (reason !== "exit") continue;
+    const names = failedTests?.names ?? [];
+    const isStep = step !== undefined && stepsOf(script)[step]?.trim() === command.trim();
+    if (names.some((name) => command.includes(/[\w./@-]+\.\w+/.exec(name)?.[0] ?? name)))
+      return "failed-tests";
+    if (isStep) return names.length ? "failed-tests" : "failed-step";
+  }
+  return undefined;
+}
 
 /**
  * Whether the target alone fails the same way as the batch. Only what Cake can compare counts,

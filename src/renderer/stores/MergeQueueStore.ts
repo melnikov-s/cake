@@ -173,6 +173,7 @@ export class MergeQueueStore extends Store<{
           : (queue.managers?.find((manager) => manager.projectPath === projectPath) ?? {}),
       holdReasons: this.holdReasons(projectPath),
       left,
+      agentIsIdle: this.batchAgent(projectPath)?.idleSince !== undefined,
     });
   }
 
@@ -250,6 +251,14 @@ export class MergeQueueStore extends Store<{
   /** Who works for this queue. */
   workers(projectPath: string) {
     return this.work(this.projectPaths(projectPath)).flatMap((work) => work.workers);
+  }
+
+  /** The session that decides about the running batch, and what it waits for. */
+  batchAgent(projectPath: string) {
+    const { agentSessionId } = this.queue(projectPath);
+    return agentSessionId === undefined
+      ? undefined
+      : this.workers(projectPath).find(({ sessionId }) => sessionId === agentSessionId);
   }
 
   unfinished(projectPath: string) {

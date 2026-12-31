@@ -132,7 +132,7 @@ start", "Merge manager decides", or what stopped or paused the queue. In the vie
 The row opens the queue in the main pane in place of Project Chat, without a composer. The Queue view answers in this order: the state with its actions
 beside it, who acts next, what failed, why, and which work it is about. Each fact is there once. A
 problem has one colored dot, beside its heading, and no tinted panel. Each step of a check is one row with its
-time, failed tests, status and link, and opens its own log, error and commit in place. If only the user can go on, Start again is the
+time, failed tests, status and link, and opens its own log, error and commit in place. During a repair, one line says what goes on and since when: the agent works, Cake runs a command for it, or nothing runs, which turns the heading's dot amber. An outlined button beside it opens the session. If only the user can go on, Start again is the
 primary button; otherwise the text names who sees to it. Longer explanations, earlier checks and repairs open on demand.
 Actions for selected work appear with the selection. A divider
 separates the next batch, even when it is empty. History shows past batches and fast-track merges separately. Settings

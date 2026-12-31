@@ -21,6 +21,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { AppSurface } from "../../../src/renderer/components/app-surface";
 import { WorkspaceNavigatorContent } from "../../../src/renderer/components/workspace-navigator-content";
+import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
 import { applyMergeCheckOutput } from "../../../src/renderer/reducers/MergeCheckLogReducer";
 import { fixtureTimestamp, projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -1672,6 +1673,86 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   expect(history.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
   expect(history.getByRole("list", { name: "Not repeated completely" }).textContent).toBe(
     "Kept pnpm lint, counted from aaaaaaaaa: Only a text changed",
+  );
+});
+
+it("says what the agent of a batch waits for and since when, that it works again, and that it is idle", async () => {
+  using fixture = setup();
+  const now = Date.now();
+  const show = (worker: Partial<MergeQueueWork["workers"][number]>, running = false) => {
+    act(() =>
+      applySessionCatalogGroupUpdate(
+        fixture.models.sessionCatalog,
+        { projectPath: cake, resolved: false },
+        {
+          _tag: "Event",
+          revision: 1,
+          event: {
+            _tag: "Upserted",
+            session: sessionSummary({
+              sessionId: "fixer",
+              projectPath: cake,
+              purpose: "delegated",
+              running,
+            }),
+          },
+        },
+      ),
+    );
+    fixture.show(
+      { sessions: batch("first", "second"), activity: "repairing", agentSessionId: "fixer" },
+      {
+        workers: [
+          {
+            sessionId: "fixer",
+            projectPath: cake,
+            role: "repair-batch",
+            task: "Repairing the merge check: 1 failing test",
+            since: now - 20 * 60_000,
+            ...worker,
+          },
+        ],
+      },
+    );
+  };
+  const run = {
+    id: "run",
+    command: "pnpm test:unit row.test.ts",
+    targetBranch: "main",
+    sessionIds: [],
+    repeats: "failed-tests" as const,
+    startedAt: now - 5 * 60_000,
+  };
+  show({ run });
+  await fixture.open();
+  const repair = () => within(part("Current batch").getByRole("list", { name: "Active repair" }));
+  const status = () => repair().getByRole("status").textContent;
+  expect(status()).toBe("Running the failed tests on main alone");
+  expect(repair().getByText(/^5m \d+s elapsed$/)).toBeTruthy();
+  expect(repair().getByText(run.command)).toBeTruthy();
+  expect(repair().getByText(/Cake wakes it with the result/)).toBeTruthy();
+  expect(view().queryByText("Not running")).toBeNull();
+  const { repeats: _repeats, ...other } = run;
+  show({ run: { ...other, sessionIds: ["first"] } });
+  expect(status()).toBe("Running a command on main with 1 session");
+
+  // The run ended, and its result woke the agent.
+  show({}, true);
+  expect(status()).toBe("The agent is working");
+  expect(repair().getByText(/^20m \d+s elapsed$/)).toBeTruthy();
+  expect(repair().queryByText(run.command)).toBeNull();
+  expect(headline()).toBe("An agent is repairing the batch of 2 sessions");
+
+  show({ idleSince: now - 3 * 60_000 });
+  expect(status()).toBe("Nothing is running");
+  expect(repair().getByText(/^3m \d+s elapsed$/)).toBeTruthy();
+  expect(repair().getByText(/nothing is due to wake it/)).toBeTruthy();
+  expect(headline()).toBe("The repair agent is idle");
+  expect(rowText()).toContain("The repair agent is idle");
+  expect(view().queryByText(/^You can leave this/)).toBeNull();
+  await fixture.user.click(repair().getByRole("button", { name: "Open repair session: fixer" }));
+  await waitFor(() =>
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("fixer"),
   );
 });
 

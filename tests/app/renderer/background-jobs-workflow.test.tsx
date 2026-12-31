@@ -7,9 +7,11 @@ import type {
   BackgroundJob,
   BackgroundJobCommand,
 } from "../../../src/contracts/conversations/background-work";
+import type { MergeAgentRun } from "../../../src/contracts/worktrees/merge-queue-work";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
+import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -114,6 +116,33 @@ function setup(jobs: readonly BackgroundJob[]) {
           { _tag: "Event", revision: 1, event: { _tag: "Upserted", session: summary(next) } },
         ),
       ),
+    /** What Cake runs for the session in the merge batch that it repairs. */
+    showMergeRun: (run?: MergeAgentRun) =>
+      act(() =>
+        applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+          operations: [],
+          autoMergeProjects: [],
+          autoMergeRequests: [],
+          landingHolds: [],
+          mergeQueueWork: [
+            {
+              projectPath,
+              unfinished: [],
+              abandoned: [],
+              workers: [
+                {
+                  sessionId,
+                  projectPath,
+                  role: "repair-batch",
+                  task: "Repairing the merge check",
+                  since: minutesAgo(20),
+                  ...(run ? { run } : null),
+                },
+              ],
+            },
+          ],
+        }),
+      ),
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();
@@ -155,6 +184,34 @@ it("shows the same jobs in the chat, its activity and the sidebar until the last
   expect(view.activity()).toBeNull();
   expect(view.reason()).toBeNull();
   expect(view.detail()).toBeNull();
+});
+
+it("shows in the agent of a merge batch what Cake runs for it, until that ends", () => {
+  using view = setup([]);
+  view.showMergeRun({
+    id: "run",
+    command: "pnpm test:unit row.test.ts",
+    targetBranch: "main",
+    sessionIds: [],
+    repeats: "failed-tests",
+    startedAt: minutesAgo(5),
+  });
+  expect(view.lines().map((line) => line.textContent?.trim())).toEqual([
+    expect.stringMatching(/^Failed tests on main alone.*Running 5 min$/),
+  ]);
+  expect(view.activity()?.getAttribute("aria-label")).toBe("1 working");
+  expect(view.reason()?.textContent).toBe("Running 5 min");
+  expect(view.detail()?.textContent).toBe("Failed tests on main alone");
+  // Stop would end nothing: the command is not the session's own.
+  expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+
+  view.showMergeRun();
+  expect(view.lines()).toEqual([]);
+  expect(view.activity()).toBeNull();
+  expect(view.reason()).toBeNull();
+
+  view.publish(suite());
+  expect(screen.getByRole("button", { name: /^Stop/ })).toBeTruthy();
 });
 
 it("shows a gray dot everywhere while every job is queued", () => {

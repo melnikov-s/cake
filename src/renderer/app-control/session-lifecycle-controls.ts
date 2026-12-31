@@ -1,7 +1,6 @@
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
-import { isActiveSessionActivity } from "../lib/session-activity";
 import type { AppControlResult } from "./app-control-data";
 import { describeError } from "../lib/error-details";
 
@@ -78,7 +77,7 @@ export const sessionLifecycleControls = [
 
       const workspacePath = known.workingDirectory;
       const target = { workspacePath, sessionId };
-      if (!isActiveSessionActivity(host.state.sessionActivity(sessionId)))
+      if (!host.state.canStopSession(sessionId))
         return { ok: false, command, error: "That session is not currently running." };
       await host.sessions.abort(sessionId, stop, input.confirmSharedRun);
       return { ok: true, command, target, status: "stopping" };

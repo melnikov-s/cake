@@ -17,6 +17,9 @@ const headlines: Record<string, string | RegExp> = {
   reporting: "Checking 2 sessions",
   "reported-failure": "Check failed",
   repairing: "An agent is repairing the batch of 2 sessions",
+  "repair-waiting": "An agent is repairing the batch of 2 sessions",
+  "repair-session": "",
+  "repair-idle": "The repair agent is idle",
   repaired: "Nothing is waiting",
   closing: "Waiting for 2 working sessions",
   "merge-now": "An agent is repairing the batch of 2 sessions",
@@ -63,6 +66,14 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
         `${url}&state=${state}${size.width <= 620 ? "&browser" : ""}`,
       );
       await view.setViewportSize(size);
+      if (state === "repair-session") {
+        await expect(view.getByRole("list", { name: "Background jobs" })).toContainText(
+          "Failed tests on main alone",
+        );
+        await view.mouse.move(1, 1);
+        await view.waitForFunction(() => document.fonts.status === "loaded");
+        return;
+      }
       const queue = view.getByRole("region", { name: "Merge queue", exact: true }).filter({
         has: view.getByRole("heading", { level: 1 }),
       });

@@ -4,8 +4,8 @@ import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import type { MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
 import { sessionTitles } from "../../contracts/worktrees/merge-stop-text";
 import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
-import { mergeManagerProblem, mergeQueueProblem } from "../lib/merge-queue-status";
-import { isActiveSessionActivity } from "../lib/session-activity";
+import { agentRunLabels, mergeManagerProblem, mergeQueueProblem } from "../lib/merge-queue-status";
+import { isActiveSessionActivity, isBackgroundActivity } from "../lib/session-activity";
 import type { SessionLabel } from "../../contracts/application/application-data";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
 import type { SessionActivity, SessionWorkActivity } from "../lib/session-activity";
@@ -196,6 +196,14 @@ export class SessionMetadataStore extends Store<{
     );
   }
 
+  /** What Cake runs for the session in its merge batch. The result wakes it. */
+  private mergeAgentRun(sessionId: string) {
+    for (const { workers } of this.props.worktreeOperations?.mergeQueueWork ?? [])
+      for (const worker of workers)
+        if (worker.sessionId === sessionId && worker.run) return worker.run;
+    return undefined;
+  }
+
   /** The session's place in its repository's merge queue. */
   mergeQueueWait(sessionId: string): MergeQueueWait | undefined {
     const operations = this.props.worktreeOperations;
@@ -355,11 +363,24 @@ export class SessionMetadataStore extends Store<{
     return outcome === "complete" ? "ready" : undefined;
   }
 
-  /** What the session left running, for its chat, the bar above its message box and its row. */
+  /** What the session left running, or waits for in the merge queue, for its chat, the bar above its
+   * message box and its row. */
   backgroundJobs(sessionId: string): readonly BackgroundJob[] {
     const { catalog } = this.props;
     if (catalog.resolutionState(sessionId) === true) return [];
-    return catalog.backgroundSession(sessionId)?.backgroundJobs ?? [];
+    const jobs = catalog.backgroundSession(sessionId)?.backgroundJobs ?? [];
+    const run = this.mergeAgentRun(sessionId);
+    return run
+      ? [
+          ...jobs,
+          {
+            id: run.id,
+            description: agentRunLabels(run).name,
+            state: "running",
+            since: run.startedAt,
+          },
+        ]
+      : jobs;
   }
 
   sessionActivity(sessionId: string): SessionActivity | undefined {
@@ -376,6 +397,16 @@ export class SessionMetadataStore extends Store<{
       : undefined;
   }
 
+  /** Whether Stop ends something in it. What Cake runs for it in the merge queue goes on. */
+  canStop(sessionId: string) {
+    const activity = this.sessionActivity(sessionId);
+    return (
+      isActiveSessionActivity(activity) &&
+      (!isBackgroundActivity(activity) ||
+        this.props.catalog.backgroundSession(sessionId)?.waitingForBackground === true)
+    );
+  }
+
   private sessionStatus(sessionId: string): SessionActivity | "error" | undefined {
     const session = this.props.catalog.backgroundSession(sessionId);
     if (session && "resolved" in session && session.resolved) return undefined;
@@ -386,7 +417,7 @@ export class SessionMetadataStore extends Store<{
     if (session && "recoveryIssue" in session && session.recoveryIssue && !session.running)
       return "blocked";
     if (session?.running || activity === "running") return "running";
-    if (session?.waitingForBackground) {
+    if (session?.waitingForBackground || this.mergeAgentRun(sessionId)) {
       const jobs = this.backgroundJobs(sessionId);
       return jobs.length && jobs.every(({ state }) => state === "queued") ? "queued" : "background";
     }

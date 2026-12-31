@@ -8,6 +8,20 @@ import { Schema } from "effect";
  */
 const MergeQueueRole = Schema.Literals(["rework", "rebase", "repair-target", "repair-batch"]);
 
+/** A command that Cake runs for the agent of a batch, which gets the result as its next message. */
+export const MergeAgentRun = Schema.Struct({
+  /** The ID that `worktrees.runMergeCommand` returned. */
+  id: Schema.String,
+  command: Schema.String,
+  targetBranch: Schema.String,
+  /** The sessions of the batch that it runs with. Empty: the target alone. */
+  sessionIds: Schema.Array(Schema.String),
+  /** What of the failed check it runs again, if Cake can tell. */
+  repeats: Schema.optionalKey(Schema.Literals(["failed-tests", "failed-step"])),
+  startedAt: Schema.Number,
+});
+export interface MergeAgentRun extends Schema.Schema.Type<typeof MergeAgentRun> {}
+
 export const MergeQueueWorker = Schema.Struct({
   sessionId: Schema.String,
   projectPath: Schema.String,
@@ -19,6 +33,11 @@ export const MergeQueueWorker = Schema.Struct({
   note: Schema.optionalKey(Schema.String),
   /** The check whose failure this is about. */
   checkId: Schema.optionalKey(Schema.String),
+  /** Only for the agent of the running batch: what it waits for now. */
+  run: Schema.optionalKey(MergeAgentRun),
+  /** Only for that agent: since when nothing runs in its session or for it, and nothing is due that
+   * would wake it, although the batch waits for it. */
+  idleSince: Schema.optionalKey(Schema.Number),
 });
 export interface MergeQueueWorker extends Schema.Schema.Type<typeof MergeQueueWorker> {}
 

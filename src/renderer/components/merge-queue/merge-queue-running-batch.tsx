@@ -16,6 +16,7 @@ import { MergeCheck } from "./merge-check";
 import { MergeCheckSteps } from "./merge-check-steps";
 import { Elapsed } from "./merge-queue-elapsed";
 import { MergeQueueProblems } from "./merge-queue-problem";
+import { MergeQueueRepairAgent } from "./merge-queue-repair-agent";
 import { MergeQueueSession } from "./merge-queue-session";
 
 function StopBatch({ disabled, stop }: { disabled: boolean; stop: () => void }) {
@@ -117,7 +118,8 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
   const startedAt = queue.starting ?? batch?.startedAt;
   const repairing = queue.activity === "repairing";
   const agentId = queue.agentSessionId ?? batch?.agent?.sessionId;
-  const agent = store.workers(projectPath).find((worker) => worker.sessionId === agentId);
+  const agent = store.batchAgent(projectPath);
+  const idle = repairing && agent?.idleSince !== undefined;
   const groups = groupRuns(batch?.checks ?? []);
   // A retry has its own run ID. An older round can resume after it passes.
   const current = groups.filter((runs) => {
@@ -145,7 +147,7 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
         <div className="grid min-w-0 flex-1 basis-48 gap-1">
           <h1 className="flex items-center gap-2.5 font-display text-xl font-semibold tracking-tight tabular-nums">
             {queue.activity ? (
-              <StatusDot size="lg" status={problem ? "attention" : "running"} />
+              <StatusDot size="lg" status={problem || idle ? "attention" : "running"} />
             ) : (
               explains && (
                 <StatusDot
@@ -223,25 +225,19 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
       <MergeQueueProblems projectPath={projectPath} heading={heading} />
       {batch &&
         current.map((runs) => <MergeCheck key={runs[0].id} runs={runs} batch={batch} current />)}
-      {repairing && (
-        <p className="text-sm leading-relaxed">
-          You can leave this to the agent. The check runs again after the repair.
-        </p>
-      )}
       {repairing && agentId && (
-        <ul aria-label="Active repair">
-          <MergeQueueSession
-            sessionId={agentId}
-            title="Agent of this batch"
-            label="Open repair session"
-            facts={[
-              // The failed steps below say it already.
-              !failure && (agent?.task ?? batch?.agent?.failure),
-              batch?.agent && <Elapsed key="elapsed" start={batch.agent.startedAt} />,
-            ]}
-            live
-          />
-        </ul>
+        <MergeQueueRepairAgent
+          sessionId={agentId}
+          worker={agent}
+          startedAt={agent?.since ?? batch?.agent?.startedAt}
+          // The failed steps below say it already.
+          task={failure ? undefined : (agent?.task ?? batch?.agent?.failure)}
+        />
+      )}
+      {repairing && !agentId && !queue.mergingNow && (
+        <p className="text-sm leading-relaxed">
+          Cake is starting a session for the repair. The check runs again after it.
+        </p>
       )}
       {failure && (
         <MergeCheckSteps

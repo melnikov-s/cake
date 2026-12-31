@@ -95,7 +95,7 @@ Only the newest session decides about the batch. Cake refuses the calls of an ea
 
 The agent decides what is best for the batch. It can combine:
 
-- `worktrees.runMergeCommand {sessions, command}` runs one command on the target alone (`[]`) or with some sessions of the batch. The result comes as a message and counts for no merge.
+- `worktrees.runMergeCommand {sessions, command}` runs one command on the target alone (`[]`) or with some sessions of the batch. The result comes as a message and counts for no merge. Meanwhile the session has ended its turn and waits. The queue view, the session itself and `run` of that worker in `worktrees.mergeQueue` say what runs and since when. If nothing runs and nothing is due to wake the session, the view says that the repair agent is idle, and the worker has `idleSince`.
 - **Fix it itself:** it commits the fix in its own worktree and passes that commit as `repair` to `worktrees.startMergeBatch`. Cake puts it on top of the batch, and of the repairs of earlier sessions, as a commit of its own.
 - **Send it back:** `worktrees.requestCorrection` gives work back to its session with what failed. A session with a warm prompt cache is cheap to continue. The agent may make a session of its batch smaller first with `sessions.tool-prune`. That is the one use of it without a user's request; Cake refuses it for every other session, and once the batch has ended.
 - **Reject it:** `worktrees.rejectMergeWork {sessionId, commit, reason}` takes work out of the batch for good. It shows as failed with the reason, and Project Chat gets that too. Branch, worktree and session are kept, and the session is not prompted. No batch takes it until its session declares readiness again.

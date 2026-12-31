@@ -154,7 +154,7 @@ export function createRootApplicationControlHost(
             )?.displayTitle ?? "Automation run",
         }));
       },
-      sessionActivity: (sessionId) => capabilities.sessionMetadataStore.sessionActivity(sessionId),
+      canStopSession: (sessionId) => capabilities.sessionMetadataStore.canStop(sessionId),
       managedWorktree: (workingDirectory) =>
         capabilities.sessionCatalogStore.managedWorktree(workingDirectory),
       globalSessionLabels: () => capabilities.settingsStore.globalLabels.labels,

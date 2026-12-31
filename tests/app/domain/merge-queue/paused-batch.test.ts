@@ -2,7 +2,10 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
-import { compareWithTarget } from "../../../../src/domain/worktrees/mergeQueuePause";
+import {
+  compareWithTarget,
+  repeatedFailure,
+} from "../../../../src/domain/worktrees/mergeQueuePause";
 import {
   ManagedWorktrees,
   type CommandResult,
@@ -457,6 +460,20 @@ describe("compareWithTarget", () => {
       { branch: "main", target, command, result },
     );
     expect("failure" in run).toBe(same);
+  });
+
+  it.each([
+    ["the step itself", tests, "run-tests", "failed-tests"],
+    [
+      "the file of a failed test",
+      check({ step: 1, failedTests: { names: ["tests/a.test.ts > adds"] } }),
+      "pnpm vitest tests/a.test.ts",
+      "failed-tests",
+    ],
+    ["a step without tests", types, "check-types", "failed-step"],
+    ["another command", tests, "git log -3", undefined],
+  ])("tells what a command repeats: %s", (_name, failure, command, repeats) => {
+    expect(repeatedFailure([failure], script, command)).toBe(repeats);
   });
 
   it("compares nothing with another commit of the target", () => {

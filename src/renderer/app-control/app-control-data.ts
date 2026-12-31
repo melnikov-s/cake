@@ -157,7 +157,7 @@ export interface AppControlHost {
     sessions(): readonly SessionSummaryView[];
     cakeChatSessions(): readonly CakeChatSummary[];
     automationSessions(): readonly { identity: AutomationSessionIdentity; title: string }[];
-    sessionActivity(sessionId: string): SessionActivity | undefined;
+    canStopSession(sessionId: string): boolean;
     managedWorktree(workingDirectory: string): WorktreeRecord | undefined;
     globalSessionLabels(): readonly SessionLabel[];
   };

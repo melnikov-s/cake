@@ -134,6 +134,7 @@ import {
   pausedProblem,
   pauseInstructions,
   reviewPauses,
+  repeatedFailure,
   targetRunText,
 } from "./mergeQueuePause";
 import { recentlyUnchecked } from "./mergesOutsideQueue";
@@ -1334,17 +1335,33 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       if (!decision) return;
       if (decision.kind === "run") {
         const { command, id } = decision;
-        const { text, alone } = yield* runInOwnCheckout({
-          projectPath: about.projectPath,
-          branch: first.member.record.baseBranch,
-          command,
-          requestIds: decision.requestIds,
-          starter,
-          allowed: Effect.gen(function* () {
-            const running = (yield* batchOf(key))?.running;
-            return (yield* agent.stands) && !running?.stoppedBy && !running?.mergeNow;
+        const targetBranch = first.member.record.baseBranch;
+        const repeats =
+          lastFailures &&
+          repeatedFailure(lastFailures.checks, lastFailures.checkedBy.check.script, command);
+        const { text, alone } = yield* agent.during(
+          {
+            id,
+            command,
+            targetBranch,
+            sessionIds: line.flatMap(({ member: { request } }) =>
+              decision.requestIds.has(operationIdOf(request)) ? [request.sessionId] : [],
+            ),
+            ...(repeats ? { repeats } : null),
+            startedAt: yield* Clock.currentTimeMillis,
+          },
+          runInOwnCheckout({
+            projectPath: about.projectPath,
+            branch: targetBranch,
+            command,
+            requestIds: decision.requestIds,
+            starter,
+            allowed: Effect.gen(function* () {
+              const running = (yield* batchOf(key))?.running;
+              return (yield* agent.stands) && !running?.stoppedBy && !running?.mergeNow;
+            }),
           }),
-        });
+        );
         if (yield* mergeNow) return;
         const targetRun =
           alone &&

@@ -15,6 +15,7 @@ const newsOf = ({ mergeBatches }: WorktreeLandingCoordinatorState) =>
         now && `now ${now.batchId}`,
         running && `${running.activity} ${running.batchId}`,
         running?.stoppedBy && `stopping ${running.batchId}`,
+        running?.agent?.run && `running ${running.agent.run.id}`,
         ...[...(running?.adding?.keys() ?? [])].map((id) => `adding ${id}`),
       ].flatMap((item) => (item ? [`${key}\0${item}`] : [])),
     ),

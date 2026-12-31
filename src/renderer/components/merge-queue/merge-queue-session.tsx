@@ -11,7 +11,6 @@ import { NavItem } from "../ui/nav-item";
 export const MergeQueueSession = observer(function MergeQueueSession({
   sessionId,
   title,
-  label,
   leading,
   facts = [],
   note,
@@ -22,8 +21,6 @@ export const MergeQueueSession = observer(function MergeQueueSession({
   sessionId: string;
   /** What a finished batch called it, once Cake does not list the session any more. */
   title?: string;
-  /** When the generated session name repeats the status above it. */
-  label?: string;
   leading?: ReactNode;
   facts?: readonly ReactNode[];
   /** What the user or an agent wrote about it. */
@@ -55,10 +52,10 @@ export const MergeQueueSession = observer(function MergeQueueSession({
         <NavItem
           wholeRowAction
           className="-mx-2 w-[calc(100%+1rem)] text-sm text-foreground"
-          actionProps={{ "aria-label": label ? `${label}: ${name}` : name }}
+          actionProps={{ "aria-label": name }}
           label={
             <span className="wrap-anywhere" title={name}>
-              {label ?? name}
+              {name}
               {(fastTrack || root.sessionMetadataStore.onFastTrack(sessionId)) && (
                 <FastTrackIndicator className="ml-1.5" />
               )}

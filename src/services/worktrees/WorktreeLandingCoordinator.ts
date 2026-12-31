@@ -8,7 +8,7 @@ import type {
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
 import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
-import type { MergeQueueWork } from "../../contracts/worktrees/merge-queue-work";
+import type { MergeAgentRun, MergeQueueWork } from "../../contracts/worktrees/merge-queue-work";
 import type {
   MergeBatchResult,
   MergeFinding,
@@ -122,6 +122,10 @@ export interface BatchAgent {
   /** Cake waits for a decision. While it carries one out, only `stop` is taken. */
   readonly deciding: boolean;
   readonly decision?: BatchAgentDecision;
+  /** What Cake runs for it now, until it writes the result to it. */
+  readonly run?: MergeAgentRun;
+  /** Since when its session does nothing although Cake waits for it. */
+  readonly idleSince?: number;
 }
 
 /** One repository's batch in this app run. Which sessions wait is in their declarations. */

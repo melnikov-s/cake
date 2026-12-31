@@ -62,7 +62,7 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
     for (const { running } of mergeBatches?.values() ?? []) {
       const agent = running?.agent;
       if (agent?.projectPath !== project.path) continue;
-      const { sessionId, projectPath, task, since, checkId } = agent;
+      const { sessionId, projectPath, task, since, checkId, run, idleSince } = agent;
       workers.set(sessionId, {
         sessionId,
         projectPath,
@@ -70,6 +70,8 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
         task,
         since,
         ...(checkId === undefined ? null : { checkId }),
+        ...(run ? { run } : null),
+        ...(idleSince === undefined ? null : { idleSince }),
       });
     }
     const chat = projectChatSessionId(project.path);

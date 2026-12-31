@@ -175,8 +175,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private get waitsForBackground() {
-    return isBackgroundActivity(
-      SessionMetadataContext.consume(this)?.sessionActivity(this.sessionId),
+    const metadata = SessionMetadataContext.consume(this);
+    return (
+      isBackgroundActivity(metadata?.sessionActivity(this.sessionId)) &&
+      metadata?.canStop(this.sessionId) === true
     );
   }
 

@@ -1,6 +1,7 @@
 import { Clock, Effect, Exit, FiberMap, Option, Scope, Struct, SubscriptionRef } from "effect";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { agentsOf, type MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
+import type { MergeAgentRun } from "../../contracts/worktrees/merge-queue-work";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -36,6 +37,8 @@ type AgentSession = Pick<BatchAgent, "sessionId" | "workingDirectory" | "project
 
 /** Looks without a turn, a background job or a decision before Cake stops waiting. */
 const QUIET_LOOKS = 2;
+/** A turn that Cake asked for can begin a moment later, so only a longer silence is shown as idle. */
+const IDLE_MS = 5_000;
 
 const resolveSession = Effect.fn("MergeBatchAgent.resolveSession")(function* (
   workingDirectory: string,
@@ -169,6 +172,44 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
       ),
     );
   const current = batchOf(repository).pipe(Effect.map((batch) => batch?.running?.agent));
+  /** What the user and other agents see of its session, beside what it has to decide. */
+  const show = (sessionId: string, now: Pick<BatchAgent, "run" | "idleSince">) =>
+    updateBatch(repository, (batch) =>
+      batch.running?.batchId === batchId && batch.running.agent?.sessionId === sessionId
+        ? {
+            ...batch,
+            running: {
+              ...batch.running,
+              agent: { ...Struct.omit(batch.running.agent, ["run", "idleSince"]), ...now },
+            },
+          }
+        : batch,
+    );
+  /** Shows what Cake runs for the agent for as long as that runs. */
+  const during = Effect.fn("MergeBatchAgent.during")(function* <A, E, R>(
+    run: MergeAgentRun,
+    effect: Effect.Effect<A, E, R>,
+  ) {
+    const agent = yield* current;
+    if (!agent) return yield* effect;
+    yield* show(agent.sessionId, { run });
+    return yield* effect.pipe(Effect.ensuring(show(agent.sessionId, {})));
+  });
+  let quietSince: number | undefined;
+  /** What its session does while Cake waits for it. Without anything for a while, it shows as idle. */
+  const lookAtSession = Effect.gen(function* () {
+    if (!session) return undefined;
+    const { sessionId, workingDirectory } = session;
+    const work = yield* workIn(workingDirectory);
+    const now = yield* Clock.currentTimeMillis;
+    quietSince = work ? undefined : (quietSince ?? now);
+    const idleSince =
+      quietSince !== undefined && now - quietSince >= IDLE_MS ? quietSince : undefined;
+    const agent = yield* current;
+    if (agent?.sessionId === sessionId && agent.idleSince !== idleSince)
+      yield* show(sessionId, idleSince === undefined ? {} : { idleSince });
+    return work;
+  });
 
   /** Why the batch cannot rely on its agent any more. */
   const problem = Effect.gen(function* () {
@@ -194,6 +235,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     failure,
     ...about
   }: Handover) {
+    quietSince = undefined;
     if (session) {
       yield* publish({ ...about, ...session, deciding: true });
       yield* follow(sessions.promptAndWait({ sessionId: session.sessionId, text }));
@@ -250,7 +292,8 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   const answer = Effect.fn("MergeBatchAgent.answer")(function* (text: string) {
     const agent = yield* current;
     if (!agent) return;
-    yield* publish({ ...agent, deciding: true });
+    quietSince = undefined;
+    yield* publish({ ...Struct.omit(agent, ["idleSince"]), deciding: true });
     yield* follow(sessions.promptAndWait({ sessionId: agent.sessionId, text }));
   });
 
@@ -283,10 +326,8 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
       if ((yield* problem) || !(yield* wanted)) return undefined;
       const taken = yield* take;
       if (taken) return taken;
-      quiet =
-        openTurns === 0 && session && (yield* workIn(session.workingDirectory)) === undefined
-          ? quiet + 1
-          : 0;
+      const work = yield* lookAtSession;
+      quiet = openTurns === 0 && session && work === undefined ? quiet + 1 : 0;
       if (quiet >= QUIET_LOOKS) {
         endWith("The agent did not decide", "It ended its turn without a decision.");
         return undefined;
@@ -301,6 +342,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   ) {
     while (openTurns > 0) {
       if ((yield* problem) || !(yield* wanted)) return false;
+      yield* lookAtSession;
       yield* Effect.sleep("250 millis");
     }
     return (yield* problem) === undefined;
@@ -358,6 +400,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     session: () => Option.fromNullishOr(begunSession()),
     ask,
     answer,
+    during,
     decision,
     settled,
     replace,

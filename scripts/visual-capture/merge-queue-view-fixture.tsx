@@ -19,6 +19,7 @@ import { browserMenus } from "../../src/renderer/client/BrowserMenus";
 import { App } from "../../src/renderer/components/app";
 import { ContextActionMenu } from "../../src/renderer/components/ui/context-action-menu";
 import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
+import { applyConversationSnapshot } from "../../src/renderer/reducers/ConversationReducer";
 import { applyMergeCheckOutput } from "../../src/renderer/reducers/MergeCheckLogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../../src/renderer/reducers/WorktreeOperationReducer";
 import { BrowserMenuStore } from "../../src/renderer/stores/BrowserMenuStore";
@@ -214,6 +215,18 @@ const repairing: MergeQueueWork["workers"][number] = {
   since: ago(4),
   checkId: "again",
 };
+/** The agent has ended its turn, and Cake runs what failed on main alone. */
+const awaited: MergeQueueWork["workers"][number] = {
+  ...repairing,
+  run: {
+    id: "alone",
+    command: "pnpm test:unit tests/app/renderer/sidebar.test.tsx",
+    targetBranch: "main",
+    sessionIds: [],
+    repeats: "failed-tests",
+    startedAt: ago(2.2),
+  },
+};
 /** A failed check, and what the backend knows about it. */
 const failedCheck = (
   check: Partial<MergeCheckRun>,
@@ -316,6 +329,21 @@ interface Scene {
   outside?: UncheckedMerge[];
 }
 const held = { sessionId: "libraries", inBatch: false, held: true as const };
+const repairBy = (agent: MergeQueueWork["workers"][number]): Scene => ({
+  automatic: true,
+  queue: {
+    sessions: [
+      { sessionId: "passkey", inBatch: true },
+      { sessionId: "usage", inBatch: true },
+      ...waiting("scroll"),
+    ],
+    activity: "repairing",
+    agentSessionId: "repair",
+    startsAt: now + 21.5 * 60_000,
+  },
+  work: { workers: [agent, rework, rebase], unfinished: ["retry"] },
+  batches: [failedBatch, ...earlier],
+});
 const collecting: Scene = {
   automatic: true,
   queue: {
@@ -585,21 +613,10 @@ const scenes: Record<string, Scene> = {
       ...earlier,
     ],
   },
-  repairing: {
-    automatic: true,
-    queue: {
-      sessions: [
-        { sessionId: "passkey", inBatch: true },
-        { sessionId: "usage", inBatch: true },
-        ...waiting("scroll"),
-      ],
-      activity: "repairing",
-      agentSessionId: "repair",
-      startsAt: now + 21.5 * 60_000,
-    },
-    work: { workers: [repairing, rework, rebase], unfinished: ["retry"] },
-    batches: [failedBatch, ...earlier],
-  },
+  repairing: repairBy(repairing),
+  "repair-waiting": repairBy(awaited),
+  "repair-session": repairBy(awaited),
+  "repair-idle": repairBy({ ...repairing, idleSince: ago(1.4) }),
   "merge-now": {
     automatic: true,
     queue: {
@@ -769,16 +786,19 @@ const listed = ids.filter(
   (id) =>
     id !== "editor" &&
     (id !== "count" || state === "paused") &&
-    (id !== "repair" || state === "repairing" || state === "merge-now"),
+    (id !== "repair" || scene.queue?.agentSessionId === "repair"),
 );
 const working = new Set<string>([
   ...(scene.work?.unfinished ?? []),
-  ...(scene.work?.workers ?? []).map(({ sessionId }) => sessionId),
+  ...(scene.work?.workers ?? []).flatMap(({ sessionId, run, idleSince }) =>
+    run || idleSince !== undefined ? [] : [sessionId],
+  ),
 ]);
 
 const menus = mount(createStore(BrowserMenuStore));
 const fixture = createRendererStoreFixture({
   client: {
+    projectSessions: { open: async () => undefined },
     // The desktop app shows this menu natively, which no page can draw.
     electron: browserMenus(menus),
     managedWorktrees: {
@@ -889,6 +909,37 @@ applyDocumentTheme(theme);
 if (query.has("browser")) fixture.root.workspaceNavigatorStore.close();
 else fixture.root.workspaceNavigatorStore.show("sessions");
 await fixture.root.navigationStore.openMergeQueue(path);
+if (state === "repair-session") {
+  applyConversationSnapshot(
+    fixture.root.sessionRegistry.load("repair", "/worktrees/repair").model,
+    {
+      sessionId: "repair",
+      sessionFile: "/sessions/repair.jsonl",
+      parts: [
+        {
+          id: "1",
+          entryId: "1",
+          kind: "text",
+          role: "assistant",
+          text: "Both tests count sessions, which neither session changed. I run them on main alone to see whether they fail there too.",
+          status: "complete",
+        },
+      ],
+      models: [],
+      thinkingLevel: "off",
+      availableThinkingLevels: ["off"],
+      streaming: false,
+      diagnostics: [],
+      commands: [],
+      compatibility: { resources: [], diagnostics: [] },
+      extensionUi: { statuses: [] },
+      tree: [],
+    },
+  );
+  fixture.root.navigationStore.selectProjectSession("repair");
+  fixture.root.projectWorkbenchStore.showLoadedSession("repair");
+  fixture.root.sessionLayoutStore.showSession("repair");
+}
 if (state === "settings") fixture.root.projectSettingsStore.open(path);
 createRoot(document.getElementById("root")!).render(
   <StoreProvider store={fixture.root}>

@@ -4,6 +4,7 @@ import {
   mergedUnchecked,
   type MergeBatchRecord,
 } from "../../contracts/worktrees/merge-queue-history";
+import type { MergeAgentRun } from "../../contracts/worktrees/merge-queue-work";
 import { managerGoneProblem, mergeStopText } from "../../contracts/worktrees/merge-stop-text";
 import { batchDeadlineLabel, workingSessionsLabel } from "../../utils/next-merge-batch";
 import type { Project } from "../models/Project";
@@ -59,6 +60,23 @@ export const mergeBatchStartLabels = {
 export const countOf = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
+const repeatedLabels = {
+  "failed-tests": "failed tests",
+  "failed-step": "failed step",
+} satisfies Record<NonNullable<MergeAgentRun["repeats"]>, string>;
+
+/** What Cake runs for the agent of a batch, and on what: as a sentence, and as the name of a job. */
+export function agentRunLabels({ repeats, targetBranch, sessionIds }: MergeAgentRun) {
+  const what = repeats ? repeatedLabels[repeats] : "command";
+  const where = `on ${targetBranch} ${
+    sessionIds.length ? `with ${countOf(sessionIds.length, "session")}` : "alone"
+  }`;
+  return {
+    doing: `Running ${repeats ? "the" : "a"} ${what} ${where}`,
+    name: `${what[0]!.toUpperCase()}${what.slice(1)} ${where}`,
+  };
+}
+
 /** Why a project's work stays in the queue once its merge manager is gone. */
 export const mergeManagerProblem = (reason: string) => {
   const problem = managerGoneProblem(reason);
@@ -98,6 +116,7 @@ export function mergeQueueState(
     manager,
     holdReasons,
     left,
+    agentIsIdle = false,
   }: {
     start: MergeBatchStart;
     /** Who decides instead of the timer, and why that is not possible any more. */
@@ -105,6 +124,8 @@ export function mergeQueueState(
     holdReasons: readonly string[];
     /** From `useTimeLeft`. */
     left: string | undefined;
+    /** The batch waits for its agent, and nothing would wake that. */
+    agentIsIdle?: boolean;
   },
 ): MergeQueueState {
   const inBatch = queue.sessions.filter((session) => session.inBatch).length;
@@ -124,14 +145,16 @@ export function mergeQueueState(
     };
   if (queue.activity) {
     const activity = mergeQueueActivityLabels[queue.activity];
+    const idle = queue.activity === "repairing" && agentIsIdle;
     return {
-      title:
-        queue.activity === "repairing"
+      title: idle
+        ? "The repair agent is idle"
+        : queue.activity === "repairing"
           ? `An agent is repairing the batch of ${countOf(inBatch, "session")}`
           : `${activity} ${countOf(inBatch, "session")}`,
       short: `${activity} ${inBatch}`,
       facts,
-      why: problem?.summary,
+      why: problem?.summary ?? (idle ? "The repair agent is idle" : undefined),
     };
   }
   if (problem && problem === queue.paused)
