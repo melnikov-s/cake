@@ -15,7 +15,11 @@ import {
 } from "./session-projection";
 import { dialogueText } from "./dialogue-text";
 import { textFromContent } from "./tool-projection";
-import { recoveryInputEntryType } from "./restart-recovery";
+import {
+  abandonedRetryEntryType,
+  omittedFailedReplyId,
+  recoveryInputEntryType,
+} from "./restart-recovery";
 import type { installPiTranscriptTopics } from "./pi-transcript-topics";
 
 /** Pi listeners and consumption bookkeeping, owned and disposed by the runtime. */
@@ -142,6 +146,8 @@ export function createCakeSessionRuntimeSubscription(input: {
         );
     }
     if (event.type === "agent_settled") {
+      const replyId = omittedFailedReplyId(session.sessionManager.getBranch());
+      if (replyId) session.sessionManager.appendCustomEntry(abandonedRetryEntryType, { replyId });
       dialogueTurnId = undefined;
       input.topics?.settled();
     }

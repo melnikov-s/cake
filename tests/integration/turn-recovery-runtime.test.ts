@@ -10,7 +10,7 @@ import {
 } from "../../src/services/integrations/CakeSessionRuntimes";
 import { makeCakeSessionRuntimesLayer } from "../../src/services/pi/CakeSessionRuntimes";
 import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../src/layers/CakeOperations";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -137,6 +137,73 @@ async function createFixtureRuntime(
   runtimes.push(runtime);
   await runtime.setModel("fixture-provider", "fixture-model");
   return { runtime, onEvent };
+}
+
+type Settled = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
+
+const settles = (settled: readonly Settled[], turnId: string) =>
+  Effect.promise(() =>
+    vi.waitFor(() => {
+      const event = settled.find((each) => each.turnId === turnId);
+      if (!event) throw new Error(`${turnId} has not settled`);
+      return event;
+    }),
+  );
+
+/** Each call is one lifetime of Cake: it opens the session, recovers it, and closes at the end. */
+function cakeLifetimes(
+  cwd: string,
+  sessionId: string,
+  settled: Settled[],
+  customTools?: CakeSessionRuntimeOptions["customTools"],
+) {
+  const layer = () =>
+    makeCakeSessionRuntimesLayer({
+      sessionIds: () => Stream.empty,
+      catalog: () => Stream.empty,
+      catalogEntry: () => Effect.succeed(undefined),
+      inspect: () => Effect.succeed(undefined),
+      changelog: () => Effect.succeed(""),
+      createRuntime: (options) =>
+        Effect.promise(async () => {
+          const runtime = await createCakeSessionRuntime(options);
+          await runtime.setModel("fixture-provider", "fixture-model");
+          return runtime;
+        }),
+    }).pipe(
+      Layer.provideMerge(
+        makeRuntimeRecoveryStorageLive(join(cwd, "recovery")).pipe(
+          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+        ),
+      ),
+    );
+  const open = Effect.gen(function* () {
+    const record = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+    const handle = yield* (yield* CakeSessionRuntimes).acquire({
+      profile: { _tag: "ProjectSession" },
+      runtime: {
+        cwd,
+        sessionId,
+        sessionDir: join(cwd, "sessions"),
+        agentDir: join(cwd, "agent"),
+        newSession: record === undefined,
+        initialConfiguration: {
+          provider: "fixture-provider",
+          modelId: "fixture-model",
+          thinkingLevel: "off",
+          fastMode: false,
+        },
+        requestUi: async () => undefined,
+        ...(customTools ? { customTools } : null),
+      },
+      onTurnSettled: (event) => Effect.sync(() => void settled.push(event)),
+    });
+    // As at a start of Cake.
+    if (record) yield* handle.recover(record.inputs, record.state === "stopped");
+    return handle;
+  });
+  return <A, E>(use: (handle: Effect.Success<typeof open>) => Effect.Effect<A, E, Scope.Scope>) =>
+    Effect.runPromise(Effect.scoped(Effect.flatMap(open, use).pipe(Effect.provide(layer()))));
 }
 
 describe("response retry and recovery", () => {
@@ -271,85 +338,30 @@ describe("response retry and recovery", () => {
       const interrupted = vi.fn();
       const sessionId = crypto.randomUUID();
       const settled: Settled[] = [];
-      const layer = () =>
-        makeCakeSessionRuntimesLayer({
-          sessionIds: () => Stream.empty,
-          catalog: () => Stream.empty,
-          catalogEntry: () => Effect.succeed(undefined),
-          inspect: () => Effect.succeed(undefined),
-          changelog: () => Effect.succeed(""),
-          createRuntime: (options) =>
-            Effect.promise(async () => {
-              const runtime = await createCakeSessionRuntime(options);
-              await runtime.setModel("fixture-provider", "fixture-model");
-              return runtime;
-            }),
-        }).pipe(
-          Layer.provideMerge(
-            makeRuntimeRecoveryStorageLive(join(cwd, "recovery")).pipe(
-              Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-            ),
-          ),
-        );
-      const open = Effect.gen(function* () {
-        const record = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
-        const handle = yield* (yield* CakeSessionRuntimes).acquire({
-          profile: { _tag: "ProjectSession" },
-          runtime: {
-            cwd,
-            sessionId,
-            sessionDir: join(cwd, "sessions"),
-            agentDir: join(cwd, "agent"),
-            newSession: record === undefined,
-            initialConfiguration: {
-              provider: "fixture-provider",
-              modelId: "fixture-model",
-              thinkingLevel: "off",
-              fastMode: false,
-            },
-            requestUi: async () => undefined,
-            customTools: [
-              {
-                name: "held_tool",
-                label: "Held tool",
-                description: "Runs until the test lets it finish",
-                parameters: Type.Object({}),
-                async execute(_id, _args, signal) {
-                  signal?.addEventListener("abort", interrupted);
-                  started.resolve();
-                  await finish.promise;
-                  return { content: [{ type: "text", text: "Tool result" }], details: {} };
-                },
-              },
-            ],
+      const cake = cakeLifetimes(cwd, sessionId, settled, [
+        {
+          name: "held_tool",
+          label: "Held tool",
+          description: "Runs until the test lets it finish",
+          parameters: Type.Object({}),
+          async execute(_id, _args, signal) {
+            signal?.addEventListener("abort", interrupted);
+            started.resolve();
+            await finish.promise;
+            return { content: [{ type: "text", text: "Tool result" }], details: {} };
           },
-          onTurnSettled: (event) => Effect.sync(() => void settled.push(event)),
-        });
-        // As at a start of Cake.
-        if (record) yield* handle.recover(record.inputs, record.state === "stopped");
-        return handle;
-      });
+        },
+      ]);
       return {
         provider,
         started: Effect.promise(() => started.promise),
         answering: Effect.promise(() => answering.promise),
         finish: Effect.sync(finish.resolve),
         interrupted,
-        settles: (turnId: string) =>
-          Effect.promise(() =>
-            vi.waitFor(() => {
-              const event = settled.find((each) => each.turnId === turnId);
-              if (!event) throw new Error(`${turnId} has not settled`);
-              return event;
-            }),
-          ),
-        cake: <A, E>(
-          use: (handle: Effect.Success<typeof open>) => Effect.Effect<A, E, Scope.Scope>,
-        ) =>
-          Effect.runPromise(Effect.scoped(Effect.flatMap(open, use).pipe(Effect.provide(layer())))),
+        settles: (turnId: string) => settles(settled, turnId),
+        cake,
       };
     };
-    type Settled = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
     const typed = (turnId: string, text: string) => ({
       turnId,
       text,
@@ -1305,6 +1317,159 @@ describe("response retry and recovery", () => {
     expect(provider.requestCount()).toBe(2);
     expect(settled).toBe(true);
     expect(runtime.executingTurnIds?.()).toEqual([]);
+  });
+
+  describe("a restart around Pi's retry of a failed request", () => {
+    const failed = (status: number, message: string) => (response: ServerResponse) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message } }));
+    };
+    const unavailable = failed(503, "503 Service Unavailable");
+    const answer = (response: ServerResponse) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(sseChunk({ role: "assistant", content: "Recovered" }));
+      response.write(sseChunk({}, "stop"));
+      response.end("data: [DONE]\n\n");
+    };
+    const setup = async (
+      retry: { maxRetries: number; baseDelayMs: number },
+      respond: (index: number) => (response: ServerResponse) => void,
+    ) => {
+      const cwd = await createTemporaryDirectory();
+      vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
+      await mkdir(join(cwd, "agent"), { recursive: true });
+      await writeFile(join(cwd, "agent", "settings.json"), JSON.stringify({ retry }));
+      const accepted = Promise.withResolvers<void>();
+      cleanupReleases.push(accepted.resolve);
+      const provider = await registerFixtureProvider(cwd, async (index, response) => {
+        await accepted.promise;
+        respond(index)(response);
+      });
+      const settled: Settled[] = [];
+      const copy = (from: string, to: string) =>
+        rm(join(cwd, to), { recursive: true, force: true }).then(() =>
+          cp(join(cwd, from), join(cwd, to), { recursive: true }),
+        );
+      return {
+        provider,
+        settled,
+        cake: cakeLifetimes(cwd, crypto.randomUUID(), settled),
+        /** The record as it is while the turn runs, before the first request can end. */
+        saveRecord: Effect.promise(async () => {
+          await copy("recovery", "running-recovery");
+          accepted.resolve();
+        }),
+        /** Cake was killed before it saved in its record that the turn ended. */
+        restoreRecord: () => copy("running-recovery", "recovery"),
+        /** Pi leaves the failed reply out of the next request just before it waits. */
+        retrying: Effect.promise(() =>
+          vi.waitFor(async () => {
+            const files = await readdir(join(cwd, "sessions"), { recursive: true });
+            const file = files.find((each) => each.endsWith(".jsonl"));
+            if (!file) throw new Error("No transcript yet");
+            expect(await readFile(join(cwd, "sessions", file), "utf8")).toContain(
+              '"type":"context_edit"',
+            );
+          }),
+        ),
+        saveTranscript: Effect.promise(() => copy("sessions", "killed-sessions")),
+        restoreTranscript: () => copy("killed-sessions", "sessions"),
+      };
+    };
+    const longWait = { maxRetries: 3, baseDelayMs: 600_000 };
+
+    it.each(["killed", "closed"] as const)(
+      "continues once when Cake is %s during the wait",
+      async (ending) => {
+        const cake = await setup(longWait, (index) => (index === 1 ? unavailable : answer));
+        const turnId = await cake.cake((handle) =>
+          Effect.gen(function* () {
+            const turnId = yield* handle.prompt("Do it");
+            yield* cake.saveRecord;
+            yield* cake.retrying;
+            yield* cake.saveTranscript;
+            return turnId;
+          }),
+        );
+        if (ending === "killed") {
+          await cake.restoreTranscript();
+          await cake.restoreRecord();
+        }
+        expect(cake.provider.requestCount()).toBe(1);
+        expect(cake.settled).toEqual([]);
+
+        await cake.cake(() => settles(cake.settled, turnId));
+        expect(cake.settled).toMatchObject([
+          { turnId, outcome: "complete", result: { text: "Recovered" } },
+        ]);
+        expect(cake.provider.requestCount()).toBe(2);
+
+        // The reply is in the transcript, but the record still has the turn.
+        await cake.restoreRecord();
+        cake.settled.length = 0;
+        const snapshot = await cake.cake((handle) =>
+          settles(cake.settled, turnId).pipe(Effect.andThen(handle.snapshot())),
+        );
+        expect(cake.settled).toMatchObject([{ outcome: "complete" }]);
+        expect(cake.provider.requestCount()).toBe(2);
+        expect(snapshot.parts.flatMap((part) => (part.kind === "text" ? [part.text] : []))).toEqual(
+          ["Do it", "Recovered"],
+        );
+      },
+      20_000,
+    );
+
+    it.each([
+      {
+        name: "Pi used up its retries",
+        retry: { maxRetries: 1, baseDelayMs: 1 },
+        reply: unavailable,
+        requests: 2,
+      },
+      {
+        name: "Pi doesn't retry the error",
+        retry: longWait,
+        reply: failed(401, "Invalid API key"),
+        requests: 1,
+      },
+      {
+        name: "Pi could not make room after a context overflow",
+        retry: longWait,
+        reply: failed(400, "prompt is too long: 9000 tokens > 4096 maximum"),
+        requests: 1,
+      },
+      { name: "the user stopped during the wait", retry: longWait, reply: unavailable, stop: true },
+    ])(
+      "doesn't start again when $name",
+      async ({ retry, reply, requests = 1, stop = false }) => {
+        const cake = await setup(retry, () => reply);
+        const turnId = await cake.cake((handle) =>
+          Effect.gen(function* () {
+            const turnId = yield* handle.prompt("Do it");
+            yield* cake.saveRecord;
+            if (stop) {
+              yield* cake.retrying;
+              yield* handle.abort({ by: "user" });
+            }
+            yield* settles(cake.settled, turnId);
+            return turnId;
+          }),
+        );
+        expect(cake.settled).toMatchObject([{ turnId, outcome: stop ? "aborted" : "failed" }]);
+        expect(cake.provider.requestCount()).toBe(requests);
+
+        cake.settled.length = 0;
+        await cake.cake((handle) => handle.snapshot());
+        expect(cake.settled).toEqual([]);
+        expect(cake.provider.requestCount()).toBe(requests);
+
+        await cake.restoreRecord();
+        await cake.cake(() => settles(cake.settled, turnId));
+        expect(cake.settled).toMatchObject([{ turnId, outcome: "failed" }]);
+        expect(cake.provider.requestCount()).toBe(requests);
+      },
+      20_000,
+    );
   });
 
   it("leaves provider errors to Pi and removes intermediate retry messages", async () => {

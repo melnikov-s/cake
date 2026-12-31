@@ -47,6 +47,42 @@ export function consumedTurnIds(entries: readonly SessionEntry[]) {
   return turnIds;
 }
 
+const isFailedReply = (entry: SessionEntry) =>
+  entry.type === "message" &&
+  entry.message.role === "assistant" &&
+  entry.message.stopReason === "error";
+
+/** Pi leaves a failed reply out of the next request before it waits to retry, or makes room for it. */
+const omitsReply = (entry: SessionEntry, replyId: string | undefined) =>
+  entry.type === "context_edit" && entry.targetId === replyId && entry.replacement === null;
+
+/**
+ * The turn ended with the failed reply `replyId`, although Pi had left it out for another try: the
+ * user stopped the wait, or Pi couldn't make room. Pi saves neither, so the transcript would look
+ * the same as after a crash during the wait.
+ */
+export const abandonedRetryEntryType = "cake.retry-abandoned/v1";
+const abandonedRetryEntry = Schema.Struct({ replyId: Schema.String });
+
+/** The failed reply that Pi would have tried again, when the branch ends with one. */
+export function omittedFailedReplyId(entries: readonly SessionEntry[]) {
+  const last = entries.findLastIndex(
+    (entry) => entry.type === "message" || entry.type === "custom_message",
+  );
+  const reply = entries[last];
+  return reply &&
+    isFailedReply(reply) &&
+    entries.slice(last + 1).some((entry) => omitsReply(entry, reply.id))
+    ? reply.id
+    : undefined;
+}
+
+const abandonsRetry = (entry: SessionEntry, replyId: string | undefined) => {
+  if (entry.type !== "custom" || entry.customType !== abandonedRetryEntryType) return false;
+  const data = Schema.decodeUnknownOption(abandonedRetryEntry)(entry.data);
+  return Option.isSome(data) && data.value.replyId === replyId;
+};
+
 const recoveryTurn = Schema.Struct({ turnId: Schema.String });
 
 export type RestartDecision =
@@ -69,6 +105,7 @@ export function restartDecision(entries: readonly SessionEntry[], turnId: string
   const messages: Array<Extract<SessionEntry, { type: "message" }>["message"]> = [];
   const runEntries: SessionEntry[] = [];
   let answered = false;
+  let failedReplyId: string | undefined;
   for (const entry of entries.slice(marker + 1)) {
     // Steering can add several inputs before the same answer. A new input
     // after a terminal answer belongs to a different run, even if Cake had not
@@ -80,8 +117,11 @@ export function restartDecision(entries: readonly SessionEntry[], turnId: string
     )
       break;
     runEntries.push(entry);
+    if (omitsReply(entry, failedReplyId)) answered = false;
+    if (abandonsRetry(entry, failedReplyId)) answered = true;
     if (entry.type !== "message") continue;
     messages.push(entry.message);
+    failedReplyId = isFailedReply(entry) ? entry.id : undefined;
     if (entry.message.role === "assistant")
       answered = entry.message.stopReason === "stop" || entry.message.stopReason === "error";
   }
@@ -102,7 +142,7 @@ export function restartDecision(entries: readonly SessionEntry[], turnId: string
   const interruptedTools = unfinishedTools(runEntries);
   if (interruptedTools.length) return { kind: "resume", interruptedTools };
   const tail = messages.at(-1);
-  if (tail?.role === "assistant" && (tail.stopReason === "stop" || tail.stopReason === "error")) {
+  if (answered && tail?.role === "assistant") {
     const latestUser =
       messages.findLast((message) => message.role === "user") ??
       entries
@@ -138,7 +178,8 @@ export function unfinishedTools(entries: readonly SessionEntry[]): readonly Tool
       outstanding.clear();
     if (entry.type !== "message") continue;
     const message = entry.message;
-    if (message.role === "assistant")
+    // Pi never runs the calls of a reply that failed.
+    if (message.role === "assistant" && message.stopReason !== "error")
       for (const part of message.content)
         if (part.type === "toolCall") outstanding.set(part.id, part);
     if (message.role === "toolResult") outstanding.delete(message.toolCallId);

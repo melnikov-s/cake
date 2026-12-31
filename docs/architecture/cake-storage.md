@@ -881,6 +881,10 @@ consumed inputs. Saved completed responses settle the original obligations witho
 model request; unconsumed ordinary inputs are restored once. Reconciliation stops at the
 next run's input, while steering inputs consumed before the same answer share that answer. Interrupted generation or saved
 tool-result boundaries get a contextual continuation, not a replay of the original prompt.
+A failed reply ends the turn unless Pi's `context_edit` left it out, which Pi saves before it waits
+to retry or makes room after a context overflow. Such a turn continues. If it ends there after all,
+through a stop or because Pi couldn't make room, Cake adds a `cake.retry-abandoned/v1` entry with
+the reply's ID, as Pi saves nothing that tells this from a crash.
 An unresolved tool call or ambiguous command handoff continues through hidden agent-visible
 recovery context, identifying the call/arguments or command and the uncertain persistence/effects.
 The agent inspects current state and verifies effects before proceeding; Cake never blindly

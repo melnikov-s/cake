@@ -3,7 +3,9 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import {
+  abandonedRetryEntryType,
   consumedInputAt,
+  omittedFailedReplyId,
   recoveryInputEntryType,
   restartDecision,
   restartResumePrompt,
@@ -61,6 +63,20 @@ const result = () =>
     isError: false,
     timestamp: 0,
   });
+
+const base = () => ({ id: String(++id), parentId: null, timestamp: new Date(0).toISOString() });
+const omission = (target: SessionEntry): SessionEntry => ({
+  ...base(),
+  type: "context_edit",
+  targetId: target.id,
+  replacement: null,
+});
+const abandoned = (target: SessionEntry): SessionEntry => ({
+  ...base(),
+  type: "custom",
+  customType: abandonedRetryEntryType,
+  data: { replyId: target.id },
+});
 
 describe("restart transcript reconciliation", () => {
   it("requires Pi consumption metadata plus the persisted input, and preserves delivery time across restart", () => {
@@ -189,6 +205,55 @@ describe("restart transcript reconciliation", () => {
     ).toEqual({
       kind: "settled",
       result: { entryId: expect.any(String), stopReason: "stop", text: "Done" },
+    });
+  });
+  it("resumes a failed reply that Pi was going to try again, unless its turn ended", () => {
+    const failed = assistant({ stopReason: "error" });
+    const waiting = [marker(), user(), failed, omission(failed)];
+    expect(restartDecision(waiting, "turn")).toEqual({ kind: "resume", interruptedTools: [] });
+    expect(omittedFailedReplyId(waiting)).toBe(failed.id);
+    expect(omittedFailedReplyId([marker(), user(), failed])).toBeUndefined();
+    expect(omittedFailedReplyId([...waiting, assistant()])).toBeUndefined();
+
+    const ended = [...waiting, abandoned(failed)];
+    const settled = { kind: "settled", result: { entryId: failed.id, stopReason: "error" } };
+    expect(restartDecision(ended, "turn")).toMatchObject(settled);
+    expect(restartDecision([...ended, marker("later"), user(), assistant()], "turn")).toMatchObject(
+      settled,
+    );
+    // The last retry failed too, and Pi doesn't leave that reply out.
+    const last = assistant({ stopReason: "error" });
+    expect(restartDecision([...waiting, last], "turn")).toMatchObject({
+      kind: "settled",
+      result: { entryId: last.id },
+    });
+  });
+  it("gives steering during the wait and its turn the same answer", () => {
+    const failed = assistant({ stopReason: "error" });
+    const branch = [marker(), user(), failed, omission(failed), marker("steer"), user()];
+    for (const turnId of ["turn", "steer"]) {
+      expect(restartDecision(branch, turnId).kind).toBe("resume");
+      expect(restartDecision([...branch, assistant()], turnId)).toMatchObject({
+        kind: "settled",
+        result: { stopReason: "stop", text: "Done" },
+      });
+    }
+  });
+  it("doesn't count the calls of a failed reply as run, since Pi never runs them", () => {
+    const failed = assistant({
+      content: [{ type: "toolCall", id: "partial", name: "bash", arguments: {} }],
+      stopReason: "error",
+    });
+    const branch = [marker(), user(), failed];
+    expect(restartDecision(branch, "turn")).toMatchObject({
+      kind: "settled",
+      result: { stopReason: "error" },
+    });
+    branch.push(omission(failed));
+    expect(restartDecision(branch, "turn")).toEqual({ kind: "resume", interruptedTools: [] });
+    expect(restartDecision([...branch, assistant()], "turn")).toMatchObject({
+      kind: "settled",
+      result: { stopReason: "stop" },
     });
   });
   it("does not include an answer triggered by a subsequent custom worker report", () => {
