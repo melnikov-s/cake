@@ -84,4 +84,4 @@ It has one main window and no layout. Keep positions, scrolling, text selection,
 widget and artifact frames, the Browser and VS Code views, other windows, native menus and
 separate processes in Electron. An unsupported Electron call fails with its name.
 
-Run one with `pnpm validation:run -- vitest run --project full-app tests/full-app/<name>.test.ts`.
+Run one with `pnpm validation:run -- vitest run tests/full-app/<name>.test.ts`.

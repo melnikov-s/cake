@@ -12,6 +12,12 @@ const replacesModules = /\bvi\s*\.\s*(mock|doMock|unmock|doUnmock|resetModules)\
 const replacesWorker = /\bstubGlobal\(\s*"Worker"|\binstallMarkdownWorker\(/;
 const usesDom = /@vitest-environment\s+jsdom/;
 
+/** Whether a test file needs a worker, and so loaded modules, of its own. */
+export function needsOwnWorker(file: string) {
+  const source = readFileSync(resolve(root, file), "utf8");
+  return replacesModules.test(source) || replacesWorker.test(source);
+}
+
 /** A shared worker keeps a few megabytes from every DOM file. Each group gets new workers. */
 const filesPerGroup = 100;
 
@@ -19,9 +25,8 @@ const isolated: string[] = [];
 const dom: string[] = [];
 const node: string[] = [];
 for (const file of globSync(pattern, { cwd: root }).sort()) {
-  const source = readFileSync(resolve(root, file), "utf8");
-  if (replacesModules.test(source) || replacesWorker.test(source)) isolated.push(file);
-  else if (usesDom.test(source)) dom.push(file);
+  if (needsOwnWorker(file)) isolated.push(file);
+  else if (usesDom.test(readFileSync(resolve(root, file), "utf8"))) dom.push(file);
   else node.push(file);
 }
 

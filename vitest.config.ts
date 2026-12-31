@@ -1,3 +1,4 @@
+import { globSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import { pathWithRealGit } from "./scripts/real-git-path.ts";
@@ -5,25 +6,43 @@ import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
 import { vitestCache } from "./scripts/vitest-cache.ts";
 import QuietReporter from "./scripts/vitest-quiet-reporter.ts";
 import { testWorkers } from "./scripts/vitest-workers.ts";
-import { unitTestProjects } from "./scripts/vitest-unit-projects.ts";
+import { needsOwnWorker, unitTestProjects } from "./scripts/vitest-unit-projects.ts";
+
+const fullAppTests = "tests/full-app/**/*.test.{ts,tsx}";
+const isolatedFullAppTests = globSync(fullAppTests, { cwd: import.meta.dirname }).filter(
+  needsOwnWorker,
+);
 
 /** The real backend and window in one jsdom process, on a stand-in for Electron itself. */
-const fullAppProject = {
-  extends: true as const,
-  resolve: {
-    alias: { electron: resolve(import.meta.dirname, "tests/full-app/harness/electron.ts") },
-  },
-  test: {
-    name: "full-app",
-    include: ["tests/full-app/**/*.test.{ts,tsx}"],
-    environment: "jsdom",
-    setupFiles: ["./tests/full-app/harness/setup.ts"],
-    // Loading both halves of Cake takes longer than any of these tests.
+function fullAppProject(
+  name: string,
+  files: { include: string[]; exclude?: string[]; isolate: boolean },
+) {
+  return {
+    extends: true as const,
+    resolve: {
+      alias: { electron: resolve(import.meta.dirname, "tests/full-app/harness/electron.ts") },
+    },
+    test: {
+      name,
+      ...files,
+      environment: "jsdom",
+      setupFiles: ["./tests/full-app/harness/setup.ts"],
+      // A limit for hangs only. A failed wait ends by itself after ten seconds.
+      testTimeout: 60_000,
+    },
+  };
+}
+
+const fullAppProjects = [
+  // Loading both halves of Cake takes longer than any of these tests, so files share it.
+  fullAppProject("full-app", {
+    include: [fullAppTests],
+    exclude: isolatedFullAppTests,
     isolate: false,
-    // A limit for hangs only. A failed wait ends by itself after ten seconds.
-    testTimeout: 60_000,
-  },
-};
+  }),
+  fullAppProject("full-app-isolated", { include: isolatedFullAppTests, isolate: true }),
+];
 
 export default defineConfig({
   plugins: [standardDecorators()],
@@ -41,7 +60,7 @@ export default defineConfig({
     // A shared worker lives long enough to collect gigabytes of garbage without a limit.
     execArgv: ["--max-old-space-size=768"],
     coverage: { reporter: ["text", "html"] },
-    projects: [...unitTestProjects, fullAppProject],
+    projects: [...unitTestProjects, ...fullAppProjects],
     env: { PATH: pathWithRealGit() },
     setupFiles: ["./tests/setup.ts"],
     // Workflow tests render the full app in jsdom and take 2-4s alone. On a loaded machine or a
