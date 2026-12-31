@@ -150,6 +150,15 @@ const scripts: Record<string, (agent: Agent) => Promise<string>> = {
     await acceptWidget(agent, candidate);
     return "The button is renamed.";
   },
+  async Compact(agent) {
+    agent.show({
+      kind: "compaction",
+      id: `${agent.turnId}-compaction`,
+      summary: "Short",
+      tokensBefore: 9,
+    });
+    return "Compacted.";
+  },
   async "Show a picture"(agent) {
     agent.show({
       kind: "tool",
@@ -321,6 +330,10 @@ const interactive: CakeIntegration = {
           const agent = agentFor(turnId, controller.signal);
           if (script) return script(agent);
           // One exact Cake call: `Call {"command":"artifacts.list","input":{}}`.
+          if (prompt.startsWith("Execute ")) {
+            const { command, input } = JSON.parse(prompt.slice("Execute ".length));
+            return JSON.stringify(await agent.execute(command, input ?? {}));
+          }
           if (!prompt.startsWith("Call ")) return `Ran ${prompt}`;
           const { command, input } = JSON.parse(prompt.slice("Call ".length));
           return JSON.stringify((await agent.cake(command, input ?? {})).value);

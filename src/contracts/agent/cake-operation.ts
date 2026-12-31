@@ -65,6 +65,8 @@ export interface CakeOperationInvocation {
   readonly content: CakeOperationContent[];
   readonly details: JsonValue;
   readonly structuredContent: JsonValue;
+  /** The artifact that the call worked with, whose guide the agent may need. */
+  readonly artifact?: string;
 }
 
 export function cakeOperationImageResult(

@@ -67,6 +67,7 @@ export function everyCommand() {
     readArtifactState: present(),
     replaceArtifactState: present(),
     updateArtifactState: present(),
+    readWidgetGuide: present(),
     persistArtifact: present(),
     generateInlineWidget: present(),
     reviseInlineWidget: present(),

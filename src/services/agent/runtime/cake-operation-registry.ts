@@ -1,8 +1,15 @@
 import { requestsCheck } from "../../../contracts/triggers/agent-triggers";
-import { Predicate, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { cakeToolCallKey } from "./cake-tool-timing";
 import { withCakeOperationDeadline } from "./cake-operation-deadline";
 import { agentResultView } from "../../../contracts/agent/agent-result-view";
+import { maximumAgentResultCharacters } from "../../../contracts/artifacts/artifact-state-parts";
+import {
+  artifactInUse,
+  decodeNamedArtifact,
+  withoutGuideTags,
+  writesWidgetGuide,
+} from "../../../contracts/widgets/widget-guide";
 import { discoveryResultText } from "../../../contracts/agent/discovery-result-text";
 import {
   schemaWithShortIds,
@@ -424,6 +431,9 @@ export class CakeOperationRegistry {
       // The caller may not be allowed to run commands, and this session's agent did not ask.
       if (context.withoutRow && requestsCheck(rawInput))
         throw new Error("Only the session's own agent can set a custom check.");
+      // Agents take a guide as advice, so a widget must not write one, for itself or another.
+      if (context.withoutRow && writesWidgetGuide(input))
+        throw new Error("Only the session's own agent can write a widget's guide.");
       enter("execute");
       const executionResult = await operation.execute(input, context);
       context.signal.throwIfAborted();
@@ -473,10 +483,16 @@ export class CakeOperationRegistry {
           : result;
       // It compares IDs with each other, so it needs the full ones.
       const view = shorten(agentResultView(command, result, rawInput));
-      const text = formatCakeResult(
-        view,
-        operation.truncateResultText === false ? MAX_CAKE_OPERATION_RESULT_BYTES : undefined,
-        discoveryResultText(command, view),
+      const text = withoutGuideTags(
+        formatCakeResult(
+          view,
+          operation.truncateResultText === false ? MAX_CAKE_OPERATION_RESULT_BYTES : undefined,
+          discoveryResultText(command, view),
+        ),
+      );
+      const artifact = artifactInUse(
+        command,
+        Option.getOrElse(decodeNamedArtifact(input), () => ({})),
       );
       completed = true;
       return {
@@ -492,6 +508,7 @@ export class CakeOperationRegistry {
                 "Native image pixels were NOT forwarded. Descriptions and source are not image inspection. Call cake directly (outside codemode) to receive the images, or use an image-capable read on the resolved file.",
             }
           : { command, result: programmaticResult },
+        ...(artifact === undefined ? null : { artifact }),
       };
     } finally {
       const finishedAt = performance.now();
@@ -588,7 +605,11 @@ function base64ByteLength(value: string) {
   return (value.length / 4) * 3 - padding;
 }
 
-function formatCakeResult(value: JsonValue, limit = 24_000, presentation?: string) {
+function formatCakeResult(
+  value: JsonValue,
+  limit = maximumAgentResultCharacters,
+  presentation?: string,
+) {
   const formatted = presentation ?? (Predicate.isString(value) ? value : JSON.stringify(value));
   if (formatted.length <= limit) return formatted;
   if (Predicate.isString(value)) return `${formatted.slice(0, limit)}\n… (truncated)`;

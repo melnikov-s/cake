@@ -266,14 +266,18 @@ export const makeProjectSessionRuntimeHostLive = (
             replaceState: (targetSessionId, input) =>
               provideArtifactServices(
                 artifactState
-                  .replace({ ...input, sessionId: targetSessionId })
+                  .replaceWithReceipt({ ...input, sessionId: targetSessionId })
                   .pipe(Effect.provideService(ClientEvents, clientEvents)),
               ),
             updateState: (targetSessionId, input) =>
               provideArtifactServices(
                 artifactState
-                  .update({ ...input, sessionId: targetSessionId })
+                  .updateWithReceipt({ ...input, sessionId: targetSessionId })
                   .pipe(Effect.provideService(ClientEvents, clientEvents)),
+              ),
+            readGuide: (targetSessionId, lineageId) =>
+              provideArtifactServices(
+                artifactState.readGuide({ sessionId: targetSessionId, lineageId }),
               ),
             upsert: Effect.fn("ProjectSessionRuntimeHost.artifacts.upsert")(
               function* (workingDirectory, artifact, stagedState, inPlace) {

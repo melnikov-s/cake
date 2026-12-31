@@ -64,6 +64,7 @@ export function configureCakeSessionRuntime(
     readArtifactState,
     replaceArtifactState,
     updateArtifactState,
+    readWidgetGuide,
     captureWidgetInstance,
     templateLibrary,
     ...runtime
@@ -125,12 +126,14 @@ export function configureCakeSessionRuntime(
     readArtifactState,
     replaceArtifactState,
     updateArtifactState,
+    readWidgetGuide,
     captureWidgetInstance,
     templateLibrary,
   };
   return {
     ...runtime,
     modelPresets,
+    readWidgetGuide,
     operations: globalControl
       ? undefined
       : (host?.operations ?? projectCakeOperations(featureOptions)),

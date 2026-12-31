@@ -15,7 +15,8 @@ import { cakeOperationImageResult } from "../../src/contracts/agent/cake-operati
 import type { CakeOperationOptions } from "../../src/contracts/agent/cake-operation-options";
 import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../src/layers/CakeOperations";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { Effect, Layer, ManagedRuntime, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
+import { ArtifactLineageId } from "../../src/contracts/artifacts/artifact-lineage";
 import { observe } from "../../src/domain/conversations/conversations";
 import { expectPiProjection } from "../helpers/expectPiProjection";
 import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
@@ -173,6 +174,7 @@ async function createFixtureRuntime(
     messageParent?: CakeSessionRuntimeOptions["messageParent"];
     hasSharedInputs?: CakeSessionRuntimeOptions["hasSharedInputs"];
     projectReads?: CakeOperationOptions["projectReads"];
+    widgets?: Pick<CakeOperationOptions, "readArtifactState" | "readWidgetGuide">;
     requestUi?: CakeSessionRuntimeOptions["requestUi"];
     onEvent?: CakeSessionRuntimeOptions["onEvent"];
   } = {},
@@ -205,6 +207,7 @@ async function createFixtureRuntime(
     messageParent: options.messageParent,
     hasSharedInputs: options.hasSharedInputs,
     ...(options.projectReads ? { projectReads: options.projectReads } : null),
+    ...options.widgets,
     sessionRelationshipPrompt: options.sessionRelationshipPrompt,
     personalInstructions: options.personalInstructions,
     isolatedSystemPrompt: options.isolatedSystemPrompt,
@@ -1227,6 +1230,92 @@ describe("CakeSessionRuntime characterization", () => {
       ]),
     );
     await runtime.dispose();
+  });
+
+  it("gives a widget's guide on first use and again after compaction and Tool Prune", async () => {
+    const directory = await createTemporaryDirectory();
+    const read = { command: "artifacts.state.read", input: { lineageId: "drawing" } };
+    const script = `const { result } = await tools.cake(${JSON.stringify(read)}); return "script saw " + JSON.stringify(result);`;
+    const steps: Array<{ name: string; input: object } | undefined> = [
+      { name: "cake", input: read },
+      undefined,
+      { name: "cake", input: read },
+      undefined,
+      { name: "codemode", input: { code: script } },
+      undefined,
+      { name: "cake", input: read },
+      undefined,
+      { name: "cake", input: read },
+      undefined,
+    ];
+    await registerFixtureProvider(directory, (index, response) => {
+      const step = steps[index - 1];
+      if (!step) return finishTextResponse(response, "Done");
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(
+        sseChunk({
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: `call-${index}`,
+              type: "function",
+              function: { name: step.name, arguments: JSON.stringify(step.input) },
+            },
+          ],
+        }),
+      );
+      response.write(sseChunk({}, "tool_calls"));
+      response.end("data: [DONE]\n\n");
+    });
+    await mkdir(join(directory, "agent"), { recursive: true });
+    await writeFile(
+      join(directory, "agent", "settings.json"),
+      JSON.stringify({
+        defaultTools: ["cake", "codemode"],
+        compaction: { enabled: false, keepRecentTokens: 1, reserveTokens: 128 },
+      }),
+    );
+    await writeFile(
+      join(directory, ".pi", "extensions", "compaction.ts"),
+      `export default function (pi) {
+      pi.on("session_before_compact", (event) => ({ compaction: {
+        summary: "Fixed summary", firstKeptEntryId: event.preparation.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+      } }));
+    }`,
+    );
+    const lineageId = Schema.decodeUnknownSync(ArtifactLineageId)("drawing");
+    const runtime = await createFixtureRuntime(directory, [], {
+      widgets: {
+        readArtifactState: async () => ({ lineageId, version: 1, value: { count: 1 } }),
+        readWidgetGuide: async () => ({ exactRef: "cake://artifact/drawing@r1", text: "ADVICE" }),
+      },
+    });
+    /** The text blocks of the newest tool result, as Pi keeps them for the model. */
+    const use = async () => {
+      await runtime.prompt("Use the drawing", "prompt", []);
+      const entry = SessionManager.open(runtime.sessionFile)
+        .getBranch()
+        .findLast((item) => item.type === "message" && item.message.role === "toolResult");
+      if (entry?.type !== "message" || entry.message.role !== "toolResult")
+        throw new Error("Expected a tool result");
+      return entry.message.content.map((block) => (block.type === "text" ? block.text : ""));
+    };
+    const guide = expect.stringMatching(/^<widget-guide from="cake:[^]*ADVICE\n<\/widget-guide>$/);
+    expect(await use()).toEqual([expect.stringContaining('"count":1'), guide]);
+    expect(await use()).toEqual([expect.stringContaining('"count":1')]);
+    await runtime.compact();
+    const scripted = await use();
+    expect(scripted.at(-1)).toEqual(guide);
+    expect(scripted.slice(0, -1).join("\n")).toContain("script saw");
+    expect(scripted.slice(0, -1).join("\n")).not.toContain("ADVICE");
+    expect(await use()).toHaveLength(1);
+    const selectedId = SessionManager.open(runtime.sessionFile)
+      .getBranch()
+      .findLast((entry) => entry.type === "message" && entry.message.role === "assistant")!.id;
+    await runtime.toolPrune(selectedId);
+    expect(await use()).toEqual([expect.any(String), guide]);
   });
 
   it("exposes only scoped reference tools to a real investigator and sends explicitly read pixels to its provider", async () => {

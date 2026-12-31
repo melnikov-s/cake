@@ -61,7 +61,7 @@ export const update = Effect.fn("WidgetState.update")(function* (
       expectedVersion: input.expectedVersion,
       actualVersion: current.version,
     });
-  const value = yield* Effect.try({
+  const { value } = yield* Effect.try({
     try: () => editArtifactState(current.value, input.edits),
     catch: (cause) =>
       new ArtifactStateError({ message: cause instanceof Error ? cause.message : String(cause) }),

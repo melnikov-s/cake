@@ -1,5 +1,6 @@
 import {
   closeIntegrationQuestions,
+  forgetIntegrationResults,
   connectIntegrationHost,
   interruptIntegrationCalls,
   refreshIntegrationHost,
@@ -257,6 +258,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     if (part?.kind !== "compaction" || part.id === lastCompaction) return;
     lastCompaction = part.id;
     toldViews = forgetArtifactViews(toldViews);
+    forgetIntegrationResults(host);
   };
   const savePending = () =>
     storage.updateMetadata(sessionId, {
@@ -1821,7 +1823,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     refreshQueue,
     endRun,
   );
-  const pruneTools = session.pruneTools?.bind(session);
+  const prune = session.pruneTools?.bind(session);
+  const pruneTools =
+    prune &&
+    (async () => {
+      const status = await prune();
+      if (status === "compacted") forgetIntegrationResults(host);
+      return status;
+    });
   const guarded = <A>(effect: Effect.Effect<A, SessionRuntimeError>) =>
     queueEdits.withPermit(
       (options.checkExecution ?? Effect.void).pipe(
@@ -1907,7 +1916,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     sendQueuedMessageNow: (...args) => edited(commands.sendQueuedMessageNow(...args)),
     executeCommand: (...args) => guarded(commands.executeCommand(...args)),
     queueCommand: (...args) => guarded(commands.queueCommand(...args)),
-    editMessage: (...args) => guarded(commands.editMessage(...args)),
+    editMessage: (...args) =>
+      guarded(
+        commands
+          .editMessage(...args)
+          .pipe(Effect.tap(() => Effect.sync(() => forgetIntegrationResults(host)))),
+      ),
     switchModel: (...args) => guarded(commands.switchModel(...args)),
     ...(pruneTools
       ? {

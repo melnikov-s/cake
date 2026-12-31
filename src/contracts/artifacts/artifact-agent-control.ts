@@ -22,12 +22,14 @@ import type {
 import type { LoadWidgetTemplate } from "../widgets/widget-template";
 import type { WidgetTemplateLibrary } from "../widgets/widget-template-library";
 import type { WidgetBrowserOutput } from "../widgets/widget-browser-output";
+import type { AgentWidgetGuide } from "../widgets/widget-guide";
 import type { WidgetPreview } from "../widgets/widget-preview";
 import type { JsonValue } from "../serialization/json-contract";
 
 import type {
   ArtifactStagedState,
   ArtifactState,
+  ArtifactStateReceipt,
   ArtifactStateReplacement,
   ArtifactStateUpdate,
 } from "./artifact-state";
@@ -41,8 +43,10 @@ export interface ResolvedAgentArtifact {
 
 export interface CakeArtifactOperationOptions {
   readArtifactState?(lineageId: string): Promise<ArtifactState>;
-  replaceArtifactState?(input: ArtifactStateReplacement): Promise<ArtifactState>;
-  updateArtifactState?(input: ArtifactStateUpdate): Promise<ArtifactState>;
+  replaceArtifactState?(input: ArtifactStateReplacement): Promise<ArtifactStateReceipt>;
+  updateArtifactState?(input: ArtifactStateUpdate): Promise<ArtifactStateReceipt>;
+  /** Undefined without access to the widget, as for one without a guide. */
+  readWidgetGuide?(lineageId: string): Promise<AgentWidgetGuide | undefined>;
   persistArtifact(
     artifact: CakeArtifactV1,
     stagedState?: ArtifactStagedState,

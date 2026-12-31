@@ -26,6 +26,7 @@ import type { WorktreeLandingCoordinator } from "../contracts/worktrees/worktree
 import type { JsonValue } from "../contracts/serialization/json-contract";
 import type { WidgetCandidate } from "../contracts/widgets/widget-candidate";
 import type { WidgetTemplateLibrary } from "../contracts/widgets/widget-template-library";
+import type { AgentWidgetGuide } from "../contracts/widgets/widget-guide";
 import type { WidgetBrowserOutput } from "../contracts/widgets/widget-browser-output";
 import type { CompiledInlineWidgetDocument } from "../services/widgets/inline-widget-service";
 import type { ProjectSessionControlInvocation } from "../contracts/project-sessions/project-session-data";
@@ -79,6 +80,7 @@ import type {
 
 import type {
   ArtifactState,
+  ArtifactStateReceipt,
   ArtifactStateReplacement,
   ArtifactStateUpdate,
   ArtifactStagedState,
@@ -103,11 +105,15 @@ interface ArtifactRepositoryPort {
   readonly replaceState: (
     sessionId: string,
     input: ArtifactStateReplacement,
-  ) => Effect.Effect<ArtifactState, ArtifactRepositoryError>;
+  ) => Effect.Effect<ArtifactStateReceipt, ArtifactRepositoryError>;
   readonly updateState: (
     sessionId: string,
     input: ArtifactStateUpdate,
-  ) => Effect.Effect<ArtifactState, ArtifactRepositoryError>;
+  ) => Effect.Effect<ArtifactStateReceipt, ArtifactRepositoryError>;
+  readonly readGuide: (
+    sessionId: string,
+    lineageId: string,
+  ) => Effect.Effect<AgentWidgetGuide | undefined, ArtifactRepositoryError>;
   readonly upsert: (
     workingDirectory: string,
     artifact: CakeArtifactV1,
@@ -342,6 +348,7 @@ export class ProjectSessionIntegrationHost {
       readState: () => Effect.die(new Error("Artifact state is unavailable")),
       replaceState: () => Effect.die(new Error("Artifact state is unavailable")),
       updateState: () => Effect.die(new Error("Artifact state is unavailable")),
+      readGuide: () => Effect.succeed(undefined),
       upsert: (workingDirectory, artifact) =>
         Effect.sync(() => {
           const now = new Date().toISOString();
@@ -399,13 +406,14 @@ export class ProjectSessionIntegrationHost {
               load: async (name) => {
                 const template = await templateFiles.read(name);
                 if (!template) return undefined;
-                const { language, source } = template;
+                const { language, source, guide } = template;
                 const compiled = await this.compileWidget(language, source, "artifact");
                 return {
                   language,
                   source,
                   browser: await this.retainWidgetBrowser(compiled),
                   library: true,
+                  ...(guide === undefined ? null : { guide }),
                 };
               },
             },
@@ -417,6 +425,8 @@ export class ProjectSessionIntegrationHost {
         this.execute(this.artifactRepository.replaceState(sessionId, input)),
       updateArtifactState: (input) =>
         this.execute(this.artifactRepository.updateState(sessionId, input)),
+      readWidgetGuide: (lineageId) =>
+        this.execute(this.artifactRepository.readGuide(sessionId, lineageId)),
       readArtifact: (reference) => this.execute(this.artifactRepository.read(sessionId, reference)),
       resolveArtifact: (reference) =>
         this.execute(this.artifactRepository.resolve(sessionId, reference)),

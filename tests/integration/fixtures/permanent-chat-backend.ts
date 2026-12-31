@@ -4958,6 +4958,7 @@ const piBuilds = (content: string, breaksOut = false) => {
   );
 };
 const private_ = "The launch is secret and on Friday.";
+const builtGuide = "Only for agents that use the widget.";
 const widgetBrief = (id: string, brief: string) => ({
   widget: {
     id,
@@ -4966,6 +4967,7 @@ const widgetBrief = (id: string, brief: string) => ({
     brief,
     data: { seats: 12 },
     initialState: { count: 1 },
+    guide: builtGuide,
     fallback: { markdown: "Seats: 12" },
   },
 });
@@ -5006,6 +5008,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
       assert.deepEqual(namesOf(sent), ["edit", "read", "write"]);
       assert.ok(!JSON.stringify(sent).includes("secret"), "The conversation stays here");
       assert.ok(!JSON.stringify(sent).includes(project), "So does the project");
+      assert.ok(!JSON.stringify(sent).includes(builtGuide), "And the guide for other agents");
     }
     assert.match(JSON.stringify(requests[0]), /Show the free seats.*seats.*12/);
     const last = JSON.stringify(requests.at(-1));
@@ -5016,6 +5019,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
     const widget = yield* savedWidget(`by-pi-${place}`);
     assert.ok(widget?.kind === "widget");
     assert.equal(widget.payload.source, pageOf("By GPT"));
+    assert.equal(widget.payload.guide, builtGuide);
     assert.deepEqual(widget.payload.builder, {
       integration: "pi",
       integrationName: "Pi",
@@ -5053,6 +5057,7 @@ const buildsWithChosenModels = Effect.gen(function* () {
     const revised = yield* savedWidget(`by-pi-${place}`);
     assert.ok(revised?.kind === "widget" && revised.revision === 2);
     assert.equal(revised.payload.source, pageOf("Now by Claude"));
+    assert.equal(revised.payload.guide, builtGuide);
     assert.equal(revised.payload.builder?.integrationName, "Claude");
     const html = yield* savedWidget(`page-${place}`);
     assert.ok(html?.kind === "html");

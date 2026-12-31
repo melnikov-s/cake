@@ -27,6 +27,7 @@ const keptVersions = 20;
 const instructionsFile = "SKILL.md";
 const manifestFile = "widget.json";
 const sampleFile = "sample.json";
+const guideFile = "guide.md";
 const sourceFile = { html: "widget.html", react: "widget.tsx" } as const;
 
 const isMissing = (error: unknown) =>
@@ -175,16 +176,17 @@ export const makeWidgetTemplatesLive = (directory: string) =>
           }),
         ),
         save: Effect.fn("WidgetTemplates.save")(
-          ({ name, description, instructions, language, source, sample }, expectedVersion) =>
+          ({ name, description, instructions, language, source, guide, sample }, expectedVersion) =>
             exclusively(async () => {
               if (expectedVersion !== undefined)
                 assertWidgetTemplateVersion(name, await currentVersion(name), expectedVersion);
               const replacedVersion = await replace(name, async (folder) => {
                 const files = {
                   [instructionsFile]: `---\nname: ${name}\ndescription: ${description}\n---\n\n${instructions.trim()}\n`,
-                  [manifestFile]: `${JSON.stringify({ language, source: sourceFile[language] }, null, 2)}\n`,
+                  [manifestFile]: `${JSON.stringify({ language, source: sourceFile[language], ...(guide === undefined ? null : { guide: guideFile }) }, null, 2)}\n`,
                   [sourceFile[language]]: source,
                   [sampleFile]: `${JSON.stringify(sample, null, 2)}\n`,
+                  ...(guide === undefined ? null : { [guideFile]: `${guide.trim()}\n` }),
                 };
                 for (const [file, text] of Object.entries(files))
                   await writeFile(join(folder, file), text, { mode: 0o600 });

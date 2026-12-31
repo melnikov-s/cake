@@ -892,6 +892,7 @@ describe("permanent Cake Chat", () => {
             "artifacts.list",
             "artifacts.open-window",
             "artifacts.present",
+            "artifacts.guide",
             "artifacts.replace",
             "artifacts.resolve-reference",
             "artifacts.search",

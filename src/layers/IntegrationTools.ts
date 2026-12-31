@@ -30,6 +30,7 @@ import type { WidgetTemplate } from "../contracts/widgets/widget-template";
 import type { WidgetBrowserOutput } from "../contracts/widgets/widget-browser-output";
 import type { AgentHostSession } from "../services/agent/runtime/agent-resources";
 import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
+import { createWidgetGuides } from "../services/agent/runtime/widget-guides";
 import { sessionOperationControls } from "../services/agent/runtime/session-operation-controls";
 import type { OpenSessionCards } from "../services/integrations/cards";
 import { loadSkillWidgetTemplates } from "../services/pi/runtime/skill-widget-templates";
@@ -138,6 +139,8 @@ interface IntegrationToolGrant {
   /** Ends every call still running, including one waiting for the user. */
   readonly interruptCalls: () => void;
   readonly closeQuestions: (ended: (turnIds: readonly string[]) => boolean) => void;
+  /** The agent no longer has the results of its earlier calls. */
+  readonly forgetResults: () => void;
 }
 
 const turnEnded = () => new Error("The turn that asked this question has ended");
@@ -193,7 +196,9 @@ export function createIntegrationTools(input: {
       },
     });
   }
-  if (!sessionId) return { tools, interruptCalls, closeQuestions };
+  const guides = createWidgetGuides(options.readWidgetGuide);
+  const grant = { tools, interruptCalls, closeQuestions, forgetResults: guides.forget };
+  if (!sessionId) return grant;
 
   const save = async (card: SessionCard) => {
     // Without the integration's own row ID there is no row to put a card on.
@@ -262,7 +267,7 @@ export function createIntegrationTools(input: {
       !nativeOnly.has(command) &&
       !(options.globalControl && !options.chatMemory && command === "todos.create"),
   );
-  if (!definitions.length && !options.fork) return { tools, interruptCalls, closeQuestions };
+  if (!definitions.length && !options.fork) return grant;
   const registry = new CakeOperationRegistry(definitions, options.sessionReferences);
   const showsResults = definitions.some(({ command }) => command === showResultCommand);
   const invoke = async (
@@ -312,12 +317,18 @@ export function createIntegrationTools(input: {
     description: cakeToolDescription,
     parameters: toDraft07JsonSchema(cakeToolEnvelopeSchema),
     async call(value, { callId, signal }) {
-      const { content, json } = await invoke(value, callId, signal);
-      return { content, value: json };
+      const invocation = await invoke(value, callId, signal);
+      const guide = await guides.after(invocation);
+      return {
+        content: guide
+          ? [...invocation.content, { type: "text", text: guide }]
+          : invocation.content,
+        value: invocation.json,
+      };
     },
     async execute(value, signal) {
       return (await invoke(value, undefined, signal)).structuredContent;
     },
   });
-  return { tools, interruptCalls, closeQuestions };
+  return grant;
 }

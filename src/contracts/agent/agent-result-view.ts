@@ -1,5 +1,11 @@
 import { Option, Schema } from "effect";
-import { jsonObjectSchema, type JsonObject, type JsonValue } from "../serialization/json-contract";
+import { artifactStateForAgent, ArtifactStateReadResult } from "../artifacts/artifact-state-parts";
+import {
+  jsonObjectSchema,
+  jsonValueSchema,
+  type JsonObject,
+  type JsonValue,
+} from "../serialization/json-contract";
 
 /*
  * What an agent reads of a result. Permanent chats reread it at every later step, so it leaves
@@ -9,6 +15,10 @@ import { jsonObjectSchema, type JsonObject, type JsonValue } from "../serializat
  * agent. Programmatic callers, output schemas and Cake's own bookkeeping keep the full result.
  */
 
+const decodeStateRead = Schema.decodeUnknownOption(ArtifactStateReadResult, {
+  onExcessProperty: "error",
+});
+const decodeJson = Schema.decodeUnknownSync(jsonValueSchema);
 const isObject = Schema.is(jsonObjectSchema);
 const objects = (value: JsonValue | undefined): readonly JsonObject[] =>
   Array.isArray(value) ? value.filter(isObject) : [];
@@ -180,6 +190,11 @@ export function agentResultView(command: string, value: JsonValue, input: JsonOb
       return messageSent(result);
     case "sessions.info":
       return sessionInfo(result);
+    case "artifacts.state.read":
+      return Option.match(decodeStateRead(value), {
+        onNone: () => value,
+        onSome: (read) => decodeJson(artifactStateForAgent(read)),
+      });
     case "messages.read":
       return messageRead(result);
     default:

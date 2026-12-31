@@ -119,6 +119,8 @@ export interface AgentHostAccess {
   readonly interruptCalls?: () => void;
   /** Ends only questions, for calls whose turns have all ended. Other work runs on. */
   readonly closeQuestions?: (ended: (turnIds: readonly string[]) => boolean) => void;
+  /** The agent's context lost the results of its earlier calls. */
+  readonly forgetResults?: () => void;
   readonly fragments: () => ReturnType<typeof prepareAgentResources>;
   readonly operations?: ProjectCakeOperations;
   readonly coordinator?: CoordinatorCakeOperations;
@@ -164,6 +166,9 @@ export const closeIntegrationQuestions = (
   host: IntegrationHost,
   ended: (turnIds: readonly string[]) => boolean,
 ) => PreparedAgentHost.access(host)?.closeQuestions?.(ended);
+
+export const forgetIntegrationResults = (host: IntegrationHost) =>
+  PreparedAgentHost.access(host)?.forgetResults?.();
 
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";

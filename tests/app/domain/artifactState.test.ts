@@ -349,9 +349,9 @@ describe("artifact mutable state vertical domain/storage slice", () => {
                   }),
                 ),
               replaceArtifactState: (input) =>
-                execute(state.replace({ ...input, sessionId: "owner" })),
+                execute(state.replaceWithReceipt({ ...input, sessionId: "owner" })),
               updateArtifactState: (input) =>
-                execute(state.update({ ...input, sessionId: "owner" })),
+                execute(state.updateWithReceipt({ ...input, sessionId: "owner" })),
             },
           ),
         );
@@ -392,7 +392,11 @@ describe("artifact mutable state vertical domain/storage slice", () => {
           ),
         );
         expect(updated.details).toMatchObject({
-          result: { version: 2, value: { title: "Agent edit", kept: true } },
+          result: {
+            lineageId: id,
+            version: 2,
+            changes: [{ path: "/title", change: "changed", was: "Original" }],
+          },
         });
         const invalid = yield* Effect.tryPromise(() =>
           registry.invoke(
@@ -415,7 +419,7 @@ describe("artifact mutable state vertical domain/storage slice", () => {
       editArtifactState({}, [{ op: "set", path: "/__proto__/polluted", value: true }]),
     ).toThrow();
     expect(
-      editArtifactState({}, [{ op: "set", path: "/__proto__", value: { safe: true } }]),
+      editArtifactState({}, [{ op: "set", path: "/__proto__", value: { safe: true } }]).value,
     ).toEqual(JSON.parse('{"__proto__":{"safe":true}}'));
     expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false);
   });

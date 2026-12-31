@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { ArtifactRuntimeDescriptor } from "./artifact-runtime-descriptor";
 import { WidgetBuilderModel } from "../widgets/widget-builder";
 import { WidgetTemplateOrigin } from "../widgets/widget-template";
+import { WidgetGuide } from "../widgets/widget-guide";
 import { WidgetPreview } from "../widgets/widget-preview";
 import { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 
@@ -119,6 +120,7 @@ const widgetArtifactSchema = Schema.Struct({
     template: Schema.optionalKey(WidgetTemplateOrigin),
     /** The model that the caller chose for this revision. Absent if it wrote or built it itself. */
     builder: Schema.optionalKey(WidgetBuilderModel),
+    guide: Schema.optionalKey(WidgetGuide),
   }),
 });
 const fileNameSchema = Schema.String.check(

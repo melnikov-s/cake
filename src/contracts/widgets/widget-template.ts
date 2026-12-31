@@ -8,18 +8,23 @@ export interface WidgetTemplate {
   readonly source: string;
   readonly browser: WidgetBrowserOutput;
   readonly generationSessionId?: string;
+  /** For agents that use a widget made from it. */
+  readonly guide?: string;
   /** One of Cake's own templates, read and compiled for this call. */
   readonly library?: true;
 }
 
 /** A template's program as its files have it now, not compiled. */
-export interface WidgetTemplateSource extends Pick<WidgetTemplate, "language" | "source"> {
+export interface WidgetTemplateSource extends Pick<
+  WidgetTemplate,
+  "language" | "source" | "guide"
+> {
   readonly folder: string;
   /** One of Cake's own templates, which is the same for every session. */
   readonly library?: true;
 }
 
-/** Whether a widget's template has a newer program. Only sources are compared. */
+/** Whether a widget's template has a newer program or guide. Only files are compared. */
 export const WidgetTemplateCheck = Schema.Struct({
   updateAvailable: Schema.Boolean,
   /** The revision that was compared, which is the widget's latest. */

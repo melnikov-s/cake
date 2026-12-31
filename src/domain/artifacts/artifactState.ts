@@ -1,12 +1,14 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
   ArtifactStateConflict,
   ArtifactStateError,
+  artifactStateReceipt,
+  compareArtifactState,
   editArtifactState,
   type ArtifactStateReplacement,
   type ArtifactStateUpdate,
 } from "../../contracts/artifacts/artifact-state";
-import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
+import { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 import { resolveEffectiveReference } from "./artifactWorkflows";
@@ -26,6 +28,7 @@ const requireWidget = Effect.fn("ArtifactState.requireWidget")(function* (
     return yield* new ArtifactStateError({
       message: "Only linked widget artifacts own mutable state",
     });
+  return revision.snapshot;
 });
 export const read = Effect.fn("ArtifactState.read")(function* (input: {
   sessionId?: string;
@@ -34,6 +37,22 @@ export const read = Effect.fn("ArtifactState.read")(function* (input: {
   yield* requireWidget(input.sessionId, input.lineageId);
   return yield* (yield* ArtifactStorage).readState(input.lineageId);
 });
+
+/** The latest revision's guide, for whoever may read the widget's state. */
+export const readGuide = Effect.fn("ArtifactState.readGuide")(
+  function* (input: { sessionId: string; lineageId: string }) {
+    const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(input.lineageId);
+    const { payload, revision } = yield* requireWidget(input.sessionId, lineageId);
+    return payload.guide === undefined
+      ? undefined
+      : { exactRef: `cake://artifact/${lineageId}@r${revision}`, text: payload.guide };
+  },
+  Effect.catchTags({
+    ArtifactNotLinked: () => Effect.succeed(undefined),
+    ArtifactNotFound: () => Effect.succeed(undefined),
+    ArtifactStateError: () => Effect.succeed(undefined),
+  }),
+);
 export const replace = Effect.fn("ArtifactState.replace")(function* (
   input: ArtifactStateReplacement & { sessionId?: string },
 ) {
@@ -45,8 +64,9 @@ export const replace = Effect.fn("ArtifactState.replace")(function* (
   });
   return state;
 });
-export const update = Effect.fn("ArtifactState.update")(function* (
-  input: ArtifactStateUpdate & { sessionId?: string },
+/** An edit needs the state that it was written for. */
+const readForSave = Effect.fn("ArtifactState.readForSave")(function* (
+  input: Pick<ArtifactStateReplacement, "lineageId" | "expectedVersion"> & { sessionId?: string },
 ) {
   const current = yield* read(input);
   if (current.version !== input.expectedVersion)
@@ -55,10 +75,36 @@ export const update = Effect.fn("ArtifactState.update")(function* (
       expectedVersion: input.expectedVersion,
       actualVersion: current.version,
     });
-  const value = yield* Effect.try({
+  return current;
+});
+const edit = Effect.fn("ArtifactState.edit")(function* (
+  input: ArtifactStateUpdate & { sessionId?: string },
+) {
+  const current = yield* readForSave(input);
+  const { value, changes } = yield* Effect.try({
     try: () => editArtifactState(current.value, input.edits),
     catch: (cause) =>
       new ArtifactStateError({ message: cause instanceof Error ? cause.message : String(cause) }),
   });
-  return yield* replace({ ...input, value });
+  return { state: yield* replace({ ...input, value }), changes };
+});
+export const update = Effect.fn("ArtifactState.update")(function* (
+  input: ArtifactStateUpdate & { sessionId?: string },
+) {
+  return (yield* edit(input)).state;
+});
+
+/** For agents: what changed. They must not pay for the whole state again after each save. */
+export const updateWithReceipt = Effect.fn("ArtifactState.updateWithReceipt")(function* (
+  input: ArtifactStateUpdate & { sessionId?: string },
+) {
+  const { state, changes } = yield* edit(input);
+  return artifactStateReceipt(state, changes);
+});
+export const replaceWithReceipt = Effect.fn("ArtifactState.replaceWithReceipt")(function* (
+  input: ArtifactStateReplacement & { sessionId?: string },
+) {
+  const current = yield* readForSave(input);
+  const state = yield* replace(input);
+  return artifactStateReceipt(state, compareArtifactState(current.value, state.value));
 });

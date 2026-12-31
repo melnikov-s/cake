@@ -1,6 +1,7 @@
 import { child, createStore, observable, Store } from "r-state-tree";
 import { decodeArtifactRevisionNumber } from "../../contracts/artifacts/artifact-lineage";
 import type { WidgetItemOrigin } from "../../contracts/widgets/widget-composer-item";
+import { withoutGuideTags } from "../../contracts/widgets/widget-guide";
 import type {
   WidgetChatMessage,
   WidgetViewToolCall,
@@ -246,7 +247,7 @@ export class WidgetViewsStore extends Store<{
       {
         sessionId: chat.sessionId,
         clientId: await messageId(key),
-        text: `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${message.text}`.trim(),
+        text: `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${withoutGuideTags(message.text)}`.trim(),
         attachments,
         renderUserMessageAsMarkdown: false,
       },

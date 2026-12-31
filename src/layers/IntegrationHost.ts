@@ -102,6 +102,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     },
     interruptCalls: () => granted?.interruptCalls(),
     closeQuestions: (ended) => granted?.closeQuestions(ended),
+    forgetResults: () => granted?.forgetResults(),
     configure: (selection) => {
       current = selection;
     },

@@ -21,6 +21,7 @@ import {
   WidgetTemplateName,
   type WidgetTemplateLibrary,
 } from "../../contracts/widgets/widget-template-library";
+import { WidgetGuide } from "../../contracts/widgets/widget-guide";
 import { editText } from "../../services/pi/edit-text";
 import { widgetFilesFromSource } from "../../services/widgets/widget-files";
 
@@ -54,8 +55,9 @@ const draftSchema = Schema.Struct({
   sample: jsonValueSchema.annotate({
     description: "Example of initialState. Cake renders the check and the example call with it.",
   }),
+  guide: Schema.optionalKey(WidgetGuide),
 });
-const { name: _name, ...draftContent } = draftSchema.fields;
+const { name: _name, guide: _guide, ...draftContent } = draftSchema.fields;
 const pathField = {
   path: Schema.optionalKey(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)).annotate({
@@ -74,6 +76,9 @@ const changeInput = Schema.Struct({
     description: "The version you read or saved last. The save fails if it isn't current.",
   }),
   ...Struct.map(draftContent, Schema.optionalKey),
+  guide: Schema.optionalKey(
+    Schema.NullOr(WidgetGuide).annotate({ description: "null removes the guide." }),
+  ),
   ...pathField,
   edits: Schema.optionalKey(
     Schema.NonEmptyArray(
@@ -142,8 +147,14 @@ export const findWidgetTemplate = (
         async () => {
           const template = await library.read(name);
           if (!template) return undefined;
-          const { language, source, folder } = template;
-          return { language, source, folder, library: true };
+          const { language, source, guide, folder } = template;
+          return {
+            language,
+            source,
+            folder,
+            library: true,
+            ...(guide === undefined ? null : { guide }),
+          };
         },
       ),
   });
@@ -236,15 +247,16 @@ export function createWidgetTemplateOperations({
         { input: { name: "editable-board", source: true } },
       ],
       result:
-        "The instructions, a complete example call, the folder, the current version, the numbers of previous versions, and the size and SHA-256 of the program; with source:true also the program. A notice says when a skill's template with that name comes first in this session.",
+        "The instructions, the guide that its widgets carry, a complete example call, the folder, the current version, the numbers of previous versions, and the size and SHA-256 of the program; with source:true also the program. A notice says when a skill's template with that name comes first in this session.",
       async execute(input) {
         const { name, source } = Schema.decodeUnknownSync(readInput)(input);
         const template = await readTemplate(name);
-        const { description, instructions, sample } = template;
+        const { description, instructions, sample, guide } = template;
         return {
           name,
           description,
           instructions,
+          ...(guide === undefined ? null : { guide }),
           ...(sample === undefined
             ? null
             : {
@@ -311,7 +323,8 @@ export function createWidgetTemplateOperations({
       inputSchema: importFile ? saveInput : saveInputWithoutFiles,
       guidance: [
         "For a widget that will be needed again with other data. source is one complete HTML document or React module, as in widgets.present. It must read all of its data from saved state: a template with fixed content is of no use to others.",
-        "Name and describe it for agents that don't know this conversation or project. instructions need the purpose, the data format and its limits. Cake adds the example call from sample.",
+        "Name and describe it for agents that don't know this conversation or project. instructions are for making a new widget: the purpose, the data format and its limits. Cake adds the example call from sample.",
+        "guide is for working with a widget that exists: what its data means, the best way to read and change it, what to avoid. Every widget made from the template carries it, and Cake gives it to each agent that starts to use one, in any project. Keep it short. Without it agents only see the data.",
         "Cake compiles source and renders it with sample first. If that fails, nothing is saved. Check the returned picture.",
         "To change a template, send expectedVersion and only what changes; the rest stays. Each oldText in edits must occur exactly once in the current program, character for character, and edits must not overlap. An empty newText deletes. If someone saved another version in between, nothing is saved: read it again.",
         ...(importFile
@@ -383,10 +396,12 @@ export function createWidgetTemplateOperations({
           });
         }
         // What the request leaves out stays as it is. Fields that no draft has are dropped.
+        const guide = request.guide === undefined ? current?.guide : request.guide;
+        const { guide: _previous, ...kept } = { ...current, ...request };
         const draft = Schema.decodeUnknownSync(draftSchema)({
-          ...current,
-          ...request,
+          ...kept,
           source: program,
+          ...(guide == null ? null : { guide }),
         });
         if (Buffer.byteLength(JSON.stringify(draft.sample)) > maximumSampleBytes)
           throw new Error(`Sample data can have up to ${maximumSampleBytes / 1024} KiB.`);

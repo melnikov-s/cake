@@ -191,6 +191,7 @@ export interface CakeSessionRuntimeOptions {
   currentSessionControl?: CurrentSessionControl;
   sessionReferences?: SessionReferenceControl;
   persistArtifact?: CakeArtifactOperationOptions["persistArtifact"];
+  readWidgetGuide?: CakeArtifactOperationOptions["readWidgetGuide"];
   /** Provider-free compilation and retention for built-in artifact diagnostics. */
   compileArtifactBrowser?: ArtifactExtensionOptions["compileArtifactBrowser"];
   messageBoardControl?: MessageBoardControl;

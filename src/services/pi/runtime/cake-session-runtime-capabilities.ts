@@ -4,6 +4,7 @@ import {
   createEventBus,
   type AgentSession,
   type EventBus,
+  type ExtensionAPI,
   type InlineExtension,
   type ModelRuntime,
   type SettingsManager,
@@ -29,8 +30,10 @@ import {
   cakeToolDescription,
   cakeToolEnvelopeSchema,
   type CakeOperationDefinition,
+  type CakeOperationInvocation,
 } from "../../../contracts/agent/cake-operation";
 import type { RuntimeOperationApi } from "../../../contracts/agent/cake-operation-api";
+import { createWidgetGuides, type WidgetGuides } from "../../agent/runtime/widget-guides";
 import { loadCakeSessionRuntimeResourceLoader } from "./cake-session-runtime-resources";
 import { prepareAgentResources, PreparedAgentHost } from "../../agent/runtime/agent-resources";
 import { cakeBuiltinSkillsOverride } from "./cake-builtin-skills";
@@ -42,7 +45,10 @@ import { createCakeSystemPromptExtension } from "./cake-system-prompt-extension"
 import { formatUnknown } from "./tool-projection";
 import { toolFailureMessage } from "./tool-error-text";
 import { projectCakeOperationRuntime } from "./cake-operation-context";
-import type { SessionReferenceControl } from "../../../contracts/agent/cake-operation-options";
+import type {
+  CakeOperationOptions,
+  SessionReferenceControl,
+} from "../../../contracts/agent/cake-operation-options";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
 
 export function createCakeToolDefinition(
@@ -50,6 +56,7 @@ export function createCakeToolDefinition(
   onRegistry?: (registry: CakeOperationRegistry) => void,
   references?: SessionReferenceControl,
   chatAddress?: string,
+  onResult?: (invocation: CakeOperationInvocation) => Promise<void>,
 ): ToolDefinition {
   const registry = new CakeOperationRegistry(definitions, references);
   onRegistry?.(registry);
@@ -81,6 +88,7 @@ export function createCakeToolDefinition(
             ? error
             : new Error(message, { cause: error });
         });
+      await onResult?.(result);
       return {
         content: result.content,
         details: result.details,
@@ -90,20 +98,61 @@ export function createCakeToolDefinition(
   };
 }
 
+/**
+ * Adds a widget's guide to the result of the call that first worked with it. A script takes the
+ * result of its own calls, so for those the guide goes with the result of the script.
+ */
+function widgetGuideExtension(guides: WidgetGuides) {
+  let owed: string[] = [];
+  const forget = () => {
+    owed = [];
+    guides.forget();
+  };
+  return {
+    async onResult(invocation: CakeOperationInvocation) {
+      const guide = await guides.after(invocation);
+      if (guide) owed.push(guide);
+    },
+    listen(pi: ExtensionAPI) {
+      pi.on("tool_result", ({ parentToolCallId, content, structuredContent }) => {
+        if (parentToolCallId !== undefined || owed.length === 0) return undefined;
+        const due = owed;
+        owed = [];
+        return {
+          content: [...content, ...due.map((text) => ({ type: "text" as const, text }))],
+          ...(structuredContent === undefined ? null : { structuredContent }),
+        };
+      });
+      pi.on("session_compact", forget);
+      // Also after an edited message and after pruned tool results.
+      pi.on("session_tree", forget);
+    },
+  };
+}
+
 function createCakeGatewayExtension(
   definitions: (pi: CakeOperationHost) => CakeOperationDefinition[],
   onRegistry?: (registry: CakeOperationRegistry) => void,
   references?: SessionReferenceControl,
   chatAddress?: string,
+  readWidgetGuide?: CakeOperationOptions["readWidgetGuide"],
 ): InlineExtension {
   return (pi) => {
+    const guides = widgetGuideExtension(createWidgetGuides(readWidgetGuide));
+    guides.listen(pi);
     const host: CakeOperationHost = {
       appendEntry: (type, data) => pi.appendEntry(type, data),
       on: (event, handler) =>
         pi.on(event, (input) => handler({ systemPrompt: input.systemPrompt })),
     };
     pi.registerTool(
-      createCakeToolDefinition(definitions(host), onRegistry, references, chatAddress),
+      createCakeToolDefinition(
+        definitions(host),
+        onRegistry,
+        references,
+        chatAddress,
+        guides.onResult,
+      ),
     );
   };
 }
@@ -283,6 +332,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
     captureOperationRegistry,
     options.sessionReferences,
     chatSource?.address,
+    options.readWidgetGuide,
   );
   const isolated = options.isolatedSystemPrompt !== undefined;
   const skillsOverride =

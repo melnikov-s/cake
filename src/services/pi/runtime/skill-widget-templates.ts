@@ -8,15 +8,18 @@ import {
   type WidgetTemplate,
 } from "../../../contracts/widgets/widget-template";
 import { inlineWidgetLanguageSchema } from "../../../contracts/widgets/inline-widget-contract";
+import { maximumWidgetGuideCharacters, WidgetGuide } from "../../../contracts/widgets/widget-guide";
 import type { WidgetBrowserOutput } from "../../../contracts/widgets/widget-browser-output";
 import { canonicalPathIsInsideRoot } from "./workspace-paths";
 
 const Manifest = Schema.Struct({
   source: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
   language: inlineWidgetLanguageSchema,
+  guide: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096))),
 });
 const FsError = Schema.Struct({ code: Schema.String });
 
+type WidgetTemplateFiles = Pick<WidgetTemplate, "language" | "source" | "guide">;
 interface TemplateSkill {
   readonly name: string;
   readonly baseDir: string;
@@ -26,10 +29,22 @@ type CompileTemplate = (
   source: string,
 ) => Promise<WidgetBrowserOutput>;
 
-/** The program that a folder's widget.json names, or undefined without that file. */
+/** A file of the template, never one that a link outside its folder names. */
+async function readTemplateFile(baseDir: string, file: string, what: string, limit: number) {
+  const root = await realpath(baseDir);
+  const path = await realpath(resolve(root, file));
+  if (!canonicalPathIsInsideRoot(root, path))
+    throw new Error(`${what} must stay inside its skill directory`);
+  const metadata = await stat(path);
+  if (!metadata.isFile() || metadata.size > limit)
+    throw new Error(`${what} must be a file no larger than ${limit / 1024} KiB`);
+  return readFile(path, "utf8");
+}
+
+/** The program and guide that a folder's widget.json names, or undefined without that file. */
 export async function readWidgetTemplateSource(
   baseDir: string,
-): Promise<Pick<WidgetTemplate, "language" | "source"> | undefined> {
+): Promise<WidgetTemplateFiles | undefined> {
   let manifestText: string;
   try {
     manifestText = await readFile(resolve(baseDir, "widget.json"), "utf8");
@@ -40,14 +55,18 @@ export async function readWidgetTemplateSource(
   }
   const manifest = Schema.decodeUnknownResult(Schema.fromJsonString(Manifest))(manifestText);
   if (Result.isFailure(manifest)) throw new Error(`Invalid widget.json: ${manifest.failure}`);
-  const root = await realpath(baseDir);
-  const path = await realpath(resolve(root, manifest.success.source));
-  if (!canonicalPathIsInsideRoot(root, path))
-    throw new Error("Widget template source must stay inside its skill directory");
-  const metadata = await stat(path);
-  if (!metadata.isFile() || metadata.size > 1_048_576)
-    throw new Error("Widget template source must be a file no larger than 1 MiB");
-  return { language: manifest.success.language, source: await readFile(path, "utf8") };
+  const { language, source, guide } = manifest.success;
+  const files = {
+    language,
+    source: await readTemplateFile(baseDir, source, "Widget template source", 1_048_576),
+  };
+  if (guide === undefined) return files;
+  const text = (await readTemplateFile(baseDir, guide, "Widget template guide", 32_768)).trim();
+  if (!Schema.is(WidgetGuide)(text))
+    throw new Error(
+      `Widget template guide ${guide} must have 1 to ${maximumWidgetGuideCharacters} characters`,
+    );
+  return { ...files, guide: text };
 }
 
 const notLoaded = (skill: string) =>

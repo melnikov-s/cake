@@ -181,6 +181,7 @@ const CAKE_CHAT_OPERATIONS = [
   "widgets.attachments",
   "artifacts.link",
   "artifacts.present",
+  "artifacts.guide",
   "artifacts.state.read",
   "artifacts.state.replace",
   "artifacts.state.update",
@@ -906,9 +907,11 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           }),
         ),
       replaceArtifactState: (input) =>
-        runArtifact(artifactState.replace({ ...input, sessionId: target.sessionId })),
+        runArtifact(artifactState.replaceWithReceipt({ ...input, sessionId: target.sessionId })),
       updateArtifactState: (input) =>
-        runArtifact(artifactState.update({ ...input, sessionId: target.sessionId })),
+        runArtifact(artifactState.updateWithReceipt({ ...input, sessionId: target.sessionId })),
+      readWidgetGuide: (lineageId) =>
+        runArtifact(artifactState.readGuide({ sessionId: target.sessionId, lineageId })),
       cakeChatWorktrees: {
         merge: (reference, signal) => landWorktree(reference, signal, false),
         mergeAndResolve: (reference, signal) => landWorktree(reference, signal, true),

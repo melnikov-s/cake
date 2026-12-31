@@ -1234,6 +1234,67 @@ describe("widgets.update-from-template", () => {
     expect(board.rendered).toEqual([]);
   });
 
+  it("carries the template's guide to another project, and only to sessions with access", async () => {
+    const board = await makeBoard();
+    const folder = skillFolder(board.project);
+    const guideOf = (session: typeof board.integrations) => session.readWidgetGuide!("my-notes");
+    const withGuide = async (text: string, file = "guide.md") => {
+      await writeFile(join(folder, "guide.md"), text);
+      await writeFile(
+        join(folder, "widget.json"),
+        JSON.stringify({ language: "html", source: "board.html", guide: file }),
+      );
+    };
+    // Made before the template had a guide.
+    expect(await guideOf(board.integrations)).toBeUndefined();
+    await withGuide("Add notes with /notes/-.\n");
+    expect(await board.check()).toMatchObject({ updateAvailable: true });
+    expect((await board.update()).json).toMatchObject({ updated: true });
+    expect(await guideOf(board.integrations)).toEqual({
+      exactRef: "cake://artifact/my-notes@r2",
+      text: "Add notes with /notes/-.",
+    });
+    expect((await board.update()).json).toMatchObject({ updated: false });
+
+    const other = await board.session("other-project", join(board.root, "elsewhere"));
+    expect(await guideOf(other.integrations)).toBeUndefined();
+    await expect(other.call("artifacts.guide", { lineageId: "my-notes" })).rejects.toThrow(
+      /not linked/i,
+    );
+    await other.integrations.linkArtifact!("cake://artifact/my-notes");
+    await rm(folder, { recursive: true });
+    expect((await other.call("artifacts.guide", { lineageId: "my-notes" })).json).toMatchObject({
+      guide: "Add notes with /notes/-.",
+    });
+    // A copy is used in the same way.
+    await other.call("widgets.instantiate", {
+      reference: "cake://artifact/my-notes@r2",
+      id: "copy",
+      title: "Copy",
+      initialState: { notes: [] },
+      fallback: { markdown: "Copy" },
+    });
+    expect(await other.integrations.readWidgetGuide!("copy")).toMatchObject({
+      text: "Add notes with /notes/-.",
+    });
+
+    // A template without a guide leaves the widget's own.
+    await writeTemplate(board.project, page("version two"));
+    await board.update();
+    expect(await guideOf(board.integrations)).toMatchObject({ text: "Add notes with /notes/-." });
+
+    for (const [text, file, reason] of [
+      ["x".repeat(8_001), "guide.md", "1 to 8000 characters"],
+      [" ", "guide.md", "1 to 8000 characters"],
+      ["Fine", "../../../outside.md", "must stay inside"],
+    ] as const) {
+      await writeFile(join(board.project, "outside.md"), "Outside");
+      await withGuide(text, file);
+      await expect(board.update()).rejects.toThrow(reason);
+    }
+    expect(await guideOf(board.integrations)).toMatchObject({ text: "Add notes with /notes/-." });
+  });
+
   it("says that a newer version exists from the files alone, until the widget has it", async () => {
     const board = await makeBoard();
     const current = { updateAvailable: false, template: "notes-board" };

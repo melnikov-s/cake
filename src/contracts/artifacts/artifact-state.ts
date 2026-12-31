@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
+import type { JsonObject } from "../serialization/json-contract";
 import { ArtifactLineageId } from "./artifact-lineage";
 
 /** A single current JSON value, independent of immutable artifact revisions. */
@@ -66,13 +67,122 @@ export class ArtifactStateConflict extends Schema.TaggedError<ArtifactStateConfl
   }
 }
 
-const isStateObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
+type StateValue = typeof ArtifactStateValue.Type;
+/** Every value here is JSON already, so this does not check what the object holds. */
+export const isStateObject = (value: StateValue): value is JsonObject =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+const maximumPreviousCharacters = 200;
+const ArtifactStateChange = Schema.Struct({
+  path: Schema.String,
+  change: Schema.Literals(["added", "changed", "removed", "unchanged"]),
+  /** The value before. Left out when it is long. */
+  was: Schema.optionalKey(Schema.Json),
+});
+export interface ArtifactStateChange extends Schema.Schema.Type<typeof ArtifactStateChange> {}
+
+/** What an agent gets for a save: it knows the values that it sent. */
+export const ArtifactStateReceipt = Schema.Struct({
+  lineageId: ArtifactLineageId,
+  version: ArtifactStateVersion,
+  changes: Schema.Array(ArtifactStateChange),
+  /** How many more there are than `changes` lists. */
+  moreChanges: Schema.optionalKey(Schema.Int),
+});
+export interface ArtifactStateReceipt extends Schema.Schema.Type<typeof ArtifactStateReceipt> {}
+
+const maximumChangesCharacters = 8_000;
+export function artifactStateReceipt(
+  { lineageId, version }: Pick<ArtifactState, "lineageId" | "version">,
+  changes: readonly ArtifactStateChange[],
+): ArtifactStateReceipt {
+  let characters = 0;
+  const cut = changes.findIndex((change) => {
+    characters += JSON.stringify(change).length;
+    return characters > maximumChangesCharacters;
+  });
+  return {
+    lineageId,
+    version,
+    changes: cut < 0 ? changes : changes.slice(0, cut),
+    ...(cut < 0 ? null : { moreChanges: changes.length - cut }),
+  };
+}
+
+const same = (left: StateValue, right: StateValue) =>
+  left === right || JSON.stringify(left) === JSON.stringify(right);
+
+/** `undefined` stands for a place that has no value. */
+function stateChange(
+  path: string,
+  before: StateValue | undefined,
+  after: StateValue | undefined,
+): ArtifactStateChange {
+  if (before === undefined) return { path, change: "added" };
+  return {
+    path,
+    change: after === undefined ? "removed" : same(before, after) ? "unchanged" : "changed",
+    ...(JSON.stringify(before).length > maximumPreviousCharacters ? null : { was: before }),
+  };
+}
+
+export const statePointer = (parent: string, key: string | number) =>
+  `${parent}/${String(key).replaceAll("~", "~0").replaceAll("/", "~1")}`;
+
+export function statePointerKeys(path: string): string[] {
+  if (path === "") return [];
+  if (!path.startsWith("/") || /~(?![01])/u.test(path)) throw new Error("Invalid JSON pointer");
+  return path
+    .slice(1)
+    .split("/")
+    .map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+}
+
+/**
+ * Where two states differ, as deep as both have the same kind of container. What was put into or
+ * taken out of one place of an array is one change per item, not a change of all that follow.
+ */
+export function compareArtifactState(
+  before: StateValue,
+  after: StateValue,
+  path = "",
+): ArtifactStateChange[] {
+  if (same(before, after)) return [];
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const shorter = Math.min(before.length, after.length);
+    let start = 0;
+    while (start < shorter && same(before[start]!, after[start]!)) start += 1;
+    let end = 0;
+    while (end < shorter - start && same(before.at(-1 - end)!, after.at(-1 - end)!)) end += 1;
+    const removed = before.slice(start, before.length - end);
+    const added = after.slice(start, after.length - end);
+    return Array.from({ length: Math.max(removed.length, added.length) }, (_, index) =>
+      compareEntry(statePointer(path, start + index), removed[index], added[index]),
+    ).flat();
+  }
+  if (isStateObject(before) && isStateObject(after))
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) =>
+      compareEntry(
+        statePointer(path, key),
+        Object.hasOwn(before, key) ? before[key] : undefined,
+        Object.hasOwn(after, key) ? after[key] : undefined,
+      ),
+    );
+  return [stateChange(path, before, after)];
+}
+const compareEntry = (
+  path: string,
+  before: StateValue | undefined,
+  after: StateValue | undefined,
+) =>
+  before === undefined || after === undefined
+    ? [stateChange(path, before, after)]
+    : compareArtifactState(before, after, path);
 
 /** JSON-pointer edits are applied sequentially to a detached value; failure changes nothing. */
-export function editArtifactState(
-  value: typeof ArtifactStateValue.Type,
-  edits: ArtifactStateUpdate["edits"],
-): typeof ArtifactStateValue.Type {
+export function editArtifactState(value: StateValue, edits: ArtifactStateUpdate["edits"]) {
+  /** In the order of the edits. Each path is where its edit found or put the value. */
+  const changes: ArtifactStateChange[] = [];
   let result = Schema.decodeUnknownSync(Schema.fromJsonString(ArtifactStateValue))(
     JSON.stringify(value),
   );
@@ -80,17 +190,13 @@ export function editArtifactState(
     if (edit.path === "") {
       if (edit.op === "remove")
         throw new Error("Cannot remove the state root; replace with null instead");
+      changes.push(stateChange("", result, edit.value));
       result = Schema.decodeUnknownSync(Schema.fromJsonString(ArtifactStateValue))(
         JSON.stringify(edit.value),
       );
       continue;
     }
-    if (!edit.path.startsWith("/") || /~(?![01])/u.test(edit.path))
-      throw new Error("Invalid JSON pointer");
-    const keys = edit.path
-      .slice(1)
-      .split("/")
-      .map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+    const keys = statePointerKeys(edit.path);
     let parent = result;
     for (const key of keys.slice(0, -1)) {
       if (Array.isArray(parent)) {
@@ -116,13 +222,28 @@ export function editArtifactState(
             : -1;
       if (index < 0 || index > parent.length || (edit.op === "remove" && index === parent.length))
         throw new Error(`Invalid array index: ${edit.path}`);
+      changes.push(
+        stateChange(
+          key === "-" ? `${edit.path.slice(0, -1)}${index}` : edit.path,
+          parent[index],
+          edit.op === "remove" ? undefined : edit.value,
+        ),
+      );
       if (edit.op === "remove") parent.splice(index, 1);
       else parent[index] = edit.value;
     } else {
       if (!isStateObject(parent))
         throw new Error(`Non-container JSON pointer parent: ${edit.path}`);
+      const known = Object.hasOwn(parent, key);
+      if (edit.op === "remove" && !known) throw new Error(`Missing JSON pointer: ${edit.path}`);
+      changes.push(
+        stateChange(
+          edit.path,
+          known ? parent[key] : undefined,
+          edit.op === "remove" ? undefined : edit.value,
+        ),
+      );
       if (edit.op === "remove") {
-        if (!Object.hasOwn(parent, key)) throw new Error(`Missing JSON pointer: ${edit.path}`);
         Reflect.deleteProperty(parent, key);
       } else
         Object.defineProperty(parent, key, {
@@ -133,5 +254,5 @@ export function editArtifactState(
         });
     }
   }
-  return Schema.decodeUnknownSync(ArtifactStateValue)(result);
+  return { value: Schema.decodeUnknownSync(ArtifactStateValue)(result), changes };
 }

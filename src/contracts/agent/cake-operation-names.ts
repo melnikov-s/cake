@@ -5,7 +5,7 @@
 const operations = {
   app: `home state user-selection workspace`,
   artifacts: `
-    call capture command commands create delete globals history inspect link list open-window
+    call capture command commands create delete globals guide history inspect link list open-window
     present preview replace resolve-reference restore runtime.pause runtime.publish
     runtime.restart runtime.resume runtime.start runtime.status schedules.configure
     schedules.list schedules.remove search selection.capture set-global source state.read
