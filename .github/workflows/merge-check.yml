@@ -37,14 +37,14 @@ jobs:
         run: pnpm typecheck
 
   app:
-    name: App tests ${{ matrix.shard }}/7
+    name: App tests ${{ matrix.shard }}/6
     if: ${{ !contains(github.ref_name, '/retry-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -53,17 +53,17 @@ jobs:
       - name: Set up
         uses: ./.github/actions/set-up
       - name: Tests
-        run: pnpm test:merge app --all --shard ${{ matrix.shard }}/7 --base "$BASE"
+        run: pnpm test:merge app --all --shard ${{ matrix.shard }}/6 --base "$BASE"
 
   integration:
-    name: Integration tests ${{ matrix.shard }}/3
+    name: Integration tests ${{ matrix.shard }}/4
     if: ${{ !contains(github.ref_name, '/retry-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -74,7 +74,7 @@ jobs:
       - name: Install browsers
         run: pnpm exec playwright install --with-deps chromium webkit
       - name: Tests
-        run: pnpm test:merge integration --all --shard ${{ matrix.shard }}/3 --base "$BASE"
+        run: pnpm test:merge integration --all --shard ${{ matrix.shard }}/4 --base "$BASE"
 
   macos:
     name: macOS tests

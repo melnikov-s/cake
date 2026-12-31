@@ -13,8 +13,8 @@ const parts = (name: string, count: number) =>
 /** The jobs that have to succeed. `tests/app/github-check.test.ts` compares them with the workflow. */
 export const completeJobs: readonly string[] = [
   "Format, lint and types",
-  ...parts("App tests", 7),
-  ...parts("Integration tests", 3),
+  ...parts("App tests", 6),
+  ...parts("Integration tests", 4),
   "macOS tests",
 ];
 export const retryJobs: Readonly<Record<Machine, string>> = {
@@ -194,12 +194,14 @@ export function failedOutput(log: string) {
     } else if (inHeader) inHeader = !line.startsWith("##[endgroup]");
     else steps.at(-1)!.push(line);
   }
-  const failed = steps.filter((lines) => lines.some((line) => line.startsWith("##[error]")));
-  return failed
+  const isError = (line: string) => line.startsWith("##[error]");
+  return steps
+    .filter((lines) => lines.some(isError))
     .map((lines) => {
-      const useful = lines.filter(
-        (line) => !noise.test(line) || /^##\[error\](?!Process completed)/.test(line),
-      );
+      // After it GitHub tidies the machine up.
+      const useful = lines
+        .slice(0, lines.findLastIndex(isError) + 1)
+        .filter((line) => !noise.test(line) || /^##\[error\](?!Process completed)/.test(line));
       if (useful.length <= maxLines) return useful.join("\n");
       return [
         ...useful.slice(0, maxLines / 2),

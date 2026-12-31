@@ -18,7 +18,7 @@ export function namedPaths(root: string, file: string, source: string) {
     for (const from of [dirname(join(root, file)), root])
       for (const extension of ["", ".ts", ".tsx"]) {
         const target = relative(root, resolve(from, path + extension));
-        if (!target || target.startsWith("..") || target.startsWith("node_modules")) continue;
+        if (!target || /^(\.\.|node_modules|\.git\/)/.test(target)) continue;
         if (existsSync(join(root, target))) found.add(target);
       }
   }
