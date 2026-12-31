@@ -1,4 +1,6 @@
 /** @vitest-environment jsdom */
+import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
+import { widgetMessageText } from "../../../src/contracts/widgets/widget-message";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import {
   Markdown,
@@ -465,6 +467,51 @@ describe("Agent session navigation workflow", () => {
       expect(screen.queryByRole("dialog", { name: "user, original-entry" })).toBeNull();
     },
   );
+
+  it("shows the original of a widget's message as text, on every page", async () => {
+    const text = widgetMessageText({
+      widget: { lineageId: ArtifactLineageId.make("drawing"), revision: 1 },
+      markdown: "![first](https://example.com/a.png)\n\n![second](https://example.com/b.png)",
+      userImages: [],
+    });
+    const middle = text.indexOf("![second]");
+    const ref = messageReference("beta", "from-widget");
+    const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async (query) => {
+      const offset = "offset" in query ? (query.offset ?? 0) : 0;
+      return {
+        message: {
+          ref,
+          link: ref,
+          sessionId: "beta",
+          entryId: "from-widget",
+          parentId: null,
+          timestamp: new Date(0).toISOString(),
+          role: "user",
+          active: false,
+          inputRefs: [],
+          hasImages: false,
+        },
+        text: offset ? text.slice(middle) : text.slice(0, middle),
+        totalChars: text.length,
+        offset: offset && middle,
+        nextOffset: offset ? null : middle,
+        truncated: true,
+      };
+    });
+    using fixture = renderAppShellNavigation({
+      sessionChats: { inspect },
+      projectSessions: { respondControl: async () => undefined },
+      electron: { setFullscreenSurfaceOpen: async () => undefined },
+    });
+    await requestOpen(fixture, { sessionId: "beta", messageId: "from-widget" });
+    const dialog = await screen.findByRole("dialog", { name: "user, from-widget" });
+    expect(dialog.textContent).toContain("![first](https://example.com/a.png)");
+    await fixture.user.click(within(dialog).getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(dialog.textContent).toContain("![second](https://example.com/b.png)"),
+    );
+    expect(dialog.querySelector("img")).toBeNull();
+  });
 
   it.each(["beta", CAKE_CHAT_SESSION_ID])(
     "resolves linked entry text before activity and continues keyboard navigation in %s",

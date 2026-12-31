@@ -5,6 +5,7 @@ import { ReviewChatContext } from "../reviews/review-chat-context";
 import { SessionReport } from "../cake-chats/session-report";
 import { OriginalInput } from "./original-input";
 import { PassiveNotice, passiveNoticeContext } from "./passive-notice";
+import { WidgetMessage } from "../widgets/widget-message";
 
 /** Application provenance, supplied by admission code, never inferred from message text. */
 export const InternalInput = Schema.TaggedUnion({
@@ -20,6 +21,8 @@ export const InternalInput = Schema.TaggedUnion({
     userText: Schema.optionalKey(Schema.String),
     /** What the person said before Cake cleaned it up. */
     original: Schema.optionalKey(OriginalInput),
+    /** The user sent it from a widget that wrote it in Markdown. */
+    widgetMessage: Schema.optionalKey(WidgetMessage),
     selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
     /** What was open in the chat when the person sent it. */
     openSubjectId: Schema.optionalKey(ChatSubjectId),
@@ -82,6 +85,8 @@ export const cleanedInput = (
   original && { _tag: "UserWithReminders", text, notices: [], userText: text, original };
 export const originalInputOf = (internal: InternalInput | undefined) =>
   internal?._tag === "UserWithReminders" ? internal.original : undefined;
+export const widgetMessageOf = (internal: InternalInput | undefined) =>
+  internal?._tag === "UserWithReminders" ? internal.widgetMessage : undefined;
 
 /** Title of the transcript row for a Workboard delivery. */
 export const workboardDeliveryTitle = "Workboard";

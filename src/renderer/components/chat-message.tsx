@@ -99,6 +99,8 @@ export const ChatTextMessage = forwardRef<
     contentRef?: RefObject<HTMLDivElement | null>;
     children?: ReactNode;
     messageActions?: ReactNode;
+    /** Takes the place of the rendered text in the message's bubble. */
+    body?: ReactNode;
     /** Submitted attachments and annotations, between the human header and body. */
     beforeContent?: ReactNode;
     onReply?(entryId: string): void;
@@ -128,6 +130,7 @@ export const ChatTextMessage = forwardRef<
     contentRef,
     children,
     messageActions,
+    body,
     beforeContent,
     onReply,
     fullscreen,
@@ -218,16 +221,19 @@ export const ChatTextMessage = forwardRef<
                   ? "rounded-bl-[5px] bg-muted text-foreground"
                   : "rounded-br-[5px] bg-user-message text-user-message-foreground",
               ),
-        (plainText ||
-          (!assistant &&
-            !report &&
-            !part.crossSession &&
-            !agentSource &&
-            part.renderAs !== "markdown")) &&
+        !body &&
+          (plainText ||
+            (!assistant &&
+              !report &&
+              !part.crossSession &&
+              !agentSource &&
+              part.renderAs !== "markdown")) &&
           "whitespace-pre-wrap break-words",
       )}
     >
-      {plainText ? (
+      {body ? (
+        body
+      ) : plainText ? (
         text
       ) : !assistant &&
         !report &&

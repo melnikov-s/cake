@@ -114,6 +114,11 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     };
   }
 
+  /** What the agent received of a widget's message, unfolded by the reader. */
+  sourceDisclosure(part: Extract<UiPart, { kind: "text" }>) {
+    return this.disclosure(`source:${partKey(part)}`);
+  }
+
   imageExpanded(partId: string) {
     return !this.collapsedImages.has(partId);
   }

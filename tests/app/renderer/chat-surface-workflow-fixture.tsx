@@ -5,6 +5,7 @@ import { defaultApplicationState } from "../../../src/contracts/application/appl
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
+import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -29,6 +30,7 @@ export function renderChatSurface(
     composerFocusEnabled?: boolean;
     postProcessOnSend?: boolean;
     canReplyToMessage?: boolean;
+    openArtifact?(reference: string): void;
   } = {},
 ) {
   const fixture = createRendererStoreFixture({
@@ -64,17 +66,29 @@ export function renderChatSurface(
   const chat = session.conversationSessionStore.chatStore;
   // Content proof only; native initial bottom alignment is covered in Electron.
   chat.transcriptInteraction.setTranscriptScrollPosition({ kind: "top" });
+  const { openArtifact } = options;
+  const surface = (
+    <Chat
+      store={chat}
+      compact
+      composerFocusEnabled={options.composerFocusEnabled ?? false}
+      transcriptBehavior={{ canReplyToMessage: options.canReplyToMessage }}
+    />
+  );
   const view = render(
     <StoreProvider store={fixture.root}>
       <StoreProvider store={fixture.root.fullscreenSurfaceStore}>
         <>
           <ProjectPaneHeader session={session} />
-          <Chat
-            store={chat}
-            compact
-            composerFocusEnabled={options.composerFocusEnabled ?? false}
-            transcriptBehavior={{ canReplyToMessage: options.canReplyToMessage }}
-          />
+          {openArtifact ? (
+            <MarkdownLinkProvider
+              actions={{ openArtifact, openExternalUrl() {}, openSession() {} }}
+            >
+              {surface}
+            </MarkdownLinkProvider>
+          ) : (
+            surface
+          )}
         </>
       </StoreProvider>
     </StoreProvider>,

@@ -4,6 +4,7 @@ import { Cache, Effect, Exit, Option, Schema } from "effect";
 import { SESSION_TITLE_MAX_LENGTH } from "../../../contracts/conversations/session-contract";
 import { textFromContent } from "./tool-projection";
 import { visibleUserMessageText } from "./user-message-transport";
+import { withoutWidgetNote } from "../../../contracts/widgets/widget-message";
 import { stripPresentationModeReminder } from "../../../contracts/conversations/presentation-mode-reminders";
 import { stripResponseModeReminder } from "../../../contracts/conversations/response-mode-reminders";
 
@@ -168,11 +169,13 @@ async function readTitle(reader: TitleFileReader) {
     if (role !== undefined && role !== "user") continue;
     const user = Schema.decodeUnknownOption(userSchema)(await reader.parse(line));
     if (Option.isNone(user)) continue;
-    const text = visibleUserMessageText(
-      stripResponseModeReminder(
-        stripPresentationModeReminder(textFromContent(user.value.message.content)),
-      ),
-    ).trim();
+    const text = withoutWidgetNote(
+      visibleUserMessageText(
+        stripResponseModeReminder(
+          stripPresentationModeReminder(textFromContent(user.value.message.content)),
+        ),
+      ).trim(),
+    );
     if (text) return text.slice(0, SESSION_TITLE_MAX_LENGTH);
   }
   return sessionId.slice(0, SESSION_TITLE_MAX_LENGTH);

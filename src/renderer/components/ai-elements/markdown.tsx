@@ -636,15 +636,18 @@ export const MarkdownLink = observer(function MarkdownLink({
   );
 });
 
-const configuredPlugins = {
+export const configuredPlugins = {
   code: syntaxHighlighter,
 };
+
+export const markdownClassName =
+  "markdown-content min-w-0 max-w-full break-words [overflow-wrap:anywhere] [&_[data-streamdown=code-block-body]]:overflow-x-hidden [&_[data-streamdown=code-block-body]_pre]:whitespace-pre-wrap [&_[data-streamdown=code-block-body]_pre]:[overflow-wrap:anywhere]";
 
 const codeLanguagePattern = /language-([^\s]+)/;
 const inlineElements = ["a", "code", "strong", "em", "del"];
 const { raw: htmlPlugin, ...safetyPlugins } = defaultRehypePlugins;
 // Without rehype-raw, authored HTML stays literal text.
-const htmlFreeRehypePlugins = [resolveCakeLinks, ...Object.values(safetyPlugins)];
+export const htmlFreeRehypePlugins = [resolveCakeLinks, ...Object.values(safetyPlugins)];
 const rehypePlugins = [...(htmlPlugin ? [htmlPlugin] : []), ...htmlFreeRehypePlugins];
 
 /**
@@ -652,7 +655,7 @@ const rehypePlugins = [...(htmlPlugin ? [htmlPlugin] : []), ...htmlFreeRehypePlu
  * its position-only memoization can retain old diagram source/metadata when
  * an update leaves the code node's line/column bounds unchanged.
  */
-function MarkdownPre({ node, children }: ComponentProps<"pre"> & ExtraProps) {
+export function MarkdownPre({ node, children }: ComponentProps<"pre"> & ExtraProps) {
   const code = node?.children[0];
   if (code?.type === "element" && code.tagName === "code") {
     const classes = code.properties.className;
@@ -1022,11 +1025,7 @@ function MarkdownRenderer({
             key={theme === "light" || theme === "dark" ? "builtin" : theme.id}
             {...props}
             components={components}
-            className={cn(
-              "markdown-content min-w-0 max-w-full break-words [overflow-wrap:anywhere] [&_[data-streamdown=code-block-body]]:overflow-x-hidden [&_[data-streamdown=code-block-body]_pre]:whitespace-pre-wrap [&_[data-streamdown=code-block-body]_pre]:[overflow-wrap:anywhere]",
-              inline && "space-y-0",
-              className,
-            )}
+            className={cn(markdownClassName, inline && "space-y-0", className)}
             isAnimating={false}
             // One static block keeps the line breaks between flattened blocks as spaces.
             mode={inline ? "static" : "streaming"}

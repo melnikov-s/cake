@@ -38,6 +38,7 @@ import { SessionResultNotice } from "./ui/session-result-notice";
 import { SessionUpdateEntry } from "./session-update-entry";
 import { SkillMessage } from "./skill-message";
 import { SourceAttachment } from "./source-attachment";
+import { WidgetMessageBody } from "./widget-message";
 import { WidgetItemAttachment } from "./widget-item-attachment";
 import { SessionMessage } from "./session-message";
 import { TranscriptItemBoundary } from "./transcript-item-boundary";
@@ -108,7 +109,10 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         )
       : false;
   const hasArtifactReference =
-    part.kind === "text" && part.role === "user" && artifactReferenceInText.test(part.text);
+    part.kind === "text" &&
+    part.role === "user" &&
+    !part.widgetMessage &&
+    artifactReferenceInText.test(part.text);
   const userMessageDisplaysAsMarkdown = userMessageRendersAsMarkdown || hasArtifactReference;
   if (part.kind === "text" && part.agentSource) {
     const worker = parseSubagentLink(part.agentSource.href);
@@ -174,6 +178,11 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
           userContent.flatMap((item) => (item.kind === "annotation" ? item.annotations : [])),
         )
       : undefined;
+  const widgetMessage = part.kind === "text" ? part.widgetMessage : undefined;
+  // A widget attaches only pictures, and its message shows those itself.
+  const attached = widgetMessage
+    ? userContent?.filter((item) => item.kind !== "attachment")
+    : userContent;
   if (part.kind === "text")
     return part.role === "assistant" || part.crossSession ? (
       <AssistantTextMessage part={part} behavior={behavior} />
@@ -188,11 +197,21 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         onTakeBack={() => behavior.store.takeBackMessage(part.id)}
         onReply={behavior.onReplyToMessage}
         onOpenSourceLocation={behavior.openSourceLocation}
+        body={
+          widgetMessage && (
+            <WidgetMessageBody
+              text={part.text}
+              message={widgetMessage}
+              images={behavior.store.attachmentImages}
+              source={behavior.store.transcriptInteraction.sourceDisclosure(part)}
+            />
+          )
+        }
         beforeContent={
           answer ? (
             <AnsweredQuestion {...answer} sessionId={behavior.messageReferenceSessionId} />
-          ) : userContent?.length ? (
-            <UserMessageContent parts={userContent} behavior={behavior} />
+          ) : attached?.length ? (
+            <UserMessageContent parts={attached} behavior={behavior} />
           ) : undefined
         }
         messageActions={
@@ -204,7 +223,8 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
             {part.entryId &&
               behavior.store.nativeControls &&
               behavior.store.transcriptInteraction.canToggleUserMessageMarkdown &&
-              !hasArtifactReference && (
+              !hasArtifactReference &&
+              !widgetMessage && (
                 <IconButton
                   tooltip={
                     userMessageRendersAsMarkdown ? "Render as plain text" : "Render as Markdown"
@@ -238,7 +258,8 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
                 <TreeIcon />
               </IconButton>
             )}
-            {part.entryId === behavior.store.lastEditableUserEntryId &&
+            {!widgetMessage &&
+              part.entryId === behavior.store.lastEditableUserEntryId &&
               behavior.store.canEditLastUserMessage && (
                 <IconButton
                   tooltip="Edit message"

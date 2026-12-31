@@ -1,4 +1,5 @@
 import { restoreOriginal, type OriginalInput } from "../../contracts/conversations/original-input";
+import type { WidgetMessage } from "../../contracts/widgets/widget-message";
 import type { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
@@ -76,6 +77,8 @@ export interface QueuedPrompt {
   text: string;
   attachments: Attachment[];
   original?: OriginalInput;
+  /** The user sent it from a widget, which wrote the text. */
+  widgetMessage?: WidgetMessage;
   renderUserMessageAsMarkdown: boolean;
   /** Admission previews cannot be delivered, reordered, or edited yet. */
   pending?: boolean;

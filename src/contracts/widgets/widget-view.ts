@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { ArtifactRuntimeTool } from "../artifacts/artifact-runtime-descriptor";
+import { MAX_USER_IMAGES, WidgetPictureName } from "./widget-message";
 
 /** Where Cake shows a widget. */
 export const WidgetSurface = Schema.Literals([
@@ -93,15 +94,34 @@ const WidgetActions = Schema.Array(WidgetAction).check(
 );
 export const decodeWidgetActions = Schema.decodeUnknownResult(WidgetActions);
 
+const isPictureName = Schema.is(WidgetPictureName);
+/** What the Markdown calls a picture. One without a name counts from 1. */
+export const widgetPictureName = (image: Blob, index: number) =>
+  image instanceof File ? image.name : `image-${index + 1}.png`;
+
 const WidgetChatMessage = Schema.Struct({
   /** The widget keeps it for a retry. Cake delivers one ID to one chat at most once. */
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   text: Schema.String.check(Schema.isMaxLength(100_000)),
   images: Schema.Array(Schema.instanceOf(Blob)).check(Schema.isMaxLength(MAX_CHAT_IMAGES)),
+  /** Absent for plain text, which the user sees exactly as the agent gets it. */
+  format: Schema.optional(Schema.Literal("markdown")),
+  /** Pictures for the Markdown that the agent does not get. */
+  userImages: Schema.optional(
+    Schema.Array(Schema.instanceOf(File)).check(Schema.isMaxLength(MAX_USER_IMAGES)),
+  ),
 }).check(
   Schema.makeFilter(
     ({ text, images }) => text.trim() !== "" || images.length > 0 || "needs text or an image",
   ),
+  Schema.makeFilter(({ format, images, userImages = [] }) => {
+    if (!format) return !userImages.length || "only Markdown can show userImages";
+    const names = [...images, ...userImages].map(widgetPictureName);
+    const wrong = names.find((name) => !isPictureName(name));
+    if (wrong !== undefined)
+      return `the picture name “${wrong}” needs letters, digits and ._- and an ending such as .png`;
+    return new Set(names).size === names.length || "each picture needs its own name";
+  }),
 );
 export interface WidgetChatMessage extends Schema.Schema.Type<typeof WidgetChatMessage> {}
 export const decodeWidgetChatMessage = Schema.decodeUnknownResult(WidgetChatMessage);

@@ -3,10 +3,11 @@ import { labelComposerReferences } from "../../contracts/conversations/composer-
 import { messageComments } from "../../contracts/conversations/original-input";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
 import { describeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { widgetMessageWords } from "./widget-message-markdown";
 import { readAnswerTags } from "../../utils/message-answers";
 import type { QueuedPrompt } from "../stores/ChatStore";
 
-type QueuedText = Pick<QueuedPrompt, "text" | "source" | "provenance">;
+type QueuedText = Pick<QueuedPrompt, "text" | "source" | "provenance" | "widgetMessage">;
 
 /** Only an agent's message can offer answers; the user's own words stay as written. */
 export const queuedMessageText = ({ text, source, provenance }: QueuedText) =>
@@ -14,6 +15,7 @@ export const queuedMessageText = ({ text, source, provenance }: QueuedText) =>
 
 /** A worker's queued result reads as its titled outcome, not Cake's `Session <uuid>` lead line. */
 function queuedPromptText(entry: QueuedText): string {
+  if (entry.widgetMessage) return widgetMessageWords(entry.text);
   if (!entry.source) return queuedMessageText(entry);
   const described = describeCrossSessionMessage(entry.text, entry.source);
   if (!described.outcome) return queuedMessageText(entry);
@@ -123,6 +125,7 @@ export function queuedPrompts(parts: readonly UiPart[], sessionId: string): Queu
         command: part.queuedInput?.command,
         attachments: part.queuedInput?.attachments.slice() ?? [],
         original: part.queuedInput?.original,
+        widgetMessage: part.queuedInput?.widgetMessage,
         renderUserMessageAsMarkdown:
           part.queuedInput?.renderUserMessageAsMarkdown ?? part.renderAs === "markdown",
         state: part.deliveryState,
@@ -140,6 +143,7 @@ export function queuedPrompts(parts: readonly UiPart[], sessionId: string): Queu
           Boolean(part.queuedInput) &&
           !part.queuedInput?.command &&
           !part.queuedInput?.internal &&
+          !part.queuedInput?.widgetMessage &&
           !part.subagentReport &&
           !part.crossSession &&
           !part.scheduled,

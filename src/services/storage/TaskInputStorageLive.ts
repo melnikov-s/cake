@@ -32,6 +32,7 @@ const SessionKey = Schema.Union([
 const StoredInput = Schema.Struct({
   ownerSessionId: Schema.String,
   reference: TaskInputReference,
+  userOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 const Grant = Schema.Struct({
   ownerSessionId: Schema.String,
@@ -196,6 +197,7 @@ export const makeTaskInputStorageLive = (state: string) =>
       const isolate = Effect.fn("TaskInputStorage.isolate")(function* (
         ownerSessionId: string,
         attachments: readonly Attachment[],
+        options?: { readonly userOnly: true },
       ) {
         yield* sessionKey(ownerSessionId);
         const result: TaskInputReference[] = [];
@@ -275,7 +277,7 @@ export const makeTaskInputStorageLive = (state: string) =>
           });
           // Publish bounded metadata only after the complete original is stored.
           // Authorization and forwarding never open payload.json.
-          yield* atomic(join(inputs, `${key}.json`), { ownerSessionId, reference });
+          yield* atomic(join(inputs, `${key}.json`), { ownerSessionId, reference, ...options });
           result.push(reference);
         }
         return result;
@@ -366,7 +368,7 @@ export const makeTaskInputStorageLive = (state: string) =>
         for (const key of keys) {
           if (query.after && key <= query.after) continue;
           const input = yield* stored(key).pipe(Effect.catch(() => Effect.succeed(undefined)));
-          if (!input) continue;
+          if (!input || input.userOnly) continue;
           if (input.ownerSessionId !== sessionId) {
             if (!sharedKeys.has(key)) continue;
             const allowed = yield* hasAccess(sessionId, key).pipe(

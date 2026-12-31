@@ -123,6 +123,8 @@ export const widgetSdkBridge = `
     chat: Object.freeze({
       send: ({ id = crypto.randomUUID?.() ?? String(Math.random()), text = "", images = [] }) =>
         requestCall("view-send", { message: { id, text, images: [...images] } }),
+      sendMarkdown: ({ id = crypto.randomUUID?.() ?? String(Math.random()), markdown = "", images = [], userImages = [] }) =>
+        requestCall("view-send", { message: { id, text: markdown, images: [...images], format: "markdown", userImages: [...userImages] } }),
     }),
     composer: Object.freeze({
       attach: (item) => requestCall("composer-attach", { item }),

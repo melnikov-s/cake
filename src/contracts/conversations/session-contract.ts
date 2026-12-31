@@ -25,6 +25,7 @@ import { sourceLocationSchema } from "../editor/source-location";
 import { TaskInputReference } from "./task-input";
 import { SubagentReportOrigin } from "../subagents/subagent-data";
 import { WidgetItemAttachment } from "../widgets/widget-composer-item";
+import { WidgetMessage } from "../widgets/widget-message";
 
 export const SESSION_TITLE_MAX_LENGTH = 144;
 
@@ -200,6 +201,15 @@ const sourceAttachmentLocationSchema = Schema.Struct({
   range: Schema.Struct({ start: sourceLineSchema, end: sourceLineSchema }),
 });
 
+export const ImageAttachment = Schema.Struct({
+  kind: Schema.Literal("image"),
+  inputReference: Schema.optionalKey(TaskInputReference),
+  name: stringMax(512),
+  mimeType: stringMax(128),
+  data: stringMax(20_000_000),
+  originalPath: Schema.optionalKey(stringMax(4_096)),
+});
+
 export const attachmentSchema = Schema.Union([
   TaskInputReference,
   Schema.Struct({
@@ -220,14 +230,7 @@ export const attachmentSchema = Schema.Union([
     path: stringMax(4_096),
     inputReference: Schema.optionalKey(TaskInputReference),
   }),
-  Schema.Struct({
-    kind: Schema.Literal("image"),
-    inputReference: Schema.optionalKey(TaskInputReference),
-    name: stringMax(512),
-    mimeType: stringMax(128),
-    data: stringMax(20_000_000),
-    originalPath: Schema.optionalKey(stringMax(4_096)),
-  }),
+  ImageAttachment,
   Schema.Struct({
     kind: Schema.Literal("source"),
     inputReference: Schema.optionalKey(TaskInputReference),
@@ -344,6 +347,8 @@ export const uiPartSchema = Schema.Union([
     renderKey: Schema.optional(stringRange(1, 256)),
     /** What the user said before Cake cleaned up this message and its comments. */
     original: Schema.optionalKey(OriginalInput),
+    /** The user sent it from a widget, which wrote the text in Markdown. */
+    widgetMessage: Schema.optionalKey(WidgetMessage),
     /** First line of this assistant part only. Unmarked prose uses ordinary speech filtering. */
     voiceLine: Schema.optionalKey(Schema.Literals(["answer", "ack", "result", "display"])),
     /** End of ordinary speakable prose before an inline display-only suffix. */
@@ -398,6 +403,7 @@ export const uiPartSchema = Schema.Union([
         attachments: Schema.Array(attachmentSchema).check(Schema.isMaxLength(20)),
         renderUserMessageAsMarkdown: Schema.Boolean,
         original: Schema.optionalKey(OriginalInput),
+        widgetMessage: Schema.optionalKey(WidgetMessage),
       }),
     ),
     response: Schema.optional(promptCacheResponseSchema),

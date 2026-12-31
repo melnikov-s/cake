@@ -2,11 +2,13 @@ import { child, createStore, observable, Store } from "r-state-tree";
 import { decodeArtifactRevisionNumber } from "../../contracts/artifacts/artifact-lineage";
 import type { WidgetItemOrigin } from "../../contracts/widgets/widget-composer-item";
 import { withoutGuideTags } from "../../contracts/widgets/widget-guide";
-import type {
-  WidgetChatMessage,
-  WidgetViewToolCall,
-  WidgetViewToolResult,
+import {
+  widgetPictureName,
+  type WidgetChatMessage,
+  type WidgetViewToolCall,
+  type WidgetViewToolResult,
 } from "../../contracts/widgets/widget-view";
+import { widgetMessageText } from "../../contracts/widgets/widget-message";
 import {
   MAX_ARTIFACT_VIEWS_WITH_TOOLS,
   type ArtifactViewTools,
@@ -241,15 +243,30 @@ export class WidgetViewsStore extends Store<{
     message: WidgetChatMessage,
   ) {
     const { client, toasts } = this.props;
-    const attachments = await readWidgetImages(message.images);
+    const { images, userImages = [], format } = message;
+    const files = [...images, ...userImages];
+    // The Markdown names its pictures, so there they keep the names that the widget gave them.
+    const pictures = (await readWidgetImages(files)).map((picture, index) =>
+      format ? { ...picture, name: widgetPictureName(files[index]!, index) } : picture,
+    );
+    const attachments = pictures.slice(0, images.length);
+    const forUser = pictures.slice(images.length);
     const title = origin.title?.replace(/\s+/g, " ").trim() || origin.lineageId;
     await client.sessionChats.prompt(
       {
         sessionId: chat.sessionId,
         clientId: await messageId(key),
-        text: `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${withoutGuideTags(message.text)}`.trim(),
+        text: format
+          ? widgetMessageText({
+              widget: origin,
+              markdown: message.text,
+              userImages: forUser.map(({ name }) => name),
+            })
+          : `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${withoutGuideTags(message.text)}`.trim(),
         attachments,
+        // Cake renders a widget's Markdown by its own rules, and only where it has the widget's record.
         renderUserMessageAsMarkdown: false,
+        ...(format ? { widgetMessage: { widget: origin, userImages: forUser } } : null),
       },
       { signal: this.signal },
     );

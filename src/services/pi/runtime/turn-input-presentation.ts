@@ -7,6 +7,7 @@ import {
 } from "../../../contracts/artifacts/artifact-view-changes";
 import {
   originalInputOf,
+  widgetMessageOf,
   type InternalInput,
 } from "../../../contracts/conversations/internal-input";
 import type { Attachment, UiPart } from "../../../contracts/conversations/session-contract";
@@ -174,6 +175,7 @@ export function projectPendingInputParts(
     const item = payloads.get(part.id);
     const internal = item?.turnId ? internalInputById(item.turnId) : undefined;
     const original = originalInputOf(internal);
+    const widgetMessage = widgetMessageOf(internal);
     const notices = admittedIncomingParts(internal, item?.text ?? "");
     const row: UiPart =
       part.kind === "text" && item
@@ -197,6 +199,7 @@ export function projectPendingInputParts(
               attachments: item.attachments,
               renderUserMessageAsMarkdown: item.renderUserMessageAsMarkdown,
               ...(original ? { original } : null),
+              ...(widgetMessage ? { widgetMessage } : null),
             },
           }
         : part;

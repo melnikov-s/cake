@@ -58,6 +58,7 @@ import { read as readSession } from "../../../src/domain/conversations/sessionTr
 import { savedRow } from "../../../src/domain/cake-chats/chatTranscript";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
 import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
+import { widgetMessageText } from "../../../src/contracts/widgets/widget-message";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import { convertTopic } from "../../../src/domain/projects/projectChatTopic";
@@ -1937,6 +1938,81 @@ const commentOn = (selectedText: string, comment?: string) => ({
   ...(comment ? { comment } : null),
 });
 
+const fromWidget = {
+  widget: { lineageId: ArtifactLineageId.make("drawing"), revision: 2, title: "Plan" },
+  markdown: "Move this[^1] there.\n\n[^1]: ![](mark-1.png) Mark 1\n\n<!-- around el-1 -->",
+};
+const widgetText = widgetMessageText({ ...fromWidget, userImages: ["mark-1.png"] });
+const agentPicture =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const userPicture = "b25seSBmb3IgdGhlIHVzZXI=";
+
+/** Its row, and each picture as the interface reads it. */
+const widgetRow = Effect.fn("Test.widgetRow")(function* (chat: CakeSessionHandle) {
+  const rows = (yield* wholeTranscript(chat)).filter(
+    (part) => part.kind === "text" && part.role === "user" && part.text === widgetText,
+  );
+  assert.equal(rows.length, 1);
+  const row = rows[0]!;
+  assert.ok(row.kind === "text" && row.widgetMessage, "The row does not know its widget");
+  const { widget, pictures, sessionId } = row.widgetMessage;
+  assert.deepEqual(widget, fromWidget.widget);
+  return yield* Effect.forEach(pictures, ({ name, reference, userOnly }) =>
+    sessionChats
+      .readAttachment({ sessionId, reference: reference.id })
+      .pipe(
+        Effect.map((read) => [
+          name,
+          Boolean(userOnly),
+          read.kind === "image" ? read.data : read.kind,
+        ]),
+      ),
+  );
+});
+const widgetPictures = [
+  ["marks-1.png", false, agentPicture],
+  ["mark-1.png", true, userPicture],
+];
+
+const sendsWidgetMessage = Effect.fn("Test.sendsWidgetMessage")(function* (
+  chat: CakeSessionHandle,
+) {
+  const clientId = crypto.randomUUID();
+  const image = (name: string, data: string) => ({
+    kind: "image" as const,
+    name,
+    mimeType: "image/png",
+    data,
+  });
+  const message = {
+    sessionId: chatId,
+    text: widgetText,
+    attachments: [image("marks-1.png", agentPicture)],
+    renderUserMessageAsMarkdown: false,
+    clientId,
+    widgetMessage: {
+      widget: fromWidget.widget,
+      userImages: [image("mark-1.png", userPicture)],
+    },
+  };
+  yield* sessionChats.deliver(message, "prompt", "human");
+  yield* idle;
+  // The widget repeats it because it heard no answer.
+  yield* sessionChats.deliver(message, "prompt", "human");
+  yield* idle;
+  assert.deepEqual(yield* widgetRow(chat), widgetPictures);
+  // The agent's list has only what it got.
+  const { references } = yield* (yield* TaskInputStorage).list(chatId, { limit: 100 });
+  const names = references.map(({ name }) => name);
+  assert.ok(names.includes("marks-1.png") && !names.includes("mark-1.png"), names.join());
+  step("a message from a widget");
+});
+
+const widgetMessageAfterRestart = Effect.gen(function* () {
+  assert.deepEqual(yield* widgetRow(yield* acquireAvailable(chatId)), widgetPictures);
+  step("a message from a widget after a restart");
+});
+
 /** What the user adds to a message is part of what they said, also if they typed nothing. */
 const withAttachments = Effect.fn("Test.withAttachments")(function* (configuration: typeof first) {
   const chat = yield* acquireAvailable(chatId);
@@ -2161,6 +2237,23 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     JSON.stringify(shown.filter((part) => part.kind === "text" && part.role === "user")),
     /Comment on|Attached/,
   );
+
+  yield* sendsWidgetMessage(chat);
+  if (configuration === first) {
+    const sent = JSON.stringify(request());
+    const row = (yield* wholeTranscript(chat)).findLast(
+      (part) => part.kind === "text" && part.widgetMessage,
+    );
+    const pictures = (row?.kind === "text" && row.widgetMessage?.pictures) || [];
+    assert.ok(sent.includes("around el-1"), "The agent did not get the facts");
+    assert.deepEqual(
+      pictures.map(({ name, reference }) => [name, sent.includes(reference.id)]),
+      [
+        ["marks-1.png", true],
+        ["mark-1.png", false],
+      ],
+    );
+  }
 });
 
 /** The dialogue that a new session was given, from its heading on. */
@@ -5881,8 +5974,10 @@ try {
   );
   if (process.env.CAKE_TEST_PART === "attachments on Pi") {
     await backend(withAttachments(first));
+    await backend(widgetMessageAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "attachments on Claude") {
     await backend(withAttachments(claude));
+    await backend(widgetMessageAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "opened to-dos on Pi") {
     await backend(opensTodos(first));
     await backend(opensTodosAfterRestart);

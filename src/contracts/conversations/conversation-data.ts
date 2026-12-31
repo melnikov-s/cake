@@ -4,7 +4,9 @@ import { PresetContext } from "../model-presets/preset-context";
 import { Schema } from "effect";
 import { ChatSubjectId } from "../cake-chats/project-chat-topic";
 import { ReviewChatContext } from "../reviews/review-chat-context";
-import { attachmentSchema, uiPartSchema } from "./session-contract";
+import { attachmentSchema, ImageAttachment, uiPartSchema } from "./session-contract";
+import { WidgetItemOrigin } from "../widgets/widget-composer-item";
+import { MAX_USER_IMAGES } from "../widgets/widget-message";
 import { ThinkingLevel } from "../pi/model-data";
 import { CrossSessionMessageMetadata } from "./cross-session-message";
 import { ProjectSessionPresentationMode } from "../project-sessions/project-session-presentation";
@@ -53,6 +55,14 @@ export const SessionChatPromptInput = Schema.Struct({
   renderUserMessageAsMarkdown: Schema.Boolean,
   /** Set when Cake cleaned up what the person said. */
   original: Schema.optionalKey(OriginalInput),
+  /** Set when the user sent it from a widget that wrote the text in Markdown. */
+  widgetMessage: Schema.optionalKey(
+    Schema.Struct({
+      widget: WidgetItemOrigin,
+      /** Pictures that the text shows and the agent does not get. */
+      userImages: Schema.Array(ImageAttachment).check(Schema.isMaxLength(MAX_USER_IMAGES)),
+    }),
+  ),
   /** A human choice for this input only. Null keeps multi-task replies unassigned. */
   selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
   /** The to-do or topic that was open in the chat, which then showed only its conversation. The

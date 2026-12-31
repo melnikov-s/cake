@@ -402,6 +402,13 @@ the `excalidraw` widget template in Cake's home folder (`~/.cake/widget-template
 - **Messages to a chat.** `chat.send` uses `sessionChats.prompt` with the view's own chat, never a chat that the widget
   names. The client ID is a hash of artifact, chat and the widget's message ID, so the backend drops a repeated one, also after a refusal, a restart or from another window. Image
   types come from the content.
+- **Messages in Markdown.** `chat.sendMarkdown` sends one text for both readers. `widgetMessageText` puts a comment with
+  the widget's reference in front and escapes tags that Cake or an agent's program would take out again, so the source view
+  shows everything. `WidgetMessage` records the widget and its pictures: with Pi in the message's internal input, for other
+  integrations in a session card. The pictures lie in the input vault of the chat it was sent to; those only for the user are
+  marked there, so the agent's list leaves them out. Only a row with this record is rendered. It has its own renderer,
+  `widget-message.tsx`, because the usual one loads remote pictures and embeds artifacts. A place without the record, such
+  as a linked original, shows the source as text.
 
 ### Tools of a view
 

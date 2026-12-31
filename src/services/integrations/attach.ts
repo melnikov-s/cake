@@ -2,6 +2,7 @@ import { Clock, Effect, Option, Schema } from "effect";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
+import { withoutWidgetNote } from "../../contracts/widgets/widget-message";
 import { readSessionWebUrl } from "../../contracts/integrations/session-web-url";
 import type { IntegrationSnapshot } from "../../integration-sdk";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
@@ -20,7 +21,10 @@ const title = (value: string | undefined) => {
 /** What to call a session nobody has named: its own title, or the first thing the user said. */
 export function snapshotTitle(value: IntegrationSnapshot) {
   const first = integrationMessages(value).find((message) => message.role === "user")?.text;
-  return title(value.title) ?? title(first && (parseCrossSessionMessage(first)?.text ?? first));
+  return (
+    title(value.title) ??
+    title(first && withoutWidgetNote(parseCrossSessionMessage(first)?.text ?? first))
+  );
 }
 
 /** Sidebar metadata seeded from one cold snapshot. The live session keeps it current. */

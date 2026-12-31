@@ -16,6 +16,8 @@ export class TaskInputStorage extends Context.Service<
     readonly isolate: (
       ownerSessionId: string,
       attachments: readonly Attachment[],
+      /** The agent got none of them, so its list of attachments leaves them out. */
+      options?: { readonly userOnly: true },
     ) => Effect.Effect<readonly TaskInputReference[], AttachmentUploadError>;
     readonly authorizeForward: (
       ownerSessionId: string,

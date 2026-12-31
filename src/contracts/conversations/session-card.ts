@@ -6,6 +6,7 @@ import { AgentUpdate } from "./agent-update";
 import { InternalInput } from "./internal-input";
 import { MessageReference } from "./message-reference";
 import { OriginalInput } from "./original-input";
+import { WidgetMessage } from "../widgets/widget-message";
 
 /** Names the row a card belongs to: the part ID of a tool call, or `inputCardId` of a message. */
 export const SessionCardCallId = Schema.String.check(
@@ -70,6 +71,12 @@ export const SessionCard = Schema.Union([
     kind: Schema.Literal("original"),
     callId: SessionCardCallId,
     original: OriginalInput,
+  }),
+  /** The user sent it from a widget. Only then does Cake show its text and pictures as one. */
+  Schema.Struct({
+    kind: Schema.Literal("widget-message"),
+    callId: SessionCardCallId,
+    message: WidgetMessage,
   }),
   /** The agent called `messages.show-result`. */
   Schema.Struct({ kind: Schema.Literal("show-result"), callId: SessionCardCallId }),

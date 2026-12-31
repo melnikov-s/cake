@@ -6,6 +6,7 @@ import { attachmentLink } from "../../contracts/conversations/message-reference"
 import { ReportMessageBody } from "./report-message-body";
 import { Markdown } from "./ai-elements/markdown";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
+import { WidgetMessageSource } from "./widget-message-source";
 import { MarkdownImage } from "./markdown-image";
 import { isAttachmentImageMimeType } from "../../contracts/conversations/attachment-reference-control";
 import { readAnswerTags } from "../../utils/message-answers";
@@ -78,7 +79,9 @@ export const MessageSourceBody = observer(function MessageSourceBody({
             loadWorkspaceImage={store.loadWorkspaceImage}
             loadAttachmentImage={store.loadAttachmentImage}
           >
-            {exact ? (
+            {store.fromWidget ? (
+              <WidgetMessageSource text={page.text} />
+            ) : exact ? (
               <Markdown>{page.text || "No textual content."}</Markdown>
             ) : (
               <ReportMessageBody>{page.text || "No textual content."}</ReportMessageBody>

@@ -40,16 +40,17 @@ export class TranscriptAttachmentImagesStore extends Store<TranscriptAttachmentI
     });
   }
 
-  /** Retain for the lifetime of an expanded transcript row, loading only on a miss. */
-  retain(referenceId: string) {
+  /** Retain for the lifetime of an expanded transcript row, loading only on a miss. `storedBy` is
+   * the conversation that has the image, if it can be another one than this. */
+  retain(referenceId: string, storedBy?: string) {
     const release = this.cacheForWrite().pin(this.owner + referenceId);
-    void this.load(referenceId);
+    void this.load(referenceId, storedBy);
     return release;
   }
 
-  private async load(referenceId: string) {
+  private async load(referenceId: string, storedBy?: string) {
     const props: TranscriptAttachmentImagesStoreProps = this.props;
-    const sessionId = "sessionId" in props ? props.sessionId() : undefined;
+    const sessionId = "sessionId" in props ? (storedBy ?? props.sessionId()) : undefined;
     if (("sessionId" in props && !sessionId) || this.image(referenceId)) return;
     this.loads.set(referenceId, { status: "loading" });
     try {

@@ -34,6 +34,7 @@ import {
   inheritTaskInputProtection,
   prepareCoordinatorMessage,
   prepareTaskInputs,
+  storeWidgetMessage,
 } from "./taskInputs";
 import type { SessionInspectionQuery } from "../../contracts/conversations/session-query-data";
 import type {
@@ -370,6 +371,10 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         message.attachments,
       ).pipe(asError("deliver")),
     );
+    const widgetMessage =
+      human && origin === "human"
+        ? yield* storeWidgetMessage(input, attachments).pipe(asError("deliver"))
+        : undefined;
     const reportPresentation = pendingReportPresentation(reportPage);
     // A person's message keeps its identity and exact text. Cake context (session updates,
     // reports, to-dos, artifact view) travels as hidden model context of the same input,
@@ -381,6 +386,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       reportPage.length ||
       reviewContext ||
       original ||
+      widgetMessage ||
       (human && (text !== message.text || input.clientId !== undefined))
         ? (input.clientId ?? crypto.randomUUID())
         : undefined;
@@ -418,6 +424,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
                   : null),
                 userText: message.text,
                 ...(original ? { original } : null),
+                ...(widgetMessage ? { widgetMessage } : null),
                 ...(input.selectedTodoId === undefined
                   ? null
                   : { selectedTodoId: input.selectedTodoId }),

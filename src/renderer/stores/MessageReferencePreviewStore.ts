@@ -12,6 +12,7 @@ import {
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { isShortLink } from "../../contracts/agent/agent-ids";
+import { isWidgetMessageText } from "../../contracts/widgets/widget-message";
 import { ClientContext } from "./context/ClientContext";
 
 /** A transient exact-source preview, never added to the Conversation or a window snapshot. */
@@ -74,6 +75,8 @@ export class MessageReferencePreviewStore extends Store<{
   }
 
   page: MessageReadResult | undefined;
+  /** A widget wrote the message, so its Markdown is shown as text here. */
+  fromWidget = false;
   loading = false;
   error: string | undefined;
   copyError: string | undefined;
@@ -189,6 +192,9 @@ export class MessageReferencePreviewStore extends Store<{
         : page;
       if (revision !== this.revision || this.signal.aborted) return false;
       this.page = completePage;
+      // A later page has no beginning. The reader always starts with the first.
+      if (page.offset === 0)
+        this.fromWidget = page.message.role === "user" && isWidgetMessageText(page.text);
       return true;
     } catch (error) {
       if (revision === this.revision && !this.signal.aborted)

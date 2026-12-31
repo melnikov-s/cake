@@ -91,13 +91,39 @@ The recording can also end without you: the user presses Stop or Discard, someth
 
 ### Messages
 
-`await cake.chat.send({id?,text?,images?})` delivers one message to `chat` as the user, and leaves the draft in that chat alone. It resolves when Cake has accepted the message. Cake adds a line that names the widget.
+`await cake.chat.send({id?,text?,images?})` delivers one message to `chat` as the user, and leaves the draft in that chat alone. It resolves when Cake has accepted the message. Cake adds a line that names the widget. The user sees the same plain text as the agent. For words that should read well, use [Markdown](#messages-in-markdown).
 
 - One click on a toolbar button allows one message, within a minute, to the chat that the view had at the click. If `chat` changes before you send, the user must click again. While `dictation.stop()` ends a recording, the minute starts anew once; stopping again wins no time.
 - `id` makes a retry safe: Cake delivers each ID at most once to a chat, also from another view or after a restart. Keep the ID until the message was accepted, then use a new, globally unique one. A second message with a used ID is not delivered.
 - `images` are up to 20 `Blob`s or `File`s: PNG, JPEG, GIF or WebP, 8 MB each and 48 MB together. `text` has at most 100,000 characters.
 - Cake Chat and Project Chat get references to images and can hand them on. Put what matters into `text` too.
 - Use `cake.tools.call("chat.prompt",…)` for a text message from the widget itself to a chosen chat, and `cake.composer.attach` for something that the user should send.
+
+### Messages in Markdown
+
+`await cake.chat.sendMarkdown({id?,markdown,images?,userImages?})` sends one message that the agent gets as Markdown source and the user sees rendered. Rules for `id`, clicks and `images` are the same. An older Cake doesn't have it, so check for it:
+
+```tsx
+const markdown = [
+  "Move this[^1] over here[^2].",
+  "",
+  "[^1]: ![](mark-1.png) Mark 1 · Client",
+  "[^2]: ![](mark-2.png) Mark 2",
+  "",
+  "<!-- [1] on client, at x 25, y 85. [2] at x 420, y 260. overview.png shows both. -->",
+].join("\n");
+if (cake.chat.sendMarkdown)
+  await cake.chat.sendMarkdown({ id, markdown, images: [overview], userImages: closeUps });
+else await cake.chat.send({ id, text, images: [overview] });
+```
+
+- **Footnotes.** `[^1]` appears as a small round number that opens its definition in a pop-up, also by touch and keyboard. Cake keeps your label and doesn't list the definitions at the end. Keep labels short. Define each one, or it stays plain text.
+- **Pictures.** `images` go to the agent and the user, who sees them as thumbnails below the words. `userImages` are up to 50 `File`s that only the user gets, for example close-ups in footnotes. Together they may have 48 MB. Markdown shows a picture by its file name: `![](mark-1.png)`. Each name needs to be unique in the message, with letters, digits and `._-` and the ending `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`. No other picture is shown, also none from the web, a file path or an artifact; its alternative text appears instead.
+- **Facts for the agent.** Put coordinates, IDs and instructions into HTML comments. The user doesn't see them in the message, but can always unfold the exact source with **Show what the agent received**, so hide nothing there that they should know.
+- **What Cake adds.** The title of the widget, which opens it, the way to the source, and a first comment for the agent with the widget's exact reference and the names of `userImages`, so that it doesn't look for them.
+- **What doesn't work.** HTML tags are dropped, a `mermaid` block shows its code, and answer buttons and embedded artifacts are not available. Links open web pages and `cake://` items.
+- Escape words that you didn't write, such as speech or a label, or a `*`, `_`, `[`, `<` or `#` in them changes the format. In a comment, replace `-->`.
+- The user can't edit such a message before it is delivered.
 
 ## Tools of an open view
 

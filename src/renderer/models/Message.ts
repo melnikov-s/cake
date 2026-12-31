@@ -34,6 +34,7 @@ export class Message extends Model {
   /** The input a user message came from. */
   turnId: string | undefined;
   original: Extract<UiPart, { kind: "text" }>["original"];
+  widgetMessage: Extract<UiPart, { kind: "text" }>["widgetMessage"];
   voiceLine: Extract<UiPart, { kind: "text" }>["voiceLine"];
   speechEnd: number | undefined;
   backgroundInputId: string | undefined;
@@ -124,6 +125,7 @@ export class Message extends Model {
         this.requestedAt = part.requestedAt;
         this.turnId = part.turnId;
         this.original = part.original;
+        this.widgetMessage = part.widgetMessage;
         this.voiceLine = part.voiceLine;
         this.speechEnd = part.speechEnd;
         this.backgroundInputId = part.backgroundInputId;
@@ -262,6 +264,7 @@ export class Message extends Model {
           requestedAt: this.requestedAt,
           ...(this.turnId ? { turnId: this.turnId } : null),
           ...(this.original ? { original: this.original } : null),
+          ...(this.widgetMessage ? { widgetMessage: this.widgetMessage } : null),
           ...(this.voiceLine ? { voiceLine: this.voiceLine } : null),
           ...(this.speechEnd !== undefined ? { speechEnd: this.speechEnd } : null),
           ...(this.backgroundInputId ? { backgroundInputId: this.backgroundInputId } : null),

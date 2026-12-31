@@ -1,5 +1,9 @@
 import { Effect, Option, Schema } from "effect";
-import { originalInputOf, type InternalInput } from "../../contracts/conversations/internal-input";
+import {
+  originalInputOf,
+  widgetMessageOf,
+  type InternalInput,
+} from "../../contracts/conversations/internal-input";
 import {
   inputCardId,
   type InputOrigin,
@@ -28,7 +32,10 @@ import type { SessionCardStorage } from "../storage/SessionCardStorage";
 
 type ToolPart = Extract<UiPart, { kind: "tool" }>;
 type TextPart = Extract<UiPart, { kind: "text" }>;
-type ToolCard = Exclude<SessionCard, { kind: "input" | "original" }>;
+type MessageCard = Extract<SessionCard, { kind: "input" | "original" | "widget-message" }>;
+type ToolCard = Exclude<SessionCard, MessageCard>;
+const isMessageCard = (card: SessionCard): card is MessageCard =>
+  card.kind === "input" || card.kind === "original" || card.kind === "widget-message";
 const decodeReport = Schema.decodeUnknownOption(SubagentReportOrigin);
 
 export const indexCards = (cards: readonly SessionCard[]): SessionCards =>
@@ -72,7 +79,8 @@ function inputOrigin(text: string, internal: InternalInput | undefined): InputOr
   }
 }
 
-/** The record of a message that Cake sends by itself, or of what the user said before cleanup. */
+/** The record of a message that Cake sends by itself, of what the user said before cleanup, or of the
+ * widget that wrote it. */
 export function inputCard(input: {
   readonly turnId: string;
   readonly text: string;
@@ -81,6 +89,8 @@ export function inputCard(input: {
   const callId = inputCardId(input.turnId);
   const original = originalInputOf(input.internal);
   if (original) return { kind: "original", callId, original };
+  const message = widgetMessageOf(input.internal);
+  if (message) return { kind: "widget-message", callId, message };
   const origin = inputOrigin(input.text, input.internal);
   return origin && { kind: "input", callId, origin };
 }
@@ -183,12 +193,13 @@ export function withCards(part: UiPart, cards: SessionCards, sessionId: string):
   if (part.kind === "text" && part.role === "user" && part.turnId !== undefined) {
     const sent = cards.get(inputCardId(part.turnId));
     if (sent?.kind === "original") return [{ ...part, original: sent.original }];
+    if (sent?.kind === "widget-message") return [{ ...part, widgetMessage: sent.message }];
     return sent?.kind === "input" ? inputRows(part, sent.origin) : [part];
   }
   if (part.kind !== "tool") return [part];
   const toolCard = (callId: string) => {
     const card = cards.get(callId);
-    return card?.kind === "input" || card?.kind === "original" ? undefined : card;
+    return card && isMessageCard(card) ? undefined : card;
   };
   const card = toolCard(part.id);
   return [

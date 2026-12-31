@@ -5,6 +5,7 @@ import { messageComments } from "../../contracts/conversations/original-input";
 import { queuedMessageText, queuedPromptTitle, queuedQuotes } from "../lib/queued-prompts";
 import { cn } from "../lib/utils";
 import { Markdown } from "./ai-elements/markdown";
+import { WidgetMessageBody } from "./widget-message";
 import { useFormRecording } from "./form-recording";
 import { SentAnnotation } from "./sent-annotations";
 import { Button } from "./ui/button";
@@ -32,6 +33,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
 }) {
   const [editing, setEditing] = useState(initiallyEditing);
   const [draft, setDraft] = useState(entry.text);
+  const [sourceOpen, setSourceOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [forwarding, setForwarding] = useState(false);
   const submitting = useRef(false);
@@ -215,7 +217,15 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
           {quoteList}
           {(text || !quoteList) && (
             <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {text && entry.renderUserMessageAsMarkdown ? (
+              {entry.widgetMessage ? (
+                <WidgetMessageBody
+                  text={entry.text}
+                  message={entry.widgetMessage}
+                  images={store.attachmentImages}
+                  source={{ open: sourceOpen, onToggle: () => setSourceOpen(!sourceOpen) }}
+                  inPopover
+                />
+              ) : text && entry.renderUserMessageAsMarkdown ? (
                 <Markdown>{text}</Markdown>
               ) : (
                 text || queuedPromptTitle(entry).label

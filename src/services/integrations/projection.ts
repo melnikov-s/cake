@@ -23,7 +23,11 @@ import {
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
-import { InternalInput, originalInputOf } from "../../contracts/conversations/internal-input";
+import {
+  InternalInput,
+  originalInputOf,
+  widgetMessageOf,
+} from "../../contracts/conversations/internal-input";
 import { readMessageSender } from "../../contracts/conversations/message-sender";
 import type { SessionCards } from "../../contracts/conversations/session-card";
 import {
@@ -156,6 +160,7 @@ function displayPart(value: UiPart): UiPart {
         "topic",
         "crossSession",
         "original",
+        "widgetMessage",
       ]);
       // Only a marker in the text itself makes a result. A claim to have one is not announced.
       return shown.voiceLine === "result" ? { ...shown, voiceLine: "display" } : shown;
@@ -299,6 +304,7 @@ export function projectSnapshot(
             const text = item.displayText ?? cross?.text ?? scheduled?.text ?? item.text;
             const internal = Option.getOrUndefined(decodeInternalInput(item.metadata?.internal));
             const original = originalInputOf(internal);
+            const widgetMessage = widgetMessageOf(internal);
             const row: Extract<UiPart, { kind: "text" }> = {
               kind: "text",
               id: `queue:${item.turnId}`,
@@ -315,6 +321,7 @@ export function projectSnapshot(
                 attachments: decodeAttachments(item.attachments ?? []),
                 renderUserMessageAsMarkdown: item.metadata?.markdown === true,
                 ...(original ? { original } : null),
+                ...(widgetMessage ? { widgetMessage } : null),
               },
             };
             // What Cake sent by itself holds instructions for the agent, not a message to edit.

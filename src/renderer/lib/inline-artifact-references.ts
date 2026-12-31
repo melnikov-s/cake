@@ -31,7 +31,11 @@ export function inlineArtifactReferences(parts: readonly UiPart[]): ArtifactStab
         part.artifactReference ??
           `cake://artifact/${part.artifactId}${part.artifactRevision ? `@r${part.artifactRevision}` : ""}`,
       );
-    } else if (part.kind === "text" && part.text.includes("cake://artifact/")) {
+    } else if (
+      part.kind === "text" &&
+      !part.widgetMessage &&
+      part.text.includes("cake://artifact/")
+    ) {
       const omitted = part.role === "assistant" ? published : new Set<string>();
       for (const node of parser.parse(part.text).children) visit(node, omitted);
     }

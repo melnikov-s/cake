@@ -6,6 +6,7 @@ import {
   type SessionChatPromptInput,
 } from "../../contracts/conversations/conversation-data";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
+import type { WidgetMessage } from "../../contracts/widgets/widget-message";
 
 /** A session that hears from one with inputs can name their files, so the chat's limits follow. */
 export const inheritTaskInputProtection = Effect.fn("Conversations.inheritTaskInputProtection")(
@@ -68,4 +69,33 @@ export const prepareTaskInputs = Effect.fn("Conversations.prepareTaskInputs")(fu
         : yield* inputs.isolate(sessionId, [attachment])),
     );
   return result;
+});
+
+/** Keeps every picture of a widget's message where the transcript can read it later. */
+export const storeWidgetMessage = Effect.fn("Conversations.storeWidgetMessage")(function* (
+  { sessionId, widgetMessage }: Pick<SessionChatPromptInput, "sessionId" | "widgetMessage">,
+  /** What the agent gets, already stored. */
+  attachments: readonly Attachment[],
+) {
+  if (!widgetMessage) return undefined;
+  const { widget, userImages } = widgetMessage;
+  const inputs = yield* TaskInputStorage;
+  const shown = attachments.flatMap((attachment) => {
+    if (attachment.kind === "forwarded-input") return [];
+    const reference = attachment.kind === "input" ? attachment : attachment.inputReference;
+    return reference ? [{ name: reference.name, reference }] : [];
+  });
+  const userOnly = yield* inputs.isolate(sessionId, userImages, { userOnly: true });
+  return {
+    widget,
+    sessionId,
+    pictures: [
+      ...shown,
+      ...userOnly.map((reference) => ({
+        name: reference.name,
+        reference,
+        userOnly: true as const,
+      })),
+    ],
+  } satisfies WidgetMessage;
 });

@@ -1,5 +1,6 @@
 import { act } from "@testing-library/react";
 import type { Attachment, UiPart } from "../../../src/contracts/conversations/session-contract";
+import type { WidgetMessage } from "../../../src/contracts/widgets/widget-message";
 import type { QueuedConversationMessages } from "../../../src/contracts/conversations/conversation-data";
 import { chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
 import type { TestClientOverrides } from "./test-client";
@@ -18,6 +19,7 @@ export function queuePart(
     command?: string;
     attachments?: readonly Attachment[];
     markdown?: boolean;
+    widgetMessage?: WidgetMessage;
   } = {},
 ): QueuePart {
   const part: QueuePart = {
@@ -35,6 +37,8 @@ export function queuePart(
     },
   };
   if (options.markdown) Object.assign(part, { renderAs: "markdown" });
+  if (options.widgetMessage)
+    Object.assign(part.queuedInput!, { widgetMessage: options.widgetMessage });
   if (options.command) Object.assign(part.queuedInput!, { command: options.command });
   if (options.turnId) Object.assign(part.queuedInput!, { turnId: options.turnId });
   if (options.report) Object.assign(part.queuedInput!, { internal: "SubagentCompletion" });

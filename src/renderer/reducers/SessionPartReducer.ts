@@ -90,6 +90,8 @@ export function messageSnapshots(
         subagentReport: subagentReport as Snapshot<Message>["subagentReport"],
         // SAFETY: as above; queued widget-item attachments carry heterogeneous JSON data.
         queuedInput: part.queuedInput as Snapshot<Message>["queuedInput"],
+        // SAFETY: Snapshot maps the branded lineage ID as an object, but it is a plain string.
+        widgetMessage: part.widgetMessage as Snapshot<Message>["widgetMessage"],
       };
     }
     if (part.kind === "context") {
