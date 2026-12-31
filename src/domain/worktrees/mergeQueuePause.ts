@@ -247,7 +247,7 @@ export const reviewPauses = Effect.fn("MergeQueue.reviewPauses")(function* <E, R
         over.push({
           worker,
           reason:
-            "Its repair waits in the merge queue, and in this project only the user starts batches.",
+            "Its repair waits in the merge queue, and in this project no batch starts by itself.",
         });
         continue;
       }
@@ -312,9 +312,9 @@ const goOn = Effect.fn("MergeQueue.goOn")(function* (
     yield* updateBatch(repository, (state) => {
       if (!manual)
         return { ...state, restarted: new Set([...(state.restarted ?? []), ...requestIds]) };
-      // The user started these, and only these. Everything else still waits for the user.
-      return startedBy === "user" && !state.selected && !state.startNow
-        ? { ...state, selected: { by: "user", batchId: crypto.randomUUID(), requestIds } }
+      // Somebody started these, and only these. Everything else still waits for a start.
+      return startedBy !== "timer" && !state.selected && !state.startNow
+        ? { ...state, selected: { by: startedBy, batchId: crypto.randomUUID(), requestIds } }
         : state;
     });
   const over = (document: MergeQueueDocument) =>
@@ -349,10 +349,10 @@ export const pauseInstructions = (
     fastTrackProblem(project) === undefined
       ? "Put the repair on the fast track: sessions.set-fast-track {sessionId, enabled: true}, or fastTrack: true on sessions.create. You need no request of the user for this."
       : manual
-        ? `The fast track is not available here, because only the user starts merges in this project. Once the repair is ready, tell the user to merge it alone with Merge now.`
+        ? `The fast track is not available here, because nothing merges by itself in this project (mergeBatchStart is manual). Once the repair is ready, tell the user. When the user asks for it, merge the repair alone with worktrees.mergeNow, and the paused batch goes on.`
         : undefined,
     `Name the session with worktrees.assignQueueRepair {sessionId}, so that the user sees who repairs it and Cake tells you if it ends without a repair.`,
-    `Once the repair is on ${targetBranch}, the batch goes on by itself. Do not restart it. Only if the failure was a fluke, ${manual ? "tell the user that the batch can start again" : "call worktrees.restartMergeQueue {}"}.`,
+    `Once the repair is on ${targetBranch}, the batch goes on by itself. Do not restart it. Only if the failure was a fluke, call worktrees.restartMergeQueue {}${manual ? ", when the user asks for it" : ""}.`,
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -49,7 +49,7 @@ const BatchField = observer(function BatchField({
   );
 });
 
-/** When batches of this project start by themselves, or that only the user starts them. */
+/** When batches of this project start by themselves, or that none does. */
 export const MergeBatchStartControl = observer(function MergeBatchStartControl({
   projectPath,
 }: {

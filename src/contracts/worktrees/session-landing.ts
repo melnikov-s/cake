@@ -9,7 +9,7 @@ export const SessionLanding = Schema.Struct({
   state: Schema.Literals([
     /** Cake lands it without the user, or Project Chat holds it. */
     "underway",
-    /** In the merge queue of a project where only the user starts batches. */
+    /** In the merge queue of a project where no batch starts by itself. */
     "waits-for-start",
     /** In the merge queue, and nothing merges it until somebody acts. */
     "stopped",

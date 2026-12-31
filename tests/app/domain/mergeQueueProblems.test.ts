@@ -236,7 +236,7 @@ describe("what a stop means and what happens next", () => {
       "project-chat",
       "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
     ],
-    ["user", "Only you start batches in this project, so start the queue again."],
+    ["user", "No batch starts by itself in this project, so start the queue again."],
     ["manager", "The merge manager decides when it starts again, or you start it yourself."],
     ["timer", "The queue starts again by itself, together with work that joined later."],
     ["whoever-wants", "It waits until you or Project Chat start the queue again."],
@@ -252,7 +252,7 @@ describe("what a stop means and what happens next", () => {
 
   it("names the session that repairs it", () => {
     expect(next({ fix: "Repair it." }, "user", ["Fix main"])).toBe(
-      "“Fix main” is repairing this. Only you start batches in this project, so start the queue again after that.",
+      "“Fix main” is repairing this. No batch starts by itself in this project, so start the queue again after that.",
     );
     expect(next({ fix: "Repair it." }, "project-chat", [])).toBe(
       "Repair it. Project Chat is told about this and can have that done and start the queue again. You don’t have to do anything.",

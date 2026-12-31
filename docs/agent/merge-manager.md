@@ -6,7 +6,7 @@ Without a merge manager the queue follows its usual start rules.
 
 ## Set one up
 
-1. The project merges with Cake, has a check command (`mergeCheckCommand`), and [batches start](auto-merge.md#when-batches-start) automatically. With When I start it, the merge manager can review, hold and send back, but only the user starts a batch.
+1. The project merges with Cake, has a check command (`mergeCheckCommand`), and [batches start](auto-merge.md#when-batches-start) automatically. With When I start it, the merge manager reviews, holds and sends back by itself, and starts a batch when the user asks for it.
 2. Start a session in the project for this job only. Write its first message from the sample below.
 3. The user opens Project settings, Merge queue, Merge manager, and chooses that session. This is a permission, so no tool can set it. `project.settings.get` shows it as `mergeManagerSessionId`.
 4. Choosing the session does not wake it. It acts only when it gets a message, so the first message asks for a repeating check-in: the session schedules its instructions to itself with `sessions.schedule`. Check that it did. Without a check-in, finished work waits until somebody writes to the session. To change the instructions, tell the session. It cancels the old check-in and schedules the new text.
@@ -15,7 +15,7 @@ To stop, choose "None" and cancel the check-in. Automatic batches can then start
 
 ## What changes in the queue
 
-- Cake does not start batches by itself in this project. The trigger and maximum wait do not apply. Other projects on the same repository keep theirs. The user can still start a batch in the merge queue, or [merge now](auto-merge.md#merging-now-without-the-complete-check) without the complete check. The merge manager cannot.
+- Cake does not start batches by itself in this project. The trigger and maximum wait do not apply. Other projects on the same repository keep theirs. The user can still start a batch in the merge queue, or [merge now](auto-merge.md#merging-now-without-the-complete-check) without the complete check. The merge manager does the latter only when the user asks it to.
 - If an automatic batch or one started by the merge manager is running when the user chooses, changes or removes the merge manager, that project's work leaves the batch and waits for whoever decides now. A merge that is already moving the target finishes first.
 - Only the user can change the check command, in Project settings. `project.settings.update` and `projects.settings.update` refuse it for every agent, including the merge manager, and save nothing from that call. Other settings are not affected. A new command makes Cake check again whatever it had not merged yet.
 - Agents can still change `mergeQueueModel`, the model of the sessions that Cake starts for a failed batch. In a managed project only a batch that the user started gets such a session. The model changes neither the check nor who decides what merges, so it is not reserved like the check command.
@@ -39,7 +39,7 @@ To stop, choose "None" and cancel the check-in. Automatic batches can then start
 They refuse every other session, side chats and private workers. Project Chat has the same tools while the project has no merge manager, and can always read `worktrees.mergeQueue`.
 
 - `worktrees.mergeQueue`: finished work with commit, worktree, status, reason and finding, what the queue does now, who works for it, the last batch's result, and the running or else the last batch with its last check. `{history: true}` lists the latest batches, and `{batchId}` returns all of one with its checks and failed tests.
-- `worktrees.startMergeBatch {sessions: [{sessionId, commit}]}`: starts exactly these, or nothing. `commit` is the full ID from `worktrees.mergeQueue`. It is refused if one of them has a newer commit, left the queue, is still working or already merged, or if a batch is running or about to start in this repository. The merge manager's own work and that of its family is refused too.
+- `worktrees.startMergeBatch {sessions: [{sessionId, commit}]}`: starts exactly these, or nothing. `commit` is the full ID from `worktrees.mergeQueue`. It is refused if one of them has a newer commit, left the queue, is still working or already merged, or if a batch is about to start in this repository. While one runs, this chooses the next one, except with `repair`. The merge manager's own work and that of its family is refused too.
 - `worktrees.addToMergeBatch {batchId, sessions: [{sessionId, commit}]}`: [adds reviewed work to the batch that runs](auto-merge.md#adding-work-to-the-running-batch), which then checks again. No stop and new start is needed. Refused for a batch with your own `repair`.
 - `worktrees.runMergeCommand {sessions, command}`: manager only. Pass `[]` for the target or a selection of reviewed commits. Cake runs the command in a disposable checkout with project setup, then messages the result. This is not a sandbox: use relative paths and leave shared files, dependencies and Git refs alone. It cannot approve a merge.
 - For a batch integration fix, add `repair: {target, patch, reason}` to `worktrees.startMergeBatch`. Use the full target SHA, a repository-relative unified Git diff and a short explanation. Choose all or some commits from one failed manager check. Cake applies a separate repair commit after replay, then checks the entire result. A moved target or missing member stops the repair. The sessions keep their own commits and receipts. A failed repair does not carry over: supply the full patch again.
@@ -47,7 +47,8 @@ They refuse every other session, side chats and private workers. Project Chat ha
 - `worktrees.requestCorrection {sessionId, commit, instructions}`: takes work out of the queue and prompts its session with the instructions and any conflict finding. Include relevant check output in the note. The corrected commit joins the queue again.
 - `worktrees.holdMergeWork {sessionIds, held, reason?}`: keeps work in its place but out of every batch, or releases it. The user sees the reason, one short line, on the session and in the merge queue. Call it again to change the reason.
 - `worktrees.stopMergeBatch {}`: ends the running check. Refused if the batch also has work of another project.
-- `worktrees.setMergeBatchStart {start: "manual"}`: from then on only the user starts batches.
+- `worktrees.setMergeBatchStart {start}`: `manual` or `automatic`, when the user asks for it. With `manual`, start a batch only when the user asks for it.
+- `worktrees.mergeNow`: [merges without the complete check](auto-merge.md#merging-now-without-the-complete-check), only when the user asks for exactly that in this session.
 - `worktrees.assignQueueRepair {sessionId}`: shows the user which session repairs a stopped queue. Set `repairTarget: true` for target work. Arrange that work in a separate session through Project Chat, outside the manager’s family.
 
 The result of a batch comes to the merge manager as a message. Do not poll. For a failed check it includes the command, output, timing, session changes and other waiting work. Project Chat is not asked to act on the same failure. Only the merge manager, or the user, starts the next batch.

@@ -21,6 +21,11 @@ const starters = {
   "project-chat": "Started by Project Chat",
   manager: "Started by the merge manager",
 } satisfies Record<MergeBatchRecord["startedBy"], string>;
+const askedIn = {
+  user: "",
+  "project-chat": ", in Project Chat",
+  manager: ", in the merge manager’s session",
+} satisfies Record<NonNullable<MergeBatchRecord["mergedNow"]>["by"], string>;
 const outcomes = { merged: "Merged", returned: "Sent back", left: "Not merged" };
 
 const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeBatchRecord }) {
@@ -51,7 +56,7 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
           {batch.mergedNow && (
             <section aria-label="Merged now" className="grid gap-1 text-xs">
               <h3 className="font-medium">
-                {`You chose to merge ${mergedUnchecked(batch) ? "without the complete check" : "work on hold"}${batch.mergedNow.by === "project-chat" ? ", in Project Chat" : ""}`}
+                {`You chose to merge ${mergedUnchecked(batch) ? "without the complete check" : "work on hold"}${askedIn[batch.mergedNow.by]}`}
               </h3>
               {batch.combined?.steps.length === 0 && <p>The project had no check command.</p>}
               <MergeCheckSkipped steps={batch.mergedNow.skipped} />

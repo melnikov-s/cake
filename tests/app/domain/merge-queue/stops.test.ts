@@ -53,6 +53,7 @@ const readQueue = Effect.fn("readQueue")(function* (cake: Cake, root: string) {
       hold: unused,
       setBatchStart: unused,
       assignRepair: unused,
+      mergeNow: unused,
     }),
   );
   const { json } = yield* Effect.promise(() =>
@@ -192,7 +193,7 @@ it("stops without blame when the Mac sleeps during every repeat, and merges afte
   expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
 });
 
-it("tells Project Chat of a stop while only the user starts batches, and lets no one else go on", async () => {
+it("starts nothing again by itself after a stop while batches start manually, until Project Chat does", async () => {
   const project = setup();
   project.commit("Break main", { "shared.txt": "BROKEN\n" });
   await project.start((cake) =>
@@ -203,19 +204,27 @@ it("tells Project Chat of a stop while only the user starts batches, and lets no
       yield* setEnabled(project.root, false);
       yield* cake.pass;
       expect(yield* cake.stuck).toEqual(["alpha"]);
-      const refused = yield* cake.restart.pipe(Effect.flip);
-      expect(refused.message).toContain("only the user starts batches");
       const before = project.checks().length;
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      project.commit("Repair main", { "shared.txt": "repaired\n" });
       yield* cake.pass;
       yield* cake.pass;
       expect(project.checks()).toHaveLength(before);
 
-      yield* setEnabled(project.root, true);
-      yield* cake.pass;
-      expect(yield* cake.notices).toHaveLength(1);
-      expect(yield* cake.stuck).toEqual(["alpha"]);
+      expect(yield* cake.restart).toEqual({ sessionIds: ["alpha"] });
+      yield* cake.until((queue) => queue?.sessions.length === 1 && !queue.activity);
+      expect(yield* cake.notices).toEqual([]);
+      expect((yield* cake.batches)[0]).toMatchObject({
+        startedBy: "project-chat",
+        sessions: [{ sessionId: "alpha", outcome: "merged" }],
+      });
+      // Nobody asked for the work that joined since.
+      for (let round = 0; round < 5; round += 1) yield* cake.pass;
+      expect(yield* cake.request("beta")).toMatchObject({ state: "ready" });
+      expect(yield* why(cake.restart)).toContain("has not stopped");
     }),
   );
+  expect(project.subjects()).toEqual(["Work of alpha", "Repair main", "Break main", "Base"]);
 });
 
 it("tells Project Chat again after a restart of Cake only of a stop that it has not heard of", async () => {

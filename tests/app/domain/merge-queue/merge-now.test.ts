@@ -493,7 +493,7 @@ it("keeps uncommitted files of main when waiting work merges now, and merges onc
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 });
 
-it("lets only the user merge now, also through Project Chat, and no other agent", async () => {
+it("lets the user merge now, also through whoever decides about the queue, and no other agent", async () => {
   const project = setupSteps();
   await project.start((cake) =>
     Effect.gen(function* () {
@@ -509,17 +509,21 @@ it("lets only the user merge now, also through Project Chat, and no other agent"
       const batch = yield* runningBatch(cake);
       for (const sessionId of ["agent", "alpha", "beta"])
         for (const input of [batch, beta])
-          expect(yield* why(cake.as(sessionId).mergeNow(input))).toContain("Only the user");
-      project.manage("manager");
+          expect(yield* why(cake.as(sessionId).mergeNow(input))).toContain(
+            sessionId === "agent"
+              ? "The agent of a batch cannot"
+              : "not the project's merge manager",
+          );
       const chat = cake.as(projectChatSessionId(project.root));
-      for (const input of [batch, beta]) {
-        expect(yield* why(cake.as("manager").mergeNow(input))).toContain("Only the user");
+      project.manage("alpha");
+      for (const input of [batch, { sessions: [yield* cake.reviewed("alpha")] }])
+        expect(yield* why(cake.as("alpha").mergeNow(input))).toContain("its own work");
+      for (const input of [batch, beta])
         expect(yield* why(chat.mergeNow(input))).toContain("as merge manager");
-      }
       project.manage(undefined);
       expect(project.subjects()).toEqual(["Base"]);
 
-      // The user asked for it there, so it also works while only the user starts batches.
+      // It also works while no batch starts by itself.
       yield* chat.mergeNow(batch);
       repairing.open();
       yield* cake.until((queue) => queue?.sessions.length === 1 && !queue.activity);
@@ -530,9 +534,15 @@ it("lets only the user merge now, also through Project Chat, and no other agent"
         startedBy: "project-chat",
         mergedNow: { by: "project-chat" },
       });
+
+      project.manage("manager");
+      yield* cake.join("gamma", { "gamma.txt": "gamma\n" });
+      yield* cake.as("manager").mergeNow({ sessions: [yield* cake.reviewed("gamma")] });
+      yield* cake.until(settled);
+      expect((yield* cake.batches)[0]).toMatchObject({ mergedNow: { by: "manager" } });
     }),
   );
-  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+  expect(project.subjects()).toEqual(["Work of gamma", "Work of beta", "Work of alpha", "Base"]);
 });
 
 /** Two sessions whose batch stops after its agent handed over a repair, which never merged. */
@@ -543,7 +553,7 @@ const stopRepaired = (
   if (how === "the user stopped it") project.holdBuild();
   return project.start((cake) =>
     Effect.gen(function* () {
-      // Then only the user starts something again.
+      // Then nothing starts again by itself.
       yield* setEnabled(project.root, false);
       yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });

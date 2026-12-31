@@ -298,41 +298,45 @@ it("goes on together with the repair if that waits in the queue", async () => {
   );
 });
 
-it("goes on with the user's batch, and starts nothing else, where only the user starts batches", async () => {
-  const project = setupSteps();
-  const chat = projectChatSessionId(project.root);
-  project.commit("Break main", { "shared.txt": "FAILING\n" });
-  await project.start((cake) =>
-    Effect.gen(function* () {
-      yield* setEnabled(project.root, false);
-      pausesBatch(project, cake);
-      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
-      yield* cake.join("other", { "other.txt": "other\n" }, { minutesAgo: 50 });
-      yield* cake.user.start(yield* cake.reviewed("alpha"));
-      yield* cake.until(isPaused);
-      expect((yield* instructions(cake))[0]).toContain("The fast track is not available here");
-      yield* cake.deliver;
+it.each(["the user", "Project Chat"])(
+  "goes on with the batch of %s, and starts nothing else, where no batch starts by itself",
+  async (by) => {
+    const project = setupSteps();
+    const chat = projectChatSessionId(project.root);
+    project.commit("Break main", { "shared.txt": "FAILING\n" });
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* setEnabled(project.root, false);
+        pausesBatch(project, cake);
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.join("other", { "other.txt": "other\n" }, { minutesAgo: 50 });
+        const starter = by === "the user" ? cake.user : cake.as(chat);
+        yield* starter.start(yield* cake.reviewed("alpha"));
+        yield* cake.until(isPaused);
+        expect((yield* instructions(cake))[0]).toContain("The fast track is not available here");
+        yield* cake.deliver;
 
-      yield* cake.startWorker("repair");
-      yield* cake.as(chat).assignRepair("repair");
-      yield* cake.wait(minute);
-      yield* cake.join("repair", { "shared.txt": "repaired\n" }, { minutesAgo: 0 });
-      yield* passes(cake);
-      // Nobody else can start it, so the user has to hear of it.
-      expect((yield* instructions(cake)).join()).toContain("left no repair on main");
-      expect((yield* cake.pass)?.paused?.detail).toContain("only the user starts batches");
-      expect(yield* cake.batches).toHaveLength(1);
+        yield* cake.startWorker("repair");
+        yield* cake.as(chat).assignRepair("repair");
+        yield* cake.wait(minute);
+        yield* cake.join("repair", { "shared.txt": "repaired\n" }, { minutesAgo: 0 });
+        yield* passes(cake);
+        // It does not start by itself, so somebody has to hear of it.
+        expect((yield* instructions(cake)).join()).toContain("left no repair on main");
+        expect((yield* cake.pass)?.paused?.detail).toContain("no batch starts by itself");
+        expect(yield* cake.batches).toHaveLength(1);
 
-      const { commit } = yield* cake.reviewed("repair");
-      yield* cake.user.mergeNow({ sessions: [{ sessionId: "repair", commit }] });
-      yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
-      expect(yield* cake.paused).toEqual([]);
-      yield* passes(cake);
-      expect(yield* cake.request("other")).toMatchObject({ state: "ready" });
-    }),
-  );
-  expect(project.subjects()).toEqual(["Work of alpha", "Work of repair", "Break main", "Base"]);
-});
+        const { commit } = yield* cake.reviewed("repair");
+        yield* starter.mergeNow({ sessions: [{ sessionId: "repair", commit }] });
+        yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
+        expect(yield* cake.paused).toEqual([]);
+        yield* passes(cake);
+        expect(yield* cake.request("other")).toMatchObject({ state: "ready" });
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of alpha", "Work of repair", "Break main", "Base"]);
+  },
+);
 
 it.each(["Project Chat", "the user"])(
   "starts a paused batch again when %s wants that",

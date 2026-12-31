@@ -71,7 +71,7 @@ export const managedRemovalProblem = (
     ? "Nothing was removed. While this project has a merge manager, only the user can remove it: right-click the project in the sidebar, Remove Project…. Ask the user to do that."
     : undefined;
 
-/** Finished work joins the queue either way. This only decides who may start a batch with it. */
+/** Finished work joins the queue either way. With `manual`, no batch starts by itself. */
 export const batchStartOf = (project: ProjectRecord | undefined): MergeBatchStart =>
   project?.autoMergeEnabled ? "automatic" : "manual";
 
@@ -87,7 +87,7 @@ export const fastTrackProblem = (project: ProjectRecord | undefined) => {
     return `The user chose session ${project.mergeManagerSessionId} as merge manager, which decides what merges.`;
   if (batchStartOf(project) === "manual")
     return hasMergeQueue(project)
-      ? "Only the user starts merges in this project (mergeBatchStart is manual)."
+      ? "Nothing merges by itself in this project while batches start manually (mergeBatchStart is manual), also not on the fast track. The work waits in the merge queue until somebody starts a batch with it or merges it now."
       : "The project's Auto-merge setting is off.";
   return undefined;
 };
@@ -113,6 +113,6 @@ export const mayGoOnWith = (starter: MergeStarter | undefined, { managerSessionI
   (starter.by === "user" ||
     (starter.by === "manager" ? starter.managerSessionId : undefined) === managerSessionId);
 
-/** Whether it may start one. Only the user starts batches of a project that waits for the user. */
+/** Whether it may start one. Only the timer needs a project whose batches start by themselves. */
 export const mayStartWith = (starter: MergeStarter | undefined, rules: BatchRules) =>
-  mayGoOnWith(starter, rules) && (starter?.by === "user" || rules.batchStart === "automatic");
+  mayGoOnWith(starter, rules) && (starter?.by !== "timer" || rules.batchStart === "automatic");

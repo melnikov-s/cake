@@ -103,9 +103,6 @@ it("refuses everyone but the chosen session, and that session's own work", async
       expect(yield* refusal(manager.start({ ...beta, sessionId: "nobody" }))).toContain(
         "has not declared readiness",
       );
-      project.autoMerge(false);
-      expect(yield* refusal(manager.start(beta))).toContain("only the user starts batches");
-      project.autoMerge(true);
       project.configure({ mergeCheckCommand: "" });
       expect(yield* refusal(manager.start(beta))).toContain("no check command");
       project.manage(undefined);
@@ -311,7 +308,7 @@ it("stops the timer's batch when the user chooses a manager, and the manager's w
       yield* cake.until(() => project.checks().length === 2);
       expect(
         (yield* Effect.flip(cake.as("manager").start(yield* cake.reviewed("alpha")))).message,
-      ).toContain("a batch is running");
+      ).toContain("in the running batch");
       project.manage(undefined);
       // The timer takes over, in a batch of its own.
       yield* cake.until(() => project.checks().length === 3);

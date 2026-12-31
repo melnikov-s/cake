@@ -159,7 +159,7 @@ describe("while finished work of a to-do lands", () => {
   });
 
   it.each([
-    ["waits-for-start", undefined, "only you start batches"],
+    ["waits-for-start", undefined, "no batch starts by itself"],
     ["stopped", undefined, "its merge batch was stopped"],
     ["stopped", "main fails its check", "the merge queue stopped: main fails its check."],
     ["unmerged", undefined, "Cake does not merge it by itself"],

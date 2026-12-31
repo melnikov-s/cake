@@ -207,7 +207,7 @@ export interface MergeBatchResult extends Schema.Schema.Type<typeof MergeBatchRe
 
 export const ManagedMergeQueue = Schema.Struct({
   projectPath: Schema.String,
-  /** `manual`: only the user starts batches. */
+  /** `manual`: no batch starts by itself. */
   batchStart: MergeBatchStart,
   checkCommand: Schema.String,
   sessions: Schema.Array(
@@ -225,6 +225,8 @@ export const ManagedMergeQueue = Schema.Struct({
         "failed",
       ]),
       reason: Schema.optionalKey(Schema.String),
+      /** Who holds it in the queue. Absent for a landing hold of Project Chat. */
+      heldBy: Schema.optionalKey(Schema.Literals(["user", "agent"])),
       commit: Schema.String,
       worktreePath: Schema.String,
       baseBranch: Schema.String,
@@ -253,10 +255,8 @@ export const ManagedMergeQueue = Schema.Struct({
     }),
   ),
   lastBatch: Schema.optionalKey(MergeBatchResult),
-  /** Whether the calling session may decide, or why not. */
+  /** Whether the calling session may decide. */
   decides: Schema.Boolean,
-  /** Whether it may also start a batch. */
-  mayStart: Schema.Boolean,
   stopped: MergeQueue.fields.stopped,
   /** Who works for this queue, and who still works on something that joins it. */
   work: Schema.optionalKey(MergeQueueWork),
@@ -285,4 +285,5 @@ export interface MergeQueueControl {
   hold(input: HoldMergeWorkInput): Promise<void>;
   setBatchStart(input: SetMergeBatchStartInput): Promise<void>;
   assignRepair(input: AssignQueueRepairInput): Promise<void>;
+  mergeNow(input: MergeNowInput): Promise<MergeNowResult>;
 }

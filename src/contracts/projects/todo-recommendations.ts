@@ -192,7 +192,7 @@ function landingAdvice({ state, problem }: SessionLanding) {
   switch (state) {
     case "waits-for-start":
       return {
-        reason: "Its finished work waits in the merge queue, and only you start batches.",
+        reason: "Its finished work waits in the merge queue, and no batch starts by itself.",
         nextStep: "Start a batch in the merge queue.",
       };
     case "stopped":

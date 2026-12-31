@@ -214,7 +214,7 @@ export const MergeBatchRecord = Schema.Struct({
   mergedNow: Schema.optionalKey(
     Schema.Struct({
       /** Where the user asked for it. */
-      by: Schema.Literals(["user", "project-chat"]),
+      by: Schema.Literals(["user", "project-chat", "manager"]),
       /** Empty if the project has no check command, or if every step had passed. */
       skipped: Schema.Array(SkippedStep),
       /** Holds that the user overrode. */

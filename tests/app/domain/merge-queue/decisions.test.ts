@@ -131,9 +131,10 @@ it("keeps held work out of batches, also a running one and after a restart, unti
       yield* cake.startNow;
       for (let round = 0; round < 5; round += 1) yield* cake.pass;
       expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+      expect(yield* why(cake.as("beta").hold(["alpha"], false))).toContain("not the project's");
       const chat = cake.as(projectChatSessionId(project.root));
-      expect(yield* why(chat.hold(["alpha"], false))).toContain("only the user can release it");
-      yield* cake.user.hold(["alpha"], false);
+      expect((yield* chat.inspect).sessions).toMatchObject([{ status: "held", heldBy: "user" }]);
+      yield* chat.hold(["alpha"], false);
       yield* cake.until(settled);
     }),
   );
@@ -264,9 +265,7 @@ it("keeps the reason of a hold with it, also after a restart, until it is releas
         { sessionId: "alpha", inBatch: false },
       ]);
       yield* cake.user.hold(["alpha"], true);
-      expect(yield* why(chat.hold(["alpha"], true, reason))).toContain(
-        "only the user can give the reason",
-      );
+      expect(yield* why(chat.hold(["alpha"], true, reason))).toContain("the reason is the user's");
       expect((yield* cake.until(held(true)))?.sessions).toEqual([session]);
     }),
   );
@@ -358,7 +357,7 @@ it("sends selected work back with a note, and checks the rest of the running bat
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 });
 
-it("lets Project Chat run the queue without a merge manager, and never start one for the user", async () => {
+it("lets Project Chat pause the queue, start a batch meanwhile and let it go on, unless there is a merge manager", async () => {
   const project = setup();
   await project.start((cake) =>
     Effect.gen(function* () {
@@ -371,7 +370,6 @@ it("lets Project Chat run the queue without a merge manager, and never start one
       expect(yield* chat.inspect).toMatchObject({
         batchStart: "automatic",
         decides: true,
-        mayStart: true,
       });
       yield* chat.start(yield* cake.reviewed("alpha"));
       yield* cake.until((item) => item?.sessions.length === 2 && item.activity === undefined);
@@ -382,25 +380,110 @@ it("lets Project Chat run the queue without a merge manager, and never start one
 
       yield* chat.setBatchStart("manual");
       const beta = yield* cake.reviewed("beta");
-      expect(yield* why(chat.setBatchStart("automatic"))).toContain("Only the user");
-      expect(yield* why(chat.start(beta))).toContain("only the user starts batches");
-      expect(yield* chat.inspect).toMatchObject({
-        batchStart: "manual",
-        decides: true,
-        mayStart: false,
-        batches: [{ startedBy: "project-chat" }],
-      });
-      // A merge manager does not change that, and then Project Chat only looks.
-      project.manage("manager");
-      expect(yield* why(cake.as("manager").start(beta))).toContain("only the user starts batches");
-      expect(yield* chat.inspect).toMatchObject({ decides: false });
-      for (const call of [chat.stop, chat.hold(["beta"], true), chat.correct(beta, "Change it")])
-        expect(yield* why(call)).toContain("as merge manager");
-      yield* cake.user.start(beta);
+      expect(yield* chat.inspect).toMatchObject({ batchStart: "manual", decides: true });
+      for (const outsider of ["beta", "worker"])
+        for (const start of ["automatic", "manual"] as const)
+          expect(yield* why(cake.as(outsider).setBatchStart(start))).toContain(
+            "not the project's merge manager",
+          );
+      expect(yield* why(cake.as("worker").start(beta))).toContain(
+        "not the project's merge manager",
+      );
+      yield* chat.start(beta);
       yield* cake.until(settled);
+
+      yield* cake.join("delta", { "delta.txt": "delta\n" });
+      for (let round = 0; round < 5; round += 1) yield* cake.pass;
+      expect(project.checks()).toHaveLength(2);
+      yield* chat.setBatchStart("automatic");
+      expect(yield* chat.inspect).toMatchObject({ batchStart: "automatic" });
+      yield* cake.until(settled);
+      expect((yield* cake.batches)[0]).toMatchObject({ startedBy: "timer" });
+
+      // With a merge manager, Project Chat only looks.
+      yield* chat.setBatchStart("manual");
+      project.manage("manager");
+      yield* cake.join("epsilon", { "epsilon.txt": "epsilon\n" });
+      const epsilon = yield* cake.reviewed("epsilon");
+      expect(yield* chat.inspect).toMatchObject({ decides: false });
+      for (const call of [
+        chat.stop,
+        chat.start(epsilon),
+        chat.setBatchStart("automatic"),
+        chat.hold(["epsilon"], true),
+        chat.correct(epsilon, "Change it"),
+      ])
+        expect(yield* why(call)).toContain("as merge manager");
+      const manager = cake.as("manager");
+      yield* manager.start(epsilon);
+      yield* cake.until(settled);
+      yield* manager.setBatchStart("automatic");
+      expect(yield* manager.inspect).toMatchObject({ batchStart: "automatic" });
     }),
   );
-  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+  expect(project.subjects()).toEqual([
+    "Work of epsilon",
+    "Work of delta",
+    "Work of beta",
+    "Work of alpha",
+    "Base",
+  ]);
+});
+
+it("lets Project Chat choose the next batch while one runs, and the user choose another", async () => {
+  const project = setup();
+  project.hold();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.startWorker("worker");
+      const chat = cake.as(projectChatSessionId(project.root));
+      yield* chat.setBatchStart("manual");
+      for (const name of ["alpha", "beta", "gamma", "delta"])
+        yield* cake.join(name, { [`${name}.txt`]: `${name}\n` }, fresh);
+      const alpha = yield* cake.reviewed("alpha");
+      const beta = yield* cake.reviewed("beta");
+      const gamma = yield* cake.reviewed("gamma");
+      yield* chat.start(alpha);
+      yield* cake.until(() => project.checks().length === 1);
+      expect(yield* why(chat.start(alpha, beta))).toContain("in the running batch");
+
+      const chosen = Effect.map(cake.pass, (queue) =>
+        queue?.sessions.flatMap((item) => (item.chosen ? [item.sessionId] : [])),
+      );
+      yield* chat.start(beta);
+      expect(yield* chosen).toEqual(["beta"]);
+      yield* chat.start(beta, gamma);
+      expect(yield* chosen).toEqual(["beta", "gamma"]);
+      yield* cake.user.start(gamma);
+      expect(yield* chosen).toEqual(["gamma"]);
+      expect(yield* why(chat.start(beta))).toContain("the user chose the next batch");
+
+      project.release();
+      yield* cake.until((queue) => queue?.sessions.length === 2 && !queue.activity);
+      for (let round = 0; round < 5; round += 1) yield* cake.pass;
+      expect((yield* cake.batches).map(({ startedBy }) => startedBy)).toEqual([
+        "user",
+        "project-chat",
+      ]);
+      // Work on hold can go back too.
+      yield* cake.user.hold(["delta"], true);
+      yield* chat.correct(yield* cake.reviewed("delta"), "Test it.");
+      expect(project.prompts).toMatchObject([{ sessionId: "delta" }]);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of gamma", "Work of alpha", "Base"]);
+});
+
+it("leaves the Auto-merge switch of a project without a queue to the user", async () => {
+  const project = setup({ mergeCheckCommand: "" });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const chat = cake.as(projectChatSessionId(project.root));
+      yield* chat.setBatchStart("manual");
+      expect(yield* why(chat.setBatchStart("automatic"))).toContain("has no merge queue");
+      expect(yield* chat.inspect).toMatchObject({ batchStart: "manual" });
+    }),
+  );
 });
 
 it("tells finished work that Cake lands or somebody holds from work that waits for the user", async () => {

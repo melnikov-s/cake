@@ -1045,7 +1045,7 @@ Combining and checking never hold it.
 still lands by itself. `delegatedStalls` asks it for a next step. The suggested to-do asks it, for the
 sessions that open to-dos link, whether the user has anything to do; windows get that as
 `LandingsChanged` of the project catalog. `waitsForUser` in the coordinator state has the queued work
-that only the user starts, which is a next step for the first and the user's turn for the second.
+that waits until somebody starts it, which is a next step for the first and the user's turn for the second.
 
 Every pass derives which queued work nothing will merge until somebody acts. `stoppedWork` in the
 coordinator state holds those sessions. `delegatedStalls` does not count them as landing. It takes
@@ -1066,7 +1066,8 @@ reached a target branch without a full check, for the history, the agent and tha
 
 `mergeQueue.restart` forgets the stopped batch and its notice, and marks its work as `restarted`, so
 that the next pass starts it without waiting for workers or the deadline. It still starts as a timer's batch, so
-a merge manager, batches that only the user starts and every check still apply.
+a merge manager and every check still apply. While batches start manually, no timer runs, so it puts the
+stopped work into `selected` as Project Chat's choice instead.
 
 A landing hold is `landingHold` of the launch in `SessionFamilyStorage`, and nothing else stores it.
 `autoMerge.runPass` leaves a held declaration `ready`, or lets it join the merge queue, where
@@ -1157,8 +1158,9 @@ RPC `managedWorktrees.setMergeManager` writes it.
 [`mergeManager`](../../src/domain/worktrees/mergeManager.ts) binds the three operations to the session
 of the runtime that calls them and compares it with the project record on every call. It never runs
 Git. It puts a `selected` set of declarations into the repository's `MergeBatchState`, in one update
-that fails if anything else runs or is about to, and `mergeQueue.runPass`, the only starter of
-workers, picks it up.
+that fails if another batch is about to start, and `mergeQueue.runPass`, the only starter of
+workers, picks it up once no batch runs. The user can replace a choice that waits behind a running
+batch, and an agent only its own.
 
 Every batch carries its `BatchStarter`. `mayStartWith` compares that with the project's current merge
 manager wherever eligibility is read: when a batch begins, every second during a check, and right

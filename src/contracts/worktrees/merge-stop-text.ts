@@ -71,7 +71,7 @@ export function mergeStopText(
     if (restart === "timer")
       return "The queue starts again by itself, together with work that joined later.";
     if (restart === "user")
-      return `Only you start batches in this project, so start the queue again${first ? " after that" : ""}.`;
+      return `No batch starts by itself in this project, so start the queue again${first ? " after that" : ""}.`;
     if (restart === "manager")
       return `${first ? "Then the" : "The"} merge manager decides when it starts again, or you start it yourself.`;
     if (restart === "whoever-wants")

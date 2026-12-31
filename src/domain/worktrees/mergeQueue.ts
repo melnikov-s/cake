@@ -701,7 +701,7 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
       restart,
     });
     const goOn = {
-      user: "In this project only the user starts batches. Once the cause is gone, tell the user that the queue can go on.",
+      user: "In this project no batch starts by itself (mergeBatchStart is manual). Once the cause is gone, tell the user that the queue can go on, and call worktrees.restartMergeQueue {} when the user asks for it.",
       manager:
         "This project has a merge manager: once the cause is gone, it starts the next batch, or the user does.",
       "project-chat":
@@ -3217,7 +3217,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           }
         : undefined;
     };
-    /** Why no batch takes this work until the user starts one. Undefined if one has it or will. */
+    /** Why no batch takes this work until somebody starts one. Undefined if one has it or will. */
     const userWait = ({ request, standing }: (typeof wanted)[number]) => {
       const id = operationIdOf(request);
       if (
@@ -3416,8 +3416,8 @@ export const startNow = Effect.fn("MergeQueue.startNow")(function* (projectPath:
   yield* updateBatch(yield* repositoryOf(projectPath), ({ selected, ...state }) => ({
     ...state,
     startNow: true,
-    // Everything includes what the user chose before.
-    ...(selected && selected.by !== "user" ? { selected } : null),
+    // Everything includes what was chosen before, unless an agent's choice is just starting.
+    ...(selected && selected.by !== "user" && !state.running ? { selected } : null),
   }));
 });
 
@@ -3425,21 +3425,19 @@ const refuseRestart = (message: string) =>
   new WorktreeLandingError({ operation: "restartMergeQueue", message });
 /**
  * Project Chat's answer to a stop: the stopped work starts again, without waiting for other workers.
- * Unlike the user's start, it decides nothing for the user or for a merge manager.
+ * Unlike the user's start, it decides nothing for a merge manager. While batches start manually, it
+ * starts only that work, because no timer takes the rest along.
  */
 export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: string) {
   const project = (yield* ApplicationState)
     .snapshot()
     .projects.find((item) => item.path === projectPath);
   if (!project) return yield* refuseRestart("The project is not registered.");
-  if (batchStartOf(project) === "manual")
-    return yield* refuseRestart(
-      "In this project only the user starts batches (mergeBatchStart is manual). Tell the user that the queue can go on.",
-    );
   if (project.mergeManagerSessionId !== undefined)
     return yield* refuseRestart(
       "This project has a merge manager, which decides what merges and when. Only it, or the user, can start the next batch.",
     );
+  const manual = batchStartOf(project) === "manual";
   const storage = yield* SessionFamilyStorage;
   const repository = yield* repositoryOf(projectPath);
   const queued = ((yield* storage.state()).autoMergeRequests ?? []).filter(
@@ -3459,11 +3457,12 @@ export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: s
     (yield* WorktreeLandingCoordinator).state,
     (state) => {
       const batch = state.mergeBatches?.get(repository);
-      const requests = batch?.running
-        ? []
-        : queued.filter(
-            (item) => batch?.stopped?.requestIds.has(operationIdOf(item)) || isPaused(item),
-          );
+      const requests =
+        batch?.running || (manual && (batch?.selected || batch?.startNow))
+          ? []
+          : queued.filter(
+              (item) => batch?.stopped?.requestIds.has(operationIdOf(item)) || isPaused(item),
+            );
       return [
         requests,
         requests.length
@@ -3471,7 +3470,15 @@ export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: s
               ...state,
               mergeBatches: new Map(state.mergeBatches).set(repository, {
                 ...Struct.omit(batch ?? {}, ["stopped"]),
-                restarted: new Set(requests.map(operationIdOf)),
+                ...(manual
+                  ? {
+                      selected: {
+                        by: "project-chat" as const,
+                        batchId: crypto.randomUUID(),
+                        requestIds: new Set(requests.map(operationIdOf)),
+                      },
+                    }
+                  : { restarted: new Set(requests.map(operationIdOf)) }),
               }),
             }
           : state,

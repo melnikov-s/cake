@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
   alive,
@@ -217,6 +217,72 @@ it(
     await project.resolved("Alpha", "Beta");
     // The other worker is not ready, so there is nothing left in the queue.
     await screen.findByRole("button", { name: "Merge queue: Nothing is waiting" });
+  },
+  limit,
+);
+
+it(
+  "lets Project Chat pause the queue, start a batch meanwhile and let it go on, and the open view follows",
+  async () => {
+    const project = await startProject();
+    const { user } = project.cake;
+    await project.configure();
+    /** The view stays open beside its settings while Project Chat works. */
+    const startsBatches = async () => {
+      const button = (await project.openQueue()).getByRole("button", { name: "Settings" });
+      await user.click(button);
+      const settings = within(screen.getByRole("dialog", { name: "Merge queue settings" }));
+      const pressed = ["Automatically", "When I start it"].filter(
+        (name) => settings.getByRole("button", { name }).getAttribute("aria-pressed") === "true",
+      );
+      await user.click(button);
+      return pressed;
+    };
+    const setStart = (start: string) => cakeCall("worktrees.setMergeBatchStart", { start });
+    const inspect = cakeCall("worktrees.mergeQueue");
+    const waiting = async () => {
+      const [facts] = await project.ask(inspect);
+      const { sessions, batchStart } = JSON.parse(facts!) as {
+        batchStart: string;
+        sessions: { sessionId: string; commit: string; title: string }[];
+      };
+      return {
+        batchStart,
+        sessions: sessions.map(({ sessionId, commit: head }) => ({ sessionId, commit: head })),
+      };
+    };
+    expect(await startsBatches()).toEqual(["Automatically"]);
+
+    const [paused] = await project.ask(setStart("manual"));
+    expect(JSON.parse(paused!)).toEqual({ accepted: true });
+    await eventually(async () => expect(await startsBatches()).toEqual(["When I start it"]));
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(30);
+    await project.settle();
+    expect(project.checks()).toEqual([]);
+    const [refused] = await project.askSession("Alpha", setStart("automatic"));
+    expect(refused).toContain("not the project's merge manager");
+    // Its new turn took the work out of the queue.
+    await project.send("Alpha", ready());
+    await project.queued("Alpha");
+
+    const { batchStart, sessions } = await waiting();
+    expect(batchStart).toBe("manual");
+    project.hold();
+    await project.ask(cakeCall("worktrees.startMergeBatch", { sessions }));
+    await project.checkStarted(1);
+    await eventually(async () => expect(await project.queue()).toMatch(/^Merge queue.*checking/i));
+    await project.release();
+    await project.resolved("Alpha");
+
+    await project.enqueue({ Beta: [commit("beta", "beta")] });
+    project.advance(30);
+    await project.settle();
+    expect(project.checks()).toHaveLength(1);
+    await project.ask(setStart("automatic"));
+    await eventually(async () => expect(await startsBatches()).toEqual(["Automatically"]));
+    await project.resolved("Beta");
+    expect(project.subjects()).toEqual(["Add beta", "Add alpha", "Base"]);
   },
   limit,
 );

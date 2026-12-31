@@ -377,7 +377,7 @@ it("lets a merge that has begun finish without the work, which waits for the nex
   );
 });
 
-it("lets agents add under the rules for starting a batch", async () => {
+it("lets only who decides about the queue add to a batch, also while batches start manually", async () => {
   const project = setupSteps();
   const repairing = gate();
   await project.start((cake) =>
@@ -396,9 +396,6 @@ it("lets agents add under the rules for starting a batch", async () => {
       );
       expect(yield* why(cake.as("beta").add(batchId, beta))).toContain("not the project's merge");
       yield* setEnabled(project.root, false);
-      expect(yield* why(chat.add(batchId, beta))).toContain("mergeBatchStart is manual");
-      expect(yield* queued(cake, "beta")).not.toHaveProperty("adding");
-      yield* setEnabled(project.root, true);
       yield* chat.add(batchId, beta);
       expect(yield* queued(cake, "beta")).toMatchObject({ adding: true });
     }),

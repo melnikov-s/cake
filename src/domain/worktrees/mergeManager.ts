@@ -205,6 +205,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
       continue;
     const operationId = operationIdOf(request);
     const finding = batch?.findings?.get(operationId);
+    const hold = stored.holds.find((item) => item.sessionId === request.sessionId);
     const standing = isQueued(request) ? yield* standingOf(request) : undefined;
     const status = batch?.running?.requestIds.has(operationId)
       ? "in-batch"
@@ -237,6 +238,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
       ...((reason ?? adding ?? notAdded)
         ? { reason: reason ?? adding ?? `Not added to the running batch: ${notAdded}` }
         : null),
+      ...(hold ? { heldBy: hold.by } : null),
       commit: request.commit,
       worktreePath: request.workspacePath,
       baseBranch: record.baseBranch,
@@ -278,9 +280,6 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
       })),
     ...(lastBatch ? { lastBatch } : null),
     decides: readOnly === undefined,
-    mayStart:
-      readOnly === undefined &&
-      (decider.by === "batch-agent" || batchStartOf(project) === "automatic"),
     ...(batch?.stopped && !batch.running ? { stopped: batch.stopped.by ?? "problem" } : null),
     ...(work ? { work } : null),
     batches,
@@ -300,6 +299,7 @@ type ManagerServices = Effect.Services<
     | typeof decisions.holdWork
     | typeof decisions.setBatchStart
     | typeof decisions.assignRepair
+    | typeof decisions.mergeNow
   >
 >;
 
@@ -326,5 +326,6 @@ export const makeMergeQueueControl = (
     setBatchStart: ({ start }) => decide((decider) => decisions.setBatchStart(decider, start)),
     assignRepair: ({ sessionId, repairTarget }) =>
       decide((decider) => decisions.assignRepair(decider, sessionId, repairTarget)),
+    mergeNow: (input) => decide((decider) => decisions.mergeNow(decider, input)),
   };
 };

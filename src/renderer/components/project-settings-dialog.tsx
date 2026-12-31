@@ -124,7 +124,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       {!store.collectsForMinutes && (
                         <p className="text-xs text-muted-foreground">
                           {store.mergeBatchStart === "manual"
-                            ? "Finished sessions join the merge queue. Nothing merges until you start a batch there."
+                            ? "Finished sessions join the merge queue. Nothing merges until you start a batch there or ask for one."
                             : "The merge manager starts batches."}
                         </p>
                       )}

@@ -26,7 +26,8 @@ type LandingWorkerError = ManagedWorktreeError | SessionFamilyStorageError | Wor
 
 /** The user merges without the complete check, onto exactly this commit of the target. */
 export interface MergeNow {
-  readonly by: "user" | "project-chat";
+  /** Where the user asked for it. */
+  readonly by: "user" | "project-chat" | "manager";
   readonly target: string;
   /** Sessions that merge although they are on hold. */
   readonly heldSessionIds: ReadonlyArray<string>;
@@ -193,7 +194,7 @@ export interface WorktreeLandingCoordinatorState {
   readonly mergeQueues?: ReadonlyArray<MergeQueue>;
   /** Sessions whose queued work nothing will merge until somebody acts, with the reason. */
   readonly stoppedWork?: ReadonlyMap<string, string>;
-  /** Sessions whose queued work only the user starts: always, or because somebody stopped it. */
+  /** Sessions whose queued work waits until somebody starts it: always, or because somebody stopped it. */
   readonly waitsForUser?: ReadonlyMap<string, "waits-for-start" | "stopped">;
   readonly mergeQueueWork?: ReadonlyArray<MergeQueueWork>;
   /** Current-run repair checkpoints keyed by immutable declaration ID. No restart replay. */

@@ -49,8 +49,8 @@ import {
   titleOf,
   type Member,
 } from "./mergeQueue";
+import { hasMergeQueue } from "./mergeQueuePolicy";
 import { repositoryOf } from "./mergeQueueRepository";
-import { batchStartOf } from "./mergeQueuePolicy";
 import { noteTask, repairTask } from "./mergeQueueTasks";
 
 /**
@@ -212,7 +212,7 @@ const reviewedMember = Effect.fn("MergeQueue.reviewedMember")(function* (
     : { problem: standing.reason };
 });
 
-/** Starts exactly what was looked at, or nothing. The user can also choose while a batch runs. */
+/** Starts exactly what was looked at, or nothing. While a batch runs, this chooses the next one. */
 const select = Effect.fn("MergeQueue.select")(function* (
   decider: QueueDecider,
   { sessions, repair, recheck }: StartMergeBatchInput,
@@ -233,10 +233,6 @@ const select = Effect.fn("MergeQueue.select")(function* (
     );
   if ((command !== undefined || repair) && decider.by !== "manager")
     return yield* refuse("Only the project's merge manager can diagnose or repair a batch.");
-  if (command === undefined && decider.by !== "user" && batchStartOf(project) === "manual")
-    return yield* refuse(
-      "Nothing started. In this project only the user starts batches (mergeBatchStart is manual). Tell the user what is ready and which sessions you would merge together. You can still hold work or send it back.",
-    );
   const members: Member[] = [];
   const problems: string[] = [];
   for (const reviewed of sessions) {
@@ -305,14 +301,23 @@ const select = Effect.fn("MergeQueue.select")(function* (
     (state) => {
       const batch = state.mergeBatches?.get(repository) ?? {};
       const byUser = decider.by === "user";
+      const { running, selected: before } = batch;
+      // What waits behind a running batch can still be chosen anew. The user's choice stands.
+      const replaces =
+        before === undefined ||
+        (byUser ? before.by === "user" || running : running && before.by === decider.by);
       const reason =
-        batch.running && !byUser
+        running && (command !== undefined || repair)
           ? "a batch is running in this repository"
-          : batch.selected && !(byUser && batch.selected.by === "user")
-            ? `batch ${batch.selected.batchId} is about to start`
-            : batch.startNow && !byUser
-              ? "the user started a batch"
-              : batch.unfinished?.problem.detail;
+          : running && !byUser && [...chosen.requestIds].some((id) => running.requestIds.has(id))
+            ? "some of this work is in the running batch"
+            : !replaces
+              ? before.by === "user"
+                ? "the user chose the next batch"
+                : `batch ${before.batchId} is about to start`
+              : batch.startNow && !byUser
+                ? "the user started a batch"
+                : batch.unfinished?.problem.detail;
       return reason
         ? [reason, state]
         : [
@@ -350,11 +355,7 @@ export const addToBatch = Effect.fn("MergeQueue.addToBatch")(function* (
   decider: MergeQueueDecider,
   { batchId, sessions }: AddToMergeBatchInput,
 ) {
-  const project = yield* authorizeBeyondBatch(decider);
-  if (decider.by !== "user" && batchStartOf(project) === "manual")
-    return yield* refuse(
-      "Nothing was added. In this project only the user decides what merges together (mergeBatchStart is manual). Tell the user what is ready and which sessions you would add.",
-    );
+  yield* authorizeBeyondBatch(decider);
   const repository = yield* repositoryOf(decider.projectPath);
   const ended =
     "that batch is not running any more, so this work waits for the next one. Look at the queue again";
@@ -734,11 +735,9 @@ export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (
   yield* Effect.logInfo("Merge batch stopped", { repository, by: decider.by });
 });
 
-type UserRequest = Extract<QueueDecider, { by: "user" | "project-chat" }>;
-
 /** Refuses with all that keeps this work from merging, which no confirmation overrides. */
 const refuseObstacles = Effect.fn("MergeQueue.refuseObstacles")(function* (
-  decider: UserRequest,
+  decider: QueueDecider,
   problems: ReadonlyArray<{ readonly sessionId: string; readonly reason: string }>,
 ) {
   if (!problems.length) return;
@@ -769,7 +768,7 @@ const agreedTarget = Effect.fn("MergeQueue.agreedTarget")(function* (
 
 /** The running batch as it stands. It ends its check and its agent, then merges by itself. */
 const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
-  decider: UserRequest,
+  decider: QueueDecider,
   batchId: string,
   target: string | undefined,
   heldSessionIds: ReadonlyArray<string>,
@@ -785,6 +784,12 @@ const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
     autoMergeRequests.filter((item) => before.requestIds.has(operationIdOf(item))),
   );
   const projectPaths = (yield* membersOf).flatMap((item) => item.projectPath ?? []);
+  if (decider.by === "manager")
+    for (const { sessionId } of yield* membersOf)
+      if (yield* isOwnWork(decider.sessionId, sessionId))
+        return yield* refuse(
+          `Nothing changed: ${sessionId} is in this batch, and a merge manager cannot decide about its own work or its family's. The user can, with Merge now in the merge queue.`,
+        );
   if (decider.by !== "user" && projectPaths.some((path) => path !== decider.projectPath))
     return yield* refuse(
       "Nothing changed: the batch also has work of another project, so the user has to choose Merge now in the merge queue.",
@@ -870,7 +875,7 @@ const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
  * has some of it, it goes on without that.
  */
 const mergeChosen = Effect.fn("MergeQueue.mergeChosen")(function* (
-  decider: UserRequest,
+  decider: QueueDecider,
   sessions: ReadonlyArray<ReviewedSession>,
   target: string | undefined,
   heldSessionIds: ReadonlyArray<string>,
@@ -918,7 +923,8 @@ const mergeChosen = Effect.fn("MergeQueue.mergeChosen")(function* (
       const agreed = yield* agreedTarget(first.record.worktreePath, target);
       if (agreed.moved) return agreed.moved;
       const now: NonNullable<MergeBatchState["now"]> = {
-        by: decider.by,
+        // It is the user's wish, so it does not end with the merge manager's role.
+        by: decider.by === "project-chat" ? decider.by : "user",
         batchId: crypto.randomUUID(),
         requestIds: new Set(members.map(({ request }) => operationIdOf(request))),
         mergeNow: { by: decider.by, target: agreed.target, heldSessionIds },
@@ -981,7 +987,8 @@ const mergeChosen = Effect.fn("MergeQueue.mergeChosen")(function* (
 
 /**
  * Merges without the complete check, also what is on hold or waits in a stopped queue. Only the user
- * can want that, here or by asking Project Chat. Everything else that a merge needs stays as it is.
+ * can want that, here or by asking the session that decides about the queue. Everything else that a
+ * merge needs stays as it is.
  */
 export const mergeNow = Effect.fn("MergeQueue.mergeNow")(function* (
   decider: MergeQueueDecider,
@@ -993,9 +1000,9 @@ export const mergeNow = Effect.fn("MergeQueue.mergeNow")(function* (
     ReturnType<typeof authorize> | ReturnType<typeof mergeRunning> | ReturnType<typeof mergeChosen>
   >
 > {
-  if (decider.by !== "user" && decider.by !== "project-chat")
+  if (decider.by === "batch-agent")
     return yield* refuse(
-      "Nothing was merged. Only the user can merge without the complete check: with Merge now in the merge queue, or by asking Project Chat for it.",
+      "Nothing was merged. The agent of a batch cannot merge without the complete check. The user can, with Merge now in the merge queue or by asking the session that decides about the queue.",
     );
   yield* authorize(decider);
   const merge =
@@ -1053,13 +1060,12 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
     const request = yield* requestOf(decider, sessionId);
     if (!request || (held && !isQueued(request))) problems.push(`${sessionId}: not in the queue`);
     else if (
-      (!held || reason !== undefined) &&
+      held &&
+      reason !== undefined &&
       decider.by !== "user" &&
       holds.some((hold) => hold.sessionId === sessionId && hold.by === "user")
     )
-      problems.push(
-        `${sessionId}: the user holds it, so only the user can ${held ? "give the reason" : "release it"}`,
-      );
+      problems.push(`${sessionId}: the user holds it, so the reason is the user's`);
     else if (
       !held &&
       decider.by !== "user" &&
@@ -1124,13 +1130,13 @@ export const returnWork = Effect.fn("MergeQueue.returnWork")(function* (
       [target?.projectPath ?? decider.projectPath],
       Effect.gen(function* () {
         yield* authorize(decider);
-        // The user can also send back what is held.
+        // Also what is held, except in a batch, which held work has left.
         const { member, problem } =
-          decider.by === "user"
-            ? yield* reviewedWork(decider, reviewed).pipe(
+          decider.by === "batch-agent"
+            ? yield* reviewedMember(decider, reviewed)
+            : yield* reviewedWork(decider, reviewed).pipe(
                 Effect.map(({ work, problem }) => ({ member: work, problem })),
-              )
-            : yield* reviewedMember(decider, reviewed);
+              );
         if (!member) return problem ?? "it is not in the queue";
         if (decider.by === "project-chat" && (yield* cameBackUnchanged(member.request)))
           return "The session already got this commit back and declared it again without a change. Read its answer, then start it in a batch, or tell the user why it should not merge";
@@ -1227,18 +1233,16 @@ export const rejectWork = Effect.fn("MergeQueue.rejectWork")(function* (
   });
 });
 
-/**
- * When batches start. Like the Auto-merge switch, only the user can let work merge without being
- * asked. An agent can take that permission back.
- */
+/** When batches start. It is the project's Auto-merge preference, which the user's switch sets too. */
 export const setBatchStart = Effect.fn("MergeQueue.setBatchStart")(function* (
   decider: MergeQueueDecider,
   start: MergeBatchStart,
 ) {
-  yield* authorizeBeyondBatch(decider);
-  if (decider.by !== "user" && start === "automatic")
+  const project = yield* authorizeBeyondBatch(decider);
+  // Without a queue this is the Auto-merge switch, which is the user's.
+  if (decider.by !== "user" && start === "automatic" && !hasMergeQueue(project))
     return yield* refuse(
-      "Nothing changed. Only the user can let batches start automatically: under Merge queue in Sessions, or in Project settings.",
+      "Nothing changed. This project has no merge queue, because it has no check command. Only the user can switch Auto-merge on there.",
     );
   yield* setEnabled(decider.projectPath, start === "automatic").pipe(asRefusal);
 });

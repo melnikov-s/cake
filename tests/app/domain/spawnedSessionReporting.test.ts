@@ -1454,6 +1454,14 @@ it.effect(
           assert.match(yield* set(true), /"ok":false.*outside Cake/);
           yield* change({ settings: withQueue });
           assert.equal(yield* isSet, false);
+          // Then it would only wait, so the answer says that and what merges it.
+          yield* setEnabled(projectPath, false);
+          assert.match(
+            yield* set(true),
+            /"ok":false.*Nothing merges by itself.*until somebody starts a batch with it or merges it now/,
+          );
+          assert.equal(yield* isSet, false);
+          yield* setEnabled(projectPath, true);
           assert.match(yield* set(true), /"ok":true/);
           assert.equal(yield* isSet, true);
           // What the user decides later still wins, and Project Chat can read that.

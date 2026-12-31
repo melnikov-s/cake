@@ -9,6 +9,8 @@ import {
   ManagedMergeQueue,
   RejectMergeWorkInput,
   type MergeQueueControl,
+  MergeNowInput,
+  MergeNowResult,
   RequestCorrectionInput,
   RunMergeCommandInput,
   SetMergeBatchStartInput,
@@ -21,6 +23,8 @@ const deciderOnly =
   "For the session that the user chose as this project's merge manager, or for Project Chat while the user has chosen none; Cake checks that on every call. Agents cannot choose or change the manager: Project settings, Merge queue, Merge manager.";
 const orBatchAgent =
   "Also for the agent that Cake started for a running batch whose check failed (batch agent), for that batch only. Cake's message to it names the batch, the results and what it can do.";
+const whenManual =
+  "While batchStart is manual, no batch starts by itself. Then use this only when the user asks for it, once or as a standing rule. Otherwise say what is ready.";
 const Accepted = Schema.Struct({ accepted: Schema.Literal(true) });
 
 export function createCakeMergeQueueOperations(
@@ -34,8 +38,8 @@ export function createCakeMergeQueueOperations(
       guidance: [
         deciderOnly,
         "Without input: what the queue does now, all of its work, and in batches the running batch, or else the last one, with its last check only. history: true lists the latest batches without their checks. batchId returns all of one batch, with every check. Both leave out sessions, which are only current without input.",
-        "Project Chat can always read this. decides says whether you may also act, and mayStart whether you may start a batch. With batchStart manual only the user can.",
-        "waiting: can start now. held: keeps its place, reason says why it cannot start. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. merging-on-fast-track: skips the queue and merges now. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
+        "Project Chat can always read this. decides says whether you may also act. With batchStart manual no batch starts by itself: start one, or set automatic, when the user asks for it.",
+        "waiting: can start now. held: keeps its place, reason says why it cannot start, and heldBy who holds it in the queue. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. merging-on-fast-track: skips the queue and merges now. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
         "To review, read the changes in worktreePath, for example git diff <baseBranch>...<commit>, and the session's own report with sessions.read. Reading only: never commit, rebase or merge there.",
         "fastTrack: the user or Project Chat put it on the fast track, so the work leaves the queue and merges without its full check once nothing holds it. fastTracked: what merged that way lately, newest first.",
         "nextBatch: what this queue waits for and when it starts at the latest. A free automatic queue starts when nobody else is working toward it, at the ready-session trigger, or at the deadline, whichever comes first. worktrees.startMergeBatch does not wait.",
@@ -68,8 +72,8 @@ export function createCakeMergeQueueOperations(
         "Batch agent: this goes on with your batch, also while batchStart is manual. Name every session that is still in it. To go on without one, first use worktrees.requestCorrection or worktrees.rejectMergeWork. repair: {target, reason, commit} takes a commit of your worktree that you built on the combined commit, or patch as above. Each repair is complete and replaces your one before. Repairs of earlier sessions stay in the batch as long as the work that they need. Only a merge of this batch contains it.",
         "Batch agent: name in repair.sessionIds the sessions without whose work the repair would be wrong or for nothing, for example the one whose change a test has to follow. Cake leaves the repair out while one of them is not in the batch, and keeps it if other work leaves. Without sessionIds it needs every session of the batch.",
         "Batch agent: recheck {commit, steps} lists every step of the check for a commit that this batch checked on the current target. run all: the whole step. run part: command in its place, with the reason why the rest still counts. run keep: nothing, only for a step that passed on that commit, with the reason why your change cannot affect it. The user sees every part and keep in the batch history. Steps that never ran need all.",
-        "Refused while batchStart is manual: then only the user starts batches, and you say what is ready.",
-        "One batch runs at a time in a repository. A second call is refused, not queued.",
+        whenManual,
+        "One batch runs at a time in a repository. While one runs, this chooses the next one, which starts when that ends; calling again replaces your choice. Refused for work in the running batch, and if the user already chose or started the next batch. repair needs a queue where no batch runs. To put work into the running batch, use worktrees.addToMergeBatch.",
         "Do not poll. When the batch ends, a merge manager gets its result as a message. Project Chat finds it in worktrees.mergeQueue.",
       ],
       inputSchema: StartMergeBatchInput,
@@ -101,7 +105,8 @@ export function createCakeMergeQueueOperations(
         "Pass batchId of the batch in worktrees.mergeQueue that runs now, and the waiting sessions that you reviewed, each with its full commit ID. If one of them changed or left, or the batch ended, stops or already merges, nothing is added and the error says why.",
         "It restarts a running check, so the checking time until now is lost. While an agent repairs the batch, its repair stays and the work joins before the next check.",
         "Held work stays out: see notAdded. Work that conflicts with the batch or its repair stays out too, which Cake finds out after this call. It keeps its place for the next batch, and its reason in worktrees.mergeQueue says why. If nothing fits, the check goes on.",
-        "Refused while batchStart is manual: then only the user adds work. Refused if the batch has work of another project. A batch agent cannot use this.",
+        whenManual,
+        "Refused if the batch has work of another project, and for work that the user chose for the next batch. A batch agent cannot use this.",
       ],
       inputSchema: AddToMergeBatchInput,
       outputSchema: AddToMergeBatchResult,
@@ -148,6 +153,7 @@ export function createCakeMergeQueueOperations(
         orBatchAgent,
         "Takes the work out of the queue, also out of a running batch, and prompts its session with your instructions, Cake's finding if there is one, and how to declare readiness again. Do not send the same request with sessions.send.",
         "The corrected work joins the queue as a new commit, so review it again. If the session ends without new readiness, it shows as failed and Project Chat is told.",
+        "Work on hold can go back too, which ends a hold in the queue. If heldBy is user, only when the user asks for it.",
         "Include the relevant check output in your note. Project Chat without a manager cannot return an unchanged commit twice.",
       ],
       inputSchema: RequestCorrectionInput,
@@ -226,7 +232,7 @@ export function createCakeMergeQueueOperations(
         deciderOnly,
         "Held work keeps its place, and no batch takes it. A running batch goes on without it. Its session is not asked for anything; to have it changed, use worktrees.requestCorrection.",
         "Give a short reason, one line of up to 200 characters. The user sees it as On hold: <reason> on the session and in the merge queue, also in the sidebar while everything is held. Nothing starts held work by itself, so release it as soon as the reason is over. Call again with held: true to change the reason; without one, the earlier reason stays. A release ignores it.",
-        "A hold stays when the session declares newer readiness, until it is released. Only the user can release what the user holds. Only the user and Project Chat, with sessions.set-landing-hold, can release a landing hold of Project Chat.",
+        "A hold stays when the session declares newer readiness, until it is released. Release what the user holds (heldBy: user in worktrees.mergeQueue) only when the user asks for it. A landing hold of Project Chat is not released here: the user can release it, and Project Chat with sessions.set-landing-hold.",
       ],
       inputSchema: HoldMergeWorkInput,
       outputSchema: Accepted,
@@ -250,16 +256,16 @@ export function createCakeMergeQueueOperations(
     {
       command: "worktrees.setMergeBatchStart",
       topic: "worktrees",
-      summary: "Merge queue: let only the user start batches",
+      summary: "Merge queue: set whether batches start by themselves",
       guidance: [
         deciderOnly,
-        "automatic: a batch starts when nobody else is working toward the queue, at the ready-session trigger or at the maximum wait, or when the merge manager decides. manual: finished work joins and waits, and only the user starts batches. Read it as batchStart in worktrees.mergeQueue or mergeBatchStart in project.settings.get.",
-        "You can set manual. Only the user can set automatic, because that lets work merge without asking. So ask before you set manual.",
+        "automatic: a batch starts when nobody else is working toward the queue, at the ready-session trigger or at the maximum wait, or when the merge manager decides. manual: finished work joins and waits, and no batch starts by itself. The user sees it as When I start it. Read it as batchStart in worktrees.mergeQueue or mergeBatchStart in project.settings.get.",
+        "Set either one only when the user asks for it, such as to pause the queue or to let it go on. After automatic, work whose wait is over starts at once.",
         "It affects new batches only. A running one goes on; worktrees.stopMergeBatch ends it. Those settings are mergeBatchMinutes and mergeBatchTriggerSessions.",
       ],
       inputSchema: SetMergeBatchStartInput,
       outputSchema: Accepted,
-      examples: [{ input: { start: "manual" } }],
+      examples: [{ input: { start: "manual" } }, { input: { start: "automatic" } }],
       result: "Confirmation that the setting is saved.",
       execute: async (input) => {
         // SAFETY: CakeOperationRegistry parsed this input with SetMergeBatchStartInput.
@@ -286,6 +292,42 @@ export function createCakeMergeQueueOperations(
         await control.assignRepair(input as AssignQueueRepairInput);
         return { accepted: true };
       },
+    },
+    {
+      command: "worktrees.mergeNow",
+      topic: "worktrees",
+      summary: "Merge queue: merge now without the complete check, only when the user asks",
+      guidance: [
+        deciderOnly,
+        "Only when the user asks you, in this conversation, to merge now without waiting for the check. Never on your own, not for a report, a standing rule or a stopped queue. Suggest it if it helps, then wait for the user's answer.",
+        "Before you call it, tell the user what is skipped, unless they already know: in worktrees.mergeQueue, the steps of the check that failed with their failed tests, and the steps that have not finished on combined.commit of the batch. While an agent repairs, a repair that it has not handed over is not included.",
+        "batchId: the batch in batches without endedAt. It ends its check and its agent, then merges with every repair handed over for it. sessions: only this work, each with its full commit, also while the queue is stopped. If some of it is in the running batch, it leaves that batch at once: do not hold it or stop the batch first. The batch goes on with the rest and its repairs, and has to check again. What was repaired in its last batch (openRepair) comes along if you name every session of openRepair.sessionIds that still waits.",
+        "Held work: tell the user each hold with its reason first. Only if the user then still wants it merged, name those sessions in heldSessionIds.",
+        "Work that waits can join a running batch after a repair (joinedAt in its sessions). Tell the user which sessions joined, and name them in joinedSessionIds.",
+        "Conflicts, uncommitted files in the target checkout, an interrupted merge, and a session that still works or has uncommitted changes stop it as always. The refusal names what is in the way; tell the user that and what helps.",
+        "target-moved: nothing changed, because the target got other commits since the batch was combined. Tell the user, and only if they still want it, call again with target from the result.",
+        "Refused if the batch has work of another project, and for a merge manager's own work. A batch agent cannot use this. The user always has Merge now in the merge queue.",
+      ],
+      inputSchema: MergeNowInput,
+      outputSchema: MergeNowResult,
+      examples: [
+        { input: { batchId: "running-batch-id" } },
+        {
+          input: {
+            sessions: [
+              {
+                sessionId: "waiting-session-id",
+                commit: "2c77633c5a1f0d9b8e4a6f7c3b2d1e0f9a8b7c6d",
+              },
+            ],
+          },
+        },
+      ],
+      result:
+        "merging: accepted, not proof of a merge. worktrees.mergeQueue shows how it ended. repair: what was repaired in the last batch; with missingSessionIds, it is left out, because those sessions were not named.",
+      execute: (input) =>
+        // SAFETY: CakeOperationRegistry parsed this input with MergeNowInput.
+        control.mergeNow(input as MergeNowInput),
     },
   ];
 }

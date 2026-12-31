@@ -228,7 +228,7 @@ export class SessionMetadataStore extends Store<{
         (project) => project.projectPath === projectPath,
       );
       // Projects on one repository share the timer. It is not for one that has a merge manager, or
-      // whose batches only the user starts.
+      // where no batch starts by itself.
       return {
         for: "merge-queue",
         ...(project?.enabled && !manager

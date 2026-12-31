@@ -1272,7 +1272,7 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   );
   expect(
     problems.getByText(
-      "“fixer” is repairing this. Only you start batches in this project, so start the queue again after that.",
+      "“fixer” is repairing this. No batch starts by itself in this project, so start the queue again after that.",
     ),
   ).toBeTruthy();
   await fixture.user.click(problems.getByRole("button", { name: "Start again" }));
@@ -1303,7 +1303,7 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   expect(reason.getByText("The user stopped this batch.")).toBeTruthy();
   expect(reason.getByText("Nothing was merged. “first” keeps its place and waits.")).toBeTruthy();
   expect(
-    reason.getByText("Only you start batches in this project, so start the queue again."),
+    reason.getByText("No batch starts by itself in this project, so start the queue again."),
   ).toBeTruthy();
 });
 

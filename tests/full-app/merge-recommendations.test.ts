@@ -64,7 +64,7 @@ it(
 );
 
 it(
-  "recommends finished work again once only the user can start its batch, or it came back unrepaired",
+  "recommends finished work again once no batch starts by itself, or it came back unrepaired",
   async () => {
     const project = await startProject();
     const recommendation = recommendationsOf(project);
@@ -74,7 +74,7 @@ it(
     await recommendation.changeSubject();
     await recommendation.shows(
       "Alpha work",
-      "Its finished work waits in the merge queue, and only you start batches.",
+      "Its finished work waits in the merge queue, and no batch starts by itself.",
     );
 
     project.agent.plan = (text) => [

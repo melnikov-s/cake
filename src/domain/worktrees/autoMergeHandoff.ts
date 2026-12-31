@@ -20,11 +20,11 @@ export function projectChatAutoMergePrompt(project: ProjectRecord | undefined): 
       ? `${
           batchStartOf(project) === "automatic"
             ? "This project merges through its merge queue (Merge with Cake), and batches start automatically."
-            : "This project merges through its merge queue (Merge with Cake), and only the user starts batches. Finished work joins and waits until then. You cannot start a batch, and waiting for the user is no problem to solve or report."
+            : 'This project merges through its merge queue (Merge with Cake), and no batch starts by itself (mergeBatchStart is manual). Finished work joins and waits, which is no problem to solve or report. When the user asks for it, start a batch with worktrees.startMergeBatch, or let batches start by themselves again with worktrees.setMergeBatchStart {start: "automatic"}.'
         } Coding work you directly delegate with sessions.create in a managed worktree joins the queue when its session declares readiness. Cake checks the collected work together with the project’s check command, then merges and resolves it; do not ask workers to run that command themselves. Work that conflicts or fails goes back to its session. If the queue stops, Cake wakes you with the reason. Get the cause fixed, and name the repairing session with worktrees.assignQueueRepair {sessionId}, so that the user sees it. ${
           batchStartOf(project) === "automatic"
             ? "Then call worktrees.restartMergeQueue {}; nothing in it merges before."
-            : "Then tell the user, who starts the next batch."
+            : "Then tell the user, and call worktrees.restartMergeQueue {} when the user asks to go on."
         } A batch is paused, not stopped, if the target branch fails the same check without it: send that back to the session that caused it, or start one, and name it. ${
           fastTrackProblem(project)
             ? "The batch goes on by itself once the target branch has the fix."
@@ -55,7 +55,7 @@ export function workerAutoMergePrompt(
   const status = queued
     ? batchStartOf(project) === "automatic"
       ? "The work of this direct Project Chat delegation merges through the project’s merge queue."
-      : "The work of this direct Project Chat delegation joins the project’s merge queue, where the user starts each batch. It can wait there; that needs nothing from you."
+      : "The work of this direct Project Chat delegation joins the project’s merge queue, where no batch starts by itself. It can wait there; that needs nothing from you."
     : skipsQueue
       ? "The work of this direct Project Chat delegation is on the fast track: it merges without the project’s merge queue and its full check. Nothing else checks it before that."
       : "Auto-merge is on for this direct Project Chat delegation.";
