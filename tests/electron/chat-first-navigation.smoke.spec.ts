@@ -214,6 +214,71 @@ test("project home and native Browser keep conversation drafts and route To-do c
   }
 });
 
+test("the macOS close button leaves Usage and Settings for the conversation they cover, then closes the window", async ({}, testInfo) => {
+  test.skip(process.platform !== "darwin", "Only macOS keeps the close button over these views.");
+  test.setTimeout(120_000);
+  const temporary = await mkdtemp(join(tmpdir(), "cake-close-application-view-"));
+  const paths = {
+    cakeHome: join(temporary, "cake-home"),
+    project: join(temporary, "project"),
+    userData: join(temporary, "user-data"),
+  };
+  const scenario = findVisualCaptureScenario("chat-first-navigation")!;
+  const cleanup = await scenario.seed(paths, "dark");
+  const application = await launchNavigation(paths);
+  // On macOS, Electron implements this as `performClose:`, the action of the red button.
+  const pressCloseButton = () =>
+    application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  const windowCount = () =>
+    application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  try {
+    const page = await application.firstWindow();
+    await scenario.prepare(page, "browser", application);
+    const draft = page.getByRole("combobox", { name: "Message", exact: true });
+    await draft.click();
+    await draft.pressSequentially("Keep this draft");
+    const browser = page.getByRole("region", { name: "Browser workspace", exact: true });
+    await expect(browser).toBeVisible();
+
+    // What the backend answers after the view opened shows that it knows about the view too.
+    const openUsage = async () => {
+      await page.getByRole("button", { name: "Plan usage", exact: true }).click();
+      await expect(page.getByText("No plan limits to show.", { exact: true })).toBeVisible();
+    };
+    const openSettings = async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("button", { name: "MCP servers", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Add MCP server", exact: true })).toBeEnabled();
+    };
+    for (const [title, open] of [
+      ["Usage", openUsage],
+      ["Settings", openSettings],
+    ] as const) {
+      await open();
+      const header = page.locator('[data-slot="workspace-header"]');
+      await expect(header.getByText(title, { exact: true })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`${title}-open.png`) });
+      await pressCloseButton();
+      await expect(draft).toHaveValue("Keep this draft");
+      await expect(browser).toBeVisible();
+      await expect(header).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath(`${title}-closed.png`) });
+      expect(await windowCount()).toBe(1);
+    }
+
+    // A reload starts at a conversation, whatever view the page had open.
+    await openUsage();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Plan usage", exact: true })).toBeVisible();
+    await pressCloseButton();
+    await expect.poll(windowCount).toBe(0);
+  } finally {
+    await application.close();
+    if (typeof cleanup === "function") await cleanup();
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
 test("Discussion-owned subagent launches through supported controls and its released history cold-browses without restart", async () => {
   test.setTimeout(180_000);
   const temporary = await mkdtemp(join(tmpdir(), "cake-discussion-worker-"));

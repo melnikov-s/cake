@@ -983,6 +983,35 @@ describe("ElectronLive client state", () => {
       }),
   );
 
+  it.effect("closes the surface in front of the window first, but not one of a replaced page", () =>
+    Effect.gen(function* () {
+      native.destroyed = false;
+      native.fromId.mockReturnValue({ isDestroyed: () => false });
+      const context = yield* Layer.build(live);
+      const electron = Context.get(context, Electron);
+      const onWindowCloseRequested = vi.fn();
+      yield* electron.start({ ...windowLifecycle, onWindowCloseRequested });
+      Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
+      const window = electron.windowsForWorkspace("/project")[0]![1];
+      const setOpen = (open: boolean) =>
+        electron.setFullscreenSurfaceOpen(1, { requestId: "request", surfaceId: "usage", open });
+
+      yield* setOpen(true);
+      window.close();
+      expect(native.destroyed).toBe(false);
+      expect(onWindowCloseRequested).not.toHaveBeenCalled();
+
+      window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+      window.close();
+      expect(onWindowCloseRequested).not.toHaveBeenCalled();
+
+      window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      window.close();
+      expect(onWindowCloseRequested).toHaveBeenCalledExactlyOnceWith(1);
+      yield* electron.stop();
+    }),
+  );
+
   it.effect(
     "save failures keep windows open unless the user explicitly discards the latest settings",
     () =>

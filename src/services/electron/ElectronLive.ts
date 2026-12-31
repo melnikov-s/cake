@@ -442,9 +442,12 @@ const makeElectronService = (
       window.webContents.once("did-finish-load", () => reportStartup("window-load-finished"));
     }
     window.webContents.on("did-start-navigation", (event) => {
-      if (!event.isMainFrame || event.isSameDocument || !failedRenderers.delete(ownerId)) return;
+      if (!event.isMainFrame || event.isSameDocument) return;
+      // A replaced page can no longer close its surfaces; they would keep the window open.
+      const hadSurfaces = fullscreenSurfaces.delete(ownerId);
+      if (!failedRenderers.delete(ownerId) && !hadSurfaces) return;
       for (const listener of fullscreenSurfaceListeners)
-        listener({ connectionId: ownerId, open: Boolean(fullscreenSurfaces.get(ownerId)?.size) });
+        listener({ connectionId: ownerId, open: false });
     });
     windows.set(window.id, window);
     lastFocusedWindow = window;

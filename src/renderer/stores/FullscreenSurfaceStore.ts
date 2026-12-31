@@ -11,6 +11,7 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
   private readonly surfaces = observable(
     new Map<string, { element: HTMLElement; close: () => void }>(),
   );
+  private readonly applicationViews = observable(new Map<string, () => void>());
   private listening = false;
   private claimedEscape = false;
   private previousOverflow = "";
@@ -39,6 +40,20 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
       this.surfaces.delete(surfaceId);
       if (!this.hasOpenSurface) document.body.style.overflow = this.previousOverflow;
       void this.props.setOpen?.(surfaceId, false).catch(() => undefined);
+    };
+  }
+
+  /**
+   * For a page that replaces the workspace instead of lying over it. The native close button
+   * leaves it like a fullscreen surface, but Escape, hotkeys and scrolling stay as they are.
+   */
+  openApplicationView(leave: () => void) {
+    const viewId = crypto.randomUUID();
+    this.applicationViews.set(viewId, leave);
+    void this.props.setOpen?.(viewId, true).catch(() => undefined);
+    return () => {
+      this.applicationViews.delete(viewId);
+      void this.props.setOpen?.(viewId, false).catch(() => undefined);
     };
   }
 
@@ -124,5 +139,6 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
 
   requestClose(surfaceId: string) {
     this.surfaces.get(surfaceId)?.close();
+    this.applicationViews.get(surfaceId)?.();
   }
 }

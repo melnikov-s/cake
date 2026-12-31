@@ -1,7 +1,9 @@
+import { useLayoutEffect } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { Avatar } from "@/components/ui/avatar";
 import { IconButton } from "@/components/ui/icon-button";
 import { BackIcon, CloseIcon } from "@/components/ui/icons";
+import { isMacPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { SessionChatHomeButton } from "./session-chat-home-button";
@@ -15,6 +17,13 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
   const applicationView = root.appShellStore.coversLeftBar;
   const extensionUi = root.extensionUiStore;
   const returnToWorkbench = () => root.navigationStore.returnToWorkbench();
+  const nativeCloseLeavesView = applicationView && isMacPlatform && !root.props.browserHost;
+  useLayoutEffect(() => {
+    if (!nativeCloseLeavesView) return;
+    return root.fullscreenSurfaceStore.openApplicationView(() =>
+      root.navigationStore.returnToWorkbench(),
+    );
+  }, [nativeCloseLeavesView, root]);
   return (
     <header
       data-slot="workspace-header"
