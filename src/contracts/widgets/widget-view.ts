@@ -101,6 +101,13 @@ const isPictureName = Schema.is(WidgetPictureName);
 export const widgetPictureName = (image: Blob, index: number) =>
   image instanceof File ? image.name : `image-${index + 1}.png`;
 
+/** A picture that the chat got with an earlier turn. It can go with another one as it is. */
+const EarlierPicture = Schema.Struct({
+  turn: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  name: WidgetPictureName,
+});
+export interface EarlierPicture extends Schema.Schema.Type<typeof EarlierPicture> {}
+
 const WidgetChatMessage = Schema.Struct({
   /** The widget keeps it for a retry. Cake delivers one ID to one chat at most once. */
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
@@ -112,13 +119,26 @@ const WidgetChatMessage = Schema.Struct({
   userImages: Schema.optional(
     Schema.Array(Schema.instanceOf(File)).check(Schema.isMaxLength(MAX_USER_IMAGES)),
   ),
+  /** Pictures for the agent that did not change since that turn. Only in voice mode. */
+  repeatImages: Schema.optional(
+    Schema.Array(EarlierPicture).check(Schema.isMaxLength(MAX_CHAT_IMAGES)),
+  ),
 }).check(
   Schema.makeFilter(
     ({ text, images }) => text.trim() !== "" || images.length > 0 || "needs text or an image",
   ),
-  Schema.makeFilter(({ format, images, userImages = [] }) => {
-    if (!format) return !userImages.length || "only Markdown can show userImages";
-    const names = [...images, ...userImages].map(widgetPictureName);
+  Schema.makeFilter(({ format, images, userImages = [], repeatImages = [] }) => {
+    if (images.length + repeatImages.length > MAX_CHAT_IMAGES)
+      return `more than ${MAX_CHAT_IMAGES} pictures for the agent`;
+    if (!format)
+      return (
+        !(userImages.length || repeatImages.length) ||
+        "only Markdown can show userImages and repeatImages"
+      );
+    const names = [
+      ...[...images, ...userImages].map(widgetPictureName),
+      ...repeatImages.map(({ name }) => name),
+    ];
     const wrong = names.find((name) => !isPictureName(name));
     if (wrong !== undefined)
       return `the picture name “${wrong}” needs letters, digits and ._- and an ending such as .png`;

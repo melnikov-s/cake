@@ -1,9 +1,11 @@
 import { Store } from "r-state-tree";
 import type { SpokenWord } from "../../contracts/dictation/dictation-data";
+import type { TaskInputReference } from "../../contracts/conversations/task-input";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import {
   decodeWidgetChatMessage,
   widgetViewInputError,
+  type EarlierPicture,
   type WidgetChatMessage,
 } from "../../contracts/widgets/widget-view";
 import type { ConversationTurns, SpokenStretch } from "./ConversationModeStore";
@@ -13,6 +15,8 @@ import type { WidgetViewChat } from "./WidgetViewStore";
 const PEN_RESTS_MS = 1_000;
 /** Pictures of a large drawing take a moment. */
 const TURN_LIMIT_MS = 20_000;
+/** The widget can repeat pictures of this many turns. */
+const REMEMBERED_TURNS = 10;
 const left = "The widget left voice mode.";
 
 type TurnAnswer =
@@ -29,7 +33,10 @@ export class WidgetConversationStore
     chat: WidgetViewChat;
     /** Asks the document in the frame for the message of one turn. */
     ask(turn: JsonValue): void;
-    deliver(message: WidgetChatMessage): Promise<void>;
+    /** Resolves with the ID that the message has in the chat. */
+    deliver(message: WidgetChatMessage, repeated: readonly TaskInputReference[]): Promise<string>;
+    /** The pictures that the agent got with this message, if the chat still shows it. */
+    pictures(messageId: string): readonly TaskInputReference[];
     /** The chat did not take these words, and the widget has left meanwhile. */
     undelivered(words: string): void;
     /** The user let go long enough ago. */
@@ -45,6 +52,7 @@ export class WidgetConversationStore
   private releaseTimer: ReturnType<typeof setTimeout> | undefined;
   private asked: { readonly id: string; settle(answer: TurnAnswer): void } | undefined;
   private turn = 0;
+  private delivered: readonly { readonly turn: string; readonly messageId: string }[] = [];
 
   constructor(props: WidgetConversationStore["props"]) {
     super(props);
@@ -87,7 +95,7 @@ export class WidgetConversationStore
     const taken = this.stretches;
     const { deliver, undelivered } = this.props;
     const id = `live-${this.props.id}-${++this.turn}`;
-    const message = await this.messageOf(id, taken);
+    const { message, repeated } = await this.messageOf(id, taken);
     // The widget can leave while it writes. Then the words are the user's again.
     if (this.signal.aborted) throw new Error(left);
     // A mute cancels the automatic send even if the user unmuted before the widget replied.
@@ -95,7 +103,8 @@ export class WidgetConversationStore
     // What the user says from here on belongs to the next turn.
     this.stretches = this.stretches.filter((stretch) => !taken.includes(stretch));
     try {
-      await deliver(message);
+      const messageId = await deliver(message, repeated);
+      this.delivered = [...this.delivered, { turn: id, messageId }].slice(-REMEMBERED_TURNS);
       return true;
     } catch (error) {
       if (this.signal.aborted) undelivered(taken.map(({ text }) => text).join(" "));
@@ -104,6 +113,14 @@ export class WidgetConversationStore
     }
   }
   private async messageOf(id: string, stretches: typeof this.stretches) {
+    const earlier = this.delivered.flatMap(({ turn, messageId }) =>
+      this.props.pictures(messageId).map((reference) => ({ turn, reference })),
+    );
+    const referenceOf = ({ turn, name }: EarlierPicture) => {
+      const found = earlier.find((item) => item.turn === turn && item.reference.name === name);
+      if (!found) throw new Error(`The chat has no picture ${name} of the turn ${turn}.`);
+      return found.reference;
+    };
     const { promise, resolve } = Promise.withResolvers<TurnAnswer>();
     this.asked = { id, settle: resolve };
     const timer = setTimeout(
@@ -118,6 +135,7 @@ export class WidgetConversationStore
       words: this.timed(stretches),
       spokenUntilMs: Math.max(0, ...stretches.map(({ endMs }) => endMs - this.startedAt)),
       untimed: stretches.flatMap(({ text, words }) => (words ? [] : [text])).join(" "),
+      earlierImages: earlier.map(({ turn, reference: { name } }) => ({ turn, name })),
     });
     try {
       const answer = await promise;
@@ -125,7 +143,8 @@ export class WidgetConversationStore
       const decoded = decodeWidgetChatMessage({ ...Object(answer.message), id });
       if (decoded._tag === "Failure")
         throw new Error(widgetViewInputError("message", decoded.failure));
-      return decoded.success;
+      const message = decoded.success;
+      return { message, repeated: (message.repeatImages ?? []).map(referenceOf) };
     } finally {
       clearTimeout(timer);
       this.signal.removeEventListener("abort", ended);

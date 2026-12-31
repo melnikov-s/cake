@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { jsonObjectSchema } from "../serialization/json-contract";
 import type { CakeOperationRuntime } from "./cake-operation-context";
 import type { CakeOperationOptions } from "./cake-operation-options";
@@ -67,6 +67,12 @@ export interface CakeOperationInvocation {
   readonly structuredContent: JsonValue;
   /** The artifact that the call worked with, whose guide the agent may need. */
   readonly artifact?: string;
+}
+
+export function isCakeOperationImageResult(
+  value: CakeOperationResult,
+): value is CakeOperationImageResult {
+  return Predicate.isObject(value) && "_tag" in value && value._tag === "CakeOperationImageResult";
 }
 
 export function cakeOperationImageResult(

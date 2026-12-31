@@ -2025,6 +2025,85 @@ const widgetMessageAfterRestart = Effect.gen(function* () {
   step("a message from a widget after a restart");
 });
 
+/** The agent sees a widget's picture without a tool call, once for as long as it is in its context. */
+const showsWidgetPictures = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* chat.applyConfiguration(choose(vision));
+  const send = Effect.fnUntraced(function* (attachments: SessionChatPromptInput["attachments"]) {
+    const clientId = crypto.randomUUID();
+    yield* sessionChats.deliver(
+      {
+        sessionId: chatId,
+        text: widgetText,
+        attachments,
+        renderUserMessageAsMarkdown: false,
+        clientId,
+        widgetMessage: {
+          widget: fromWidget.widget,
+          userImages: [
+            { kind: "image", name: "mark-1.png", mimeType: "image/png", data: userPicture },
+          ],
+        },
+      },
+      "prompt",
+      "human",
+    );
+    yield* idle;
+    const row = (yield* wholeTranscript(chat)).find(
+      (part) => part.kind === "text" && part.role === "user" && part.turnId === clientId,
+    );
+    assert.ok(row?.kind === "text" && row.widgetMessage, "The row does not know its widget");
+    const reference = row.widgetMessage.pictures.find(({ userOnly }) => !userOnly)?.reference;
+    assert.ok(reference);
+    return reference;
+  });
+  /** How often the last request has it, in all and in its last message. */
+  const shown = () => {
+    const { messages } = request();
+    assert.ok(!JSON.stringify(messages).includes(userPicture), "The agent got the user's picture");
+    const count = (value: unknown) => JSON.stringify(value).split(agentPicture).length - 1;
+    return [count(messages), count(messages.findLast(({ role }) => role === "user"))];
+  };
+
+  const board = yield* send([
+    { kind: "image", name: "board.png", mimeType: "image/png", data: agentPicture },
+  ]);
+  assert.deepEqual(shown(), [1, 1]);
+  assert.deepEqual(yield* send([board]), board);
+  assert.deepEqual(shown(), [1, 0]);
+  assert.ok(lastUser(request()).includes(board.id), "The message does not name its picture");
+  step("a picture once while the agent still sees it");
+
+  expireCache();
+  yield* send([board]);
+  assert.deepEqual(shown(), [1, 1]);
+  step("the same picture again in a new session");
+
+  // A name is no permission, and other attachments stay references.
+  const inputs = yield* TaskInputStorage;
+  const [foreign] = yield* inputs.isolate(crypto.randomUUID(), [
+    { kind: "image", name: "private.png", mimeType: "image/png", data: "cHJpdmF0ZQ==" },
+  ]);
+  assert.ok(foreign);
+  assert.equal((yield* Effect.result(send([foreign])))._tag, "Failure");
+  yield* sessionChats.deliver(
+    {
+      sessionId: chatId,
+      text: "A screenshot",
+      attachments: [
+        { kind: "image", name: "shot.png", mimeType: "image/png", data: "c2NyZWVuc2hvdA==" },
+      ],
+      renderUserMessageAsMarkdown: false,
+      clientId: crypto.randomUUID(),
+    },
+    "prompt",
+    "human",
+  );
+  yield* idle;
+  assert.doesNotMatch(JSON.stringify(request().messages), /cHJpdmF0ZQ|c2NyZWVuc2hvdA/);
+  step("no picture that the chat may not read or that no widget wrote about");
+});
+
 /** What the user adds to a message is part of what they said, also if they typed nothing. */
 const withAttachments = Effect.fn("Test.withAttachments")(function* (configuration: typeof first) {
   const chat = yield* acquireAvailable(chatId);
@@ -6363,6 +6442,7 @@ try {
   if (process.env.CAKE_TEST_PART === "attachments on Pi") {
     await backend(withAttachments(first));
     await backend(widgetMessageAfterRestart);
+    await backend(showsWidgetPictures);
   } else if (process.env.CAKE_TEST_PART === "attachments on Claude") {
     await backend(withAttachments(claude));
     await backend(widgetMessageAfterRestart);

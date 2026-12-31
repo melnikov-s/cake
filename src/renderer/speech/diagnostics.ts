@@ -1,4 +1,5 @@
 import type { VoicePlayback } from "../../contracts/conversations/response-mode-reminders";
+import type { VoiceTraceEvent } from "../../contracts/speech/voice-trace";
 
 type VoiceDiagnosticEvent =
   | "dictation-start"
@@ -33,10 +34,19 @@ type VoiceDiagnosticEvent =
   | "playback-chunk";
 
 type OutputKind = VoicePlayback["kind"];
+type TurnTimes = Omit<Extract<VoiceTraceEvent, { step: "turn" }>, "run" | "agent" | "step">;
+/** What is known of a turn's message besides its times. */
+export type TurnFacts = Pick<
+  TurnTimes,
+  "turn" | "askedMs" | "answeredMs" | "pictures" | "pictureBytes" | "repeatedPictures"
+>;
 type TurnStage =
   | "vadLastSpeechProxy"
   | "finalRecognitionStart"
   | "finalRecognitionEnd"
+  | "turnEnded"
+  | "written"
+  | "dispatched"
   | "submit"
   | "accepted"
   | "inputProjected"
@@ -66,6 +76,9 @@ export class VoiceTrace {
   private duration = 0;
   private gap = 0;
   private largestGap = 0;
+  private played?: number;
+  private facts: TurnFacts = {};
+  private taken = false;
   busyAtSubmission?: boolean;
   constructor() {
     turns.push(this);
@@ -85,7 +98,46 @@ export class VoiceTrace {
     )
       times[stage] = Math.round(performance.now() - this.start);
   }
+  note(facts: TurnFacts) {
+    this.facts = { ...this.facts, ...facts };
+  }
+  /** The turn's times for the desktop log, once. Nothing if it was not spoken or not sent. */
+  takeTurn(): TurnTimes | undefined {
+    const { times, busyAtSubmission } = this;
+    const spoken = times.vadLastSpeechProxy;
+    if (this.taken || spoken === undefined || times.submit === undefined) return undefined;
+    this.taken = true;
+    const outputs = Object.values(this.outputs);
+    const first = (stage: OutputStage) =>
+      outputs.reduce<number | undefined>(
+        (least, { [stage]: at }) => (at === undefined ? least : Math.min(at, least ?? at)),
+        undefined,
+      );
+    const moments = {
+      recognitionMs: times.finalRecognitionStart,
+      recognizedMs: times.finalRecognitionEnd,
+      endedMs: times.turnEnded,
+      writtenMs: times.written,
+      dispatchedMs: times.dispatched ?? times.submit,
+      acceptedMs: times.accepted,
+      shownMs: times.inputProjected,
+      firstTextMs: times.firstAssistantText,
+      synthesisMs: first("firstSynthesis"),
+      audioMs: first("firstAudio"),
+      playedMs: this.played,
+    };
+    return {
+      ...this.facts,
+      ...(busyAtSubmission === undefined ? null : { busy: busyAtSubmission }),
+      ...Object.fromEntries(
+        Object.entries(moments).flatMap(([name, at]) =>
+          at === undefined ? [] : [[name, Math.max(0, at - spoken)]],
+        ),
+      ),
+    };
+  }
   rendered(kind: OutputKind, duration: number, gap: number) {
+    this.played ??= Math.round(performance.now() - this.start - duration);
     this.output(kind, "firstBufferEnded");
     this.output(kind, "lastBufferEnded");
     if (this.duration > 0) {

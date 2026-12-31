@@ -94,6 +94,7 @@ import {
   projectActivity,
   projectSnapshot,
 } from "./projection";
+import { hasOptionalImages, withoutOptionalImages } from "../pi/runtime/user-message-transport";
 import { withVoiceGuidance, withoutVoiceMarkers } from "./voice-guidance";
 import {
   forgetArtifactViews,
@@ -1506,8 +1507,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     if (
       input.attachments.some((attachment) => attachment.kind === "image") &&
       !(yield* acceptsImages())
-    )
-      return yield* Effect.fail(runtimeError("attachments", imageInputUnsupportedMessage));
+    ) {
+      if (!hasOptionalImages(input.attachments))
+        return yield* Effect.fail(runtimeError("attachments", imageInputUnsupportedMessage));
+      input = { ...input, attachments: withoutOptionalImages(input.attachments) };
+    }
     /**
      * A canceled send still waits for the answer, because only the integration knows whether the
      * input was already out. If it was, the send counts as accepted.

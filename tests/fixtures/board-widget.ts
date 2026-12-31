@@ -12,7 +12,7 @@ export const boardWidget = `
   let numbered = 0;
   board.addEventListener("pointerdown", () => { stroke = { start: voiceMode.timeAt() }; voiceMode.hold(true); });
   addEventListener("pointerup", () => { if (stroke) strokes.push(stroke); stroke = undefined; voiceMode.hold(false); });
-  const onTurn = async ({ words, untimed, spokenUntilMs }) => {
+  const onTurn = async ({ id, words, untimed, spokenUntilMs, earlierImages }) => {
     const taken = strokes;
     for (const mark of taken) mark.number ??= ++numbered;
     strokes = taken.filter(({ start }) => start > spokenUntilMs);
@@ -23,7 +23,8 @@ export const boardWidget = `
       return word.text + taken.filter(({ start }) => start > from && start <= word.endMs).map(tag).join("");
     });
     const after = taken.filter(({ start }) => start > (words.at(-1)?.endMs ?? -Infinity));
-    return { markdown: [untimed, ...text, ...after.map(tag)].filter(Boolean).join(" ") };
+    const pictures = globalThis.widget.pictures?.({ id, earlierImages, marks: taken.length });
+    return { markdown: [untimed, ...text, ...after.map(tag)].filter(Boolean).join(" "), ...pictures };
   };
   const show = () => {
     const { on, phase, turns, answered } = voiceMode.getSnapshot();

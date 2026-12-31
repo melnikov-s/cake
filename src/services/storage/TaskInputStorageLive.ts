@@ -478,7 +478,11 @@ export const makeTaskInputStorageLive = (state: string) =>
             Effect.gen(function* () {
               const result: Attachment[] = [];
               for (const attachment of attachments) {
-                if (attachment.kind === "input") return yield* failure("resolve");
+                if (attachment.kind === "input") {
+                  const { reference } = yield* authorized(recipientSessionId, attachment.id);
+                  result.push(yield* payload(reference.id));
+                  continue;
+                }
                 if (attachment.kind === "text") {
                   // Ordinary sessions get a readable file, not an unbounded prompt expansion.
                   const [reference] = yield* isolate(recipientSessionId, [attachment]);

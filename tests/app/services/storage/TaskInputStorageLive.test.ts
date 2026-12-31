@@ -225,6 +225,9 @@ describe("task-input isolation", () => {
         const grants = yield* storage.authorizeForward(owner, [ref.id], target);
         expect(grants).toHaveLength(1);
         expect(yield* storage.isolate(owner, [ref])).toEqual([ref]);
+        // Knowing a reference is no permission to open it.
+        const guessed = yield* Effect.result(storage.resolve(target, [ref]));
+        expect(guessed).toMatchObject({ _tag: "Failure", failure: { operation: "authorize" } });
         const grant = grants[0];
         if (!grant) throw new Error("Missing grant");
         expect((yield* Effect.result(storage.resolve(target, [forwarded(grant)])))._tag).toBe(

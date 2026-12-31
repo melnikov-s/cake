@@ -18,11 +18,15 @@ Pasted text has an 8 MiB UTF-8 limit and retains whitespace/newlines exactly.
   Bounded metadata manifests are separate from payload documents: validating and
   forwarding a reference does not open its contents.
 - `prepareTaskInputs` applies kind-specific domain policy before Pi admission.
-  Cake Chat gets only validated metadata/opaque IDs. Project Sessions get image
-  parts and readable file paths; large logs are not automatically expanded.
-- Global Cake Chat rejects any payload-bearing attachment, even if a
-  caller bypasses the normal domain path. Explicit content access is a separate,
-  session-scoped capability, never an input-admission side effect.
+  Cake Chat and Project Chat get only validated metadata/opaque IDs. Project Sessions get
+  image parts and readable file paths; large logs are not automatically expanded.
+- One kind of content reaches the agent of a permanent chat without a tool call: the pictures that a
+  widget's Markdown message speaks about, such as a marked drawing. The chat's queue and memory keep
+  references. `withWidgetPictures` opens them when the message goes to the chat's current session,
+  through the same control as `attachments.read`, so it shows nothing that the agent could not open.
+  Pictures only for the user stay out. If the model takes no images, the agent gets the references.
+  Like the result of `attachments.read`, such a picture is then part of the session's own
+  conversation, and a fork of that session inherits it. The fork gets no grant for the original.
 - Pi owns the recipient and global transcripts. Storage documents hold inputs and
   forwarding grants only, never a second transcript.
 
@@ -102,6 +106,12 @@ path for full-fidelity tool access. Pi may resize their conversation image copie
 Unsupported/blocked image models and declared per-message image-count limits fail
 explicitly rather than silently dropping images, OCRing them, or changing models.
 Arbitrary binary files are tool-readable files, not provider-native file parts.
+
+A message can name an input that its session has already, for example the unchanged drawing of a
+voice turn. Admission checks the authority for it and stores nothing again. Pi gets the pixels only
+if its active context does not have them (`context-pictures.ts`), so they come back after compaction,
+in a new session or on another branch. If compaction keeps the message and drops the earlier picture,
+Cake adds the picture again. Other integrations don't show their context, so they always get it.
 
 ## Follow-up boundaries
 

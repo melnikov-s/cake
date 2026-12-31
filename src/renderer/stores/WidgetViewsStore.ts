@@ -1,5 +1,6 @@
 import { child, createStore, observable, Store } from "r-state-tree";
 import { decodeArtifactRevisionNumber } from "../../contracts/artifacts/artifact-lineage";
+import type { TaskInputReference } from "../../contracts/conversations/task-input";
 import type { WidgetItemOrigin } from "../../contracts/widgets/widget-composer-item";
 import { withoutGuideTags } from "../../contracts/widgets/widget-guide";
 import {
@@ -8,6 +9,7 @@ import {
   type WidgetViewToolCall,
   type WidgetViewToolResult,
 } from "../../contracts/widgets/widget-view";
+import type { UiPart } from "../../contracts/conversations/session-contract";
 import { widgetMessageText } from "../../contracts/widgets/widget-message";
 import {
   MAX_ARTIFACT_VIEWS_WITH_TOOLS,
@@ -240,24 +242,46 @@ export class WidgetViewsStore extends Store<{
   /** Sends to exactly this chat without its draft. The same message ID arrives there only once. */
   send(origin: WidgetItemOrigin, chat: WidgetViewChat, message: WidgetChatMessage) {
     const key = messageKey(origin, chat, message.id);
-    const sending = this.deliver(key, origin, chat, message);
+    const sending = this.deliver(key, origin, chat, message).then(() => undefined);
     this.sends.set(key, sending);
     sending.catch(() => this.sends.delete(key));
     return sending;
   }
   /** One turn in voice mode. The user hears the answer, so nothing else confirms it. */
-  sendTurn(origin: WidgetItemOrigin, chat: WidgetViewChat, message: WidgetChatMessage) {
-    return this.deliver(messageKey(origin, chat, message.id), origin, chat, message, true);
+  sendTurn(
+    origin: WidgetItemOrigin,
+    chat: WidgetViewChat,
+    message: WidgetChatMessage,
+    repeated: readonly TaskInputReference[],
+  ) {
+    return this.deliver(messageKey(origin, chat, message.id), origin, chat, message, { repeated });
+  }
+  /** What the agent got with a message of a widget. Pictures only for the user are left out. */
+  agentPictures(chat: WidgetViewChat, messageId: string): readonly TaskInputReference[] {
+    const row = this.props.voice
+      ?.target(chat.sessionId)
+      ?.parts()
+      .findLast(
+        (part): part is Extract<UiPart, { kind: "text" }> =>
+          part.kind === "text" && part.role === "user" && part.turnId === messageId,
+      );
+    return (row?.widgetMessage?.pictures ?? []).flatMap(({ reference, userOnly }) =>
+      userOnly ? [] : [reference],
+    );
   }
   private async deliver(
     key: string,
     origin: WidgetItemOrigin,
     chat: WidgetViewChat,
     message: WidgetChatMessage,
-    spoken = false,
+    /** A turn in voice mode. */
+    spoken?: { readonly repeated: readonly TaskInputReference[] },
   ) {
     const { client, toasts, voice } = this.props;
     const { images, userImages = [], format } = message;
+    if (message.repeatImages?.length && !spoken)
+      throw new Error("Only a turn in voice mode can repeat images.");
+    if (spoken) voice?.mode.turnWritten();
     const files = [...images, ...userImages];
     // The Markdown names its pictures, so there they keep the names that the widget gave them.
     const pictures = (await readWidgetImages(files)).map((picture, index) =>
@@ -265,11 +289,20 @@ export class WidgetViewsStore extends Store<{
     );
     const attachments = pictures.slice(0, images.length);
     const forUser = pictures.slice(images.length);
+    const repeated = spoken?.repeated ?? [];
+    const clientId = await messageId(key);
     const title = origin.title?.replace(/\s+/g, " ").trim() || origin.lineageId;
+    if (spoken)
+      voice?.mode.turnDispatched({
+        turn: clientId,
+        pictures: pictures.length,
+        pictureBytes: files.reduce((total, { size }) => total + size, 0),
+        repeatedPictures: repeated.length,
+      });
     await client.sessionChats.prompt(
       {
         sessionId: chat.sessionId,
-        clientId: await messageId(key),
+        clientId,
         text: format
           ? widgetMessageText({
               widget: origin,
@@ -277,7 +310,7 @@ export class WidgetViewsStore extends Store<{
               userImages: forUser.map(({ name }) => name),
             })
           : `From the widget “${title}” (cake://artifact/${origin.lineageId}@r${origin.revision}):\n\n${withoutGuideTags(message.text)}`.trim(),
-        attachments,
+        attachments: [...attachments, ...repeated],
         // Cake renders a widget's Markdown by its own rules, and only where it has the widget's record.
         renderUserMessageAsMarkdown: false,
         ...(spoken && voice
@@ -289,5 +322,6 @@ export class WidgetViewsStore extends Store<{
     );
     if (!spoken)
       toasts.show({ title: `Sent to “${chat.title}”`, message: `From the widget ${title}.` });
+    return clientId;
   }
 }

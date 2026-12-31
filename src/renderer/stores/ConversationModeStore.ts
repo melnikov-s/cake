@@ -39,7 +39,12 @@ import {
   recoveryCode,
 } from "../dictation/capture-recovery";
 import { VoiceReplyProgress, type VoicePhrase } from "../speech/voice-reply-progress";
-import { recordVoiceDiagnostic, voiceDiagnosticReport, VoiceTrace } from "../speech/diagnostics";
+import {
+  recordVoiceDiagnostic,
+  voiceDiagnosticReport,
+  VoiceTrace,
+  type TurnFacts,
+} from "../speech/diagnostics";
 import { isSpeechInterruption } from "../speech/interruption";
 import { SpeechPause } from "../speech/speech-pause";
 import type { HostConnection } from "./context/HostConnectionContext";
@@ -226,6 +231,12 @@ class VoiceStalledError extends Error {
     );
   }
 }
+
+/** When the end-of-speech model was asked and answered, from the last sound. */
+const judgedAt = (pause: { askedMs?: number; answeredMs?: number } | undefined): TurnFacts => ({
+  ...(pause?.askedMs === undefined ? null : { askedMs: pause.askedMs }),
+  ...(pause?.answeredMs === undefined ? null : { answeredMs: pause.answeredMs }),
+});
 
 function retryCode(code: string) {
   if (code === "microphone-ended") return "ended";
@@ -619,6 +630,19 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       .then(() => this.props.speech.trace(entry))
       .catch(() => undefined);
   }
+  /** Records the times of a turn once they are complete, or once nothing more can come. */
+  private traceTurn(turn: VoiceTrace | undefined) {
+    const times = turn?.takeTurn();
+    if (times) this.trace((context) => ({ ...context, step: "turn", ...times }));
+  }
+  /** The widget has written the message of the turn. */
+  turnWritten() {
+    this.submitting?.stage("written");
+  }
+  turnDispatched(facts: TurnFacts) {
+    this.submitting?.note(facts);
+    this.submitting?.stage("dispatched");
+  }
   private heard(run: Utterance, outcome: VoiceHeardOutcome, reason?: VoiceKeptReason) {
     this.trace((context) => ({
       ...context,
@@ -672,7 +696,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     trace.stage("submit");
     trace.busyAtSubmission = busy;
     this.submissions.push(trace);
-    if (this.submissions.length > 20) this.submissions.shift();
+    if (this.submissions.length > 20) this.traceTurn(this.submissions.shift());
     const reply = this.played ?? this.latest;
     this.played = undefined;
     this.latest = undefined;
@@ -777,6 +801,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (on) {
       if (message && this.sessionId) this.stopped = { sessionId: this.sessionId, reason, message };
       for (const reply of this.open) this.finish(reply, "voice-mode-ended");
+      for (const turn of [this.currentTrace, ...this.submissions]) this.traceTurn(turn);
     }
     this.releaseDevices?.();
     this.releaseDevices = undefined;
@@ -1319,6 +1344,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (outcome !== "sent") pause.controller.abort();
     const entry = pause.trace(outcome);
     if (entry) this.trace((context) => ({ ...context, step: "speech-end", ...entry }));
+    return entry;
   }
   /** Asks whether the user has finished. Without an answer the pause ends as it does without a model. */
   private async judgePause(pause: SpeechPause, run: Utterance, text: string) {
@@ -1388,13 +1414,15 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   private async sendTurn(turns: ConversationTurns, capture?: AbortSignal) {
     const { revision, turnTrace = new VoiceTrace() } = this;
-    this.endPause("sent");
+    turnTrace.stage("turnEnded");
+    turnTrace.note(judgedAt(this.endPause("sent")));
     this.endWaiting();
     this.sendingTurn = true;
     this.submitting = turnTrace;
     try {
       if (!(await turns.submit(capture))) return;
       turnTrace.stage("accepted");
+      if (this.turnTrace === turnTrace) this.turnTrace = undefined;
       if (revision !== this.revision || this.turns !== turns) return;
       this.transcript = "";
       this.sentTurns++;
@@ -1701,7 +1729,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           !this.utterance &&
           !this.finalizing.length
         ) {
-          this.endPause("sent");
+          run.trace.stage("turnEnded");
+          run.trace.note(judgedAt(this.endPause("sent")));
           await this.submitDraft(run);
         } else {
           if (rejected) this.heard(run, "ignored");
@@ -1771,6 +1800,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             this.asked.add(key);
             afterQuestion = true;
             this.outputEligible = true;
+            this.traceTurn(this.currentTrace);
             this.currentTrace = this.submissions.shift() ?? new VoiceTrace();
             this.currentTrace.stage("inputProjected");
             this.latest = new VoiceReplyProgress(this.currentTrace, "prose");
@@ -2084,6 +2114,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             this.played = reply;
             reply.rendered = Math.max(reply.rendered, number);
             reply.trace.rendered(reply.kind, duration, gap);
+            this.traceTurn(reply.trace);
           });
           await Promise.race([queued, stall]);
           expect(undefined);

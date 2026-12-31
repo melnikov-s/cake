@@ -196,8 +196,8 @@ export function partsFromMessage(
         crossSession: envelope.crossSession,
         scheduled: envelope.scheduled,
       });
-    // Project Sessions send each image as pixels plus a file tag naming its pinned
-    // original. Present the pair as one named image, as the composer showed it.
+    // Each image goes as pixels plus a tag that names its pinned original.
+    // Present the pair as one named image, as the composer showed it.
     const imageBlocks = Array.isArray(content)
       ? content.flatMap((item, index) =>
           typeof item === "object" && item !== null && Reflect.get(item, "type") === "image"
@@ -205,9 +205,14 @@ export function partsFromMessage(
             : [],
         )
       : [];
-    const imageOriginals = attachments.filter(
-      (attachment) =>
-        attachment.kind === "file" && attachment.inputReference?.mimeType.startsWith("image/"),
+    const originalOf = (attachment: (typeof attachments)[number]) =>
+      attachment.kind === "input"
+        ? attachment
+        : attachment.kind === "file"
+          ? attachment.inputReference
+          : undefined;
+    const imageOriginals = attachments.filter((attachment) =>
+      originalOf(attachment)?.mimeType.startsWith("image/"),
     );
     const pairedImages =
       imageBlocks.length > 0 && imageOriginals.length === imageBlocks.length
@@ -231,12 +236,12 @@ export function partsFromMessage(
     };
     attachments.forEach((attachment, index) => {
       const pairedImage = pairedImages?.get(attachment);
-      if (pairedImage && attachment.kind === "file") {
-        parts.push(imagePart(pairedImage, attachment.name, attachment.inputReference));
-        return;
-      }
       if (attachment.kind === "input" || attachment.kind === "file") {
-        const inputReference = attachment.kind === "input" ? attachment : attachment.inputReference;
+        const inputReference = originalOf(attachment);
+        if (pairedImage) {
+          parts.push(imagePart(pairedImage, attachment.name, inputReference));
+          return;
+        }
         parts.push({
           id: `${baseId}-input-${index}`,
           kind: "attachment",

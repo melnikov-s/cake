@@ -418,7 +418,8 @@ export class WidgetViewStore extends Store<{
       id,
       chat,
       ask: (turn) => this.post?.("voice-mode-turn", turn),
-      deliver: (message) => views.sendTurn(this.source.origin, chat, message),
+      deliver: (message, repeated) => views.sendTurn(this.source.origin, chat, message, repeated),
+      pictures: (messageId) => views.agentPictures(chat, messageId),
       undelivered: (words) => {
         const target = voice?.target(chat.sessionId);
         if (target) returnToComposer(target, words);

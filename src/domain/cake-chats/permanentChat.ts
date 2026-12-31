@@ -120,6 +120,7 @@ import { chatNotesText } from "./chatForks";
 import * as ephemeral from "./ephemeralInstructionItems";
 import { openedSkillFile } from "./openedSkillFile";
 import { makeLookupReminder } from "./lookupReminder";
+import { withWidgetPictures } from "./messagePictures";
 import { attachmentSummary } from "../../utils/attachment-summary";
 import {
   activeContextLimit,
@@ -1240,7 +1241,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // After a restart the session may already have it. Then it only has to go on.
     const received = !steers && (yield* hasReceived(item.turnId));
     const plain: RuntimeRecoveryInput = {
-      ...input,
+      ...(yield* withWidgetPictures(input, runtime)),
       delivery: steers ? "steer" : "prompt",
       ...(input.internal ? { internal: withoutSessionReports(input.internal) } : null),
     };
@@ -1426,7 +1427,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       : undefined;
     running.set(turnId, { ...turn, work, ...(expansion ? { expansion } : null) });
     yield* start("context-limit");
-    const input = inCurrentMode(yield* originalInput(turn.input));
+    const input = yield* withWidgetPictures(
+      inCurrentMode(yield* originalInput(turn.input)),
+      runtime,
+    );
     const openId = openSubjectOf(input) && (yield* pickedSubject(input))?.id;
     const added = isDialogue(input) ? yield* notes(undefined, openId) : noNotes;
     // Stopped meanwhile.

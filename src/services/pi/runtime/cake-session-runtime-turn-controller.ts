@@ -18,7 +18,8 @@ import type {
 import { RuntimeTurnCompletion, TurnCanceledError } from "./RuntimeTurnCompletion";
 import { stripPresentationModeReminder } from "../../../contracts/conversations/presentation-mode-reminders";
 import { stripResponseModeReminder } from "../../../contracts/conversations/response-mode-reminders";
-import { imageContent } from "./user-message-transport";
+import { restorePictures, unseenPictures } from "./context-pictures";
+import { hasOptionalImages } from "./user-message-transport";
 import { locateQueuedMessage, queuedMessageIds } from "./queued-message-projection";
 import { shellCommandPart } from "./tool-projection";
 import {
@@ -164,17 +165,23 @@ export function createCakeSessionRuntimeTurnController(input: {
     if (turnId && canceledScheduledInputs.has(turnId))
       throw new TurnCanceledError("Scheduled input was canceled");
   };
-  const assertImageSupport = (attachments: readonly Attachment[]) => {
+  const imageProblem = (attachments: readonly Attachment[]) => {
     const count = attachments.filter((item) => item.kind === "image").length;
-    if (!count) return;
+    if (!count) return undefined;
     if (session.settingsManager.getBlockImages() || !session.model?.input.includes("image"))
-      throw new Error(
-        "This session cannot accept images. Select an image-capable model and enable images before sending.",
-      );
+      return "This session cannot accept images. Select an image-capable model and enable images before sending.";
     const maximum = session.model.inputLimits?.images?.maxPerMessage;
     if (maximum !== undefined && count > maximum)
-      throw new Error(`This model accepts at most ${maximum} images per message`);
+      return `This model accepts at most ${maximum} images per message`;
+    return undefined;
   };
+  const assertImageSupport = (attachments: readonly Attachment[]) => {
+    const problem = imageProblem(attachments);
+    if (problem && !hasOptionalImages(attachments)) throw new Error(problem);
+  };
+  /** Looked up when a message goes out, because compaction can drop pictures while it waits. */
+  const imagesFor = (attachments: Attachment[]) =>
+    imageProblem(attachments) ? [] : unseenPictures(session.sessionManager, attachments);
   const turnCompletions = new RuntimeTurnCompletion();
   const commandCompletions = new RuntimeTurnCompletion();
   type QueueLane = "steering" | "follow-up";
@@ -369,7 +376,7 @@ export function createCakeSessionRuntimeTurnController(input: {
           const delivery = item.delivery === "steer" ? "steer" : "follow-up";
           const content = item.content;
           assertImageSupport(item.attachments);
-          const images = imageContent(item.attachments);
+          const images = imagesFor(item.attachments);
           const lane = item.delivery === "steer" ? "steering" : "follow-up";
           trackedQueue[lane].push({
             itemId: item.itemId,
@@ -547,7 +554,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         await completion;
         return;
       }
-      const images = imageContent(attachments);
+      const images = imagesFor(attachments);
       const wasStreaming = session.isStreaming;
       const lane = delivery === "steer" ? "steering" : "follow-up";
       const preparing = wasStreaming
@@ -750,9 +757,9 @@ export function createCakeSessionRuntimeTurnController(input: {
       session.clearQueue();
       // Queue primitives never start an idle turn if a response settles during an edit.
       for (const item of queues.steering)
-        await session.steer(item.content, imageContent(item.attachments));
+        await session.steer(item.content, imagesFor(item.attachments));
       for (const item of queues["follow-up"])
-        await session.followUp(item.content, imageContent(item.attachments));
+        await session.followUp(item.content, imagesFor(item.attachments));
     } finally {
       rebuildingQueue = false;
     }
@@ -1382,7 +1389,7 @@ export function createCakeSessionRuntimeTurnController(input: {
             input.withResponseRetries(() => {
               assertNotAborted(handoffGeneration);
               return session.prompt(selected.content, {
-                images: imageContent(selected.attachments),
+                images: imagesFor(selected.attachments),
                 ...promptOptions,
               });
             }),
@@ -1616,6 +1623,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     },
     compactionEnded(willRetry) {
       restoreVoiceGuidance(session.sessionManager, input.delegates?.());
+      restorePictures(session.sessionManager);
       if (!willRetry) void flushCompactionQueue();
     },
     async abort() {

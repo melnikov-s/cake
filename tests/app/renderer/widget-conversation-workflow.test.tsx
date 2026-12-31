@@ -9,6 +9,8 @@ import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifa
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { VoiceDevice } from "../../../src/contracts/speech/voice-mode-data";
+import type { TaskInputReference } from "../../../src/contracts/conversations/task-input";
+import type { EarlierPicture } from "../../../src/contracts/widgets/widget-view";
 import type { Client } from "../../../src/renderer/client/Client";
 import { AppNotifications } from "../../../src/renderer/components/app-notifications";
 import { ArtifactHost } from "../../../src/renderer/components/artifact-host";
@@ -52,10 +54,24 @@ const record: ArtifactRecord = {
   updatedAt: "",
 };
 
+const reference = (name: string, turn: number): TaskInputReference => ({
+  kind: "input",
+  id: `00000000-0000-4000-8000-${String(turn).padStart(12, "0")}`,
+  name,
+  mimeType: "image/png",
+  byteLength: 4,
+});
+
 interface BoardApi {
   start(): Promise<unknown>;
   /** The message of a turn waits for this. */
   writing?: Promise<void>;
+  /** The pictures of a turn. */
+  pictures?(turn: { id: string; earlierImages: readonly EarlierPicture[]; marks: number }): {
+    images?: readonly File[];
+    userImages?: readonly File[];
+    repeatImages?: readonly EarlierPicture[];
+  };
 }
 
 afterEach(() => {
@@ -268,6 +284,8 @@ async function setup({
     /** The agent takes the last message and answers it, still at work. */
     async answer(text: string, turn: number) {
       const message = prompt.mock.calls[turn - 1]![0];
+      const stored = (picture: (typeof message.attachments)[number]) =>
+        picture.kind === "input" ? picture : reference("name" in picture ? picture.name : "", turn);
       await publish(true, {
         id: `user-${turn}`,
         entryId: `user-${turn}`,
@@ -275,6 +293,26 @@ async function setup({
         role: "user",
         text: message.text,
         status: "complete",
+        turnId: message.clientId,
+        ...(message.widgetMessage
+          ? {
+              widgetMessage: {
+                widget: message.widgetMessage.widget,
+                sessionId: "planning",
+                pictures: [
+                  ...message.attachments.map(stored),
+                  ...message.widgetMessage.userImages.map((picture) => ({
+                    ...stored(picture),
+                    userOnly: true as const,
+                  })),
+                ].map(({ userOnly, ...item }: TaskInputReference & { userOnly?: true }) => ({
+                  name: item.name,
+                  reference: item,
+                  ...(userOnly ? { userOnly } : null),
+                })),
+              },
+            }
+          : null),
       });
       await publish(true, {
         id: `answer-${turn}`,
@@ -345,6 +383,84 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
     await test.user.say("and rename it");
     await test.user.wait(PAUSE_MS + 500);
     expect(test.sent()[1]).toBe("and rename it");
+  });
+
+  it("sends an unchanged board again by name, and a changed or marked one as a new picture", async () => {
+    using test = await setup(host);
+    const offered: (readonly EarlierPicture[])[] = [];
+    let board = "first";
+    const drawn = new Map<string, string>();
+    const png = (name: string) =>
+      new File([Uint8Array.of(0x89, 0x50, 0x4e, 0x47)], name, { type: "image/png" });
+    // What the drawing template does: it draws only what no earlier picture shows.
+    test.api.pictures = ({ id, earlierImages, marks }) => {
+      offered.push(earlierImages);
+      const same = !marks && earlierImages.find(({ turn }) => drawn.get(turn) === board);
+      if (same) return { repeatImages: [same] };
+      if (!marks) drawn.set(id, board);
+      return {
+        images: [png("board.png")],
+        userImages: marks ? [png("mark-1.png")] : [],
+      };
+    };
+    const turn = async (words: string, number: number, stroke = false) => {
+      if (stroke) await test.stroke();
+      await test.user.say(words);
+      await test.user.wait(PAUSE_MS + 500);
+      const { attachments, widgetMessage } = test.prompt.mock.calls[number - 1]![0];
+      await test.answer("Yes.", number);
+      await test.finishSpeaking();
+      await test.done(number);
+      await test.user.wait(1_000);
+      return [...attachments.map(({ kind }) => kind), widgetMessage?.userImages.length];
+    };
+    await test.press("Voice mode");
+    expect(await turn("what is this", 1)).toEqual(["image", 0]);
+    expect(await turn("and that", 2)).toEqual(["input", 0]);
+    expect(test.prompt.mock.calls[1]![0].attachments).toEqual([reference("board.png", 1)]);
+    expect(await turn("look here", 3, true)).toEqual(["image", 1]);
+    expect(test.sent()[2]).toBe("look[^1] here");
+    expect(await turn("fine", 4)).toEqual(["input", 0]);
+    board = "changed";
+    expect(await turn("and now", 5)).toEqual(["image", 0]);
+    // Each turn is offered what the agent got, never what only the user got.
+    expect(offered.map((list) => list.map(({ name }) => name))).toEqual([
+      [],
+      ["board.png"],
+      ["board.png", "board.png"],
+      ["board.png", "board.png", "board.png"],
+      ["board.png", "board.png", "board.png", "board.png"],
+    ]);
+
+    // The log can tell where the time went, and nothing else.
+    const turns = test.traced().filter((event) => event.step === "turn");
+    expect(turns.map(({ pictures, repeatedPictures }) => [pictures, repeatedPictures])).toEqual([
+      [1, 0],
+      [0, 1],
+      [2, 0],
+      [0, 1],
+    ]);
+    const { recognizedMs, endedMs, writtenMs, dispatchedMs, acceptedMs, turn: id } = turns[0]!;
+    expect(id).toBe(test.prompt.mock.calls[0]![0].clientId);
+    const times = [recognizedMs, endedMs, writtenMs, dispatchedMs, acceptedMs];
+    expect(times).toEqual(times.toSorted((left, right) => left! - right!));
+    expect(endedMs).toBeGreaterThan(PAUSE_MS - 600);
+    expect(turns[0]).toMatchObject({
+      firstTextMs: expect.any(Number),
+      synthesisMs: expect.any(Number),
+      audioMs: expect.any(Number),
+    });
+    expect(JSON.stringify(turns)).not.toMatch(/what is|board|png/);
+  });
+
+  it("refuses a picture that the chat never got from this conversation", async () => {
+    using test = await setup(host);
+    test.api.pictures = () => ({ repeatImages: [{ turn: "live-other-1", name: "board.png" }] });
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.prompt).not.toHaveBeenCalled();
+    expect(test.composer.text).toBe("what is this");
   });
 
   it("sends what is drawn after the last word with this turn and again with the next", async () => {

@@ -127,6 +127,45 @@ export const VoiceTraceEvent = Schema.Union([
   }),
   Schema.Struct({
     ...context,
+    /**
+     * One spoken turn, until its answer can be heard. Times count from the end of the last piece of
+     * sound that the detector took for speech, so they are estimates by up to one such piece. Steps
+     * overlap: the voice starts while the agent still writes. A missing time was not observed.
+     */
+    step: Schema.Literal("turn"),
+    /** The message's ID, which the backend's lines about this turn have too. */
+    turn: Schema.optionalKey(Id),
+    /** The agent was still working when it was sent. */
+    busy: Schema.optionalKey(Schema.Boolean),
+    recognitionMs: Schema.optionalKey(Count),
+    recognizedMs: Schema.optionalKey(Count),
+    /** The end-of-speech model, if one was asked. */
+    askedMs: Schema.optionalKey(Count),
+    answeredMs: Schema.optionalKey(Count),
+    /** The pause was over and nothing else held the turn. */
+    endedMs: Schema.optionalKey(Count),
+    /** The widget had written the message and drawn its pictures. */
+    writtenMs: Schema.optionalKey(Count),
+    /** The pictures were read, and the message left this window. */
+    dispatchedMs: Schema.optionalKey(Count),
+    acceptedMs: Schema.optionalKey(Count),
+    /** The message was in the chat, and the first text of the answer. */
+    shownMs: Schema.optionalKey(Count),
+    firstTextMs: Schema.optionalKey(Count),
+    /** The voice was asked for its first sound, and gave it. */
+    synthesisMs: Schema.optionalKey(Count),
+    audioMs: Schema.optionalKey(Count),
+    /** Estimate: the end of the first sound that was played, minus its length. */
+    playedMs: Schema.optionalKey(Count),
+    /** New pictures, for the agent and the user, and those that went without being drawn again. */
+    pictures: Schema.optionalKey(Count),
+    pictureBytes: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000_000 })),
+    ),
+    repeatedPictures: Schema.optionalKey(Count),
+  }),
+  Schema.Struct({
+    ...context,
     step: Schema.Literal("reply"),
     reply: Id,
     kind: Schema.Literals(["ack", "answer", "result", "prose"]),

@@ -21,13 +21,12 @@ import type { SessionReferenceControl } from "../../../contracts/agent/cake-oper
 import {
   MAX_CAKE_OPERATION_IMAGE_BYTES,
   cakeToolEnvelopeSchema,
+  isCakeOperationImageResult,
   type CakeOperationInvocation,
   type CakeOperationDefinition,
   type CakeOperationExample,
   type CakeOperationExecutionContext,
   type CakeOperationImageContent,
-  type CakeOperationImageResult,
-  type CakeOperationResult,
 } from "../../../contracts/agent/cake-operation";
 import {
   toDraft07JsonSchema,
@@ -569,10 +568,6 @@ function helpResult(command: string, text: string) {
     details: { protocol: CAKE_OPERATION_PROTOCOL, command, result: text },
     structuredContent: text,
   };
-}
-
-function isCakeOperationImageResult(value: CakeOperationResult): value is CakeOperationImageResult {
-  return Predicate.isObject(value) && "_tag" in value && value._tag === "CakeOperationImageResult";
 }
 
 function decodeImages(images: ReadonlyArray<CakeOperationImageContent>) {

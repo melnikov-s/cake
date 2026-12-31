@@ -110,6 +110,9 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
 - After **Unmute** the status says Starting until the microphone is open.
 - **End voice mode** in the widget's toolbar ends voice mode everywhere. If the widget closes or
   reloads, voice mode goes on in the chat. Words that no turn has taken go to the composer.
+- A picture that did not change since an earlier turn is not drawn, read or uploaded again. The widget
+  names it (`repeatImages`), from the pictures that the chat still shows for this conversation, and
+  the message carries its [task input](../architecture/task-inputs.md) reference.
 - A widget works the same in the web app and is not told where it runs.
 
 ## Voice mode in the web app
@@ -282,6 +285,29 @@ fixed words, numbers, flags and random IDs, so text, audio, paths and device nam
 When an answer was not spoken, look for its `reply` line first. A `speech-end` line is one pause
 that a model was asked about: its verdict and probability, or the reason for the normal pause, and
 the times from the last sound to the question, the answer and the send.
+
+A `turn` line shows where the time of one spoken turn went, from the last sound until its answer can
+be heard. It is written at the first playback, or when the next turn or the end of voice mode shows
+that there was none. `turn` is the message's ID, which `Session turn accepted` has too.
+
+| Fields                                         | What they show                                                      |
+| ---------------------------------------------- | ------------------------------------------------------------------- |
+| `recognitionMs`, `recognizedMs`                | Final recognition began and ended.                                  |
+| `askedMs`, `answeredMs`                        | The end-of-speech model. Missing if none was asked.                 |
+| `endedMs`                                      | The pause was over, and the turn began to go out.                   |
+| `writtenMs`                                    | The widget had its message and pictures. Missing without a widget.  |
+| `dispatchedMs`, `acceptedMs`                   | The message left the window, and the chat had it.                   |
+| `shownMs`, `firstTextMs`                       | The message and the first text of the answer arrived in the window. |
+| `synthesisMs`, `audioMs`                       | The voice was asked for the first sound, and returned it.           |
+| `playedMs`                                     | The first sound began to play.                                      |
+| `pictures`, `pictureBytes`, `repeatedPictures` | New pictures, and those that went by name.                          |
+
+All times count from the end of the last 256 ms piece that the detector took for speech. That is an
+estimate, so compare differences between fields rather than the absolute values. `playedMs` is an
+estimate too: the end of the first buffer minus its length. The steps overlap. Recognition runs
+inside the pause, `shownMs` can come before `acceptedMs`, and the voice starts while the agent
+still writes, so the differences don't add up to a total. The time to the first token of the model
+is part of `acceptedMs` to `firstTextMs`, and Cake can't separate it from transport.
 
 Use **Settings → Voice & Dictation → Copy voice diagnostics** after an attempt. Window-local
 metadata is also logged under `[cake.voice]`; it records capture/playback transitions,

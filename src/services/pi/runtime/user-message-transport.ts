@@ -90,6 +90,20 @@ export function parseUserMessageEnvelope(
   return { text: content };
 }
 
+/** The pictures of a message can all be left out, because their references say enough. */
+export const hasOptionalImages = (attachments: readonly Attachment[]) =>
+  attachments.every(
+    (item) =>
+      item.kind !== "image" ||
+      (item.inputReference !== undefined && item.originalPath === undefined),
+  );
+export const withoutOptionalImages = (attachments: readonly Attachment[]): Attachment[] =>
+  attachments.map((item) =>
+    item.kind === "image" && item.inputReference && item.originalPath === undefined
+      ? item.inputReference
+      : item,
+  );
+
 export function imageContent(attachments: Attachment[]) {
   return attachments.flatMap((attachment) =>
     attachment.kind === "image"
@@ -99,7 +113,12 @@ export function imageContent(attachments: Attachment[]) {
 }
 
 export function promptText(text: string, attachments: Attachment[]) {
-  const additions = attachments.flatMap((item) => {
+  const additions = promptBlocks(attachments);
+  return additions.length ? `${text}${text ? "\n\n" : ""}${additions.join("\n")}` : text;
+}
+
+function promptBlocks(attachments: readonly Attachment[]): string[] {
+  return attachments.flatMap((item) => {
     const encoded = JSON.stringify(item).replaceAll("<", "\\u003c");
     if (item.kind === "input") return [`<cake-task-input>${encoded}</cake-task-input>`];
     if (item.kind === "file") return [`<cake-file-attachment>${encoded}</cake-file-attachment>`];
@@ -112,6 +131,7 @@ export function promptText(text: string, attachments: Attachment[]) {
       }).replaceAll("<", "\\u003c");
       return [`<cake-file-attachment>${original}</cake-file-attachment>`];
     }
+    if (item.kind === "image" && item.inputReference) return promptBlocks([item.inputReference]);
     if (item.kind === "text" || item.kind === "forwarded-input")
       throw new Error("Task inputs must be admitted before prompt construction");
     if (item.kind === "source")
@@ -123,5 +143,4 @@ export function promptText(text: string, attachments: Attachment[]) {
     if (item.kind === "widget-item") return [`<cake-widget-item>${encoded}</cake-widget-item>`];
     return [];
   });
-  return additions.length ? `${text}${text ? "\n\n" : ""}${additions.join("\n")}` : text;
 }

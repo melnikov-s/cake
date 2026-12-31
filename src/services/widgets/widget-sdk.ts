@@ -55,9 +55,9 @@ export const widgetSdkBridge = `
   let voiceModeSnapshot = Object.freeze({ on: false, phase: "idle", text: "", words: [], turns: 0, answered: 0, unavailable: null });
   let voiceModeStartedAt = null;
   let turnHandler;
-  const chatMessage = ({ text = "", markdown, images = [], userImages = [] }) => markdown === undefined
+  const chatMessage = ({ text = "", markdown, images = [], userImages = [], repeatImages }) => markdown === undefined
     ? { text, images: [...images] }
-    : { text: markdown, images: [...images], format: "markdown", userImages: [...userImages] };
+    : { text: markdown, images: [...images], format: "markdown", userImages: [...userImages], ...(repeatImages && { repeatImages: [...repeatImages] }) };
   const runTurn = async ({ id, ...turn }) => {
     try {
       if (!turnHandler) throw new Error("This widget has no message for a turn.");

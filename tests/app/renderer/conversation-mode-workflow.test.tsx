@@ -2446,9 +2446,9 @@ describe("every answer is spoken or has a reason", () => {
     expect(
       f
         .traced()
-        .slice(-3)
+        .slice(-4)
         .map(({ step }) => step),
-    ).toEqual(["muted", "heard", "ended"]);
+    ).toEqual(["muted", "heard", "turn", "ended"]);
     expect(heard()[3]).toEqual(["stopped", undefined, true]);
     const ended = f.traced().at(-1);
     expect(ended).toMatchObject({ step: "ended", reason: "user", peak: 0.1 });

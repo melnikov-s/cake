@@ -201,6 +201,10 @@ const sourceAttachmentLocationSchema = Schema.Struct({
   range: Schema.Struct({ start: sourceLineSchema, end: sourceLineSchema }),
 });
 
+/**
+ * With a reference and no path it stands in for that reference: the agent gets both, or only the
+ * reference where pictures are not possible.
+ */
 export const ImageAttachment = Schema.Struct({
   kind: Schema.Literal("image"),
   inputReference: Schema.optionalKey(TaskInputReference),

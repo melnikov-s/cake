@@ -1476,6 +1476,77 @@ describe("CakeSessionRuntime characterization", () => {
     expect(JSON.stringify(users[0])).toContain(reference.id);
   });
 
+  it("sends a stored picture once while the agent sees it, and puts it back after compaction", async () => {
+    const directory = await createTemporaryDirectory();
+    const bodies: Array<Record<string, unknown>> = [];
+    await registerFixtureProvider(
+      directory,
+      (index, response) => finishTextResponse(response, `Reply ${index}`),
+      (body) => bodies.push(body),
+    );
+    await mkdir(join(directory, "agent"), { recursive: true });
+    await writeFile(
+      join(directory, "agent", "settings.json"),
+      JSON.stringify({ compaction: { enabled: false, keepRecentTokens: 40, reserveTokens: 128 } }),
+    );
+    await writeFile(
+      join(directory, ".pi", "extensions", "compaction.ts"),
+      `export default function (pi) {
+      pi.on("session_before_compact", (event) => ({ compaction: {
+        summary: "Fixed summary", firstKeptEntryId: event.preparation.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+      } }));
+    }`,
+    );
+    const runtime = await createFixtureRuntime(directory, []);
+    const data =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    const board = {
+      kind: "image" as const,
+      name: "board.png",
+      mimeType: "image/png",
+      data,
+      originalPath: "/inputs/board.png",
+      inputReference: {
+        kind: "input" as const,
+        id: "20000000-0000-4000-8000-000000000002",
+        name: "board.png",
+        mimeType: "image/png",
+        byteLength: 70,
+      },
+    };
+    const changed = {
+      ...board,
+      inputReference: { ...board.inputReference, id: "20000000-0000-4000-8000-000000000003" },
+    };
+    const pictures = () => JSON.stringify(bodies.at(-1)).split(data).length - 1;
+
+    await runtime.prompt("The board", "prompt", [board]);
+    expect(pictures()).toBe(1);
+    await runtime.prompt("What is the arrow for?", "prompt", [board]);
+    expect(pictures()).toBe(1);
+    const { parts } = await runtime.snapshot();
+    expect(
+      parts
+        .filter((part) => part.kind === "attachment")
+        .map(({ inputReference }) => inputReference),
+    ).toEqual([board.inputReference, board.inputReference]);
+
+    // The kept message has the picture only by name.
+    await runtime.compact();
+    await runtime.prompt("Go on", "prompt", []);
+    expect(JSON.stringify(bodies.at(-1))).not.toContain("The board");
+    expect(JSON.stringify(bodies.at(-1))).toContain("What is the arrow for?");
+    expect(pictures()).toBe(1);
+
+    await runtime.prompt("I moved it", "prompt", [changed]);
+    expect(pictures()).toBe(2);
+    await runtime.compact();
+    await runtime.prompt("And this?", "prompt", [board]);
+    const messages = bodies.at(-1)!.messages as { role: string; content: unknown }[];
+    expect(JSON.stringify(messages.findLast(({ role }) => role === "user"))).toContain(data);
+  });
+
   it("retains required system instructions across Tool Prune without re-emitting an unchanged system message", async () => {
     const directory = await createTemporaryDirectory();
     const bodies: Array<Record<string, unknown>> = [];
