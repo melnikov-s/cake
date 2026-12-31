@@ -10,18 +10,13 @@ import { _electron as electron } from "../queued-electron.mjs";
 const root = resolve(import.meta.dirname, "../..");
 /**
  * @param {string} output
- * @param {{ profileImports?: boolean, auditImports?: boolean, recoveryDelay?: number, waitForRecovery?: boolean,
+ * @param {{ profileImports?: boolean, auditImports?: boolean, recoveryDelay?: number,
+ * duringRecovery?: (page: import("@playwright/test").Page, settle: (failure?: string) => Promise<void>) => Promise<void>,
  * seed?: (paths: { cakeHome: string, userData: string, temporary: string }) => Promise<void> }} options
  */
 export async function measureDesktopStartup(
   output,
-  {
-    profileImports = false,
-    auditImports = false,
-    recoveryDelay = 0,
-    waitForRecovery = true,
-    seed,
-  } = {},
+  { profileImports = false, auditImports = false, recoveryDelay = 0, duringRecovery, seed } = {},
 ) {
   await mkdir(output, { recursive: true });
   const temporary = await mkdtemp(join(tmpdir(), "cake-startup-measure-"));
@@ -30,13 +25,18 @@ export async function measureDesktopStartup(
     await cp(join(root, "out"), join(temporary, "out"), { recursive: true });
     await cp(join(root, "package.json"), join(temporary, "package.json"));
     await symlink(join(root, "node_modules"), join(temporary, "node_modules"), "dir");
-    if (recoveryDelay) {
+    if (recoveryDelay || duringRecovery) {
       const { readdir } = await import("node:fs/promises");
       const directory = join(temporary, "out/main");
       // Match the recovery program independently of the bundler's indentation (tabs today).
       const marker =
         /const recovery = yield\* RuntimeRecoveryStorage;\s*const coordination = yield\* SessionCoordination;/;
-      const settled = 'yield* startupDiagnostics.mark("backend-recovery-ready");';
+      // Tests hold recovery until they have inspected the real window, independent
+      // of renderer speed. The profiling CLI can still request a timed delay.
+      const pause = duringRecovery
+        ? `const failure = yield* Effect.promise(() => globalThis.cakeRecoveryRelease.promise);
+           if (failure) return yield* Effect.die(new Error(failure));`
+        : `yield* Effect.sleep(${recoveryDelay});`;
       // Rollup may name the shared desktop chunk main-* or index-*. Find the
       // actual recovery program in this snapshot instead of assuming its name.
       const candidates = [];
@@ -44,13 +44,13 @@ export async function measureDesktopStartup(
         if (!file.endsWith(".js")) continue;
         const path = join(directory, file);
         const source = await readFile(path, "utf8");
-        if (marker.test(source) && source.includes(settled)) candidates.push({ path, source });
+        if (marker.test(source)) candidates.push({ path, source });
       }
       if (candidates.length !== 1) throw new Error("Expected one recovery fixture injection point");
       const { path, source } = candidates[0];
       await writeFile(
         path,
-        `globalThis.cakeRecoverySettled = Promise.withResolvers();\n${source.replace(marker, (match) => `yield* Effect.sleep(${recoveryDelay});\n${match}`).replace(settled, `${settled}\nglobalThis.cakeRecoverySettled.resolve();`)}`,
+        `globalThis.cakeRecoveryRelease = Promise.withResolvers();\n${source.replace(marker, (match) => `${pause}\n${match}`)}`,
       );
     }
     if (auditImports) {
@@ -112,18 +112,20 @@ ${bootstrap.replace(
       { timeout: 30_000 },
     );
     await page.screenshot({ path: join(output, "shell.png") });
-    await page
-      .getByRole("combobox", { name: "Message Cake Chat", exact: true })
-      .waitFor({ timeout: 30_000 });
-    if (recoveryDelay && waitForRecovery)
-      await application.evaluate(async () => {
-        await globalThis.cakeRecoverySettled.promise;
-      });
-    // The shell capture above precedes reconciliation. Capture the final
-    // composer only after the fixture's barrier, not while its observers unblock.
-    // An empty profile has no live selected projection: this is not chat readiness.
-    if (!recoveryDelay || waitForRecovery)
+    if (duringRecovery) {
+      await duringRecovery(page, (failure) =>
+        application.evaluate(
+          (_, reason) => globalThis.cakeRecoveryRelease.resolve(reason),
+          failure,
+        ),
+      );
+    } else {
+      // An empty profile has no live selected projection: this is not chat readiness.
+      await page
+        .getByRole("combobox", { name: "Message Cake Chat", exact: true })
+        .waitFor({ timeout: 30_000 });
       await page.screenshot({ path: join(output, "composer.png") });
+    }
     if (auditImports)
       await writeFile(
         join(output, "loaded-modules.json"),

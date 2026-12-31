@@ -2,6 +2,36 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { observer } from "r-state-tree/react";
 import type { RootStore } from "../stores/RootStore";
 import { rendererStartupTiming } from "../lib/startup-timing";
+import { LoadingState } from "./ui/loading-state";
+
+// React may coalesce a fast startup into a single render. The document recorder
+// keeps the first actual commit and paint, whichever surface commits first.
+function useDocumentTiming() {
+  useLayoutEffect(() => {
+    rendererStartupTiming("first-commit");
+  }, []);
+  useEffect(() => {
+    if (!globalThis.PerformanceObserver?.supportedEntryTypes.includes("paint")) return;
+    const observer = new PerformanceObserver((list) => {
+      const paint = list.getEntries().find((entry) => entry.name === "first-contentful-paint");
+      if (!paint) return;
+      // Use Chromium's renderer-local paint timestamp, not callback/main receipt time.
+      rendererStartupTiming("first-contentful-paint", paint.startTime);
+      observer.disconnect();
+    });
+    observer.observe({ type: "paint", buffered: true });
+    return () => observer.disconnect();
+  }, []);
+}
+
+export function StartupScreen() {
+  useDocumentTiming();
+  return (
+    <main className="grid h-full place-items-center bg-background text-foreground">
+      <LoadingState label="Starting Cake" />
+    </main>
+  );
+}
 
 /** Measures distinct document paint, editable input and live transcript commits.
  * Editable is not proof of successful submission or model availability.
@@ -42,21 +72,7 @@ export const StartupTimingProbe = observer(function StartupTimingProbe({
     model && model.observedSnapshotRevision > 0 && !model.historyOnly && !model.observationError,
   );
 
-  useLayoutEffect(() => {
-    rendererStartupTiming("first-commit");
-  }, []);
-  useEffect(() => {
-    if (!globalThis.PerformanceObserver?.supportedEntryTypes.includes("paint")) return;
-    const observer = new PerformanceObserver((list) => {
-      const paint = list.getEntries().find((entry) => entry.name === "first-contentful-paint");
-      if (!paint) return;
-      // Use Chromium's renderer-local paint timestamp, not callback/main receipt time.
-      rendererStartupTiming("first-contentful-paint", paint.startTime);
-      observer.disconnect();
-    });
-    observer.observe({ type: "paint", buffered: true });
-    return () => observer.disconnect();
-  }, []);
+  useDocumentTiming();
   useLayoutEffect(() => {
     if (finished) return;
     if (!target) {

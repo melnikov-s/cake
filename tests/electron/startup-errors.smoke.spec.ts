@@ -90,13 +90,38 @@ test("a normal start logs no problems on a new profile, on that profile again an
   }
 });
 
-test("safe shell commits before slow required recovery; shutdown during recovery retains native persistence", async ({}, info) => {
-  for (const waitForRecovery of [true, false]) {
-    const output = info.outputPath(waitForRecovery ? "reconciled" : "interrupted");
+for (const outcome of ["reconciled", "interrupted", "failed"]) {
+  test(`safe shell commits before slow required recovery and preserves window state (${outcome})`, async ({}, info) => {
+    const output = info.outputPath(outcome);
+    let originalWindow = "";
     const sessionId = "00000000-0000-4000-8000-000000000099";
     const log = await measureDesktopStartup(output, {
-      recoveryDelay: 2000,
-      waitForRecovery,
+      duringRecovery: async (page, settle) => {
+        const starting = page.getByRole("status", { name: "Starting Cake in progress" });
+        await expect(starting).toBeVisible();
+        await page.waitForFunction(
+          () => performance.getEntriesByName("cake.startup.window-state-load-end").length > 0,
+        );
+        await expect(page.locator("button, input, textarea, [contenteditable=true]")).toHaveCount(
+          0,
+        );
+        if (outcome === "interrupted") return;
+        if (outcome === "failed") {
+          const failure = "Fixture session recovery failed";
+          await settle(failure);
+          await expect(page.getByRole("alert")).toContainText(failure);
+          await expect(page.getByRole("button", { name: "Reload Cake" })).toBeVisible();
+          await expect(page.getByRole("combobox")).toHaveCount(0);
+          await page.screenshot({ path: join(output, "failure.png") });
+        } else {
+          await settle();
+          const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
+          await expect(composer).toBeVisible({ timeout: 30_000 });
+          await expect(composer).toBeEditable();
+          await page.screenshot({ path: join(output, "composer.png") });
+        }
+        await expect(starting).toHaveCount(0);
+      },
       seed: async ({ cakeHome, userData, temporary }) => {
         const project = join(temporary, "project");
         await Promise.all(
@@ -114,10 +139,8 @@ test("safe shell commits before slow required recovery; shutdown during recovery
             ],
           }),
         );
-        await writeFile(
-          join(userData, "window-state.json"),
-          windowStateDocument(windowStateChildren({ project, sessionId })),
-        );
+        originalWindow = windowStateDocument(windowStateChildren({ project, sessionId }));
+        await writeFile(join(userData, "window-state.json"), originalWindow);
       },
     });
     const shutdown = (await readFile(join(output, "desktop-shutdown.log"), "utf8"))
@@ -140,10 +163,12 @@ test("safe shell commits before slow required recovery; shutdown during recovery
     });
     const firstCommit = records.find((record) => record.phase === "first-commit");
     const ready = records.find((record) => record.phase === "backend-recovery-ready");
-    expect(firstCommit).toBeDefined();
-    if (waitForRecovery) {
+    expect(records.filter((record) => record.phase === "first-commit")).toHaveLength(1);
+    const controls = records.find((record) => record.phase === "app-controls-start");
+    if (outcome === "reconciled") {
       expect(ready).toBeDefined();
       expect(firstCommit.elapsedMs).toBeLessThan(ready.elapsedMs);
+      expect(controls.elapsedMs).toBeGreaterThanOrEqual(ready.elapsedMs);
       expect(
         records.filter(
           (record) => record.phase === "recovery-storage-check" && record.status === "started",
@@ -151,10 +176,12 @@ test("safe shell commits before slow required recovery; shutdown during recovery
       ).toHaveLength(1);
     } else {
       expect(ready).toBeUndefined();
+      expect(controls).toBeUndefined();
       expect(log).toContain("Cake main application stopping");
+      expect(await readFile(join(output, "window-state.json"), "utf8")).toBe(originalWindow);
     }
-  }
-});
+  });
+}
 
 test("cold launch opens global To-dos instead of restoring Sessions, then opens the current Sessions list", async ({}, testInfo) => {
   const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-startup-errors-"));

@@ -13,7 +13,7 @@ import type { Client } from "../client/Client";
 import { makeClient } from "../client/ClientLive";
 import { DesktopConnectionScreen } from "../components/desktop-connection-screen";
 import { RendererRoot } from "../components/renderer-root";
-import { StartupTimingProbe } from "../components/startup-timing-probe";
+import { StartupScreen, StartupTimingProbe } from "../components/startup-timing-probe";
 import { rendererStartupTiming } from "../lib/startup-timing";
 import { RootProjection } from "../models/RootProjection";
 import {
@@ -105,7 +105,10 @@ export async function startDesktop(
     void connection.retry();
   } else {
     client = makeClient(runtime);
-    await mountWindow(runtime, client, connection);
+    if (shows === "app") {
+      rendererStartupTiming("render-scheduled");
+      root.render(createElement(StartupScreen));
+    }
   }
   window.addEventListener(
     "pagehide",
@@ -116,6 +119,7 @@ export async function startDesktop(
     },
     { once: true },
   );
+  if (!connection.remote) await mountWindow(runtime, client, connection);
 }
 
 /**
@@ -130,17 +134,23 @@ async function mountDesktop(
   connection: DesktopConnectionStore,
   overlay: boolean,
 ) {
-  const projection = RootProjection.create();
   let hydrationError: unknown;
   let windowStateReady = false;
   rendererStartupTiming("window-state-load-start");
-  // The observation below reports a failure and tries again.
-  const cakeAppearance = client.application.getAppearance().catch(() => undefined);
-  const loadedWindow = await client.windowState.load().catch((error: unknown) => {
-    hydrationError = error;
-    return undefined;
-  });
-  rendererStartupTiming("window-state-load-end");
+  // The first local backend read waits for required recovery. Never mount the
+  // workspace or start saving if it fails. Remote windows already have a
+  // connection screen and retry appearance through their observer.
+  const appearance = client.application.getAppearance();
+  const [cakeAppearance, loadedWindow] = await Promise.all([
+    connection.remote ? appearance.catch(() => undefined) : appearance,
+    client.windowState
+      .load()
+      .catch((error: unknown) => {
+        hydrationError = error;
+        return undefined;
+      })
+      .finally(() => rendererStartupTiming("window-state-load-end")),
+  ]);
   let snapshot: StoreSnapshot = { state: {}, children: {} };
   if (loadedWindow !== undefined)
     try {
@@ -151,6 +161,7 @@ async function mountDesktop(
     } catch (error) {
       hydrationError = error;
     }
+  const projection = RootProjection.create();
   const persistenceRef: PersistenceRef = {};
   const rootStore = mountRootStore(
     client,
@@ -161,7 +172,7 @@ async function mountDesktop(
     connection.remote ? connection.link : undefined,
   );
   const stopObservingOrientation = observeWindowOrientation(rootStore);
-  startAppearance(rootStore, snapshot, await cakeAppearance);
+  startAppearance(rootStore, snapshot, cakeAppearance);
   // Finish before controls, links or the first composer can select another destination.
   if (!overlay) await rootStore.restoreDesktopConversation();
   // A failed window read cannot establish a legacy grant to everyone.
