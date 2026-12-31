@@ -1,5 +1,6 @@
 import { observable, Store, createContext, untracked } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
+import type { InputSource } from "../../utils/agent-activity";
 import type { SpokenWord, TextProcessingMode } from "../../contracts/dictation/dictation-data";
 import type {
   SpeechEndAnswer,
@@ -22,6 +23,7 @@ import type { HeardSound, Hearing, OpenHearing } from "../speech/hearing";
 import type { SpeechPlayback } from "../speech/playback";
 import { retimeWords } from "../screen-capture/capture-narration";
 import { speechProjection } from "../speech/speech-projection";
+import { speechVisibility, type SpeechVisibility } from "../speech/speech-visibility";
 import { takeSpokenPhrases } from "../speech/spoken-text";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type {
@@ -277,10 +279,25 @@ function unfinished(part: TextPart) {
   return part.status !== "complete" || part.incompleteResponse === true;
 }
 
+/** The agent marked the line as what to say. */
+const isFinding = (part: TextPart) => part.voiceLine === "result" || part.voiceLine === "answer";
+
 function reportSummary(part: TextPart) {
   if (unfinished(part) || part.voiceLine === "ack" || part.voiceLine === "display") return;
-  const summary = takeSpokenPhrases(speakableText(part), 0, true).phrases[0];
-  return summary && summary.length <= 320 ? summary : undefined;
+  const { phrases } = takeSpokenPhrases(speakableText(part), 0, true);
+  const fits = (text: string | undefined) => (text && text.length <= 320 ? text : undefined);
+  return (isFinding(part) ? fits(phrases.join(" ")) : undefined) ?? fits(phrases[0]);
+}
+
+/**
+ * What to say of a background turn that the chat shows. A newer message takes the place of an older
+ * one, but a closing remark not that of a finding. A failure is never passed over.
+ */
+function reportsBetter(part: TextPart, previous: TextPart | undefined) {
+  if (!previous || unfinished(part)) return true;
+  if (part.entryId && previous.entryId === part.entryId)
+    return !unfinished(previous) && isFinding(part) && !isFinding(previous);
+  return unfinished(previous) || isFinding(part) || !isFinding(previous);
 }
 
 function silentReport(part: TextPart): VoiceSilenceReason {
@@ -414,9 +431,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private played: VoiceReplyProgress | undefined;
   private foregroundStreaming = false;
   private readonly replies = observable(new Map<string, VoiceReplyProgress>());
-  // Raw prose cursor, or the trusted origin of a background part admitted
-  // since entry. A settled snapshot can correct the same render key.
-  private readonly cursors = observable(new Map<string, { offset: number; background?: string }>());
+  // Raw prose cursor. `background`: a background turn has shown this part since entry.
+  // `minimized`: it came since entry, and the chat does not show it so far.
+  private readonly cursors = observable(
+    new Map<string, { offset: number; background?: true; minimized?: true }>(),
+  );
+  /** Who the last input was from. A long turn can push its own out of the loaded transcript. */
+  private lastInput: InputSource | undefined;
   private readonly users = observable(new Set<string>());
   /** The turns that the user started since voice mode is on. */
   private readonly asked = observable(new Set<string>());
@@ -736,6 +757,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.outputEligible = false;
     this.users.clear();
     this.cursors.clear();
+    this.lastInput = undefined;
     this.consumeParts(target.parts());
     const controller = new AbortController();
     this.controller = controller;
@@ -1770,11 +1792,22 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.users.has(humanKey(part)),
     );
     const lastHuman = parts.findLastIndex((part) => !part.originalHistory && humanTurn(part));
+    const visibility = speechVisibility(parts, this.sessionId ?? "");
+    // Older pages come before everything that is known.
+    const firstKnown = parts.findIndex(
+      (part) =>
+        this.users.has(humanKey(part)) ||
+        (part.kind === "text" && this.cursors.has(part.renderKey ?? part.id)),
+    );
     const projected = speechProjection(
       parts,
       (key) =>
         this.phase === "active" &&
-        (!this.cursors.has(key) || this.replies.has(key) || !!this.cursors.get(key)?.background),
+        (!this.cursors.has(key) ||
+          this.replies.has(key) ||
+          this.cursors.get(key)?.background ||
+          this.cursors.get(key)?.minimized === true),
+      visibility,
     );
     // Silence is recorded for the current question only, not for history that is paged in.
     const skip = (part: TextPart, index: number, reason: VoiceSilenceReason) => {
@@ -1809,7 +1842,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       }
       if (part.kind !== "text" || part.role !== "assistant") continue;
       const key = part.renderKey ?? part.id;
-      const background = part.backgroundInputId;
+      if (this.isMinimized(part, visibility)) {
+        this.silenceMinimized(key, part);
+        continue;
+      }
+      // The turn turned out to be one that the chat shows.
+      if (this.cursors.get(key)?.minimized) this.cursors.delete(key);
+      const background = visibility.surfaced.get(part.id);
       if (!background && !this.cursors.has(key)) this.adoptRenamed(key, part, projected);
       const cursor = this.cursors.get(key);
       const firstSeen = cursor === undefined;
@@ -1817,13 +1856,15 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       // user's question is what tells it from history.
       const fresh =
         this.phase === "active" &&
-        ((!part.entryId && (!background || part.requestedAt === undefined)) ||
+        ((!background && !part.entryId) ||
           (part.requestedAt === undefined
-            ? !background && afterQuestion
+            ? background
+              ? index > firstKnown
+              : afterQuestion
             : part.requestedAt >= this.enteredAt));
       if (background) {
         if (firstSeen || this.replies.has(key)) {
-          this.cursors.set(key, fresh ? { offset: 0, background } : { offset: 0 });
+          this.cursors.set(key, fresh ? { offset: 0, background: true } : { offset: 0 });
           this.replies.delete(key);
           if (fresh)
             recordVoiceDiagnostic("reply", {
@@ -1832,22 +1873,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
               decision: "defer",
             });
         }
-        if (this.cursors.get(key)?.background === background) {
-          const previous = finals.get(background);
-          // A new (even silent) original always supersedes the old one.
-          // Within it, any failure vetoes speech; an explicit finding outranks
-          // commentary. Otherwise retain the first summary, not later evidence.
-          if (
-            !part.entryId ||
-            !previous ||
-            previous.entryId !== part.entryId ||
-            unfinished(part) ||
-            (!unfinished(previous) &&
-              previous.voiceLine !== "result" &&
-              part.voiceLine === "result")
-          )
-            finals.set(background, part);
-        }
+        if (this.cursors.get(key)?.background && reportsBetter(part, finals.get(background)))
+          finals.set(background, part);
         continue;
       }
       // Recheck every delta, including the settled projection. A previously
@@ -1926,6 +1953,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           this.finish(reply, "display-only");
       }
     }
+    this.lastInput = visibility.lastInput ?? this.lastInput;
     this.updateReports(finals);
     if (this.phrases.length > 64) {
       this.fail(
@@ -1936,6 +1964,33 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     }
     if (this.phrases.length) this.outputWake?.();
     if (this.phase === "active") void this.pumpOutput();
+  }
+  /** Whether the chat has this reply only inside a row of background work. */
+  private isMinimized(part: TextPart, { minimized, unplaced }: SpeechVisibility) {
+    if (minimized.has(part.id)) return true;
+    if (!unplaced.has(part.id)) return false;
+    const cursor = this.cursors.get(part.renderKey ?? part.id);
+    if (cursor) return cursor.minimized === true;
+    return (unplaced.get(part.id) ?? this.lastInput) !== "user";
+  }
+  /** Says nothing of it, unless the chat shows it later. */
+  private silenceMinimized(key: string, part: TextPart) {
+    if (!this.cursors.has(key)) {
+      const isNew = this.phase === "active";
+      this.cursors.set(key, { offset: 0, ...(isNew ? { minimized: true } : null) });
+      if (isNew)
+        recordVoiceDiagnostic("reply", {
+          status: part.status,
+          characters: part.text.length,
+          decision: "minimized",
+        });
+    }
+    const running = this.replies.get(key);
+    if (!running) return;
+    this.replies.delete(key);
+    for (let index = this.phrases.length - 1; index >= 0; index--)
+      if (this.phrases[index]!.reply === running) this.phrases.splice(index, 1);
+    this.finish(running, "channel-changed");
   }
   /** An integration can store a row it streamed under a new ID. Do not read it twice. */
   private adoptRenamed(key: string, part: TextPart, parts: readonly UiPart[]) {

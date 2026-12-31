@@ -357,8 +357,6 @@ export const uiPartSchema = Schema.Union([
     voiceLine: Schema.optionalKey(Schema.Literals(["answer", "ack", "result", "display"])),
     /** End of ordinary speakable prose before an inline display-only suffix. */
     speechEnd: Schema.optionalKey(nonNegativeInt),
-    /** Original automatic input owning this response, across tools, snapshots and pages. */
-    backgroundInputId: Schema.optionalKey(stringRange(1, 256)),
     incompleteResponse: Schema.optionalKey(Schema.Boolean),
     /** Assistant message request time, shared by its live and settled projections. */
     requestedAt: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),

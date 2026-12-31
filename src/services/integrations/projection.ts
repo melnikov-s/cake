@@ -150,7 +150,6 @@ function displayPart(value: UiPart): UiPart {
         "queuedInput",
         "deliveryState",
         "subagentReport",
-        "backgroundInputId",
         "speechEnd",
         "agentSource",
         "quietTurn",

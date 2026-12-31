@@ -178,6 +178,17 @@ and a `|` skips a line only in a real table.
 An answer is new if it was requested after voice mode started. Integrations need not report that
 time; then an answer is new if it follows a user message that was sent in voice mode.
 
+Voice mode speaks only what the chat shows. A permanent chat keeps a turn that no user message
+started in a row of background work, and none of it is spoken, also while it streams and also if the
+agent marked a line as speech. `speechVisibility` takes this from `arrangeConversation`, which draws the
+chat, so the backend sends no field for it. If the chat shows such a reply after all, because it
+turns out to answer the user, it is spoken then. When a long turn pushes its own message out of the
+loaded transcript, voice mode remembers whether it was the user's.
+
+What the agent says after `messages.show-result` is in the chat, and is announced once the turn is
+over: the line it marked with `[[cake:result]]` or `[[cake:answer]]`, or else the first sentence of its
+last message. A silent remark after the marked line does not cancel it. A failure does.
+
 In Project Chat, ask a quick question while a longer investigation runs. The coordinator
 chooses tools as usual. A delegated session or investigation launched from an attributable
 human voice turn defaults to an asynchronous reply unless explicitly overridden. Specify
@@ -282,7 +293,8 @@ each thing it heard, and for each reply. If it did not react to speech, look bet
 A reply has one outcome: `spoken`, `partly-spoken` or `silent`, with a reason unless all of
 it was spoken. The reasons are in `src/contracts/speech/voice-trace.ts`. The schema accepts only
 fixed words, numbers, flags and random IDs, so text, audio, paths and device names cannot get in.
-When an answer was not spoken, look for its `reply` line first. A `speech-end` line is one pause
+When an answer was not spoken, look for its `reply` line first. Minimized background work has no such
+line; the copied diagnostics list it with the decision `minimized`. A `speech-end` line is one pause
 that a model was asked about: its verdict and probability, or the reason for the normal pause, and
 the times from the last sound to the question, the answer and the send.
 
@@ -332,6 +344,9 @@ require explicit live validation, not inference from deterministic tests.
 twice: with the microphone of a desktop window, and with that of the web app and a Mac that knows only
 what it was sent. It also covers lost connections, a restart of Cake and a second device.
 `voice-mode.test.ts` covers the Mac's side.
+
+`voice-background-turns.test.ts` runs voice mode on a chat that the real backend streams, and checks what
+is spoken of a background turn. Only the microphone, the engine and the speaker are stand-ins.
 
 `voice-mode-browser.smoke.spec.ts` holds a spoken conversation between a hidden Cake and WebKit at iPad
 size, in a chat and on a board, with the real recognizer and voice. It opens no microphone and plays

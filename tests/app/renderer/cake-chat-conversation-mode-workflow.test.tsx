@@ -19,6 +19,7 @@ import { projectSessionEntries } from "../../../src/services/pi/runtime/session-
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
 import { speechOutputSettings } from "../../helpers/speech-output";
+import { researchOrigin } from "../../fixtures/subagent-report";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
@@ -26,6 +27,28 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
+
+/** A subagent's report, which starts a background turn. */
+const report = (id: string): UiPart => ({
+  kind: "text",
+  id: `report-${id}`,
+  entryId: `report-${id}`,
+  role: "user",
+  text: "The subagent finished.",
+  status: "complete",
+  subagentReport: researchOrigin,
+});
+/** The call that makes the chat show the rest of a background turn. */
+const showResult = (id: string): UiPart => ({
+  kind: "tool",
+  id: `show-${id}`,
+  name: "cake",
+  command: "messages.show-result",
+  input: "{}",
+  state: "success",
+});
+/** A background turn that shows these parts. */
+const shown = (id: string, parts: readonly UiPart[]) => [report(id), showResult(id), ...parts];
 
 function cakeChatVoiceFixture(
   options: {
@@ -335,11 +358,10 @@ it("Project Chat answers an unrelated turn before slow work returns and speaks o
   expect(spoken()).toEqual(["I'll check startup.", "It's Tuesday."]);
   vi.useFakeTimers();
   parts.push(
-    ...reply(6, "Checking a log.").map((p) => ({ ...p, backgroundInputId: "worker-input" })),
-    ...reply(9, "Startup waits for indexing. Full diagnostic evidence.").map((p) => ({
-      ...p,
-      backgroundInputId: "worker-input",
-    })),
+    report("startup"),
+    ...reply(6, "Checking a log."),
+    showResult("startup"),
+    ...reply(9, "Startup waits for indexing. Full diagnostic evidence."),
   );
   f.publish(parts);
   await act(async () => vi.advanceTimersByTimeAsync(800));
@@ -408,7 +430,6 @@ it.each(["streamed", "settled"])(
     const changed = {
       ...initial,
       voiceLine: "result",
-      backgroundInputId: "forged",
       text: "Safe. Private result. ",
     } as const;
     if (schedule === "streamed") {
@@ -521,17 +542,20 @@ it.each(["streamed", "settled"])(
     vi.useFakeTimers();
     const time = Date.now();
     const project = (text: string, stopReason?: "aborted") =>
-      partsFromMessage(
-        {
-          role: "assistant",
-          timestamp: time,
-          content: [{ type: "text", text: "[[cake:result]] " + text }],
-          ...(stopReason ? { stopReason } : null),
-        },
-        stopReason ? "saved" : "live",
-        !stopReason,
-        stopReason && "finding",
-      ).map((part) => ({ ...part, backgroundInputId: "worker" }));
+      shown(
+        "worker",
+        partsFromMessage(
+          {
+            role: "assistant",
+            timestamp: time,
+            content: [{ type: "text", text: "[[cake:result]] " + text }],
+            ...(stopReason ? { stopReason } : null),
+          },
+          stopReason ? "saved" : "live",
+          !stopReason,
+          stopReason && "finding",
+        ),
+      );
     const partial = "Checking a log, the current theory is";
     if (schedule === "streamed") {
       f.publish(project("Checking a log,"), true);
@@ -551,19 +575,22 @@ it.each(["streamed", "settled"])(
     vi.useFakeTimers();
     const timestamp = Date.now();
     const project = (live: boolean) =>
-      partsFromMessage(
-        {
-          role: "assistant",
-          timestamp,
-          content: [
-            { type: "text", text: "Startup takes two seconds." },
-            { type: "text", text: "Full diagnostic evidence." },
-          ],
-        },
-        live ? "live" : "saved",
-        live,
-        live ? undefined : "finding",
-      ).map((part) => ({ ...part, backgroundInputId: "worker" }));
+      shown(
+        "worker",
+        partsFromMessage(
+          {
+            role: "assistant",
+            timestamp,
+            content: [
+              { type: "text", text: "Startup takes two seconds." },
+              { type: "text", text: "Full diagnostic evidence." },
+            ],
+          },
+          live ? "live" : "saved",
+          live,
+          live ? undefined : "finding",
+        ),
+      );
     if (schedule === "streamed") {
       f.publish(project(true), true);
       await act(async () => vi.advanceTimersByTimeAsync(800));
@@ -580,7 +607,7 @@ it.each(["streamed", "settled"])(
   },
 );
 it.each(["streamed", "settled"])(
-  "prefers a trusted explicit finding over same-original commentary unless the original failed (%s)",
+  "prefers a finding over commentary in its message and a silent remark after it, unless it failed (%s)",
   async (schedule) => {
     using f = cakeChatVoiceFixture({ project: true });
     await f.enter();
@@ -605,9 +632,10 @@ it.each(["streamed", "settled"])(
                   type: "text",
                   text:
                     marker.slice(split) +
-                    " Startup takes " +
-                    (i ? "three" : "two") +
-                    " seconds.\nPrivate details.",
+                    " Startup is " +
+                    outcome +
+                    (i ? " after commentary" : "") +
+                    ".\nPrivate details.",
                 },
               ],
             },
@@ -615,6 +643,7 @@ it.each(["streamed", "settled"])(
             live,
             live ? undefined : origin,
           );
+          parts.push(report(origin), showResult(origin));
           for (const [slot, part] of message.entries()) {
             if (part.kind !== "text") {
               parts.push(part);
@@ -622,7 +651,6 @@ it.each(["streamed", "settled"])(
             }
             parts.push({
               ...part,
-              backgroundInputId: origin,
               ...(!live && slot === 0 && outcome === "failed"
                 ? { status: "error" as const }
                 : null),
@@ -636,7 +664,6 @@ it.each(["streamed", "settled"])(
               id: origin + "-silent",
               entryId: origin + "-final",
               requestedAt: timestamp + parts.length,
-              backgroundInputId: origin,
               voiceLine: "display",
               status: live ? "streaming" : "complete",
               text: "No announcement.",
@@ -655,8 +682,10 @@ it.each(["streamed", "settled"])(
     f.publish(project(false));
     await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual([
-      "Startup takes two seconds.",
-      "Startup takes three seconds.",
+      "Startup is finding.",
+      "Startup is silent.",
+      "Startup is finding after commentary.",
+      "Startup is silent after commentary.",
     ]);
     expect(document.body.textContent).toContain("Checking.");
     expect(document.body.textContent).toContain("Private details.");
@@ -898,7 +927,7 @@ it.each(["streamed", "settled"])(
             markdownGaps.flatMap((gap, i) => {
               const id = "original-" + (start + i);
               const split = [0, 1, 5, marker.length - 1][i]!;
-              return partsFromMessage(
+              const message = partsFromMessage(
                 {
                   role: "assistant",
                   timestamp: base + start + i,
@@ -916,7 +945,8 @@ it.each(["streamed", "settled"])(
                 id,
                 live,
                 live ? undefined : id,
-              ).map((part) => (part.kind === "text" ? { ...part, backgroundInputId: id } : part));
+              );
+              return shown(id, message);
             }),
             live,
           );
@@ -949,7 +979,6 @@ it("does not announce unsolicited integration results from snapshots or live upd
     role: "assistant",
     id: "outside",
     voiceLine: "result",
-    backgroundInputId: "forged",
     text: "External result.",
     status: "complete",
   } as const;
@@ -988,11 +1017,13 @@ it.each([
     role: "assistant",
     id: "commentary",
     status: "complete",
-    backgroundInputId: "trusted",
     text: "Checking a log.",
   } as const;
-  f.publish([first], true);
-  const parts: UiPart[] = [first, { ...first, id: "last", text: "Nothing actionable.", ...final }];
+  f.publish(shown("worker", [first]), true);
+  const parts = shown("worker", [
+    first,
+    { ...first, id: "last", text: "Nothing actionable.", ...final },
+  ]);
   f.publish(parts);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(document.body.textContent).toContain("Nothing actionable.");
@@ -1016,7 +1047,6 @@ it.each(["streamed", "settled"])(
           role: "assistant",
           id: origin + "-first",
           renderKey: origin + "-first",
-          backgroundInputId: origin,
           text: "Checking a log.",
           status: "complete",
         } as const;
@@ -1032,7 +1062,10 @@ it.each(["streamed", "settled"])(
               ? "Found " + layout + ".\nPrivate evidence."
               : "Nothing actionable.",
         } as const;
-        if (layout === "same-key") commentary.push(first);
+        const turn = shown(origin, []);
+        updates.push(...turn);
+        finals.push(...turn);
+        if (layout === "same-key") commentary.push(...turn, first);
         else {
           updates.push({ ...first, status: "streaming" });
           finals.push(layout === "toolUse" ? { ...first, voiceLine: "display" } : first);
@@ -1049,12 +1082,11 @@ it.each(["streamed", "settled"])(
       id: "finding",
       entryId: "original",
       requestedAt: Date.now(),
-      backgroundInputId: "details",
       status: "complete",
       voiceLine: "result",
       text: "Indexing finished.",
     } as const;
-    finals.push(original, {
+    finals.push(...shown("details", []), original, {
       ...original,
       id: "details",
       voiceLine: "display",
@@ -1087,17 +1119,16 @@ it("rechecks the gap after slow synthesis and reuses the same audio after widget
     await gate;
     await consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" });
   });
-  const parts: UiPart[] = [
+  const parts = shown("worker", [
     {
       kind: "text",
       role: "assistant",
       id: "deferred",
-      backgroundInputId: "worker-input",
       text: "Indexing finished.\nDetails.",
       voiceLine: "result",
       status: "complete",
     },
-  ];
+  ]);
   f.publish(parts);
   await act(async () => vi.advanceTimersByTimeAsync(500));
   expect(f.synthesize).toHaveBeenCalledOnce();
@@ -1126,19 +1157,214 @@ it("drops waiting speech on exit without removing the result or reading it on re
     status: "complete",
     requestedAt: Date.now(),
     id: "result",
-    backgroundInputId: "worker-input",
     voiceLine: "result",
   };
-  f.publish([part], true);
+  f.publish(shown("worker", [part]), true);
   await act(async () => {
     await f.root.conversationModeStore.exit();
   });
   await f.enter();
   vi.useFakeTimers();
-  f.publish([part]);
+  f.publish(shown("worker", [part]));
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(f.synthesize).not.toHaveBeenCalled();
   expect(f.chat.model.uiParts).toContainEqual(expect.objectContaining({ text: "A result." }));
+});
+
+const question = (id: string, text: string, turnId?: string): UiPart => ({
+  kind: "text",
+  id,
+  entryId: id,
+  role: "user",
+  status: "complete",
+  text,
+  ...(turnId ? { turnId } : null),
+});
+/** One message of the agent, as Pi reports it while it runs and once it is saved. */
+const says = (id: string, text: string, live = false) =>
+  partsFromMessage(
+    { role: "assistant", timestamp: Date.now(), content: [{ type: "text", text }] },
+    live ? `live-${id}` : id,
+    live,
+    live ? undefined : id,
+  ).map((part) => ({ ...part, renderKey: id }));
+const readFile = (id: string): UiPart => ({
+  kind: "tool",
+  id,
+  name: "read",
+  input: "log",
+  state: "success",
+});
+async function talking(project: boolean) {
+  const f = cakeChatVoiceFixture({ project });
+  await f.enter();
+  await f.say();
+  await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+  vi.useFakeTimers();
+  return Object.assign(f, {
+    spoken: () => f.synthesize.mock.calls.map(([request]) => request.text),
+    pass: (ms = 1500) => act(async () => vi.advanceTimersByTimeAsync(ms)),
+    /** Which rows the chat shows outside its background work. */
+    shownText: () =>
+      f.chat.conversationSessionStore.chatStore.conversationParts.flatMap((part) =>
+        part.kind === "text" && part.role === "assistant" ? [part.text.trim()] : [],
+      ),
+  });
+}
+
+it.each([
+  { chat: "Cake Chat", project: false },
+  { chat: "Project Chat", project: true },
+])(
+  "$chat says nothing of a minimized background turn, and the answers around it once",
+  async ({ project }) => {
+    using f = await talking(project);
+    const before = [
+      question("q1", "What is running right now"),
+      ...says("lead", "[[cake:ack]] I'll check the sessions."),
+      readFile("sessions"),
+      ...says("a1", "[[cake:answer]] Two sessions are running."),
+    ];
+    f.publish(before);
+    await f.pass();
+    const answered = ["I'll check the sessions.", "Two sessions are running."];
+    expect(f.spoken()).toEqual(answered);
+    vi.mocked(f.playback.stop).mockClear();
+
+    const started = [...before, report("worker")];
+    const finding = "[[cake:result]] The worker passed. ";
+    // Plain sentences and marked lines, each from its first characters on.
+    for (const text of ["I'll ", "I'll read the report. ", "I'll read the report. It is long. "]) {
+      f.publish([...started, ...says("b1", text, true)], true);
+      await f.pass(100);
+    }
+    const read = [...started, ...says("b1", "I'll read the report. It is long."), readFile("log")];
+    for (const text of ["[[cake:res", finding, `${finding}It is filed.\nDetails.`]) {
+      f.publish([...read, ...says("b2", text, true)], true);
+      await f.pass(100);
+    }
+    const quiet = [...read, ...says("b2", `${finding}It is filed.\nDetails.`)];
+    f.publish(quiet);
+    await f.pass(5000);
+    expect(f.spoken()).toEqual(answered);
+    expect(f.playback.stop).not.toHaveBeenCalled();
+    // The chat keeps the text, in its row of background work.
+    expect(f.shownText().join()).not.toContain("report");
+    const rows = f.chat.conversationSessionStore.chatStore.backgroundParts;
+    expect(rows).toContainEqual(
+      expect.objectContaining({ text: expect.stringContaining("It is filed.") }),
+    );
+
+    const next = [...quiet, question("q2", "And now?")];
+    f.publish([...next, ...says("a2", "One is left. Its tests", true)], true);
+    await f.pass(100);
+    f.publish([...next, ...says("a2", "One is left. Its tests run.")]);
+    await f.pass(5000);
+    f.publish([...next, ...says("a2", "One is left. Its tests run.")]);
+    await f.pass(5000);
+    expect(f.spoken()).toEqual([...answered, "One is left.", "Its tests run."]);
+  },
+);
+
+it("speaks only what a background turn shows, once and after the turn", async () => {
+  using f = await talking(true);
+  const start = [
+    question("q1", "Why is startup slow?"),
+    ...says("a1", "I'll have it checked."),
+    report("startup"),
+    ...says("b1", "Reading the report."),
+  ];
+  f.publish(start, true);
+  await f.pass();
+  const show = showResult("startup");
+  const finding = "[[cake:result]] Startup waits for indexing. A cache fixes it.\nEvidence.";
+  f.publish([...start, show, ...says("b2", finding, true)], true);
+  await f.pass();
+  expect(f.spoken()).toEqual(["I'll have it checked."]);
+  const settled = [
+    ...start,
+    show,
+    ...says("b2", finding),
+    readFile("todo"),
+    ...says("b3", "[[cake:display]] Updated the to-do."),
+  ];
+  f.publish(settled);
+  await f.pass(5000);
+  f.publish(settled);
+  await f.pass(5000);
+  expect(f.spoken()).toEqual([
+    "I'll have it checked.",
+    "Startup waits for indexing. A cache fixes it.",
+  ]);
+  expect(f.shownText()).toEqual([
+    "I'll have it checked.",
+    "Startup waits for indexing. A cache fixes it.\nEvidence.",
+    "Updated the to-do.",
+  ]);
+});
+
+it("speaks an answer once the chat shows that it answers the user and not the report before it", async () => {
+  using f = await talking(true);
+  const start = [
+    question("q1", "What is running right now", "turn"),
+    ...says("a1", "Let me see."),
+    report("worker"),
+  ];
+  f.publish([...start, ...says("a2", "Two sessions are running. ", true)], true);
+  await f.pass();
+  expect(f.spoken()).toEqual(["Let me see."]);
+  const answer = says("a2", "Two sessions are running.").map((part) => ({
+    ...part,
+    responseToTurnIds: ["turn"],
+  }));
+  f.publish([...start, ...answer]);
+  await f.pass();
+  f.publish([...start, ...answer]);
+  await f.pass();
+  expect(f.spoken()).toEqual(["Let me see.", "Two sessions are running."]);
+});
+
+it("remembers whose turn it is when a long one pushes its own message out of the loaded chat", async () => {
+  using f = await talking(true);
+  const asked = [question("q1", "What is running right now"), readFile("one")];
+  f.publish(asked, true);
+  await f.pass(100);
+  const late = [readFile("two"), ...says("a1", "Two sessions are running.")];
+  f.publish(late);
+  await f.pass();
+  expect(f.spoken()).toEqual(["Two sessions are running."]);
+  f.publish([...late, report("worker"), readFile("three")], true);
+  await f.pass(100);
+  f.publish([readFile("four"), ...says("b1", "Reading the log. ", true)], true);
+  await f.pass(100);
+  const quiet = [readFile("four"), ...says("b1", "Reading the log.")];
+  f.publish(quiet);
+  await f.pass(5000);
+  // The next question does not make it an answer.
+  f.publish([...quiet, question("q2", "And now?"), ...says("a2", "One is left.")]);
+  await f.pass(5000);
+  expect(f.spoken()).toEqual(["Two sessions are running.", "One is left."]);
+});
+
+it("does not repeat a shown result that the user interrupted, and speaks the next answer", async () => {
+  using f = await talking(true);
+  let finish = () => {};
+  vi.mocked(f.playback.drain).mockImplementation(
+    () => new Promise<void>((resolve) => (finish = resolve)),
+  );
+  vi.mocked(f.playback.stop).mockImplementation(() => finish());
+  const start = [question("q1", "Check it"), ...shown("one", says("b1", "Startup waits."))];
+  f.publish(start);
+  await f.pass();
+  expect(f.spoken()).toEqual(["Startup waits."]);
+  act(() => f.root.conversationModeStore.interrupt());
+  expect(f.playback.stop).toHaveBeenCalled();
+  f.publish(start);
+  await f.pass(5000);
+  expect(f.spoken()).toEqual(["Startup waits."]);
+  f.publish([...start, question("q2", "Why?"), ...says("a2", "It indexes.")]);
+  await f.pass();
+  expect(f.spoken()).toEqual(["Startup waits.", "It indexes."]);
 });
 
 it("leaving Cake Chat for a Project Session exits voice mode and releases capture", async () => {

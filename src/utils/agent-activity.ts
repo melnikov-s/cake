@@ -42,6 +42,15 @@ export interface ArrangedConversation {
   readonly newest: BackgroundWork | undefined;
   /** The parts that start an exchange, like the entries of a table of contents. */
   readonly starts: ReadonlySet<string>;
+  /** Replies that a background turn shows, each with the call that made the turn show them. */
+  readonly surfaced: ReadonlyMap<string, string>;
+  /**
+   * Replies whose own input is not loaded, each with who the last loaded input before it is from.
+   * The chat shows them, but they can be background work.
+   */
+  readonly unplaced: ReadonlyMap<string, InputSource | undefined>;
+  /** Who the last loaded input is from. */
+  readonly lastInput: InputSource | undefined;
 }
 
 /** The part id can change when a live or pending message settles into history. */
@@ -102,7 +111,7 @@ function isRoutineMessage(part: TextPart, conversationId: string) {
   );
 }
 
-type InputSource = "user" | "agent";
+export type InputSource = "user" | "agent";
 
 /** Who a turn's input is from; undefined for output and for context that comes with any input. */
 function inputSource(part: UiPart): InputSource | undefined {
@@ -331,6 +340,9 @@ export function arrangeConversation(
   conversationId: string,
 ): ArrangedConversation {
   const rows: ConversationRow[] = [];
+  const surfaced = new Map<string, string>();
+  const unplaced = new Map<string, InputSource | undefined>();
+  let lastInput: InputSource | undefined;
   let newest: BackgroundWork | undefined;
   let position = 0;
   const userTurnIds = new Set(
@@ -347,7 +359,9 @@ export function arrangeConversation(
       (part) => part.kind === "text" && part.responseToTurnIds?.some((id) => userTurnIds.has(id)),
     );
     const background = pullsResults(conversationId) && turn.source === "agent" && !answersUser;
-    let shown = false;
+    const known = turn.source !== undefined || answersUser;
+    if (known) lastInput = background ? "agent" : "user";
+    let shownBy: string | undefined;
     let counted = false;
     let ending: UiPart | undefined;
     const last = rows.at(-1);
@@ -379,10 +393,14 @@ export function arrangeConversation(
     for (const part of turn.parts) {
       if (repeatsReport(part, parts[++position], rows, conversationId)) continue;
       if (background && part.kind !== "context" && !part.pendingIncoming) ending = part;
-      if (background && isTurnOutput(part) && !(shown && isAnswer(part))) {
+      if (background && isTurnOutput(part) && !(shownBy !== undefined && isAnswer(part))) {
         minimize(part);
-        shown ||= showsResult(part);
+        if (showsResult(part)) shownBy ??= part.id;
         continue;
+      }
+      if (part.kind === "text" && part.role === "assistant") {
+        if (shownBy !== undefined) surfaced.set(part.id, shownBy);
+        else if (!known && pullsResults(conversationId)) unplaced.set(part.id, lastInput);
       }
       if (part.kind === "text" && isRoutineMessage(part, conversationId)) {
         // Reports held for a to-do are what the user opened.
@@ -405,8 +423,15 @@ export function arrangeConversation(
       }
       show(part);
     }
-    if (row && counted && !shown && ending && isTurnFailure(ending)) row.failed++;
-    newest = background && !shown ? row : undefined;
+    if (row && counted && shownBy === undefined && ending && isTurnFailure(ending)) row.failed++;
+    newest = background && shownBy === undefined ? row : undefined;
   }
-  return { rows, newest, starts: exchangeStarts(turns, conversationId) };
+  return {
+    rows,
+    newest,
+    starts: exchangeStarts(turns, conversationId),
+    surfaced,
+    unplaced,
+    lastInput,
+  };
 }

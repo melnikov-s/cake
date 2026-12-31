@@ -418,6 +418,28 @@ describe("turns that agents start", () => {
   });
 });
 
+it("tells which replies a background turn shows, and which have no loaded input", () => {
+  const arranged = (parts: UiPart[], conversationId = projectChat) => {
+    const { surfaced, unplaced, lastInput } = arrangeConversation(parts, conversationId);
+    return { surfaced: [...surfaced], unplaced: [...unplaced], lastInput };
+  };
+  expect(arranged([answer("late"), report, answer("quiet"), show, answer("result")])).toEqual({
+    surfaced: [["result", "show"]],
+    unplaced: [["late", undefined]],
+    lastInput: "agent",
+  });
+  // Memory has marked the first reply of a long turn, but not the one that runs.
+  const saved = answer("saved", { quietTurn: true });
+  expect(arranged([saved, answer("live")])).toMatchObject({ unplaced: [["live", "agent"]] });
+  expect(arranged([report, show, text("question"), answer("answer")])).toEqual({
+    surfaced: [],
+    unplaced: [],
+    lastInput: "user",
+  });
+  // A Project Session has no minimized turns.
+  expect(arranged([answer("late")], "session")).toMatchObject({ surfaced: [], unplaced: [] });
+});
+
 describe("answers to the user", () => {
   it.each<[string, UiPart[]]>([
     ["came with updates", [report, text("question"), answer("answer")]],

@@ -1,23 +1,24 @@
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { closeStrayBackticks } from "./stray-backticks";
 import { speechMarkdown, trailingVoicePrefix } from "../../utils/speech-code";
+import type { SpeechVisibility } from "./speech-visibility";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
 
 // Integration text slots need not repeat optional metadata. Missing data
 // isn't an end marker. Prefer a shared original or response over timestamps;
-// a new human input or change of trusted origin always resets the scan.
+// a new human input or a change of background turn always resets the scan.
 function separateResponses(
   previous: TextPart,
   next: TextPart,
   turns: TextPart["responseToTurnIds"],
   toolBetween: boolean,
+  surfaced: SpeechVisibility["surfaced"],
 ) {
-  if (previous.backgroundInputId !== next.backgroundInputId) return true;
+  if (surfaced.get(previous.id) !== surfaced.get(next.id)) return true;
   if (previous.entryId && previous.entryId === next.entryId) return false;
-  // Trusted background continuations are distinct Pi originals even when
-  // all of them answer the same background input.
-  if (next.backgroundInputId && previous.entryId && next.entryId) return true;
+  // The messages of one background turn are distinct even when they answer the same input.
+  if (surfaced.has(next.id) && previous.entryId && next.entryId) return true;
   if (turns?.length && next.responseToTurnIds?.length)
     return !next.responseToTurnIds.some((id) => turns.includes(id));
   if (previous.requestedAt !== undefined && next.requestedAt !== undefined)
@@ -29,7 +30,11 @@ function separateResponses(
 /** Last speech-only boundary. Integrations can supply raw text rather than
  * Pi's channel projection. Keep the transcript intact and never infer a
  * channel or grant background authority from that text. */
-export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: string) => boolean) {
+export function speechProjection(
+  parts: readonly UiPart[],
+  needsSpeech: (key: string) => boolean,
+  { minimized, surfaced }: Pick<SpeechVisibility, "minimized" | "surfaced">,
+) {
   const result = parts.slice();
   const group: { part: TextPart; index: number }[] = [];
   let turns: TextPart["responseToTurnIds"];
@@ -93,15 +98,20 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
     if (part.kind === "tool") tool = index;
     if (part.kind === "skill" || (part.kind === "text" && part.role === "user")) flush();
     if (part.kind !== "text" || part.role !== "assistant" || part.originalHistory) continue;
+    // What the chat does not show has no part in the markup or markers of what it shows.
+    if (minimized.has(part.id)) {
+      flush();
+      continue;
+    }
     const last = group.at(-1);
     const prior = last?.part;
-    // A projected, trusted result is its own speech line. An unfinished
+    // A result that a background turn shows is its own speech line. An unfinished
     // inline example in prior commentary cannot consume that line. Never
     // accept a raw integration channel as a reset of a privacy boundary.
     if (
       prior &&
-      (separateResponses(prior, part, turns, tool > last.index) ||
-        (part.backgroundInputId && part.voiceLine === "result"))
+      (separateResponses(prior, part, turns, tool > last.index, surfaced) ||
+        (surfaced.has(part.id) && part.voiceLine === "result"))
     )
       flush();
     // An integration may split one message into several texts. Only the marked line is speech.

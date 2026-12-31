@@ -20,6 +20,7 @@ import { DictationContext } from "./context/DictationContext";
 import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
+import { visibleTranscriptParts } from "../lib/visible-transcript-parts";
 import { messageReplyContext } from "../lib/message-reply-context";
 import { hasAnswerTag, readAnswerTags, type MessageAnswers } from "../../utils/message-answers";
 import {
@@ -102,26 +103,6 @@ export interface QueuedPrompt {
 
 /** Stays the same when a message changes lanes, unlike its ID. */
 const queuedInputKey = (entry: QueuedPrompt) => entry.itemId ?? entry.turnId ?? entry.text;
-
-function visibleTranscriptParts(input: readonly UiPart[]) {
-  const parts = input.filter(
-    (part) =>
-      part.kind !== "text" ||
-      (part.deliveryState !== "queued" && part.deliveryState !== "steering"),
-  );
-  const incoming = incomingMessageReferences(parts);
-  const deliveries = new Set<string>();
-  return parts.filter((part) => {
-    // Keep the Pi receipt in history, but do not mount a second source surface.
-    if (part.kind === "tool" && part.messageReference && incoming.has(part.messageReference))
-      return false;
-    if (part.kind !== "text" || !part.crossSession) return true;
-    const id = part.crossSession.messageId;
-    if (deliveries.has(id)) return false;
-    deliveries.add(id);
-    return true;
-  });
-}
 
 export interface ChatStoreProps {
   projectChatScrollNavigator?: ProjectChatScrollNavigatorStore;

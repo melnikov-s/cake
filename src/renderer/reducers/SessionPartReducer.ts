@@ -77,7 +77,6 @@ export function messageSnapshots(
               turnId: part.turnId,
               voiceLine: part.voiceLine,
               speechEnd: part.speechEnd,
-              backgroundInputId: part.backgroundInputId,
               incompleteResponse: part.incompleteResponse,
               topicTitle: part.topicTitle,
               topic: part.topic,

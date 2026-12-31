@@ -37,7 +37,6 @@ export class Message extends Model {
   widgetMessage: Extract<UiPart, { kind: "text" }>["widgetMessage"];
   voiceLine: Extract<UiPart, { kind: "text" }>["voiceLine"];
   speechEnd: number | undefined;
-  backgroundInputId: string | undefined;
   incompleteResponse: boolean | undefined;
   responseToTurnIds: readonly string[] | undefined;
   quietTurn: true | undefined;
@@ -128,7 +127,6 @@ export class Message extends Model {
         this.widgetMessage = part.widgetMessage;
         this.voiceLine = part.voiceLine;
         this.speechEnd = part.speechEnd;
-        this.backgroundInputId = part.backgroundInputId;
         this.incompleteResponse = part.incompleteResponse;
         this.text = part.text;
         this.status = part.status;
@@ -267,7 +265,6 @@ export class Message extends Model {
           ...(this.widgetMessage ? { widgetMessage: this.widgetMessage } : null),
           ...(this.voiceLine ? { voiceLine: this.voiceLine } : null),
           ...(this.speechEnd !== undefined ? { speechEnd: this.speechEnd } : null),
-          ...(this.backgroundInputId ? { backgroundInputId: this.backgroundInputId } : null),
           ...(this.incompleteResponse ? { incompleteResponse: true } : null),
           ...(this.responseToTurnIds ? { responseToTurnIds: this.responseToTurnIds } : null),
           ...(this.quietTurn ? { quietTurn: true } : null),

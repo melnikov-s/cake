@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
 import { createHash } from "node:crypto";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
-import { createStore, mount } from "r-state-tree";
+import { applySnapshot, createStore, mount } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-contract";
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { VoiceDevice } from "../../../src/contracts/speech/voice-mode-data";
@@ -18,6 +19,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { boardWidget } from "../../fixtures/board-widget";
+import { researchOrigin } from "../../fixtures/subagent-report";
 import { speechOutputSettings } from "../../helpers/speech-output";
 import { chosen, speechEndFixture } from "../helpers/speechEnd";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -91,11 +93,14 @@ async function setup({
   activeSession = "planning",
   speechEnabled = true,
   speechEnd,
+  cakeChat = false,
 }: {
   browserHost?: boolean;
   activeSession?: string;
   speechEnabled?: boolean;
   speechEnd?: ReturnType<typeof speechEndFixture>;
+  /** The board belongs to Cake Chat and not to a Project Session. */
+  cakeChat?: boolean;
 } = {}) {
   const user = liveMicrophone();
   const widgets = runningWidgets(boardWidget);
@@ -173,10 +178,21 @@ async function setup({
     });
   else root.speechSettingsStore.applySettings(speechOutputSettings());
   if (speechEnd) root.settingsStore.applyApplicationState(1, speechEnd.state);
-  const session = root.sessionRegistry.load("planning", "/project");
+  const chatId = cakeChat ? CAKE_CHAT_SESSION_ID : "planning";
+  if (cakeChat)
+    applySnapshot(fixture.models.cakeChatCatalog, {
+      loaded: true,
+      sessions: [{ sessionId: chatId, title: "Cake Chat" }],
+    });
+  const session = cakeChat
+    ? root.cakeChatCollectionStore.registry.load(chatId)
+    : root.sessionRegistry.load(chatId, "/project");
   root.sessionRegistry.load("release", "/project");
-  root.navigationStore.selectProjectSession(activeSession);
-  root.projectWorkbenchStore.showLoadedSession(activeSession);
+  if (cakeChat) root.navigationStore.selectCakeChat(chatId);
+  else {
+    root.navigationStore.selectProjectSession(activeSession);
+    root.projectWorkbenchStore.showLoadedSession(activeSession);
+  }
   const parts: UiPart[] = [];
   let revision = 0;
   const publish = (streaming: boolean, part?: UiPart) =>
@@ -188,7 +204,7 @@ async function setup({
         _tag: "Snapshot",
         revision: ++revision,
         snapshot: {
-          sessionId: "planning",
+          sessionId: chatId,
           sessionFile: "/project/session.jsonl",
           parts: [...parts],
           models: [],
@@ -211,7 +227,7 @@ async function setup({
           record={record}
           presentation="side-panel"
           stateSessionId="author"
-          openedFrom="planning"
+          openedFrom={chatId}
           inlineWidgets={root.inlineWidgetStore}
         />
         <AppNotifications />
@@ -281,6 +297,8 @@ async function setup({
       ui.queryByRole("group", { name: "Voice mode in Board" })?.querySelector("[data-activity]")
         ?.textContent,
     sent: () => prompt.mock.calls.map(([message]) => message.text.split("-->\n\n").at(-1)),
+    publish,
+    spoken: () => synthesize.mock.calls.map(([request]) => request.text),
     /** The agent takes the last message and answers it, still at work. */
     async answer(text: string, turn: number) {
       const message = prompt.mock.calls[turn - 1]![0];
@@ -583,6 +601,50 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
     await test.done(2);
     await test.user.wait(1_000);
     expect(test.seen()).toBe("on listening 2 2");
+  });
+
+  it("says nothing of background work that the chat keeps minimized, and shown results once", async () => {
+    using test = await setup({ ...host, cakeChat: true });
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("It is a queue.", 1);
+    await test.done(1);
+    await test.finishSpeaking();
+    await test.user.wait(1_000);
+    // The first one only loads the voice.
+    const answered = ["Ready.", "It is a queue."];
+    expect(test.spoken()).toEqual(answered);
+
+    const input = { kind: "text", role: "user", text: "Done.", status: "complete" } as const;
+    const reply = { kind: "text", role: "assistant" } as const;
+    const report = { ...input, subagentReport: researchOrigin };
+    await test.publish(true, { ...report, id: "report-1" });
+    const reading = { ...reply, id: "quiet", renderKey: "quiet" };
+    await test.publish(true, { ...reading, text: "I read the report. ", status: "streaming" });
+    await test.user.wait(500);
+    await test.publish(false, { ...reading, text: "I read the report. ", status: "complete" });
+    await test.user.wait(5_000);
+    expect(test.spoken()).toEqual(answered);
+
+    await test.publish(true, { ...report, id: "report-2" });
+    await test.publish(true, {
+      kind: "tool",
+      id: "show",
+      name: "cake",
+      command: "messages.show-result",
+      input: "{}",
+      state: "success",
+    });
+    const result = { ...reply, id: "result", renderKey: "result", voiceLine: "result" } as const;
+    await test.publish(true, { ...result, text: "The queue is full.", status: "streaming" });
+    await test.user.wait(1_000);
+    expect(test.spoken()).toEqual(answered);
+    await test.publish(false, { ...result, text: "The queue is full.", status: "complete" });
+    await test.user.wait(1_000);
+    await test.finishSpeaking();
+    await test.user.wait(5_000);
+    expect(test.spoken()).toEqual([...answered, "The queue is full."]);
   });
 
   it("counts a turn as answered only when the agent is done and its voice is silent", async () => {

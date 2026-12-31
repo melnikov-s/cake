@@ -107,7 +107,6 @@ it("hydrates voice boundaries on cold rows and clears absent metadata on reused 
     ...answer,
     speechEnd: 8,
     voiceLine: "result" as const,
-    backgroundInputId: "report",
     incompleteResponse: true,
     topicTitle: null,
     widgetMessage: {
