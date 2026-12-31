@@ -28,6 +28,7 @@ it.concurrent.each([
   ["memory recall", "has a cheap model look in memory, now or in the background"],
   ["pi-limit", "ends a reply in its session, unless the model holds no more"],
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
+  ["voice mode", "tells each new session that voice mode is on, on Pi and Claude, and only then"],
   ["plan-limit", "goes on with GPT at Claude's plan limit, and back after the reset"],
   ["chatgpt-limit", "repeats what ChatGPT refused, and says what it gave up on, once"],
   ["latest messages", "gives each new session the end of the conversation, whatever started it"],

@@ -4222,6 +4222,86 @@ const piLimit = Effect.gen(function* () {
 });
 
 /** Only Cake starts the context over on Claude, between replies and during one. */
+/** A chat compacts by starting a new session. That one has to hear about voice mode again. */
+const keepsVoiceMode = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const speak = Effect.fnUntraced(function* (text: string, responseMode: "voice" | "text") {
+    yield* chat.submit({
+      turnId: crypto.randomUUID(),
+      text,
+      delivery: "prompt",
+      attachments: [],
+      markdown: false,
+      responseMode,
+      human: true,
+    });
+    yield* idle;
+  });
+  const toldIn = (text: string) =>
+    [...text.matchAll(/Cake response mode: (voice|text)\./g)].map(([, mode]) => mode);
+  const givenToClaude = () =>
+    JSON.stringify(
+      fake.log().findLast(({ event }) => event === "user")?.message.message.content ?? "",
+    );
+  for (const [name, preset, fill, latest] of [
+    [
+      "Pi",
+      first,
+      Effect.suspend(() => {
+        say("That was long.", 310_000);
+        return speak("A long one", "voice");
+      }),
+      () => lastUser(request()),
+    ],
+    ["Claude", claude, speak("Fill up to 310000 tokens", "voice"), givenToClaude],
+  ] as const) {
+    if (name === "Claude") fake.set({ window: 1_000_000 });
+    yield* chat.applyConfiguration(choose(preset));
+    yield* speak("Hello", "voice");
+    assert.deepEqual(toldIn(latest()), ["voice"], name);
+    assert.match(latest(), /subagents\.start/);
+    yield* speak("Again", "voice");
+    assert.deepEqual(toldIn(latest()), [], name);
+    yield* deliverReport(chat);
+    assert.deepEqual(toldIn(latest()), [], `${name}: a report must not end voice mode`);
+
+    // The report comes first in the new session, and its finding is spoken.
+    let before = (yield* sources).length;
+    yield* fill;
+    yield* deliverReport(chat);
+    assert.equal((yield* sources).length, before + 1);
+    assert.deepEqual(toldIn(latest()), ["voice"], `${name}: a report in a new session`);
+    yield* speak("Go on", "voice");
+    assert.deepEqual(toldIn(latest()), [], name);
+
+    before = (yield* sources).length;
+    yield* fill;
+    yield* speak("After the limit", "voice");
+    assert.equal((yield* sources).length, before + 1);
+    assert.deepEqual(toldIn(latest()), ["voice"], `${name}: a message in a new session`);
+
+    // Voice mode ended meanwhile.
+    before = (yield* sources).length;
+    yield* fill;
+    yield* speak("Typed", "text");
+    assert.equal((yield* sources).length, before + 1);
+    assert.deepEqual(toldIn(latest()), [], name);
+    yield* deliverReport(chat);
+    assert.deepEqual(toldIn(latest()), [], name);
+    assert.doesNotMatch(JSON.stringify(words(yield* wholeTranscript(chat))), /response mode/);
+    step(`voice mode on ${name}`);
+  }
+
+  // The new session finishes a spoken reply.
+  yield* chat.applyConfiguration(choose(first));
+  script.push({ reply: fixtureCakeCall("look", { command: "todos.list" }), tokens: 960_000 });
+  say("Finished anyway.");
+  yield* speak("Do the big task", "voice");
+  assert.equal(request().messages.length, 2);
+  assert.deepEqual(toldIn(JSON.stringify(request().messages.slice(1))), ["voice"]);
+  step("voice mode in a continued reply");
+});
+
 const claudeLimit = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
@@ -6126,6 +6206,8 @@ try {
     await backend(recallsNothingTwice);
   } else if (process.env.CAKE_TEST_PART === "pi-limit") {
     await backend(piLimit);
+  } else if (process.env.CAKE_TEST_PART === "voice mode") {
+    await backend(keepsVoiceMode);
   } else if (process.env.CAKE_TEST_PART === "claude-limit") {
     await backend(claudeLimit);
     await backend(claudeLimitRestarted);

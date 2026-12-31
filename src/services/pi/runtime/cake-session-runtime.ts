@@ -769,6 +769,7 @@ export async function createCakeSessionRuntime(
     session,
     isDisposed: () => disposed,
     allowInputCommands: !options.reportOnly,
+    delegates: () => capabilities.operationRegistry.current?.offers("subagents.start") === true,
     onTurnStarted: () => {
       stoppedParts = undefined;
       projection.resume();

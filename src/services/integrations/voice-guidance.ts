@@ -3,37 +3,41 @@ import type { UiPart } from "../../contracts/conversations/session-contract";
 import {
   addPlaybackObservation,
   addResponseModeReminder,
-  type ResponseStyle,
+  neededResponseStyle,
+  type ToldResponseStyle,
 } from "../../contracts/conversations/response-mode-reminders";
 import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
+import { isAutomaticInput, isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { projectVoiceLines } from "../pi/runtime/voice-reply";
 
 /**
- * Tells the agent how to answer when the user turns voice mode on or off, and what the user has
- * heard so far. It goes after the user's words in the message itself, because a change to the
+ * Tells the agent how to answer when the user turns voice mode on or off or compaction dropped
+ * that, and what the user has heard so far. It goes after the user's words in the message itself, because a change to the
  * system prompt would lose the prompt cache. `userText` keeps it out of the user's own message.
+ * An automatic message names no mode and keeps the current one.
  */
 export function withVoiceGuidance<Input extends RuntimeRecoveryInput>(
   input: Input,
-  told: ResponseStyle,
+  told: ToldResponseStyle,
+  /** Whether the agent has subagents. */
+  delegates = false,
 ) {
   const { responseMode, internal, text } = input;
-  // A command works only if nothing is added to it. Automatic messages keep the current mode.
-  if (
-    responseMode === undefined ||
-    text.startsWith("/") ||
-    (internal !== undefined && internal._tag !== "UserWithReminders")
-  )
-    return { input, guidance: undefined };
-  const { mode, playback } = Predicate.isString(responseMode)
-    ? { mode: responseMode, playback: undefined }
-    : responseMode;
-  const guidance = mode === told ? undefined : mode;
+  // A command works only if nothing is added to it.
+  if (text.startsWith("/")) return { input, guidance: undefined };
+  const { mode, playback } =
+    responseMode === undefined || Predicate.isString(responseMode)
+      ? { mode: responseMode, playback: undefined }
+      : responseMode;
+  const guidance = neededResponseStyle(told, mode);
   const guided = addPlaybackObservation(
-    guidance ? addResponseModeReminder(text, guidance) : text,
+    guidance ? addResponseModeReminder(text, guidance, delegates) : text,
     playback,
   );
   if (guided === text) return { input, guidance: undefined };
+  // Its origin says how to show it, and `sdkInput` keeps the guidance out of its text.
+  if (isAutomaticInput(internal) || !isTopicHumanInput(text, internal))
+    return { input: { ...input, text: guided }, guidance };
   return {
     input: {
       ...input,

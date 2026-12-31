@@ -7,6 +7,7 @@ import {
   Fiber,
   FiberSet,
   Option,
+  Predicate,
   Schema,
   Scope,
   Semaphore,
@@ -52,6 +53,7 @@ import {
   type EphemeralInstruction,
 } from "../../contracts/cake-chats/ephemeral-instructions";
 import { brokenCakeLinks, brokenCakeLinksNote } from "../../contracts/conversations/cake-link";
+import type { ResponseStyle } from "../../contracts/conversations/response-mode-reminders";
 import { isChatTopicId } from "../../contracts/cake-chats/project-chat-topic";
 import { refreshDiscussions } from "../projects/projectTodoRecommendation";
 import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
@@ -1156,6 +1158,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ...(subject ? { subject } : null),
     });
   });
+  /** How the user last asked to be answered. A new session has to hear it from its first message. */
+  let answering: ResponseStyle | undefined;
+  /** Reports and other sessions' messages name no mode, and must not end voice mode. */
+  const inCurrentMode = (input: RuntimeRecoveryInput): RuntimeRecoveryInput =>
+    input.responseMode === undefined && answering === "voice"
+      ? { ...input, responseMode: answering }
+      : input;
   const isDialogue = (input: RuntimeRecoveryInput) => isTopicHumanInput(input.text, input.internal);
 
   /** What the session knows of an input. One that was taken back can be given again. */
@@ -1206,8 +1215,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (!current) return yield* chatError("give", "The chat has no session");
     const session = current;
     const { handle, source } = session;
-    const input = yield* originalInput(item);
-    const human = isDialogue(input);
+    const original = yield* originalInput(item);
+    const human = isDialogue(original);
+    if (human && original.responseMode !== undefined)
+      answering = Predicate.isString(original.responseMode)
+        ? original.responseMode
+        : original.responseMode.mode;
+    const input = inCurrentMode(original);
     // After a restart the session may already have it. Then it only has to go on.
     const received = !steers && (yield* hasReceived(item.turnId));
     const plain: RuntimeRecoveryInput = {
@@ -1393,7 +1407,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       : undefined;
     running.set(turnId, { ...turn, work, ...(expansion ? { expansion } : null) });
     yield* start("context-limit");
-    const input = yield* originalInput(turn.input);
+    const input = inCurrentMode(yield* originalInput(turn.input));
     const openId = openSubjectOf(input) && (yield* pickedSubject(input))?.id;
     const added = isDialogue(input) ? yield* notes(undefined, openId) : noNotes;
     // Stopped meanwhile.

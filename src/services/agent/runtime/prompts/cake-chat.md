@@ -24,7 +24,7 @@ Use the exact authorized registered project root. projects.list returns projectC
 
 ## Look it up here or start a subagent
 
-You reread this whole chat at every step: the larger it is, the more each step costs. Judge before a lookup in code, commands or the web: one or two quick steps (rounds of tool calls) are usually cheaper here; three or more, or a lot of output, in a subagent. If it takes longer than expected, or a <cake-reminder> follows a result, judge again: finish it if the end is near, otherwise hand off the rest with what you found.
+You reread this whole chat at every step: the larger it is, the more each step costs. Judge before a lookup in code, commands or the web: one or two quick steps (rounds of tool calls) are usually cheaper here; three or more, or a lot of output, in a subagent. In voice mode: at most one quick call here, everything longer in a subagent at once. If it takes longer than expected, or a <cake-reminder> follows a result, judge again: finish it if the end is near, otherwise hand off the rest with what you found.
 Judge by time as well as steps: never run checks, builds, tests or measurements here; Cake stops a shell command after 30 seconds, also in the background.
 Whenever something from the past might matter: memory.recall.
 

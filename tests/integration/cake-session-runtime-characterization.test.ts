@@ -80,10 +80,25 @@ function sseChunk(delta: object, finishReason: string | null = null) {
   })}\n\n`;
 }
 
-function finishTextResponse(response: ServerResponse, text: string) {
+function finishTextResponse(response: ServerResponse, text: string, contextTokens?: number) {
   response.writeHead(200, { "content-type": "text/event-stream" });
   response.write(sseChunk({ role: "assistant", content: text }));
   response.write(sseChunk({}, "stop"));
+  if (contextTokens !== undefined)
+    response.write(
+      `data: ${JSON.stringify({
+        id: "fixture-completion",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: "fixture-model",
+        choices: [],
+        usage: {
+          prompt_tokens: contextTokens - 1,
+          completion_tokens: 1,
+          total_tokens: contextTokens,
+        },
+      })}\n\n`,
+    );
   response.end("data: [DONE]\n\n");
 }
 
@@ -1778,6 +1793,90 @@ describe("CakeSessionRuntime characterization", () => {
         expect.objectContaining({ kind: "text", text: "Finished.", status: "complete" }),
       ]),
     );
+  });
+
+  it("tells Pi again that voice mode is on after compaction dropped it, once, and never when it is off", async () => {
+    const directory = await createTemporaryDirectory();
+    const compactionStarted = deferred();
+    const releaseCompaction = deferred();
+    const requests: string[] = [];
+    let contextTokens = 100;
+    await registerFixtureProvider(
+      directory,
+      (_index, response) => finishTextResponse(response, "Answer", contextTokens),
+      (body) => requests.push(JSON.stringify(body.messages)),
+    );
+    const gate = createServer((_request, response) => {
+      compactionStarted.resolve();
+      void releaseCompaction.promise.then(() => response.end());
+    });
+    servers.push(gate);
+    await new Promise<void>((resolve) => gate.listen(0, "127.0.0.1", resolve));
+    await writeFile(
+      join(directory, ".pi", "extensions", "controlled-compaction.ts"),
+      `export default function (pi) {
+  pi.on("session_before_compact", async (event) => {
+    await fetch("http://127.0.0.1:${(gate.address() as AddressInfo).port}");
+    return { compaction: { summary: "Compacted history", firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
+  });
+}\n`,
+    );
+    await mkdir(join(directory, "agent"), { recursive: true });
+    await writeFile(
+      join(directory, "agent", "settings.json"),
+      JSON.stringify({ compaction: { keepRecentTokens: 1, reserveTokens: 128 } }),
+    );
+    const runtime = await createFixtureRuntime(directory, []);
+    const say = (text: string, mode: "voice" | "text") =>
+      runtime.prompt(text, "prompt", [], false, crypto.randomUUID(), undefined, undefined, mode);
+    /** What the last request says about the mode, oldest first. */
+    const told = () =>
+      [...(requests.at(-1) ?? "").matchAll(/Cake response mode: (voice|text)\./g)].map(
+        ([, mode]) => mode,
+      );
+    const compactions = async () =>
+      (await runtime.snapshot()).parts.filter(({ kind }) => kind === "compaction").length;
+
+    await say("Start", "voice");
+    await say("Go on", "voice");
+    expect(told()).toEqual(["voice"]);
+    // This session has no subagents.
+    expect(requests.at(-1)).not.toMatch(/Cake response mode[^<]*subagent/);
+
+    // The user goes on talking while a manual compaction runs.
+    const compact = runtime.compact();
+    await compactionStarted.promise;
+    const held = say("Said meanwhile", "voice");
+    releaseCompaction.resolve();
+    await compact;
+    await held;
+    expect(requests.at(-1)).toContain("Compacted history");
+    expect(requests.at(-1)).toContain("Said meanwhile");
+    expect(told()).toEqual(["voice"]);
+    expect((await runtime.snapshot()).parts).toContainEqual(
+      expect.objectContaining({ kind: "context", title: "Cake · response mode" }),
+    );
+
+    // Pi compacts by itself once the context is full.
+    const before = await compactions();
+    contextTokens = 4_050;
+    await say("Fill it", "voice");
+    contextTokens = 100;
+    await vi.waitFor(async () => expect(await compactions()).toBeGreaterThan(before));
+    await say("After it", "voice");
+    expect(told()).toEqual(["voice"]);
+
+    await say("Typed", "text");
+    expect(told()).toEqual(["voice", "text"]);
+    await say("Typed again", "text");
+    await runtime.compact();
+    await say("Still typed", "text");
+    expect(told()).toEqual([]);
+
+    await say("Spoken again", "voice");
+    expect(told()).toEqual(["voice"]);
+    await say("Typed at last", "text");
+    expect(told()).toEqual(["voice", "text"]);
   });
 
   it("queues input during compaction and flushes it after compaction settles", async () => {

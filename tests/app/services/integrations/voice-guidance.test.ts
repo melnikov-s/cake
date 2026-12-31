@@ -3,7 +3,11 @@ import { it } from "@effect/vitest";
 import { Effect, Layer, Schema, Scope } from "effect";
 import { expect } from "vitest";
 import queuedIntegration from "../../../fixtures/queued-integration";
-import type { CakeIntegration, IntegrationInput } from "../../../../src/integration-sdk";
+import type {
+  CakeIntegration,
+  IntegrationEvent,
+  IntegrationInput,
+} from "../../../../src/integration-sdk";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { ConversationResponseMode } from "../../../../src/contracts/conversations/response-mode-reminders";
 import { VoiceTraceEvent } from "../../../../src/contracts/speech/voice-trace";
@@ -27,10 +31,12 @@ const open = Effect.fn("Test.open")(function* (
   integrationId = "custom",
 ) {
   const received: IntegrationInput[] = [];
+  let emit: (event: IntegrationEvent) => void = () => {};
   const integration: CakeIntegration = {
     ...queuedIntegration,
     id: integrationId,
     async open(request) {
+      emit = request.emit;
       const session = await queuedIntegration.open(request);
       return {
         ...session,
@@ -87,7 +93,15 @@ const open = Effect.fn("Test.open")(function* (
   /** Which guidance each message carried. */
   const guidance = () =>
     received.map(({ text }) => /Cake response mode: (voice|text)\./.exec(text)?.[1]);
-  return { handle, received, send, guidance };
+  const compact = (id: string = crypto.randomUUID()) =>
+    Effect.suspend(() => {
+      emit({
+        type: "part-updated",
+        part: { kind: "compaction", id, summary: "Voice mode is on.", tokensBefore: 1 },
+      });
+      return TestClock.adjust(0);
+    });
+  return { handle, received, send, guidance, compact };
 });
 
 it.effect("tells an integration how to answer only when voice mode changes", () =>
@@ -141,6 +155,72 @@ it.effect("remembers across a restart what the agent was told", () =>
     yield* second.send("Typed", "text");
     expect(second.guidance()).toEqual([undefined, "text"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "repeats the guidance once after a compaction dropped it, and not with voice mode off",
+  () =>
+    Effect.gen(function* () {
+      const { send, guidance, compact } = yield* open();
+      const heard = Effect.fnUntraced(function* (...input: Parameters<typeof send>) {
+        yield* send(...input);
+        yield* TestClock.adjust(0);
+        return guidance().at(-1);
+      });
+      yield* compact();
+      expect(yield* heard("Typed", "text")).toBeUndefined();
+      expect(yield* heard("Spoken", "voice")).toBe("voice");
+      yield* compact();
+      expect(yield* heard("Again", "voice")).toBe("voice");
+      expect(yield* heard("And again", "voice")).toBeUndefined();
+      // Voice mode ended after the compaction, and the summary can say that it is on.
+      yield* compact();
+      expect(yield* heard("Typed", "text")).toBe("text");
+      yield* compact();
+      expect(yield* heard("Typed again", "text")).toBeUndefined();
+      expect(yield* heard("Spoken", "voice")).toBe("voice");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("tells it again with a report, which does not show it", () =>
+  Effect.gen(function* () {
+    const { handle, received, send, guidance, compact } = yield* open();
+    yield* send("Spoken", "voice");
+    yield* TestClock.adjust(0);
+    yield* compact();
+    yield* send("Worker report");
+    yield* TestClock.adjust(0);
+    yield* send("Go on", "voice");
+    expect(guidance()).toEqual(["voice", "voice", undefined]);
+    expect(received[1]!.displayText).toBe("Worker report");
+    expect(JSON.stringify((yield* handle.snapshot()).parts)).not.toContain("response mode");
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "counts a compaction during the turn that carried the guidance, also over a restart",
+  () =>
+    Effect.gen(function* () {
+      const stored: Partial<SessionBinding> = {};
+      const first = yield* open(stored);
+      yield* first.send("Before", "voice");
+      yield* TestClock.adjust(0);
+      yield* first.compact("compaction");
+      yield* first.send("Typed", "text");
+      yield* TestClock.adjust(0);
+      yield* first.send("Spoken", "voice");
+      yield* TestClock.adjust(0);
+      // The reopened session reports the old compaction again.
+      const second = yield* open(stored);
+      yield* second.compact("compaction");
+      yield* second.send("Again", "voice");
+      yield* TestClock.adjust(0);
+      yield* second.compact("another");
+      const third = yield* open(stored);
+      yield* third.compact("another");
+      yield* third.send("Still", "voice");
+      expect([second.guidance(), third.guidance()]).toEqual([[undefined], ["voice"]]);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("repeats the guidance when the message that carried it was withdrawn or edited", () =>

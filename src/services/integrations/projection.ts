@@ -302,7 +302,9 @@ export function projectSnapshot(
           ...queue.map((item) => {
             const cross = parseCrossSessionMessage(item.text);
             const scheduled = parseScheduledMessage(item.text);
-            const text = item.displayText ?? cross?.text ?? scheduled?.text ?? item.text;
+            const shown = item.displayText ?? item.text;
+            const text =
+              parseCrossSessionMessage(shown)?.text ?? parseScheduledMessage(shown)?.text ?? shown;
             const internal = Option.getOrUndefined(decodeInternalInput(item.metadata?.internal));
             const original = originalInputOf(internal);
             const widgetMessage = widgetMessageOf(internal);

@@ -42,7 +42,7 @@ export function createAgentControlOperations(
       : "Subagents are private, hidden, bounded workers—not full Project Sessions. A request for a child session, related session, or Session Family member is not subagent delegation; use sessions.create-child instead.",
     projectAware
       ? 'For a project, pass its registered root as projectPath (projects.list) and resolve ambiguous identity first. Omit it for research about no project; never choose an arbitrary repository. Launch asynchronously: continuation "resume" when the user is waiting for the answer or work depends on it, "none" (notification) for background work.'
-      : "Use subagents only when the user explicitly requested delegation, subagents, or parallel agent work.",
+      : "Use subagents only when the user explicitly requested delegation, subagents, or parallel agent work, or while voice mode is on: then hand over what takes more than one quick call.",
     `Use subagents.start asynchronously. continuation: "resume" (default, reply) queues a parent turn with the result; "none" (notification) puts the quiet report in the pending batch. ${replyOrNotificationRule} Both owe a result, including linked results. Resume queues behind active parent work, never steers it. Do not poll. Blocking run/parallel/wait return the result directly instead of adding a continuation; earlierAnswers holds the answers of turns before the last. Follow-ups inherit the choice unless overridden; immediate message_parent blockers/questions are unchanged.`,
     "Use subagents.run, subagents.parallel, or subagents.wait only when the user explicitly requires the parent turn to block on delegated work.",
     projectAware

@@ -1,4 +1,4 @@
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   forgetArtifactViews,
   readArtifactViews,
@@ -15,9 +15,12 @@ import type { ProjectSessionPresentationMode } from "../../../contracts/project-
 import {
   addResponseModeReminder,
   addPlaybackObservation,
+  forgetResponseStyle,
+  neededResponseStyle,
   responseModeFromReminder,
   stripResponseModeReminder,
   type ConversationResponseMode,
+  type ToldResponseStyle,
 } from "../../../contracts/conversations/response-mode-reminders";
 import {
   addPresentationModeReminder,
@@ -27,9 +30,11 @@ import {
 import {
   internalInputOrigins,
   isAutomaticInput,
+  isTopicHumanInput,
   admittedIncomingParts,
   queuedAutomaticInputPart,
 } from "./internal-input-projection";
+import { textFromContent } from "./tool-projection";
 import { promptText } from "./user-message-transport";
 import { projectQueuedMessages, queuedMessageIds } from "./queued-message-projection";
 
@@ -42,6 +47,47 @@ export type QueuedInputPayload = {
   renderUserMessageAsMarkdown: boolean;
   command?: string;
 };
+
+/** Cake's own entry with the voice guidance that compaction dropped. The chat shows this title. */
+const restoredResponseMode = "Cake · response mode";
+type SessionHistory = Pick<SessionManager, "getBranch" | "buildContextEntries">;
+
+/** What Pi's active branch last told the agent. */
+function toldResponseStyle(sessionManager: SessionHistory): ToldResponseStyle {
+  const carrier = sessionManager
+    .getBranch()
+    .flatMap((entry) => {
+      const content =
+        entry.type === "message" && entry.message.role === "user"
+          ? entry.message.content
+          : entry.type === "custom_message" && entry.customType === restoredResponseMode
+            ? entry.content
+            : undefined;
+      const style = responseModeFromReminder(textFromContent(content));
+      return style ? [{ id: entry.id, style }] : [];
+    })
+    .at(-1);
+  if (!carrier) return "text";
+  return sessionManager.buildContextEntries().some(({ id }) => id === carrier.id)
+    ? carrier.style
+    : forgetResponseStyle(carrier.style);
+}
+
+/**
+ * Puts the voice guidance back as soon as compaction dropped it. A run that goes on, and messages
+ * that waited meanwhile, then have it too.
+ */
+export function restoreVoiceGuidance(
+  sessionManager: SessionHistory & Pick<SessionManager, "appendCustomMessageEntry">,
+  delegates = false,
+) {
+  if (toldResponseStyle(sessionManager) === "forgotten")
+    sessionManager.appendCustomMessageEntry(
+      restoredResponseMode,
+      addResponseModeReminder("", "voice", delegates),
+      true,
+    );
+}
 
 export function turnInputContent(input: {
   readonly session: Pick<
@@ -60,21 +106,18 @@ export function turnInputContent(input: {
   readonly presentationMode?: ProjectSessionPresentationMode;
   readonly responseMode?: ConversationResponseMode;
   readonly internal?: InternalInput;
+  /** Whether the agent has subagents. */
+  readonly delegates?: boolean;
 }) {
-  const {
-    session,
-    text,
-    attachments,
-    delivery,
-    presentationMode,
-    responseMode = "text",
-    internal,
-  } = input;
+  const { session, text, attachments, delivery, presentationMode, internal } = input;
+  // Reports and other sessions' messages name no mode, and keep the one that the user chose.
+  const responseMode =
+    input.responseMode ?? (isTopicHumanInput(text, internal) ? "text" : undefined);
   // Pi's active branch is the authority, so reload, editing, branching and Tool
   // Compact naturally recover (or reset) the modes without a second persisted flag.
   const previousModes = (delivery: "prompt" | "steer" | "follow-up") => {
     let presentation: ProjectSessionPresentationMode = "normal";
-    let response: ConversationResponseMode = "text";
+    let response: ToldResponseStyle = "text";
     let artifactViews = toldNoArtifactViews;
     const consume = (
       messages: readonly string[],
@@ -105,6 +148,7 @@ export function turnInputContent(input: {
       consume([content], () => origins.get(entry.id));
       if (!inContext.has(entry.id)) artifactViews = forgetArtifactViews(artifactViews);
     }
+    response = toldResponseStyle(session.sessionManager);
     if (delivery !== "prompt") {
       consume(session.getSteeringMessages(), (content) => input.internalInput(content));
       consume(
@@ -138,9 +182,12 @@ export function turnInputContent(input: {
     presentationMode === undefined
       ? content
       : addPresentationModeReminder(content, previous.presentation, presentationMode);
-  const mode = typeof responseMode === "string" ? responseMode : responseMode.mode;
+  const needed = neededResponseStyle(
+    previous.response,
+    typeof responseMode === "object" ? responseMode.mode : responseMode,
+  );
   return addPlaybackObservation(
-    mode === previous.response ? presented : addResponseModeReminder(presented, mode),
+    needed ? addResponseModeReminder(presented, needed, input.delegates) : presented,
     typeof responseMode === "object" ? responseMode.playback : undefined,
   );
 }

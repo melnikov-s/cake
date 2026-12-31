@@ -21,6 +21,25 @@ export const ConversationResponseMode = Schema.Union([
 ]);
 export type ConversationResponseMode = typeof ConversationResponseMode.Type;
 
+/**
+ * What the agent was last told. `forgotten`: compaction dropped the voice guidance from its context,
+ * but the summary can still say that voice mode is on.
+ */
+export const ToldResponseStyle = Schema.Literals(["text", "voice", "forgotten"]);
+export type ToldResponseStyle = typeof ToldResponseStyle.Type;
+
+export const forgetResponseStyle = (told: ToldResponseStyle): ToldResponseStyle =>
+  told === "text" ? told : "forgotten";
+
+/** What a message must tell the agent. One without a mode of its own keeps the current mode. */
+export function neededResponseStyle(
+  told: ToldResponseStyle,
+  mode: ResponseStyle | undefined,
+): ResponseStyle | undefined {
+  if (mode === undefined) return told === "forgotten" ? "voice" : undefined;
+  return mode === told ? undefined : mode;
+}
+
 // Exact historical text remains a valid boundary for projection, queue recovery and pruning.
 const originalVoice = `<system-reminder>
 Cake response mode: voice. You are in a spoken conversation in the existing session.
@@ -29,25 +48,40 @@ Keep using the current model, context, skills and tools. Put code in fenced bloc
 Only assistant prose is spoken; thinking and tool output are not. Do not claim the user heard interrupted speech. Prefer a short answer first, with more detail on request.
 </system-reminder>`;
 
-export const responseModeReminders = {
-  voice: `<system-reminder>
+const voiceReminder = (delegation: string, delay: string) => `<system-reminder>
 Cake response mode: voice. Keep the same agent, context and tools.
-Reply briefly and naturally. Lead with the answer in one or two short sentences, then pause for discussion. Ask one real question if useful, not a stock follow-up. Give depth when asked.
+${delegation}Reply briefly and naturally. Lead with the answer in one or two short sentences, then pause for discussion. Ask one real question if useful, not a stock follow-up. Give depth when asked.
 After any required Cake metadata, start each reply with [[cake:answer]] followed on the SAME line by what to say. That line also appears in chat. Everything after the first newline is display only: add readable details, links and fenced code there without repeating yourself. For a silent update use [[cake:display]] instead.
-For a delay, use [[cake:ack]] with one specific, truthful sentence before work if helpful. Don't narrate tools. For a relevant background result use [[cake:result]] with the subject and finding. Never assume playback was heard or that an interruption cancels work.
-</system-reminder>`,
+${delay}Don't narrate tools. For a relevant background result use [[cake:result]] with the subject and finding. Never assume playback was heard or that an interruption cancels work.
+</system-reminder>`;
+
+export const responseModeReminders = {
+  /** For an agent without subagents. */
+  voice: voiceReminder(
+    "",
+    "For a delay, use [[cake:ack]] with one specific, truthful sentence before work if helpful. ",
+  ),
+  delegatingVoice: voiceReminder(
+    "Answer from what you know or after at most one quick call. Do one-call actions yourself, such as changing a known setting or starting a session. Hand everything longer to subagents.start at once, say in one sentence what you started and end the turn, so that the user can go on talking.\n",
+    "",
+  ),
   text: `<system-reminder>
 Cake response mode: text. Use normal text-oriented replies; previous voice-mode guidance no longer applies to this input.
 </system-reminder>`,
 } as const;
 
 /** Decorate model input only. Voice: brief plain spoken prose; code/details remain in chat.
- * The turn controller adds guidance only on transitions; text is the initial default.
+ * Guidance is added only on transitions and after compaction; text is the initial default.
  * Chat discloses the exact Cake-owned reminder as a context pill, separate from user text.
  * Title/editor projections omit it; Tool Prune removes it from replay, not original Pi history.
  */
-export function addResponseModeReminder(text: string, mode: ResponseStyle): string {
-  return `${text}${text ? "\n\n" : ""}${responseModeReminders[mode]}`;
+export function addResponseModeReminder(
+  text: string,
+  mode: ResponseStyle,
+  /** Whether the agent has subagents. */
+  delegates = false,
+): string {
+  return `${text}${text ? "\n\n" : ""}${responseModeReminders[mode === "voice" && delegates ? "delegatingVoice" : mode]}`;
 }
 
 export function addPlaybackObservation(text: string, playback?: VoicePlayback): string {
@@ -83,7 +117,7 @@ export function responseModeReminderBoundary(text: string) {
   const body = text.slice(0, text.length - suffix.length);
   const playback = observation.exec(body);
   const prefix = playback ? body.slice(0, playback.index) : body;
-  for (const reminder of [responseModeReminders.voice, originalVoice, responseModeReminders.text]) {
+  for (const reminder of [...Object.values(responseModeReminders), originalVoice]) {
     if (prefix !== reminder && !prefix.endsWith("\n\n" + reminder)) continue;
     const start = prefix.length - reminder.length;
     return {

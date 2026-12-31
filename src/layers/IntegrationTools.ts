@@ -141,6 +141,7 @@ interface IntegrationToolGrant {
   readonly closeQuestions: (ended: (turnIds: readonly string[]) => boolean) => void;
   /** The agent no longer has the results of its earlier calls. */
   readonly forgetResults: () => void;
+  readonly offers: (command: string) => boolean;
 }
 
 const turnEnded = () => new Error("The turn that asked this question has ended");
@@ -197,7 +198,14 @@ export function createIntegrationTools(input: {
     });
   }
   const guides = createWidgetGuides(options.readWidgetGuide);
-  const grant = { tools, interruptCalls, closeQuestions, forgetResults: guides.forget };
+  let registry: CakeOperationRegistry | undefined;
+  const grant = {
+    tools,
+    interruptCalls,
+    closeQuestions,
+    forgetResults: guides.forget,
+    offers: (command: string) => registry?.offers(command) === true,
+  };
   if (!sessionId) return grant;
 
   const save = async (card: SessionCard) => {
@@ -268,7 +276,8 @@ export function createIntegrationTools(input: {
       !(options.globalControl && !options.chatMemory && command === "todos.create"),
   );
   if (!definitions.length && !options.fork) return grant;
-  const registry = new CakeOperationRegistry(definitions, options.sessionReferences);
+  const operations = new CakeOperationRegistry(definitions, options.sessionReferences);
+  registry = operations;
   const showsResults = definitions.some(({ command }) => command === showResultCommand);
   const invoke = async (
     value: Options,
@@ -289,7 +298,7 @@ export function createIntegrationTools(input: {
     calls.set(toolCallId, call);
     if (call.identified) rows.add(toolCallId);
     try {
-      const invocation = await registry.invoke(value, {
+      const invocation = await operations.invoke(value, {
         runtime: { sessionId },
         toolCallId,
         ...(call.identified && cards ? null : { withoutRow: true as const }),

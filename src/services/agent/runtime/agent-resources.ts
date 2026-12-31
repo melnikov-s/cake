@@ -121,6 +121,8 @@ export interface AgentHostAccess {
   readonly closeQuestions?: (ended: (turnIds: readonly string[]) => boolean) => void;
   /** The agent's context lost the results of its earlier calls. */
   readonly forgetResults?: () => void;
+  /** Whether the agent's Cake tool has this command. */
+  readonly offers?: (command: string) => boolean;
   readonly fragments: () => ReturnType<typeof prepareAgentResources>;
   readonly operations?: ProjectCakeOperations;
   readonly coordinator?: CoordinatorCakeOperations;
@@ -169,6 +171,10 @@ export const closeIntegrationQuestions = (
 
 export const forgetIntegrationResults = (host: IntegrationHost) =>
   PreparedAgentHost.access(host)?.forgetResults?.();
+
+/** Whether the agent has Cake's subagents. */
+export const hasSubagents = (host: IntegrationHost) =>
+  PreparedAgentHost.access(host)?.offers?.("subagents.start") === true;
 
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";

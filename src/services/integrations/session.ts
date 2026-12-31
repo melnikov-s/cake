@@ -1,6 +1,7 @@
 import {
   closeIntegrationQuestions,
   forgetIntegrationResults,
+  hasSubagents,
   connectIntegrationHost,
   interruptIntegrationCalls,
   refreshIntegrationHost,
@@ -101,8 +102,10 @@ import {
   withArtifactViewChanges,
 } from "../../contracts/artifacts/artifact-view-changes";
 import {
+  forgetResponseStyle,
   responseModeFromReminder,
-  type ResponseStyle,
+  stripResponseModeReminder,
+  type ToldResponseStyle,
 } from "../../contracts/conversations/response-mode-reminders";
 import type { PlanReport } from "../../contracts/triggers/plan-limits";
 import { toJsonValue } from "../../utils/to-json-value";
@@ -134,13 +137,15 @@ type Admission = RuntimeRecoveryInput & { human?: boolean; skipPausedQueue?: boo
 const recoveryInput = ({ human: _human, skipPausedQueue: _skip, ...input }: Admission) => input;
 function sdkInput(input: Admission): IntegrationInput {
   const { turnId, delivery, text, attachments, ...metadata } = input;
+  const shown =
+    input.internal?._tag === "UserWithReminders"
+      ? input.internal.userText
+      : responseModeFromReminder(text) && stripResponseModeReminder(text);
   return {
     turnId,
     delivery,
     text,
-    ...(input.internal?._tag === "UserWithReminders" && input.internal.userText !== undefined
-      ? { displayText: input.internal.userText }
-      : null),
+    ...(shown === undefined ? null : { displayText: shown }),
     metadata: object(metadata),
     ...(attachments.length ? { attachments } : null),
   };
@@ -160,7 +165,7 @@ interface AcceptedTurn {
   lease?: Scope.Closeable;
   sender?: string;
   /** Its message tells the agent to answer for voice mode, or for text again. */
-  guidance?: ResponseStyle;
+  guidance?: ToldResponseStyle;
   /** Its message tells the agent which artifacts are open. */
   tellsViews?: true;
   /** The last stop that the integration accepted. */
@@ -253,11 +258,18 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let toldMode = stored?.responseMode;
   /** What it was last told about open artifacts. Not saved, so a reopened session hears it again. */
   let toldViews = stored?.messageCount || stored?.fork ? unknownArtifactViews : toldNoArtifactViews;
-  let lastCompaction: string | undefined;
+  let queuedIds: readonly string[] = [];
+  /** Saved with the mode, so that reopening doesn't take an old compaction for a new one. */
+  let lastCompaction = stored?.lastCompaction;
   const noteCompaction = (part: { readonly kind: string; readonly id: string } | undefined) => {
     if (part?.kind !== "compaction" || part.id === lastCompaction) return;
     lastCompaction = part.id;
     toldViews = forgetArtifactViews(toldViews);
+    toldMode = toldMode && forgetResponseStyle(toldMode);
+    // Queued messages come after it, with the guidance that they carry.
+    for (const [id, turn] of turns)
+      if (turn.guidance && !queuedIds.includes(id))
+        turn.guidance = forgetResponseStyle(turn.guidance);
     forgetIntegrationResults(host);
   };
   const savePending = () =>
@@ -268,6 +280,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ...(guidance ? { guidance } : null),
       })),
       ...(toldMode ? { responseMode: toldMode } : null),
+      ...(lastCompaction ? { lastCompaction } : null),
     });
   const outcomes = new Map<string, "complete" | "failed" | "aborted">();
   const runningTurns = trackRunningTurns(turns, (ended) => closeIntegrationQuestions(host, ended));
@@ -937,7 +950,6 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     for (const [turnId, text] of edits)
       if (unsavedEdits.get(turnId) === text) unsavedEdits.delete(turnId);
   });
-  let queuedIds: readonly string[] = [];
   let queuedLanes = "";
   /** Running and queued messages, and the pause, when they were last saved. */
   let journaledOrder = "";
@@ -1571,6 +1583,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                 )?.[1].guidance ??
                   toldMode ??
                   "text",
+                hasSubagents(host),
               );
         input = guided.input;
         resolved = false;
@@ -1762,9 +1775,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             const lease = yield* Scope.make();
             const sender = parseCrossSessionMessage(input.text)?.metadata.sender.sessionId;
             const guidance =
-              integrationId === "pi" || !input.internal
-                ? undefined
-                : responseModeFromReminder(input.text);
+              integrationId === "pi" ? undefined : responseModeFromReminder(input.text);
             turns.set(input.turnId, {
               lease,
               internal: input.internal,

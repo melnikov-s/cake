@@ -1,6 +1,6 @@
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { Context, Effect, Layer, Path, Schema, Semaphore, Struct } from "effect";
-import { ResponseStyle } from "../../contracts/conversations/response-mode-reminders";
+import { ToldResponseStyle } from "../../contracts/conversations/response-mode-reminders";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
 
@@ -47,12 +47,14 @@ export const SessionBinding = Schema.Struct({
         turnId: Schema.NonEmptyString,
         sender: Schema.optionalKey(Schema.String),
         /** The answering mode that its message tells the agent about. */
-        guidance: Schema.optionalKey(ResponseStyle),
+        guidance: Schema.optionalKey(ToldResponseStyle),
       }),
     ),
   ),
   /** The answering mode that the agent was last told about. */
-  responseMode: Schema.optionalKey(ResponseStyle),
+  responseMode: Schema.optionalKey(ToldResponseStyle),
+  /** The latest compaction that `responseMode` takes into account. */
+  lastCompaction: Schema.optionalKey(Schema.String),
   /** Owner queue payloads parked by Resolve, never used as a queue or a delivery receipt. */
   withdrawnInputs: Schema.optionalKey(Schema.Array(Schema.Json)),
   deleted: Schema.optionalKey(Schema.Boolean),
@@ -75,6 +77,7 @@ type SessionMetadata = Pick<
   | "messageCount"
   | "pendingTurns"
   | "responseMode"
+  | "lastCompaction"
   | "withdrawnInputs"
   | "configuration"
 > & {
@@ -218,6 +221,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           messageCount,
           pendingTurns,
           responseMode,
+          lastCompaction,
           withdrawnInputs,
           configuration,
           webUrl = current.webUrl,
@@ -242,6 +246,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
               }
             : null),
           ...(responseMode !== undefined ? { responseMode } : null),
+          ...(lastCompaction !== undefined ? { lastCompaction } : null),
           ...(withdrawnInputs !== undefined ? { withdrawnInputs } : null),
           ...(deleted ? { deleted: true, pendingTurns: [], withdrawnInputs: [] } : null),
         };
@@ -257,6 +262,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           current.messageCount === next.messageCount &&
           current.modifiedAt === next.modifiedAt &&
           current.responseMode === next.responseMode &&
+          current.lastCompaction === next.lastCompaction &&
           current.webUrl === next.webUrl
         )
           return;

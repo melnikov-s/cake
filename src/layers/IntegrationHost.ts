@@ -96,6 +96,21 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     if (!runtime.globalControl) return skills();
     return remote ? [] : folderSkills(runtime.cwd);
   };
+  const tools = () => {
+    lifetime.throwIfAborted();
+    if (runtime.privateTools) return [...runtime.privateTools];
+    if (runtime.reportOnly || !cakeTools) return [];
+    granted ??= createIntegrationTools({
+      options: runtime.chatSource ? { ...runtime, sessionId: runtime.chatSource.address } : runtime,
+      lifetime,
+      selectionNow: () => current,
+      session: () => session,
+      templateSkills,
+      execute,
+      ...(cards ? { cards } : null),
+    });
+    return granted.tools;
+  };
   const access: AgentHostAccess = {
     connect: (opened) => {
       session = opened;
@@ -103,6 +118,10 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     interruptCalls: () => granted?.interruptCalls(),
     closeQuestions: (ended) => granted?.closeQuestions(ended),
     forgetResults: () => granted?.forgetResults(),
+    offers: (command) => {
+      tools();
+      return granted?.offers(command) === true;
+    },
     configure: (selection) => {
       current = selection;
     },
@@ -116,23 +135,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
   };
   return new PreparedAgentHost(
     access,
-    () => {
-      lifetime.throwIfAborted();
-      if (runtime.privateTools) return [...runtime.privateTools];
-      if (runtime.reportOnly || !cakeTools) return [];
-      granted ??= createIntegrationTools({
-        options: runtime.chatSource
-          ? { ...runtime, sessionId: runtime.chatSource.address }
-          : runtime,
-        lifetime,
-        selectionNow: () => current,
-        session: () => session,
-        templateSkills,
-        execute,
-        ...(cards ? { cards } : null),
-      });
-      return granted.tools;
-    },
+    tools,
     async () => {
       const saved = runtime.fork?.instructions ?? runtime.chatSource?.instructions;
       if (saved !== undefined) return { instructions: saved, skills: [] };

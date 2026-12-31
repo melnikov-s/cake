@@ -18,6 +18,11 @@ describe("conversation response-mode contract", () => {
   });
   it("recognizes response transitions only at exact injection boundaries", () => {
     expect(responseModeFromReminder("Plain text")).toBeUndefined();
+    expect(responseModeFromReminder(addResponseModeReminder("Next", "voice", true))).toBe("voice");
+    expect(stripResponseModeReminder(addResponseModeReminder("Next", "voice", true))).toBe("Next");
+    // An agent without subagents must not be told to use them.
+    expect(addResponseModeReminder("", "voice", true)).toContain("subagents.start");
+    expect(addResponseModeReminder("", "voice")).not.toContain("subagent");
     for (const mode of ["text", "voice"] as const) {
       expect(responseModeFromReminder(addResponseModeReminder("Next", mode))).toBe(mode);
       expect(

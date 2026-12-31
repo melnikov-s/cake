@@ -270,6 +270,10 @@ export class CakeOperationRegistry {
     return [...this.operations.values()].filter((operation) => operation.available?.() !== false);
   }
 
+  offers(command: string) {
+    return this.definitions().some((operation) => operation.command === command);
+  }
+
   availableTopics() {
     return new Set(this.definitions().map((definition) => definition.topic));
   }

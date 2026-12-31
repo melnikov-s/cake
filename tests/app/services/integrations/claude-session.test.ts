@@ -1085,6 +1085,54 @@ it.live("tells Claude about voice mode once, outside the message that the user s
   }),
 );
 
+it.live(
+  "tells Claude again that voice mode is on after each kind of compaction, and only then",
+  () =>
+    Effect.gen(function* () {
+      const { fake, cake } = yield* setup();
+      let count = 0;
+      const say = Effect.fnUntraced(function* (
+        session: Session,
+        words: string,
+        responseMode?: "voice" | "text",
+      ) {
+        const before = sent(fake).length;
+        yield* session.handle.submit({
+          ...input(++count, words),
+          ...(responseMode ? { responseMode } : null),
+        });
+        yield* observedSnapshot(
+          session.handle,
+          ({ streaming }) => !streaming && sent(fake).length > before,
+        );
+        return /Cake response mode: (voice|text)\./.exec(JSON.stringify(sent(fake).at(-1)))?.[1];
+      });
+      const parts = yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          expect(yield* say(session, "Hello", "voice")).toBe("voice");
+          yield* say(session, "/compact", "voice");
+          expect(yield* say(session, "After the command", "voice")).toBe("voice");
+          expect(yield* say(session, "Work in 5 steps of 50000 tokens", "voice")).toBeUndefined();
+          expect(yield* say(session, "After Claude did it", "voice")).toBe("voice");
+          expect(yield* say(session, "Once is enough", "voice")).toBeUndefined();
+          yield* say(session, "/compact", "text");
+          return (yield* session.handle.snapshot()).parts;
+        }),
+      );
+      expect(fake.log().filter(({ event }) => event === "compacted")).toHaveLength(3);
+      expect(JSON.stringify(parts)).not.toContain("Cake response mode");
+      // Voice mode ended with the restart.
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          expect(yield* say(session, "Typed", "text")).toBe("text");
+          expect(yield* say(session, "Typed again", "text")).toBeUndefined();
+        }),
+      );
+    }),
+);
+
 it.live("lets Claude compact a long reply of an ordinary session by itself", () =>
   Effect.gen(function* () {
     const { fake, cake } = yield* setup();

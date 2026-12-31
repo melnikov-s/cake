@@ -96,23 +96,31 @@ drops pending speech, not the work or its report.
 Voice mode is runtime-agnostic. It drives the conversation's ordinary composer, so spoken
 input is an ordinary submission that follows that conversation's own queueing rules. Each
 submission carries a response mode (`voice` or `text`); Cake adds the voice guidance
-reminder only when the mode changes. It goes after the user's words in the message, not into the
-system prompt, which keeps the prompt cache.
+reminder only when the mode changes or compaction dropped it. It goes after the user's words in the
+message, not into the system prompt, which keeps the prompt cache.
+
+The guidance tells an agent that has `subagents.start` to make at most one quick call itself and to
+hand everything longer to a subagent, so that the user can go on talking. Other agents get the same
+guidance without that. Messages without a mode, such as worker reports and other sessions' messages,
+keep the current one.
 
 A voice follow-up can also carry a one-input playback observation. It counts complete
 phrases and notes a partial phrase only when a playback buffer ended. Scheduled audio
 alone confirms neither playback nor hearing. The observation is model context on that
 submission, not editable text or an inherited preference.
 
-- **Project Sessions (plain Pi)** read the previous mode from the active Pi branch.
+- **Project Sessions (plain Pi)** read the previous mode from the active Pi branch. When
+  compaction drops the voice guidance, Cake puts it back right after the summary, so a run that goes
+  on and messages that waited have it too.
 - **Permanent chats** pass each message to their current session, which records its mode like
-  a Project Session does. Worker reports and other sessions' messages keep the current mode
-  without adding guidance.
+  a Project Session does. They compact by starting a new session, which gets the guidance with its
+  first message, also if that is a report.
 - **Claude, Antigravity and custom integrations** get the same guidance and playback
   observation from `src/services/integrations/voice-guidance.ts`. Cake cannot read the mode from
   their transcripts, so it stores the last mode that the agent read with the session binding. A
-  withdrawn or edited message does not count, and the next one repeats the guidance. The user's
-  own message never shows it. Cake reads and hides the voice markers in their replies.
+  withdrawn or edited message does not count, and the next one repeats the guidance. So does the
+  first message sent after the integration reported a compaction. A message that was already queued
+  then does not. The user's own message never shows it. Cake reads and hides the voice markers in their replies.
 
 ## Speech input and text processing
 

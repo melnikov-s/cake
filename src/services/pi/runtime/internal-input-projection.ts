@@ -15,6 +15,7 @@ import type { UiPart } from "../../../contracts/conversations/session-contract";
 import { passiveNoticePartId } from "../../../contracts/conversations/passive-notice";
 import type { AgentUpdate } from "../../../contracts/conversations/agent-update";
 import { SubagentReportOrigin } from "../../../contracts/subagents/subagent-data";
+import { stripResponseModeReminder } from "../../../contracts/conversations/response-mode-reminders";
 import { parseCrossSessionMessage } from "../../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 
@@ -133,7 +134,7 @@ export function subagentCompletionPart(id: string, text: string, details: unknow
     id,
     kind: "context",
     title: subagentCompletionType,
-    text,
+    text: stripResponseModeReminder(text),
     ...(Option.isSome(report) ? { subagentReport: report.value } : null),
   };
 }

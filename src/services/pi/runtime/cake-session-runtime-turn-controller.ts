@@ -24,6 +24,7 @@ import { shellCommandPart } from "./tool-projection";
 import {
   turnInputContent,
   projectPendingInputParts,
+  restoreVoiceGuidance,
   type QueuedInputPayload,
 } from "./turn-input-presentation";
 
@@ -135,6 +136,8 @@ export function createCakeSessionRuntimeTurnController(input: {
   readonly isDisposed: () => boolean;
   /** False for external automation: every input is literal text, including command prefixes. */
   readonly allowInputCommands: boolean;
+  /** Whether the agent has subagents, so that voice mode tells it to use them. */
+  readonly delegates?: () => boolean;
   readonly beforeIdleTurn: (signal: AbortSignal) => Promise<void>;
   readonly withResponseRetries: <T>(operation: () => Promise<T>) => Promise<T>;
   readonly cancelResponseRetries: () => void;
@@ -295,6 +298,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       presentationMode,
       responseMode,
       internal,
+      delegates: input.delegates?.(),
     });
 
   const promptOptions = {
@@ -1611,6 +1615,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       });
     },
     compactionEnded(willRetry) {
+      restoreVoiceGuidance(session.sessionManager, input.delegates?.());
       if (!willRetry) void flushCompactionQueue();
     },
     async abort() {
