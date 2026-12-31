@@ -119,6 +119,8 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       for (const name of ["Strong", "Other"])
         providers.fixture.models.push({ ...standard, id: name.toLowerCase(), name });
       await writeFile(models, JSON.stringify({ providers }));
+      // The same limit until an answer starts, which is Pi's own.
+      await writeFile(join(piAgent, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: 0 }));
       git(project(), "init", "-q", "-b", "main");
       git(project(), "config", "user.name", "Fixture");
       git(project(), "config", "user.email", "fixture@example.com");
