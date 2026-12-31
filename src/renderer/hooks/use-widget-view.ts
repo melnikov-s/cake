@@ -78,6 +78,15 @@ export function useWidgetView(
           void answer(id, () => view.control(action));
           return;
         }
+        case "view-voice-mode":
+          void answer(message.value.id, () => view.startConversation());
+          return;
+        case "view-voice-mode-hold":
+          view.conversation?.hold(message.value);
+          return;
+        case "view-voice-mode-turn":
+          view.conversation?.turnAnswered(message.value);
+          return;
         case "view-fullscreen":
           void answer(message.value.id, () => view.openFullscreen());
           return;

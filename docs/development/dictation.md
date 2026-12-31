@@ -65,7 +65,7 @@ or locked storage blocks filtered recognition. The former first-speaker opt-in s
 blocked until you choose voices or explicitly select Everyone. Changing the selection
 starts a new listening round; visible text stays and old pending audio is dropped.
 Dictation commands, including spoken send, use the same filtered recognition.
-**Conversation mode** remains a separate unfiltered path.
+**Voice mode** remains a separate unfiltered path.
 
 This is not authentication. Similar voices, replayed recordings, TV speech and
 imperfect separation may still produce text or trigger commands. Review the draft
@@ -95,7 +95,7 @@ The recognition model stays warm while dictation is enabled. The microphone and
 audio worklet are reused across field/chat switches with a gap of up to 500 ms;
 audio during that gap and queued audio from the old field are discarded. Longer
 idle gaps, muting, disabling dictation and stopping release the microphone.
-[Conversation mode](conversation-mode.md) uses the same recognizer but submits the
+[Voice mode](conversation-mode.md) uses the same recognizer but submits the
 normal composer and can speak replies. It temporarily suppresses dictation in its
 composer without changing the Dictation preference.
 
@@ -331,7 +331,7 @@ Recognition itself can still revise recent text in either mode.
 
 Tune shared speech detection in **Speech input** settings; capture changes take effect
 on refocus or voice-mode re-entry. For microphone noise, output and diagnostic guidance,
-see [conversation mode](conversation-mode.md#troubleshooting-and-diagnostics).
+see [voice mode](conversation-mode.md#troubleshooting-and-diagnostics).
 
 ## Dictation in the web app
 

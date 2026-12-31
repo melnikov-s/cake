@@ -109,7 +109,7 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
           <HelpTip
             id="allowed-voices-help"
             subject="Allowed voices"
-            text="Any sample of an allowed voice can dictate and submit by voice. Conversation mode listens to everyone."
+            text="Any sample of an allowed voice can dictate and submit by voice. Voice mode listens to everyone."
           />
           <SettingsChangeMark targetId="setting-dictation-voices" className="ml-1" />
         </div>

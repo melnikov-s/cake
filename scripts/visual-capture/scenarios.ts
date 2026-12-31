@@ -906,27 +906,25 @@ const conversationEntryScenario: VisualCaptureScenario = {
     await openSeededSession(page, "Project", "Let's discuss this project.");
     const composer = page.locator(".workbench-composer");
     await expect(composer.getByLabel("Message", { exact: true })).toBeVisible({ timeout: 20_000 });
-    const entry = composer.getByRole("button", { name: "Enter conversation mode", exact: true });
+    const entry = composer.getByRole("button", { name: "Enter voice mode", exact: true });
     await expect(entry).toBeEnabled();
     await expect(
       page
         .getByRole("navigation", { name: "Conversation identity" })
         .getByRole("button", { name: "Let's discuss this project.", exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Exit conversation mode", exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Exit voice mode", exact: true })).toHaveCount(0);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "error-toast") {
       await entry.click();
       await expect(
-        page.getByRole("alert").filter({ hasText: "Conversation mode unavailable" }),
+        page.getByRole("alert").filter({ hasText: "Voice mode unavailable" }),
       ).toBeVisible();
       await page.mouse.move(1, 1);
     } else if (state === "hover") {
       await entry.hover();
       await expect(
-        page.getByRole("tooltip", { name: "Enter conversation mode", exact: true }),
+        page.getByRole("tooltip", { name: "Enter voice mode", exact: true }),
       ).toBeVisible();
     } else {
       await page.mouse.move(1, 1);
@@ -935,7 +933,7 @@ const conversationEntryScenario: VisualCaptureScenario = {
   region(page) {
     return page
       .locator(".workbench-composer")
-      .or(page.getByRole("alert").filter({ hasText: "Conversation mode unavailable" }))
+      .or(page.getByRole("alert").filter({ hasText: "Voice mode unavailable" }))
       .last();
   },
 };
@@ -1172,7 +1170,7 @@ const modelPickerScenario: VisualCaptureScenario = {
   },
 };
 
-/** Enters conversation mode on the visible composer and speaks one recognized phrase into it.
+/** Enters voice mode on the visible composer and speaks one recognized phrase into it.
  * Only external audio is replaced; the real capture, recognition, Store and Chat remain in use. */
 async function speakVisualPhrase(
   page: Page,
@@ -1198,10 +1196,10 @@ async function speakVisualPhrase(
       }
     };
   }, state === "preparing");
-  await page.getByRole("button", { name: "Enter conversation mode" }).click();
+  await page.getByRole("button", { name: "Enter voice mode" }).click();
   const input = page.getByRole("combobox", { name: inputLabel, exact: true });
   if (state === "preparing") {
-    const control = page.getByRole("button", { name: "Preparing conversation mode" });
+    const control = page.getByRole("button", { name: "Preparing voice mode" });
     await expect(control).toHaveAttribute("aria-busy", "true");
     await input.fill("Let’s refine the voice conversation together.");
     await page.mouse.move(1, 1);
@@ -9413,7 +9411,7 @@ const projectCustomInstructionsScenario: VisualCaptureScenario = {
 
 const dictationInputScenario: VisualCaptureScenario = {
   name: "dictation-input",
-  description: "Real Chat composer with dictation and conversation mode in the leading toolbar",
+  description: "Real Chat composer with dictation and voice mode in the leading toolbar",
   states: ["default", "preparing", "error", "speaking", "wrapped", "muted"],
   environment: conversationCountdownScenario.environment,
   seed: conversationCountdownScenario.seed,

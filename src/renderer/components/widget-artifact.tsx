@@ -69,7 +69,7 @@ const WidgetView = observer(function WidgetView({
   const view = views?.find(id);
   // A newer revision would replace the document that holds the unsent work.
   const shown = useRef(frame.artifact);
-  if (!view?.recording) shown.current = frame.artifact;
+  if (!view?.listens) shown.current = frame.artifact;
   const artifact = shown.current;
   const sessionId =
     chatSessionId === undefined

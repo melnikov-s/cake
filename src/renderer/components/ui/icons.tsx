@@ -558,6 +558,11 @@ export const MicrophoneIcon = () => (
     <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
   </Icon>
 );
+export const SpeakerIcon = () => (
+  <Icon>
+    <path d="M11 5 6.5 9H3v6h3.5L11 19zM15 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+  </Icon>
+);
 export const SendIcon = () => (
   <Icon>
     <path d="m5 12 7-7 7 7M12 19V5" />

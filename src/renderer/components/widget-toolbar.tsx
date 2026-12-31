@@ -12,12 +12,14 @@ import { captureTime } from "../../contracts/desktop/capture-text";
 import { visibleActions } from "../lib/visible-actions";
 import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
+import type { ConversationActivity } from "../stores/ConversationModeStore";
 import type { WidgetViewStore } from "../stores/WidgetViewStore";
 import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
 import { VoiceMeter } from "./ui/voice-meter";
 import {
+  AudioLinesIcon,
   CheckIcon,
   CopyIcon,
   EditIcon,
@@ -36,6 +38,7 @@ import {
   SearchIcon,
   SendIcon,
   SettingsIcon,
+  SpeakerIcon,
   StarIcon,
   StopIcon,
   UndoIcon,
@@ -64,6 +67,7 @@ const icons = {
   settings: () => <SettingsIcon />,
   star: () => <StarIcon />,
   undo: () => <UndoIcon />,
+  voice: () => <AudioLinesIcon />,
   "zoom-in": () => <ZoomInIcon />,
   "zoom-out": () => <ZoomOutIcon />,
 } satisfies Record<WidgetActionIcon, () => React.JSX.Element>;
@@ -212,9 +216,66 @@ const UpdateButton = observer(function UpdateButton({ view }: { view: WidgetView
   );
 });
 
+const activityNames = {
+  starting: "Starting",
+  listening: "Listening",
+  sending: "Sending",
+  thinking: "Thinking",
+  answering: "Answering",
+} satisfies Record<ConversationActivity, string>;
+
+/** The user talks with the chat while this widget has joined. Cake's own sign, like a recording's. */
+const ConversationStatus = observer(function ConversationStatus({
+  view,
+}: {
+  view: WidgetViewStore;
+}) {
+  const voice = view.props.views.props.voice!.mode;
+  const activity = voice.activity ?? "starting";
+  const listening = activity === "listening";
+  const silent = voice.muted || voice.reconnecting;
+  return (
+    <>
+      <span
+        role="status"
+        data-activity={activity}
+        className={cn(
+          "flex shrink-0 items-center gap-1.5 text-xs font-medium",
+          listening && !silent ? "text-destructive" : "text-foreground",
+        )}
+      >
+        {listening && !silent ? (
+          <VoiceMeter level={voice.level} size="sm" />
+        ) : activity === "answering" ? (
+          <SpeakerIcon />
+        ) : silent && listening ? null : (
+          <span aria-hidden="true">
+            <LoadingSpinner />
+          </span>
+        )}
+        {listening && voice.reconnecting
+          ? "Reconnecting microphone"
+          : listening && voice.muted
+            ? "Microphone off"
+            : activityNames[activity]}
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        className="shrink-0 gap-1"
+        onClick={() => view.endConversation()}
+      >
+        <StopIcon />
+        End voice mode
+      </Button>
+    </>
+  );
+});
+
 /** Cake's own sign that a widget listens. No widget can change or hide it. */
 const RecordingStatus = observer(function RecordingStatus({ view }: { view: WidgetViewStore }) {
   const { recording } = view;
+  if (view.conversation) return <ConversationStatus view={view} />;
   if (!recording) return null;
   const listening = recording.active && !recording.paused;
   return (
@@ -288,10 +349,10 @@ export const WidgetToolbar = observer(function WidgetToolbar({
   divided?: boolean;
 }) {
   const status = useRef<HTMLDivElement>(null);
-  const recording = Boolean(view.recording);
+  const { listens } = view;
   useEffect(() => {
     const element = status.current;
-    if (!recording || !element || !document.elementsFromPoint) return;
+    if (!listens || !element || !document.elementsFromPoint) return;
     // No event tells that something covers the toolbar, such as a fullscreen message.
     const check = () => {
       view.toolbarVisible = uncovered(element);
@@ -302,7 +363,7 @@ export const WidgetToolbar = observer(function WidgetToolbar({
       clearInterval(timer);
       view.toolbarVisible = true;
     };
-  }, [recording, view]);
+  }, [listens, view]);
   if (!view.hasControls) return null;
   return (
     <div
@@ -313,11 +374,11 @@ export const WidgetToolbar = observer(function WidgetToolbar({
     >
       <WidgetActions view={view} />
       <UpdateButton view={view} />
-      {recording && (
+      {listens && (
         <div
           ref={status}
           role="group"
-          aria-label={`Recording in ${view.title}`}
+          aria-label={`${view.conversation ? "Voice mode" : "Recording"} in ${view.title}`}
           className="flex shrink-0 items-center gap-1.5"
         >
           <RecordingStatus view={view} />
@@ -330,11 +391,19 @@ export const WidgetToolbar = observer(function WidgetToolbar({
   );
 });
 
-function RecordingCard({ title, children }: { title: string; children: ReactNode }) {
+function RecordingCard({
+  title,
+  voice = false,
+  children,
+}: {
+  title: string;
+  voice?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div
       role="group"
-      aria-label={`Recording in ${title}`}
+      aria-label={`${voice ? "Voice mode" : "Recording"} in ${title}`}
       className="flex max-w-96 items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-3 text-popover-foreground shadow-md"
     >
       <span className="min-w-0 truncate text-xs">{title}</span>
@@ -350,8 +419,8 @@ function RecordingCard({ title, children }: { title: string; children: ReactNode
 export const HiddenWidgetRecordings = observer(function HiddenWidgetRecordings() {
   const root = useStore(RootStore);
   const views = root.widgetViewsStore;
-  const { hiddenRecordings, unwrittenRecordings } = views;
-  const count = hiddenRecordings.length + unwrittenRecordings.length;
+  const { hiddenListeners, unwrittenRecordings } = views;
+  const count = hiddenListeners.length + unwrittenRecordings.length;
   const controls = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     root.widgetRecordingsBottom = controls.current?.getBoundingClientRect().bottom ?? 0;
@@ -389,8 +458,8 @@ export const HiddenWidgetRecordings = observer(function HiddenWidgetRecordings()
           </Button>
         </RecordingCard>
       ))}
-      {hiddenRecordings.map((view) => (
-        <RecordingCard key={view.props.id} title={view.title}>
+      {hiddenListeners.map((view) => (
+        <RecordingCard key={view.props.id} title={view.title} voice={Boolean(view.conversation)}>
           <RecordingStatus view={view} />
         </RecordingCard>
       ))}

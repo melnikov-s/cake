@@ -22,13 +22,13 @@ export interface VoiceConversationControlsProps {
 export function VoiceConversationControls(props: VoiceConversationControlsProps) {
   const { anchor, show, hide } = useTooltip();
   return (
-    <div className="flex shrink-0 items-center gap-1.5" aria-label="Conversation mode">
+    <div className="flex shrink-0 items-center gap-1.5" aria-label="Voice mode">
       {!props.active && !props.preparing ? (
         <Button
           variant="ghost"
           size="sm"
           className="h-7 gap-1.5 rounded-[7px] px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground"
-          aria-label="Enter conversation mode"
+          aria-label="Enter voice mode"
           disabled={props.disabled}
           onMouseEnter={(event) => show(event.currentTarget)}
           onMouseLeave={hide}
@@ -43,16 +43,14 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
         >
           <AudioLinesIcon />
           Voice
-          {anchor && <TooltipBubble label="Enter conversation mode" anchor={anchor} />}
+          {anchor && <TooltipBubble label="Enter voice mode" anchor={anchor} />}
         </Button>
       ) : (
         <>
           {props.preparing || props.reconnecting ? (
             <IconButton
               tooltip={props.reconnecting ? "Reconnecting microphone…" : "Preparing voice…"}
-              ariaLabel={
-                props.reconnecting ? "Reconnecting microphone" : "Preparing conversation mode"
-              }
+              ariaLabel={props.reconnecting ? "Reconnecting microphone" : "Preparing voice mode"}
               aria-busy
               disabled
               className="rounded-full"
@@ -111,7 +109,7 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
               </span>
             </IconButton>
           )}
-          <IconButton tooltip="Exit conversation mode" onClick={props.onExit}>
+          <IconButton tooltip="Exit voice mode" onClick={props.onExit}>
             <StopIcon />
           </IconButton>
         </>

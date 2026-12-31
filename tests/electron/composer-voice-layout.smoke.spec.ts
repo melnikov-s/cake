@@ -7,7 +7,7 @@ import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenario
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
-test("dictation and conversation mode lead the toolbar at every width", async () => {
+test("dictation and voice mode lead the toolbar at every width", async () => {
   test.setTimeout(60_000);
   const root = await mkdtemp(join(tmpdir(), "cake-composer-voice-layout-"));
   const paths = {
@@ -38,7 +38,7 @@ test("dictation and conversation mode lead the toolbar at every width", async ()
       '[data-slot="composer-dictation"] [data-slot="dictation-indicator"]',
     );
     const mute = indicator.getByRole("button", { name: "Mute dictation", exact: true });
-    const enter = page.getByRole("button", { name: "Enter conversation mode", exact: true });
+    const enter = page.getByRole("button", { name: "Enter voice mode", exact: true });
     const send = page.getByRole("button", { name: "Send", exact: true });
     const resize = async (width: number) => {
       await application.evaluate(({ BrowserWindow }, width) => {
@@ -51,7 +51,7 @@ test("dictation and conversation mode lead the toolbar at every width", async ()
         const toolbar = form.querySelector('[data-slot="composer-toolbar"]')!;
         const buttons = [...toolbar.querySelectorAll("button")];
         const dictation = toolbar.querySelector('[data-slot="dictation-indicator"] button')!;
-        const conversation = toolbar.querySelector('[aria-label="Conversation mode"] button')!;
+        const conversation = toolbar.querySelector('[aria-label="Voice mode"] button')!;
         const voice = dictation.getBoundingClientRect();
         const entry = conversation.getBoundingClientRect();
         const submit = buttons.at(-1)!.getBoundingClientRect();

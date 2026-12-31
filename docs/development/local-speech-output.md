@@ -1,6 +1,6 @@
 # Local speech output
 
-Cake can speak on this Mac for [conversation mode](conversation-mode.md) and read-aloud
+Cake can speak on this Mac for [voice mode](conversation-mode.md) and read-aloud
 widgets. It needs Apple Silicon and macOS 14 or later. Installed users need no Python,
 Swift or Xcode.
 

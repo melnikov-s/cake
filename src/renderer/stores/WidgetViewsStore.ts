@@ -16,6 +16,7 @@ import {
 import type { Client } from "../client/Client";
 import { readWidgetImages } from "../lib/widget-images";
 import type { SpeechCaptureSource } from "../dictation/speech-capture-source";
+import type { ConversationModeStore, ConversationModeTarget } from "./ConversationModeStore";
 import type { ToastStore } from "./ToastStore";
 import { WidgetTemplateUpdatesStore } from "./WidgetTemplateUpdatesStore";
 import { WidgetViewStore, type WidgetViewChat, type WidgetViewSource } from "./WidgetViewStore";
@@ -49,6 +50,12 @@ export class WidgetViewsStore extends Store<{
   chat(sessionId: string): WidgetViewChat | null;
   /** False while a chat of this window has no running session, for example after it was resolved. */
   chatOpen(sessionId: string): boolean;
+  /** Voice mode of this window. Missing where it can't run. */
+  voice?: {
+    readonly mode: ConversationModeStore;
+    /** Undefined for a chat that this window does not show. */
+    target(sessionId: string): ConversationModeTarget | undefined;
+  };
   toasts: Pick<ToastStore, "show">;
 }> {
   private readonly sources = observable(new Map<string, WidgetViewSource>());
@@ -111,10 +118,11 @@ export class WidgetViewsStore extends Store<{
   find(id: string) {
     return this.open.find((view) => view.props.id === id);
   }
-  /** Recordings whose Stop button in the widget's toolbar is out of sight. */
-  get hiddenRecordings() {
+  /** Widgets that listen while Cake's button that ends it is out of sight. */
+  get hiddenListeners() {
     return this.open.filter(
-      ({ recording, toolbarVisible }) => recording?.active && !toolbarVisible,
+      ({ recording, conversation, toolbarVisible }) =>
+        (recording?.active || conversation) && !toolbarVisible,
     );
   }
   /** Recordings of closed widgets that Cake could not write down. Their sound is kept. */
@@ -133,6 +141,7 @@ export class WidgetViewsStore extends Store<{
     // The whole window can end before its views do.
     if (this.signal.aborted) return;
     const view = this.find(id);
+    view?.leaveConversation();
     if (!view?.recording) {
       this.sources.delete(id);
       return;
@@ -236,13 +245,18 @@ export class WidgetViewsStore extends Store<{
     sending.catch(() => this.sends.delete(key));
     return sending;
   }
+  /** One turn in voice mode. The user hears the answer, so nothing else confirms it. */
+  sendTurn(origin: WidgetItemOrigin, chat: WidgetViewChat, message: WidgetChatMessage) {
+    return this.deliver(messageKey(origin, chat, message.id), origin, chat, message, true);
+  }
   private async deliver(
     key: string,
     origin: WidgetItemOrigin,
     chat: WidgetViewChat,
     message: WidgetChatMessage,
+    spoken = false,
   ) {
-    const { client, toasts } = this.props;
+    const { client, toasts, voice } = this.props;
     const { images, userImages = [], format } = message;
     const files = [...images, ...userImages];
     // The Markdown names its pictures, so there they keep the names that the widget gave them.
@@ -266,10 +280,14 @@ export class WidgetViewsStore extends Store<{
         attachments,
         // Cake renders a widget's Markdown by its own rules, and only where it has the widget's record.
         renderUserMessageAsMarkdown: false,
+        ...(spoken && voice
+          ? { responseMode: voice.mode.captureResponseMode(chat.sessionId) }
+          : null),
         ...(format ? { widgetMessage: { widget: origin, userImages: forUser } } : null),
       },
       { signal: this.signal },
     );
-    toasts.show({ title: `Sent to “${chat.title}”`, message: `From the widget ${title}.` });
+    if (!spoken)
+      toasts.show({ title: `Sent to “${chat.title}”`, message: `From the widget ${title}.` });
   }
 }

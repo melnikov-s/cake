@@ -21,7 +21,7 @@ HTML uses `globalThis.cake`; React imports `useCake`, `useCurrentSession`, `useC
 
 ## Toolbar buttons, dictation and messages
 
-Artifact widgets can put buttons on the toolbar that Cake draws outside the frame, receive speech as timed words, and send a message to the chat that shows them. Each view has its own buttons, recording and chat. HTML uses `globalThis.cake`; React has a hook for each part.
+Artifact widgets can put buttons on the toolbar that Cake draws outside the frame, receive speech as timed words, join voice mode, and send a message to the chat that shows them. Each view has its own buttons, recording and chat. HTML uses `globalThis.cake`; React has a hook for each part.
 
 ```tsx
 import { useActions, useCake, useDictation, useView } from "@cake/artifact-sdk";
@@ -70,10 +70,10 @@ onSelect: async () => {
 
 - An action is `{id,label,description?,icon?,disabled?,pressed?,prominent?,onSelect}`. `disabled` is a boolean or the reason as text. `pressed` makes it a toggle.
 - Limits: 12 actions, unique IDs of letters, digits and `_.:-` (≤64), label ≤40 characters on one line, description and reason ≤200. Invalid actions reject the call and keep the last ones.
-- Icons: `check`, `copy`, `edit`, `erase`, `hand`, `info`, `link`, `microphone`, `move`, `pause`, `play`, `plus`, `refresh`, `remove`, `search`, `send`, `settings`, `star`, `undo`, `zoom-in`, `zoom-out`.
+- Icons: `check`, `copy`, `edit`, `erase`, `hand`, `info`, `link`, `microphone`, `move`, `pause`, `play`, `plus`, `refresh`, `remove`, `search`, `send`, `settings`, `star`, `undo`, `voice`, `zoom-in`, `zoom-out`.
 - What does not fit goes into a More menu. `prominent` actions stay visible longest, then the first ones.
 - If `onSelect` throws or rejects, Cake shows the user its message.
-- Fullscreen, Open in its own window, Update (when the widget's template has a newer version), and the recording status with Stop and Discard are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording”, “Discard” and “Update” are refused; name what your button does, for example “Finish minutes”.
+- Fullscreen, Open in its own window, Update (when the widget's template has a newer version), the recording status with Stop and Discard, and the voice mode status with End voice mode are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording”, “End voice mode”, “Discard” and “Update” are refused; name what your button does, for example “Finish minutes”.
 
 ### Dictation
 
@@ -88,6 +88,31 @@ onSelect: async () => {
 - Widgets get text and times, never sound.
 
 The recording can also end without you: the user presses Stop or Discard, something else in Cake starts to listen, the document reloads, or the view's chat changes. If a call or another app takes the microphone, the recording pauses, Cake tells the user why, and `error` has the reason; keep a button with `resume` for that. Follow `phase` instead of tracking your own state. After a reload the words are still in the snapshot. If the view closes, Cake offers the words to the user, or a retry if it could not write them down. While a recording exists, the view keeps its revision.
+
+### Voice mode
+
+In voice mode the user talks with the chat and hears its answers. A widget can join it, so that the user talks while drawing or pointing in the widget. Cake listens, decides when a turn is over, and speaks the answer. It asks the widget for the message of each turn, without a click for each:
+
+```tsx
+const voice = useVoiceMode(async ({ words, untimed, spokenUntilMs }) => {
+  const taken = strokes.take(spokenUntilMs);
+  return { markdown: narrate(words, untimed, taken), images: [await picture(taken)] };
+});
+// Toolbar button: { id: "voice", label: "Voice mode", icon: "voice", onSelect: voice.start }
+// Pen down: voice.hold(true). Pen up: voice.hold(false).
+```
+
+In HTML use `cake.voiceMode.start({onTurn})`, `hold`, `timeAt`, `getSnapshot()` and `subscribe(listener)`. An older Cake has no `cake.voiceMode`, so check for it.
+
+- `start()` joins voice mode, and turns it on if it is off. It needs a click like the start of dictation, and the view must belong to the chat that is open in this window.
+- `onTurn({id,text,words,untimed,spokenUntilMs})` returns `{text?,images?}` or `{markdown,images?,userImages?}`, within 20 seconds. Cake sends it as the user. Return only what is new since the last turn. If it throws, or the chat doesn't take the message, voice mode ends and the user gets the words back in the message box.
+- A turn is over when the user was quiet for the usual pause. `hold(true)` tells Cake that the user is in the middle of something, such as a stroke. That puts off the turn by 2 seconds at most. Without words there is no turn.
+- `spokenUntilMs` is when the last word ended, on the clock of `words` and `timeAt(event.timeStamp)`. Something that the user began later may explain what they just said or start the next thought. Send it with this turn, say so in the message, keep it in view and send it with the next turn again. Leave out what is not finished; it belongs to the next turn.
+- Snapshot: `on` (voice mode is on in this chat, also if the widget has not joined), `phase` (`idle` while the widget has not joined, else `starting`, `listening`, `sending`, `thinking`, `answering`), `text` and `words` since the last turn, `turns` (sent) and `answered`, and `unavailable` (why it can't start). Words may arrive only with the turn.
+- The user can talk and draw in every phase. What comes after `onTurn` was called belongs to the next turn.
+- If `on` is true, a button for dictation would end voice mode. Join instead.
+
+The widget leaves when its view closes, reloads or changes its chat; voice mode then goes on in the chat. It also leaves when the user ends voice mode or something else in Cake starts to listen. Follow `phase`. Words that no turn has taken go to the message box.
 
 ### Messages
 

@@ -586,6 +586,14 @@ export class RootStore extends Store<{
       client: this.client,
       speech: () => this.speechCaptureSource,
       silence: () => this.conversationModeStore.exit("dictation-started"),
+      ...(!this.props.browserHost && {
+        voice: {
+          mode: this.conversationModeStore,
+          target: (sessionId) =>
+            this.sessionRegistry.findSession(sessionId)?.conversationTarget ??
+            this.cakeChatCollectionStore.registry.find(sessionId)?.conversationMode?.target,
+        },
+      }),
       chat: (sessionId) => this.widgetChat(sessionId),
       chatOpen: (sessionId) =>
         (
@@ -1354,7 +1362,7 @@ export class RootStore extends Store<{
       onError: (message, details) =>
         this.toastStore.show({
           tone: "error",
-          title: "Conversation mode unavailable",
+          title: "Voice mode unavailable",
           message,
           details,
           coalesceKey: "conversation-mode-error",

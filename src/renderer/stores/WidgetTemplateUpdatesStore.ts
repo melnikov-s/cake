@@ -118,11 +118,11 @@ export class WidgetTemplateUpdatesStore extends Store<{
     if (!result?.updateAvailable) return undefined;
     if (result.exactRef !== `cake://artifact/${origin.lineageId}@r${origin.revision}`)
       return undefined;
-    // A view with a recording keeps its revision, so the update would seem to do nothing there.
+    // A view that listens keeps its revision, so the update would seem to do nothing there.
     if (
       this.props
         .views()
-        .some((other) => other.recording && other.source.origin.lineageId === origin.lineageId)
+        .some((other) => other.listens && other.source.origin.lineageId === origin.lineageId)
     )
       return undefined;
     return { running: this.updating.has(origin.lineageId) };

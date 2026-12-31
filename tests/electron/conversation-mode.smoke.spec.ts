@@ -280,7 +280,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: "Fixture history", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible({
+  await expect(page.getByRole("button", { name: "Enter voice mode" })).toBeVisible({
     timeout: 20000,
   });
   await expect
@@ -486,7 +486,7 @@ test("speech input sliders support keyboard input, scope labels, persistence and
     await composer.click();
     await composer.pressSequentially("Typed prefix:");
     await expect(composer).toBeFocused();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await f.frames([[0.1, 20]]);
     await expect(composer).toHaveValue("Typed prefix: Recognized speech");
@@ -531,7 +531,7 @@ test("shared sensitivity rejects ambiguous noise in both workflows and lowering 
     const composer = f.page.getByRole("combobox", { name: "Message" });
     await composer.click();
     await composer.pressSequentially("Typed prefix:");
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await f.frames([
       [0.8, 20],
@@ -547,7 +547,7 @@ test("shared sensitivity rejects ambiguous noise in both workflows and lowering 
     await expect(composer).toHaveValue("Typed prefix:");
     await expect(f.page.getByRole("button", { name: "Cancel automatic send" })).toHaveCount(0);
     expect(f.responses).toHaveLength(0);
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await f.page.getByRole("switch", { name: "Dictation mode" }).click();
@@ -647,7 +647,7 @@ test("utility post-processing cleans voice input through real RPC and Pi complet
     const composer = f.page.getByRole("combobox", { name: "Message" });
     await composer.click();
     await composer.pressSequentially("Typed prefix:");
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await composer.click();
     await expect(composer).toBeFocused();
@@ -691,7 +691,7 @@ test("provisional speech wraps and scrolls with the native composer without taki
     await f.configure("utility");
     const composer = f.page.getByRole("combobox", { name: "Message" });
     await composer.fill("Typed prefix:\n");
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await composer.click();
     await f.frames([[0.1, 10]]);
@@ -771,8 +771,8 @@ test("conversation controls enter, mute and exit with real capture and streaming
         return { inputHeight: field.height, frameHeight: frame.height };
       });
     const restingLayout = await layout();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
-    const preparing = f.page.getByRole("button", { name: "Preparing conversation mode" });
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
+    const preparing = f.page.getByRole("button", { name: "Preparing voice mode" });
     await expect(preparing).toHaveAttribute("aria-busy", "true");
     await expect(preparing).toBeDisabled();
     await expect(preparing.locator('[role="status"]')).toBeVisible();
@@ -842,9 +842,9 @@ test("conversation controls enter, mute and exit with real capture and streaming
     await expect(ear).toHaveAttribute("aria-pressed", "true");
     await f.speech.speak(true);
     f.sendText("", true);
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
-    await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
+    await expect(f.page.getByRole("button", { name: "Enter voice mode" })).toBeVisible();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -865,7 +865,7 @@ test("unmute captures new speech while stale native recognition drains", async (
   });
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await f.frames([[0.1, 8]]);
     await expect
@@ -914,7 +914,7 @@ test("a fast reply reuses the ready output context and produces copyable voice d
   const f = await launch();
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await f.page
       .getByRole("combobox", { name: "Message", exact: true })
@@ -973,7 +973,7 @@ test("suspended output reports an error with copyable diagnostics instead of sil
         return this.sampleRate === 24000 ? this.suspend() : resume.call(this);
       };
     });
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     const toast = f.page.getByRole("alert");
     await expect(toast).toContainText("Speech audio is suspended");
     await toast.getByRole("button", { name: "Technical details" }).click();
@@ -1016,7 +1016,7 @@ test("@foreground conversation capture goes on when another app has focus", asyn
         ),
       )
       .toBe(true);
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await expect
       .poll(() =>
@@ -1052,7 +1052,7 @@ test("voice mode survives a focus change, and a locked screen ends it with a rea
   const f = await launch();
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     const microphone = f.page.getByRole("button", { name: "Mute input" });
     await expect(microphone).toHaveText("Mic on");
     const live = () =>
@@ -1074,7 +1074,7 @@ test("voice mode survives a focus change, and a locked screen ends it with a rea
     await f.page.screenshot({ path: testInfo.outputPath("voice-mic-on.png") });
 
     await f.application.evaluate(({ powerMonitor }) => powerMonitor.emit("lock-screen"));
-    await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
+    await expect(f.page.getByRole("button", { name: "Enter voice mode" })).toBeVisible();
     await expect.poll(live).toBe(false);
     const notice = f.page.getByText("Voice mode ended because the screen was locked.");
     await expect(notice).toBeVisible();
@@ -1090,7 +1090,7 @@ test("voice countdown ignores empty noise recognition, preserves typed text and 
   const f = await launch({ recognitionTexts: ["", "yeah"], onlyTestFrames: true });
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
     await composer.focus();
@@ -1141,7 +1141,7 @@ test("live words appear in the focused composer, countdown cancellation retains 
   });
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     const input = f.page.getByRole("combobox", { name: "Message", exact: true });
     await input.click();
@@ -1195,12 +1195,12 @@ test("dictation stays enabled through voice mode and immediately works after swi
     await expect(input).toHaveValue("Dictated words");
     const starts = await readFile(f.modelStarts, "utf8");
     expect(starts.trim().split("\n")).toHaveLength(1);
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     await input.click();
     await expect(f.page.locator('[data-slot="dictation-indicator"]')).toHaveCount(0);
     await openSession(f.page, "Second session");
-    await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
+    await expect(f.page.getByRole("button", { name: "Enter voice mode" })).toBeVisible();
     await input.click();
     await expect(input).toBeFocused();
     await expect(f.page.locator('[data-slot="dictation-indicator"]')).toHaveText("Listening");
@@ -1238,7 +1238,7 @@ test("the installed voice needs no setup and speaks at the saved speed", async (
       .toEqual({ speed: 2 });
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await openSession(f.page, "Fixture history");
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
     await composer.click();
@@ -1272,7 +1272,7 @@ test("the installed voice needs no setup and speaks at the saved speed", async (
         ),
       )
       .toBeGreaterThan(0);
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
   } finally {
     await f.close();
   }
@@ -1299,7 +1299,7 @@ test("ignores an installed Pocket TTS, downloads Phonon and answers with a chose
   };
   const voiceMode = async () => {
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
   };
   /** Sends a message, streams `reply`, waits until it has played, and keeps what was played. */
@@ -1355,7 +1355,7 @@ test("ignores an installed Pocket TTS, downloads Phonon and answers with a chose
     await voiceMode();
     await answer("phonon-short", "Found it.");
     await answer("phonon-long", "Two of the three checks passed. The last one is still running.");
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
 
     await settings();
     await f.page.getByRole("button", { name: "Voice", exact: true }).click();
@@ -1382,7 +1382,7 @@ test("a voice that is not downloaded offers one download button and explains why
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await expect(f.page.getByRole("button", { name: "Download Phonon (134 MB)" })).toBeEnabled();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(
       f.page.getByText(
         "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
@@ -1404,7 +1404,7 @@ test("quieter follow-up speech with syllable gaps is accepted after a spoken rep
   const f = await launch({ recognizeSpeech: true });
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -1453,7 +1453,7 @@ test("quieter follow-up speech with syllable gaps is accepted after a spoken rep
         ),
       )
       .toBe(1);
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
   } finally {
     await f.close();
   }
@@ -1468,7 +1468,7 @@ for (const betweenSentences of [false, true]) {
     });
     try {
       await f.configure();
-      await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+      await f.page.getByRole("button", { name: "Enter voice mode" }).click();
       await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
       const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
       await composer.fill("First request");
@@ -1525,7 +1525,7 @@ for (const { text, frames } of [
     const f = await launch({ recognitionTexts: ["all right", text] });
     try {
       await f.configure();
-      await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+      await f.page.getByRole("button", { name: "Enter voice mode" }).click();
       await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -1579,7 +1579,7 @@ for (const { text, frames } of [
       ).toBeVisible();
       // Confirmed speech is ordinary queued input, not an abort of the active agent.
       expect(f.responses).toHaveLength(1);
-      await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+      await f.page.getByRole("button", { name: "Exit voice mode" }).click();
     } finally {
       await f.close();
     }
@@ -1590,7 +1590,7 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
   const f = await launch({ reasoning: true, recognitionTexts: ["Wait."] });
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -1649,7 +1649,7 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
     await expect(f.page.getByText("Next answer starts here.", { exact: true })).toBeVisible();
     await f.speech.speak(true);
     f.sendText("", true);
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
   } finally {
     await f.close();
   }
@@ -1659,7 +1659,7 @@ test("invalid PCM from the engine reaches a dismissible toast through native RPC
   const f = await launch();
   try {
     await f.configure();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -1671,7 +1671,7 @@ test("invalid PCM from the engine reaches a dismissible toast through native RPC
     f.sendText("A visible answer. ");
     await expect.poll(() => f.speech.phrases()).toEqual(["A visible answer."]);
     await f.speech.speakInvalid();
-    const toast = f.page.getByRole("alert").filter({ hasText: "Conversation mode unavailable" });
+    const toast = f.page.getByRole("alert").filter({ hasText: "Voice mode unavailable" });
     await expect(toast).toContainText(
       "The local speech engine stopped. Re-enter voice mode to reload it.",
     );
@@ -1682,7 +1682,7 @@ test("invalid PCM from the engine reaches a dismissible toast through native RPC
           exact: true,
         }),
     ).toHaveCount(0);
-    await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
+    await expect(f.page.getByRole("button", { name: "Enter voice mode" })).toBeVisible();
     await expect
       .poll(() =>
         f.page.evaluate(() =>
@@ -1716,7 +1716,7 @@ test("typed composer retains focus, actual input value and enabled submission ac
     await composer.pressSequentially("Typed draft survives");
     await expect(composer).toHaveValue("Typed draft survives");
     await expect(composer).toBeFocused();
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -1726,7 +1726,7 @@ test("typed composer retains focus, actual input value and enabled submission ac
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Typed draft survives and typing works");
     await expect(f.page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+    await f.page.getByRole("button", { name: "Exit voice mode" }).click();
     await composer.click();
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Typed draft survives and typing works");
@@ -1740,8 +1740,8 @@ test("typed composer retains focus, actual input value and enabled submission ac
 test("speech error toast opens settings and speech can be hidden and re-enabled without affecting text input", async () => {
   const f = await launch({ voiceInstalled: false });
   try {
-    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
-    const toast = f.page.getByRole("alert").filter({ hasText: "Conversation mode unavailable" });
+    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
+    const toast = f.page.getByRole("alert").filter({ hasText: "Voice mode unavailable" });
     await expect(toast).toBeVisible();
     await toast.getByText("Download Phonon in Settings", { exact: false }).click();
     await expect(f.page.getByRole("region", { name: "Speech output", exact: true })).toBeVisible();
@@ -1751,7 +1751,7 @@ test("speech error toast opens settings and speech can be hidden and re-enabled 
     await expect(enabled).not.toBeChecked();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await openSession(f.page, "Fixture history");
-    await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toHaveCount(0);
+    await expect(f.page.getByRole("button", { name: "Enter voice mode" })).toHaveCount(0);
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
     await composer.click();
     await composer.pressSequentially("Text chat still works");
@@ -1764,7 +1764,7 @@ test("speech error toast opens settings and speech can be hidden and re-enabled 
     await expect(enabled).toBeChecked();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await openSession(f.page, "Fixture history");
-    await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
+    await expect(f.page.getByRole("button", { name: "Enter voice mode" })).toBeVisible();
     await expect(composer).toHaveValue("Text chat still works");
     expect(await f.speech.phrases()).toEqual([]);
   } finally {

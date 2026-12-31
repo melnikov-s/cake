@@ -134,7 +134,7 @@ export const Textarea = observer(function Textarea({
       inline={inlineIndicator}
     />
   );
-  // Keep the DOM shape stable when conversation mode temporarily owns this field.
+  // Keep the DOM shape stable when voice mode temporarily owns this field.
   return (
     <div
       ref={focusAnchorRef}

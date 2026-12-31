@@ -33,6 +33,7 @@ const widgetActionIcons = [
   "settings",
   "star",
   "undo",
+  "voice",
   "zoom-in",
   "zoom-out",
 ] as const;
@@ -57,7 +58,8 @@ const line = (maximum: number) =>
   );
 
 /** What Cake's own controls say. Beside them, the same words would pass for Cake's. */
-const cakeControl = /^(stop|discard|update|update widget)$|\b(stop|discard|end)\b.*\brecording\b/;
+const cakeControl =
+  /^(stop|discard|update|update widget)$|\b(stop|discard|end|exit)\b.*\b(recording|voice mode)\b/;
 const actionLabel = line(40).check(
   Schema.makeFilter(
     (value) =>
@@ -189,6 +191,26 @@ export const WidgetViewMessage = Schema.Union([
       id: requestId,
       action: Schema.Literals(["start", "pause", "resume", "stop", "cancel"]),
     }),
+  }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-voice-mode"),
+    value: Schema.Struct({ id: requestId }),
+  }),
+  /** The user is in the middle of something, so the turn waits a little. */
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-voice-mode-hold"),
+    value: Schema.Boolean,
+  }),
+  /** The widget's message for one turn, or why it has none. */
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-voice-mode-turn"),
+    value: Schema.Union([
+      Schema.Struct({ id: requestId, ok: Schema.Literal(true), message: Schema.Unknown }),
+      Schema.Struct({ id: requestId, ok: Schema.Literal(false), error: Schema.String }),
+    ]),
   }),
   Schema.Struct({
     ...envelope,

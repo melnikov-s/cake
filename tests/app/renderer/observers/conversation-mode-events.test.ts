@@ -154,7 +154,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     synthesisStarted,
     released,
     async enter() {
-      await user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+      await user.click(screen.getByRole("button", { name: "Enter voice mode" }));
       expect(root.conversationModeStore.phase).toBe("active");
       // Enter's mutual-exclusion intent first releases Dictation. Observe only the
       // subsequent conversation resources in these assertions.
@@ -227,7 +227,7 @@ describe("conversation-mode native application events", () => {
           expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
           const stops = vi.mocked(f.playback.stop).mock.calls.length;
           await f.dispatch({ type: "voice-stop-requested", cause: "screen-locked" });
-          expect(screen.getByRole("button", { name: "Enter conversation mode" })).toBeDefined();
+          expect(screen.getByRole("button", { name: "Enter voice mode" })).toBeDefined();
           expect(f.root.conversationModeStore.phase).toBe("off");
           expect(screen.getByText("Voice mode ended because the screen was locked.")).toBeDefined();
           expect(f.stopCapture).toHaveBeenCalledTimes(1);
@@ -279,7 +279,7 @@ describe("conversation-mode native application events", () => {
           isComposing: false,
         });
         expect(f.root.conversationModeStore.phase).toBe("active");
-        expect(screen.getByRole("button", { name: "Exit conversation mode" })).toBeDefined();
+        expect(screen.getByRole("button", { name: "Exit voice mode" })).toBeDefined();
         expect(f.stopCapture).not.toHaveBeenCalled();
         expect(f.playback.stop).toHaveBeenCalledTimes(stops);
         expect(f.release).not.toHaveBeenCalled();

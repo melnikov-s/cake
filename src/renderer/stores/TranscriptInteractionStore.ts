@@ -300,7 +300,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     this.transcriptScrollPosition = position;
   }
 
-  /** The reader sent a message from the composer (typed or voice conversation mode). */
+  /** The reader sent a message from the composer (typed or voice mode). */
   noteSentMessage() {
     this.sentMessageRevision++;
     // A send supersedes pending attention navigation, not the reader's position or selection.

@@ -51,11 +51,32 @@ export const widgetSdkBridge = `
   let clockOffset = Infinity;
   let clockSentAt = 0;
   let clockRunning = false;
+  const voiceModeListeners = new Set();
+  let voiceModeSnapshot = Object.freeze({ on: false, phase: "idle", text: "", words: [], turns: 0, answered: 0, unavailable: null });
+  let voiceModeStartedAt = null;
+  let turnHandler;
+  const chatMessage = ({ text = "", markdown, images = [], userImages = [] }) => markdown === undefined
+    ? { text, images: [...images] }
+    : { text: markdown, images: [...images], format: "markdown", userImages: [...userImages] };
+  const runTurn = async ({ id, ...turn }) => {
+    try {
+      if (!turnHandler) throw new Error("This widget has no message for a turn.");
+      send("view-voice-mode-turn", { id, ok: true, message: chatMessage(await turnHandler({ id, ...turn })) });
+    } catch (error) { send("view-voice-mode-turn", { id, ok: false, error: String(error?.message ?? error).slice(0, 500) }); }
+  };
   addEventListener("message", (event) => {
     const message = event.data;
     if (event.source !== parent || message?.source !== "cake-artifact-host" || message.token !== token) return;
     if (message.type === "view-action") void runAction(message.value.id);
     if (message.type === "view-tool-call") void runTool(message.value);
+    if (message.type === "voice-mode-turn") void runTurn(message.value);
+    if (message.type === "voice-mode-state") {
+      const { now, startedAt, ...state } = message.value;
+      clockOffset = Math.min(clockOffset, performance.now() - now);
+      voiceModeStartedAt = startedAt;
+      voiceModeSnapshot = Object.freeze(state);
+      for (const listener of voiceModeListeners) listener();
+    }
     if (message.type !== "dictation-state") return;
     const { now, running, ...state } = message.value;
     clockOffset = Math.min(clockOffset, performance.now() - now);
@@ -120,11 +141,20 @@ export const widgetSdkBridge = `
       getSnapshot: () => dictationSnapshot,
       subscribe(listener) { dictationListeners.add(listener); return () => dictationListeners.delete(listener); },
     }),
+    voiceMode: Object.freeze({
+      start({ onTurn }) { turnHandler = onTurn; return requestCall("view-voice-mode"); },
+      hold: (active) => send("view-voice-mode-hold", Boolean(active)),
+      timeAt: (timeStamp = performance.now()) => voiceModeStartedAt === null
+        ? 0
+        : Math.max(0, timeStamp - clockOffset - voiceModeStartedAt),
+      getSnapshot: () => voiceModeSnapshot,
+      subscribe(listener) { voiceModeListeners.add(listener); return () => voiceModeListeners.delete(listener); },
+    }),
     chat: Object.freeze({
-      send: ({ id = crypto.randomUUID?.() ?? String(Math.random()), text = "", images = [] }) =>
-        requestCall("view-send", { message: { id, text, images: [...images] } }),
-      sendMarkdown: ({ id = crypto.randomUUID?.() ?? String(Math.random()), markdown = "", images = [], userImages = [] }) =>
-        requestCall("view-send", { message: { id, text: markdown, images: [...images], format: "markdown", userImages: [...userImages] } }),
+      send: ({ id = crypto.randomUUID?.() ?? String(Math.random()), text, images }) =>
+        requestCall("view-send", { message: { id, ...chatMessage({ text, images }) } }),
+      sendMarkdown: ({ id = crypto.randomUUID?.() ?? String(Math.random()), markdown = "", images, userImages }) =>
+        requestCall("view-send", { message: { id, ...chatMessage({ markdown, images, userImages }) } }),
     }),
     composer: Object.freeze({
       attach: (item) => requestCall("composer-attach", { item }),
@@ -148,6 +178,7 @@ export const widgetSdkHooks = [
   "export function useActions(actions) { const latest = useRef(actions); latest.current = actions; const key = JSON.stringify(actions); useEffect(() => { globalThis.cake.actions.set(latest.current.map((action) => ({ ...action, onSelect: () => latest.current.find((item) => item.id === action.id)?.onSelect?.() }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.actions.set([]).catch(() => {}); }, []); }",
   "export function useViewTools(tools) { const latest = useRef(tools); latest.current = tools; const key = JSON.stringify(tools); useEffect(() => { globalThis.cake.view.setTools(latest.current.map((tool) => ({ ...tool, handler: (input) => latest.current.find((item) => item.name === tool.name)?.handler(input) }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.view.setTools([]).catch(() => {}); }, []); }",
   "export function useDictation() { const { getSnapshot, subscribe, ...controls } = globalThis.cake.dictation; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls }; }",
+  "export function useVoiceMode(onTurn) { const { getSnapshot, subscribe, start, ...controls } = globalThis.cake.voiceMode; const latest = useRef(onTurn); latest.current = onTurn; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls, start: () => start({ onTurn: (turn) => latest.current(turn) }) }; }",
   "function useSubscription(subscribe, listener, dependencies) { const latest = useRef(listener); latest.current = listener; useEffect(() => { let disposed = false; let stop; subscribe((value) => { if (!disposed) latest.current(value); }).then((unsubscribe) => { if (disposed) unsubscribe(); else stop = unsubscribe; }).catch((error) => { if (!disposed) queueMicrotask(() => { throw error; }); }); return () => { disposed = true; stop?.(); }; }, dependencies); }",
   "export function useCakeEvent(topic, filter, listener) { const key = JSON.stringify(filter); useSubscription((receive) => filter === null ? Promise.resolve(() => {}) : globalThis.cake.events.subscribe(topic, filter, receive), listener, [topic, key]); }",
   "export function usePolling(options, listener) { const key = JSON.stringify(options); useSubscription((receive) => options === null ? Promise.resolve(() => {}) : globalThis.cake.poll.subscribe(options, receive), listener, [key]); }",

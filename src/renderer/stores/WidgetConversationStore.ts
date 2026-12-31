@@ -1,0 +1,136 @@
+import { Store } from "r-state-tree";
+import type { SpokenWord } from "../../contracts/dictation/dictation-data";
+import type { JsonValue } from "../../contracts/serialization/json-contract";
+import {
+  decodeWidgetChatMessage,
+  widgetViewInputError,
+  type WidgetChatMessage,
+} from "../../contracts/widgets/widget-view";
+import type { ConversationTurns, SpokenStretch } from "./ConversationModeStore";
+import type { WidgetViewChat } from "./WidgetViewStore";
+
+/** Lifting the pen between two strokes of one mark, such as an arrow and its head, takes less. */
+const PEN_RESTS_MS = 1_000;
+/** Pictures of a large drawing take a moment. */
+const TURN_LIMIT_MS = 20_000;
+const left = "The widget left voice mode.";
+
+type TurnAnswer =
+  | { id: string; ok: true; message?: unknown }
+  | { id: string; ok: false; error: string };
+
+/**
+ * One widget that has joined voice mode. Voice mode listens and decides when a turn is over; the
+ * widget writes the message of the turn from the words and from what it knows.
+ */
+export class WidgetConversationStore
+  extends Store<{
+    id: string;
+    chat: WidgetViewChat;
+    /** Asks the document in the frame for the message of one turn. */
+    ask(turn: JsonValue): void;
+    deliver(message: WidgetChatMessage): Promise<void>;
+    /** The chat did not take these words, and the widget has left meanwhile. */
+    undelivered(words: string): void;
+    /** The user let go long enough ago. */
+    releasedLate(): void;
+  }>
+  implements ConversationTurns
+{
+  /** The 0:00 of every time that the widget gets. */
+  readonly startedAt = performance.now();
+  private stretches: readonly ({ readonly id: string } & SpokenStretch)[] = [];
+  private holding = false;
+  private releasedAt = Number.NEGATIVE_INFINITY;
+  private releaseTimer: ReturnType<typeof setTimeout> | undefined;
+  private asked: { readonly id: string; settle(answer: TurnAnswer): void } | undefined;
+  private turn = 0;
+
+  constructor(props: WidgetConversationStore["props"]) {
+    super(props);
+    this.effect(() => () => clearTimeout(this.releaseTimer));
+  }
+
+  get held() {
+    return this.holding || performance.now() - this.releasedAt < PEN_RESTS_MS;
+  }
+  hold(active: boolean) {
+    if (this.holding === active) return;
+    this.holding = active;
+    clearTimeout(this.releaseTimer);
+    if (active) return;
+    this.releasedAt = performance.now();
+    this.releaseTimer = setTimeout(() => this.props.releasedLate(), PEN_RESTS_MS);
+  }
+
+  get unsent() {
+    return this.stretches.map(({ text }) => text).join(" ");
+  }
+  get words(): readonly SpokenWord[] {
+    return this.timed(this.stretches);
+  }
+  private timed(stretches: typeof this.stretches) {
+    return stretches.flatMap(({ words = [] }) =>
+      words.map(({ text, startMs, endMs }) => ({
+        text,
+        startMs: Math.max(0, startMs - this.startedAt),
+        endMs: Math.max(0, endMs - this.startedAt),
+      })),
+    );
+  }
+  heard(id: string, speech: SpokenStretch) {
+    const others = this.stretches.filter((stretch) => stretch.id !== id);
+    this.stretches = speech.text ? [...others, { id, ...speech }] : others;
+  }
+
+  async submit() {
+    const taken = this.stretches;
+    const { deliver, undelivered } = this.props;
+    const id = `live-${this.props.id}-${++this.turn}`;
+    const message = await this.messageOf(id, taken);
+    // The widget can leave while it writes. Then the words are the user's again.
+    if (this.signal.aborted) throw new Error(left);
+    // What the user says from here on belongs to the next turn.
+    this.stretches = this.stretches.filter((stretch) => !taken.includes(stretch));
+    try {
+      await deliver(message);
+    } catch (error) {
+      if (this.signal.aborted) undelivered(taken.map(({ text }) => text).join(" "));
+      else this.stretches = [...taken, ...this.stretches];
+      throw error;
+    }
+  }
+  private async messageOf(id: string, stretches: typeof this.stretches) {
+    const { promise, resolve } = Promise.withResolvers<TurnAnswer>();
+    this.asked = { id, settle: resolve };
+    const timer = setTimeout(
+      () => resolve({ id, ok: false, error: "The widget did not answer in time." }),
+      TURN_LIMIT_MS,
+    );
+    const ended = () => resolve({ id, ok: false, error: left });
+    this.signal.addEventListener("abort", ended, { once: true });
+    this.props.ask({
+      id,
+      text: stretches.map(({ text }) => text).join(" "),
+      words: this.timed(stretches),
+      spokenUntilMs: Math.max(0, ...stretches.map(({ endMs }) => endMs - this.startedAt)),
+      untimed: stretches.flatMap(({ text, words }) => (words ? [] : [text])).join(" "),
+    });
+    try {
+      const answer = await promise;
+      if (!answer.ok) throw new Error(answer.error || "The widget gave no reason.");
+      const decoded = decodeWidgetChatMessage({ ...Object(answer.message), id });
+      if (decoded._tag === "Failure")
+        throw new Error(widgetViewInputError("message", decoded.failure));
+      return decoded.success;
+    } finally {
+      clearTimeout(timer);
+      this.signal.removeEventListener("abort", ended);
+    }
+  }
+  turnAnswered(answer: TurnAnswer) {
+    if (this.asked?.id !== answer.id) return;
+    this.asked.settle(answer);
+    this.asked = undefined;
+  }
+}

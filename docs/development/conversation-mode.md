@@ -1,6 +1,6 @@
-# Conversation mode: setup and troubleshooting
+# Voice mode: setup and troubleshooting
 
-Conversation mode uses the existing writable conversation in Cake desktop — a Project
+Voice mode uses the existing writable conversation in Cake desktop — a Project
 Session or Cake Chat — including its model, tools and transcript. It is not a separate
 conversational LLM.
 
@@ -11,7 +11,7 @@ conversational LLM.
    models do not download automatically. Voice mode does not require the Dictation
    preference to be enabled.
 2. Under **Speech output**, download the [local voice](local-speech-output.md).
-3. Enter conversation mode in an existing Project Session or in Cake Chat and wait for
+3. Enter voice mode in an existing Project Session or in Cake Chat and wait for
    capture readiness. A brand-new Cake Chat offers voice after its first typed message.
 4. Speech updates the normal composer. A quiet pause after recognized speech arms
    automatic sending of the **complete composer, including typed text and attachments**.
@@ -42,6 +42,29 @@ A confirmed spoken interruption stops playback, not Pi/tool work. Short acknowle
 may be ignored while the agent speaks. Interrupted answers remain readable. If recognition
 then takes the words back, so that no message is sent, the next answer is spoken again. Voice mode
 speaks new assistant prose rather than replaying history, code blocks or tool output.
+
+## Voice mode with a widget
+
+A widget can join voice mode, for example a drawing on which the user marks what they talk about.
+There is no second mode: `ConversationModeStore` still owns the microphone, the pause, the
+interruptions and the voice, and the widget takes the place of the composer (`ConversationTurns`).
+`WidgetConversationStore` keeps the words of a turn and asks the widget for the message. See
+[the widget SDK](../agent/widget-sdk.md#voice-mode) for what a widget gets.
+
+- Starting from the widget turns voice mode on. If it is on already, the widget joins without
+  reopening the microphone or stopping the voice. Speech goes where it began: a sentence that
+  started in the chat is sent from there.
+- `finishedTalking` is the one place that decides that the user has finished talking, for the
+  composer and for widgets. `sendDueTurn` then waits up to 2 seconds more while the pen is down or
+  was lifted less than a second ago. A longer drawing does not hold back the answer.
+- The recognizer ends the last word up to half a second late, and the detector works in pieces of
+  256 ms. The end of the last word is therefore never later than the beginning of the last piece with
+  speech. A stroke begun in the uncertain time counts as drawn after the word, so that it stays.
+- When a widget joins, Cake loads the local voice with a word that nobody hears. Otherwise the first
+  answer waits 6 to 8 seconds for it.
+- **End voice mode** in the widget's toolbar ends voice mode everywhere. If the widget closes or
+  reloads, voice mode goes on in the chat. Words that no turn has taken go to the composer.
+- The web app has no voice mode, so widgets there say why they can't join.
 
 ## Spoken answers and background work
 
@@ -114,7 +137,7 @@ input and follows the selected chat provider's policy. Utility cleanup may separ
 send the spoken insertion to the configured utility provider and incur costs.
 
 Speech output runs on this Mac and is offline after installation. Remote-backend desktop sessions use the viewing desktop's speech services.
-Browser/headless clients do not offer native conversation mode.
+Browser/headless clients do not offer native voice mode.
 
 ## Troubleshooting and diagnostics
 

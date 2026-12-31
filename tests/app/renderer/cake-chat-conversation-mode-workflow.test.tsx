@@ -138,7 +138,7 @@ function cakeChatVoiceFixture(
     user,
     publish,
     async enter() {
-      await user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+      await user.click(screen.getByRole("button", { name: "Enter voice mode" }));
       await waitFor(() => expect(root.conversationModeStore.phase).toBe("active"));
     },
     async audio(value: number, frames: number) {
@@ -267,7 +267,7 @@ it("typed Cake Chat turns carry voice style only while voice mode is active", as
   await f.user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(1));
   expect(f.prompt.mock.calls[0]?.[0].responseMode).toBe("voice");
-  await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+  await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
   await f.user.type(input, "Typed after");
   await f.user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
@@ -1150,8 +1150,8 @@ it("leaving Cake Chat for a Project Session exits voice mode and releases captur
 
 it("an unmaterialized Cake Chat keeps voice disabled until its first message starts it", () => {
   using f = cakeChatVoiceFixture({ materialized: false });
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Enter conversation mode" }).disabled,
-  ).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Enter voice mode" }).disabled).toBe(
+    true,
+  );
   expect(f.root.conversationModeStore.phase).toBe("off");
 });

@@ -217,7 +217,7 @@ function fixture(
       ),
     dropMicrophone: () => act(async () => dropMicrophone?.()),
     async enter() {
-      await user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+      await user.click(screen.getByRole("button", { name: "Enter voice mode" }));
       await waitFor(() => expect(root.conversationModeStore.phase).toBe("active"));
     },
     async frames(value: number, count: number) {
@@ -250,7 +250,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("Project Session conversation mode", () => {
+describe("Project Session voice mode", () => {
   for (const [mode, minimum, length, cleaned] of [
     ["utility", 280, 279, false],
     ["utility", 280, 280, true],
@@ -388,8 +388,8 @@ describe("Project Session conversation mode", () => {
     await f.user.click(mutedEar);
     expect(screen.getByRole("button", { name: "Mute input", pressed: true })).toBeDefined();
     expect(f.root.conversationModeStore.muted).toBe(false);
-    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
-    expect(screen.getByRole("button", { name: "Enter conversation mode" })).toBeDefined();
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
+    expect(screen.getByRole("button", { name: "Enter voice mode" })).toBeDefined();
   });
   it("missing dictation model, voice or microphone permission shows an actionable error and leaves text chat usable", async () => {
     for (const kind of ["model", "voice", "permission"] as const) {
@@ -405,9 +405,9 @@ describe("Project Session conversation mode", () => {
       });
       if (kind === "voice")
         f.root.speechSettingsStore.applySettings(speechOutputSettings(localSpeechState()));
-      await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+      await f.user.click(screen.getByRole("button", { name: "Enter voice mode" }));
       const toast = await screen.findByRole("alert");
-      expect(toast.textContent).toContain("Conversation mode unavailable");
+      expect(toast.textContent).toContain("Voice mode unavailable");
       expect(screen.getByRole("button", { name: "Open Voice & Dictation settings" })).toBeDefined();
       await f.user.type(screen.getByRole("combobox", { name: "Message" }), "Text works");
       expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(
@@ -419,7 +419,7 @@ describe("Project Session conversation mode", () => {
   it("clicking a speech-error toast opens Speech output settings and dismisses the notification", async () => {
     using f = fixture();
     act(() => f.root.speechSettingsStore.applySettings(speechOutputSettings(localSpeechState())));
-    await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Enter voice mode" }));
     const message = await screen.findByText(
       "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
     );
@@ -436,7 +436,7 @@ describe("Project Session conversation mode", () => {
         throw new Error("Speech preparation failed");
       },
     });
-    await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Enter voice mode" }));
     vi.useFakeTimers();
     await act(async () => preparation.resolve());
     expect(screen.getByRole("alert").textContent).toContain("Speech preparation failed");
@@ -445,7 +445,7 @@ describe("Project Session conversation mode", () => {
     expect(screen.getByRole("alert")).toBeDefined();
     act(() => vi.advanceTimersByTime(12_000));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Enter conversation mode" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Enter voice mode" })).toBeDefined();
   });
   it("disabling speech hides its control, stops active audio and survives window restoration without losing voice configuration", async () => {
     using f = fixture();
@@ -455,8 +455,8 @@ describe("Project Session conversation mode", () => {
     expect(screen.getByRole("switch", { name: "Enable speech" }).getAttribute("aria-checked")).toBe(
       "false",
     );
-    expect(screen.queryByRole("button", { name: "Enter conversation mode" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Exit conversation mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enter voice mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Exit voice mode" })).toBeNull();
     expect(f.stopCapture).toHaveBeenCalled();
     expect(f.playback.stop).toHaveBeenCalled();
     await waitFor(() => expect(f.release).toHaveBeenCalled());
@@ -469,7 +469,7 @@ describe("Project Session conversation mode", () => {
     expect(screen.getByRole("switch", { name: "Enable speech" }).getAttribute("aria-checked")).toBe(
       "false",
     );
-    expect(screen.queryByRole("button", { name: "Enter conversation mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enter voice mode" })).toBeNull();
     expect(screen.getByRole("button", { name: "Voice" })).toBeDefined();
     await restored.user.click(screen.getByRole("switch", { name: "Enable speech" }));
     await restored.enter();
@@ -478,12 +478,12 @@ describe("Project Session conversation mode", () => {
   it("shows preparation in the speech icon until capture is ready, then replaces it with the listening ear", async () => {
     const preparation = deferred<void>();
     using f = fixture({ prepare: async () => preparation.promise });
-    await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
-    const control = screen.getByRole("button", { name: "Preparing conversation mode" });
+    await f.user.click(screen.getByRole("button", { name: "Enter voice mode" }));
+    const control = screen.getByRole("button", { name: "Preparing voice mode" });
     expect(control.getAttribute("aria-busy")).toBe("true");
     expect(control.hasAttribute("disabled")).toBe(true);
     expect(control.querySelector('[role="status"]')).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Exit conversation mode" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Exit voice mode" })).toBeDefined();
     expect(f.microphone.open).not.toHaveBeenCalled();
     await act(async () => preparation.resolve());
     const ear = screen.getByRole("button", { name: "Mute input", pressed: true });
@@ -493,15 +493,15 @@ describe("Project Session conversation mode", () => {
   it("disabling speech during preparation prevents late completion from restarting audio or reporting an error", async () => {
     const preparation = deferred<void>();
     using f = fixture({ prepare: async () => preparation.promise });
-    await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Enter voice mode" }));
     expect(
-      screen.getByRole("button", { name: "Preparing conversation mode" }).getAttribute("aria-busy"),
+      screen.getByRole("button", { name: "Preparing voice mode" }).getAttribute("aria-busy"),
     ).toBe("true");
     render(<SettingsSpeechSection speech={f.root.speechSettingsStore} />);
     await f.user.click(screen.getByRole("switch", { name: "Enable speech" }));
     await act(async () => preparation.resolve());
     expect(screen.queryByRole("button", { name: "Mute input" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Enter conversation mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enter voice mode" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(f.microphone.open).not.toHaveBeenCalled();
     expect(f.playback.start).not.toHaveBeenCalled();
@@ -538,7 +538,7 @@ describe("Project Session conversation mode", () => {
     // Editing preferences cannot change the current capture underneath the user.
     await f.detectorFrames(0.1, 3);
     expect(detect.mock.calls.at(-1)?.[0].thresholds).toEqual({ start: 0.6, continuation: 0.4 });
-    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
     await f.enter();
     const transcriptions = f.transcribe.mock.calls.length;
     await f.detectorFrames(0.8, 4);
@@ -693,7 +693,7 @@ describe("Project Session conversation mode", () => {
         .getByRole("switch", { name: "Allow short interruption commands" })
         .getAttribute("aria-checked"),
     ).toBe("false");
-    expect(screen.getByRole("button", { name: "Enter conversation mode" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Enter voice mode" })).toBeDefined();
     await restored.user.click(screen.getByRole("button", { name: "Reset speech input settings" }));
     expect(
       (screen.getByRole("slider", { name: "Speech detection sensitivity" }) as HTMLInputElement)
@@ -1067,14 +1067,14 @@ describe("Project Session conversation mode", () => {
     expect(f.abort).not.toHaveBeenCalled();
     expect(f.session.model.streaming).toBe(true);
   });
-  it("typed turns submitted during conversation mode carry voice response style; exiting restores text style", async () => {
+  it("typed turns submitted during voice mode carry voice response style; exiting restores text style", async () => {
     using f = fixture();
     await f.enter();
     await f.user.type(screen.getByRole("combobox", { name: "Message" }), "Typed voice");
     await f.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(1));
     expect(f.prompt.mock.calls[0]?.[0].responseMode).toBe("voice");
-    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
     await f.user.type(screen.getByRole("combobox", { name: "Message" }), "Typed text");
     await f.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
@@ -1645,7 +1645,7 @@ describe("Project Session conversation mode", () => {
     expect(f.playback.enqueue).toHaveBeenCalledTimes(2);
     expect(f.playback.start).toHaveBeenCalledTimes(starts);
     expect(f.root.conversationModeStore.speaking).toBe(true);
-    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
     expect(f.root.conversationModeStore.speaking).toBe(false);
   });
   it("entering never speaks historical messages or the reply already running at entry", async () => {
@@ -1778,7 +1778,7 @@ describe("Project Session conversation mode", () => {
       // Synchronous UI dispatch keeps this timer/cancellation test independent of user-event delays.
       fireEvent.click(
         screen.getByRole("button", {
-          name: action === "mute" ? "Mute input" : "Exit conversation mode",
+          name: action === "mute" ? "Mute input" : "Exit voice mode",
         }),
       );
       expect(vi.getTimerCount()).toBe(0);
@@ -1973,7 +1973,7 @@ describe("Project Session conversation mode", () => {
       expect(f.root.conversationModeStore.listening).toBe(false);
       await f.user.click(
         screen.getByRole("button", {
-          name: action === "remute" ? "Mute input" : "Exit conversation mode",
+          name: action === "remute" ? "Mute input" : "Exit voice mode",
         }),
       );
       expect(signal?.aborted).toBe(true);
@@ -2066,7 +2066,7 @@ describe("Project Session conversation mode", () => {
     expect((input as HTMLTextAreaElement).value).toBe("Recognized speech");
     expect(f.transcribe.mock.lastCall?.[0]).not.toHaveProperty("speakerRoundId");
     expect(f.microphone.open).toHaveBeenCalledTimes(opens);
-    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
     await f.user.click(input);
     await waitFor(() => expect(f.root.dictationStore.phase).toBe("listening"));
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -2219,7 +2219,7 @@ describe("Project Session conversation mode", () => {
     act(() =>
       f.root.speechSettingsStore.applySettings(speechOutputSettings(localSpeechState(state))),
     );
-    await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Enter voice mode" }));
     await screen.findByText(message);
     expect(f.synthesize).not.toHaveBeenCalled();
     expect(f.playback.start).not.toHaveBeenCalled();
@@ -2408,7 +2408,7 @@ describe("every answer is spoken or has a reason", () => {
   it("shows why voice mode stopped until the user dismisses it, but not after the user's own exit", async () => {
     using f = fixture();
     await f.enter();
-    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+    await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
     expect(screen.queryByText(/Voice mode ended/)).toBeNull();
     await f.enter();
     await act(async () => f.root.conversationModeStore.exit("sleep"));
