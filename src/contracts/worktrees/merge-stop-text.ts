@@ -19,6 +19,14 @@ export const sessionTitles = (titles: ReadonlyArray<string>) => {
   return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" and ");
 };
 
+/** What had merged before a stop, without a period. */
+export const mergedText = (merged: ReadonlyArray<string>) =>
+  merged.length ? `${sessionTitles(merged)} had already merged` : "Nothing was merged";
+
+/** Everything Cake says about why it stopped, for whoever does not see the check itself. */
+export const problemText = ({ detail, failure }: Pick<MergeQueueProblem, "detail" | "failure">) =>
+  [detail, failure].filter(Boolean).join("\n\n");
+
 export const managerGoneProblem = (reason: string): MergeQueueProblem => ({
   summary: "Merge manager is gone",
   detail: `The merge manager cannot decide any more: ${reason}. Nothing merges by itself.`,
@@ -41,17 +49,13 @@ export function mergeStopText(
     /** Titles of the sessions that wait. */
     readonly waiting: ReadonlyArray<string>;
     readonly restart: MergeQueueRestart;
-    /** Titles of the sessions that repair the cause. Undefined if that is not known here. */
-    readonly repairing?: ReadonlyArray<string>;
+    /** How many sessions repair the cause. Undefined if that is not known here. */
+    readonly repairing?: number;
   },
 ) {
   const work = [
     ...(merged
-      ? [
-          merged.length
-            ? `${sessionTitles(merged)} had already merged. Nothing else was merged.`
-            : "Nothing was merged.",
-        ]
+      ? [`${mergedText(merged)}.${merged.length ? " Nothing else was merged." : ""}`]
       : []),
     ...(waiting.length
       ? [
@@ -59,8 +63,8 @@ export function mergeStopText(
         ]
       : []),
   ].join(" ");
-  const repair = repairing?.length
-    ? `${sessionTitles(repairing)} ${repairing.length === 1 ? "is" : "are"} repairing this.`
+  const repair = repairing
+    ? `${repairing === 1 ? "A session is" : `${repairing} sessions are`} repairing this.`
     : undefined;
   const first = repair ?? fix;
   const goOn = () => {
@@ -77,12 +81,18 @@ export function mergeStopText(
     if (restart === "whoever-wants")
       return "It waits until you or Project Chat start the queue again.";
     if (needsUser) return "Then start the queue again, or ask Project Chat to.";
-    const task = !first
-      ? "can start the queue again"
-      : repair
-        ? "can start the queue again after that"
-        : "can have that done and start the queue again";
-    return `Project Chat is told about this and ${task}. You don’t have to do anything.`;
+    if (repair) return "After that, Project Chat can start the queue again.";
+    return `You can leave this to Project Chat. It is told about this and can ${first ? "have it solved, then start the queue again" : "start the queue again"}.`;
   };
-  return { work, next: [first, goOn()].filter(Boolean).join(" ") };
+  const start = goOn();
+  return {
+    work,
+    next: [first, start].filter(Boolean).join(" "),
+    /** Somebody else sees to `fix`, so the user only needs this. */
+    ...(restart === "project-chat" && !resumes && !needsUser && !repair
+      ? { handled: start }
+      : null),
+    /** Nothing goes on before the user does something. */
+    needsUser: !resumes && !repair && (needsUser === true || restart === "user"),
+  };
 }

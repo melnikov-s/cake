@@ -130,6 +130,7 @@ const inShort = (batch: MergeBatchRecord): MergeBatchRecord => ({
         problem: {
           ...Struct.omit(batch.problem, ["output"]),
           detail: short(batch.problem.detail),
+          ...(batch.problem.failure ? { failure: short(batch.problem.failure) } : null),
         },
       }
     : null),

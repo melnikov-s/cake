@@ -257,7 +257,7 @@ it("still says what had failed when Cake closes while the user's stop of an agen
       const [batch] = yield* cake.batches;
       expect(batch?.problem).toMatchObject({ summary: "Stopped", merged: [] });
       expect(batch?.problem?.detail).toContain("Its check had failed before");
-      expect(batch?.problem?.detail).toContain("a.test.ts > adds");
+      expect(batch?.problem?.failure).toContain("a.test.ts > adds");
       yield* cleanedUp(cake, project);
     }),
   );

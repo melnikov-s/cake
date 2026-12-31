@@ -28,11 +28,13 @@ export const MergeQueueView = observer(function MergeQueueView({
   const [history, setHistory] = useState(false);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   useTranscriptScrollbar(scroller);
-  // The running batch shows its own agent.
+  // The running batch shows its own agent, and a problem who repairs it.
   const { agentSessionId, closing = [] } = store.queue(projectPath);
+  const repairs = store.standstill(projectPath)?.repairs ?? [];
   const workers = store
     .workers(projectPath)
-    .filter((worker) => worker.sessionId !== agentSessionId);
+    .filter((worker) => worker.sessionId !== agentSessionId && !repairs.includes(worker));
+  const abandoned = store.abandoned(projectPath);
   const unfinished = store.unfinished(projectPath);
   return (
     // In a narrow pane the header keeps the insets of the content.
@@ -78,6 +80,20 @@ export const MergeQueueView = observer(function MergeQueueView({
                     <ul>
                       {closing.map((sessionId) => (
                         <MergeQueueSession key={sessionId} sessionId={sessionId} />
+                      ))}
+                    </ul>
+                  </MergeQueueSection>
+                )}
+                {abandoned.length > 0 && (
+                  <MergeQueueSection title="Left the queue" detail="Nobody is repairing this">
+                    <ul>
+                      {abandoned.map(({ sessionId, problem }) => (
+                        <MergeQueueSession
+                          key={sessionId}
+                          sessionId={sessionId}
+                          note={problem}
+                          live
+                        />
                       ))}
                     </ul>
                   </MergeQueueSection>

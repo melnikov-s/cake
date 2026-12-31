@@ -94,8 +94,8 @@ it("gives the batch to an agent when the failed tests fail again, and runs nothi
         stopped: "problem",
         problem: { summary: "The agent did not decide", checkId: id, merged: [] },
       });
-      expect(queue?.problem?.detail).toContain("a.test.ts > adds");
-      expect(queue?.problem?.detail).toContain("and they failed again after");
+      expect(queue?.problem?.failure).toContain("a.test.ts > adds");
+      expect(queue?.problem?.failure).toContain("and they failed again after");
       expect((yield* cake.batches)[0]).toMatchObject({
         agent: { sessionId: "agent", worktreePath: project.agent.worktree },
       });
@@ -441,7 +441,7 @@ it.each<{
         });
         // Why there is no decision, and what had failed.
         expect(queue?.problem?.detail).toContain(says);
-        expect(queue?.problem?.detail).toContain("a.test.ts > adds");
+        expect(queue?.problem?.failure).toContain("a.test.ts > adds");
         if (later === "user") expect(project.agent.stopped).toEqual(["agent"]);
         else {
           const [notice, ...others] = yield* cake.notices;

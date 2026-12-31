@@ -5,6 +5,7 @@ import {
   mergedUnchecked,
   type MergeBatchRecord,
 } from "../../../contracts/worktrees/merge-queue-history";
+import { problemText } from "../../../contracts/worktrees/merge-stop-text";
 import { joinedLabel, mergeBatchOutcome } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { DisclosureTrigger } from "../ui/disclosure-trigger";
@@ -28,6 +29,26 @@ const askedIn = {
 } satisfies Record<NonNullable<MergeBatchRecord["mergedNow"]>["by"], string>;
 const outcomes = { merged: "Merged", returned: "Sent back", left: "Not merged" };
 
+const SessionsOf = ({ batch }: { batch: MergeBatchRecord }) => (
+  <ul aria-label="Sessions in this batch">
+    {batch.sessions.map((session) => (
+      <MergeQueueSession
+        key={session.sessionId}
+        sessionId={session.sessionId}
+        title={session.title}
+        facts={[
+          outcomes[session.outcome ?? "left"],
+          joinedLabel(session),
+          session.landedCommit && (
+            <code className="font-mono">{session.landedCommit.slice(0, 9)}</code>
+          ),
+        ]}
+        note={session.reason}
+      />
+    ))}
+  </ul>
+);
+
 const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeBatchRecord }) {
   const [open, setOpen] = useState(false);
   const { title, status } = mergeBatchOutcome(batch);
@@ -49,10 +70,13 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
             items={[starters[batch.startedBy], `Into ${batch.targetBranch}`]}
           />
           {batch.problem && (
-            <p className="text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
-              {batch.problem.detail}
+            <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+              {batch.checks.some((run) => run.id === batch.problem?.checkId)
+                ? batch.problem.detail
+                : problemText(batch.problem)}
             </p>
           )}
+          <SessionsOf batch={batch} />
           {batch.mergedNow && (
             <section aria-label="Merged now" className="grid gap-1 text-xs">
               <h3 className="font-medium">
@@ -70,23 +94,6 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
             </section>
           )}
           <MergeBatchRepair batch={batch} />
-          <ul aria-label="Sessions in this batch">
-            {batch.sessions.map((session) => (
-              <MergeQueueSession
-                key={session.sessionId}
-                sessionId={session.sessionId}
-                title={session.title}
-                facts={[
-                  outcomes[session.outcome ?? "left"],
-                  joinedLabel(session),
-                  session.landedCommit && (
-                    <code className="font-mono">{session.landedCommit.slice(0, 9)}</code>
-                  ),
-                ]}
-                note={session.reason}
-              />
-            ))}
-          </ul>
           {groupRuns(batch.checks).map((runs) => (
             <MergeCheck key={runs[0].id} runs={runs} batch={batch} />
           ))}

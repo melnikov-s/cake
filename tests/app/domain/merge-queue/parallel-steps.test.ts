@@ -203,8 +203,10 @@ it("names every failed step in the problem when nobody repairs them", async () =
         checkId: checks[1]?.id,
         otherCheckIds: [checks[4]?.id],
       });
-      expect(queue?.problem?.detail).toMatch(/The lint check .* failed after .*\n.*this is BROKEN/);
-      expect(queue?.problem?.detail).toMatch(/The tests .* failed\..*\na\.test\.ts > adds/);
+      expect(queue?.problem?.failure).toMatch(
+        /The lint check .* failed after .*\n.*this is BROKEN/,
+      );
+      expect(queue?.problem?.failure).toMatch(/The tests .* failed\..*\na\.test\.ts > adds/);
       expect(queue?.problem?.output).toContain("this is BROKEN");
     }),
   );

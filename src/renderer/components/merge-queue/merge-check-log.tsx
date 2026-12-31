@@ -22,7 +22,7 @@ function outcomeOf(step: CheckStep, now: number) {
   return `${stepLabel(step)}${code} ${endedAt === undefined ? "for" : "after"} ${time}`;
 }
 
-/** What one step of a check ran, how it went, and all of its output. */
+/** How one step of a check went, on which commit, its error and all of its output. */
 export const MergeCheckLog = observer(function MergeCheckLog({
   step,
   now,
@@ -36,12 +36,20 @@ export const MergeCheckLog = observer(function MergeCheckLog({
   return (
     <section
       aria-label={`Log of ${step.command}`}
-      className="grid min-w-0 gap-1.5 rounded-md bg-muted/65 p-3 text-xs"
+      className="grid min-w-0 gap-1.5 rounded-sm bg-muted/65 p-3 text-xs"
     >
-      <code className="font-mono whitespace-pre-wrap wrap-anywhere">{step.command}</code>
       <p className="leading-relaxed wrap-anywhere text-muted-foreground tabular-nums">
         {outcomeOf(step, now)}
+        {run?.commit && (
+          <>
+            {" on "}
+            <code className="font-mono">{run.commit.slice(0, 9)}</code>
+          </>
+        )}
       </p>
+      {step.last && run?.failedTests && run.error && (
+        <p className="font-mono leading-relaxed wrap-anywhere">{run.error}</p>
+      )}
       {run && step.startedAt !== undefined && (
         <>
           {logPath && (

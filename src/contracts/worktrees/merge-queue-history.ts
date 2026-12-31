@@ -100,6 +100,8 @@ export const MergeQueueProblem = Schema.Struct({
   summary: Schema.String,
   /** Why it stopped, and how that happened, in plain words. Says so if the cause is unknown. */
   detail: Schema.String,
+  /** What failed in the check, in words. The view shows the steps of the check in its place. */
+  failure: Schema.optionalKey(Schema.String),
   /** What has to happen before it can go on. Absent if it is enough to start again. */
   fix: Schema.optionalKey(Schema.String),
   /** Only the user can do that. */

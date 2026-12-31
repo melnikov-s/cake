@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import type { ProjectSettings } from "../../../../src/contracts/application/application-data";
 import type { MergeQueue } from "../../../../src/contracts/worktrees/auto-merge";
 import { ManagedMergeQueue } from "../../../../src/contracts/worktrees/merge-manager";
+import { problemText } from "../../../../src/contracts/worktrees/merge-stop-text";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import { createCakeMergeQueueOperations } from "../../../../src/domain/worktrees/cake-merge-queue-operations";
@@ -73,7 +74,7 @@ it("wakes Project Chat once when main fails its own check, and merges after its 
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       const queue = yield* cake.until((item) => item?.problem !== undefined);
       expect(queue?.problem?.summary).toBe("The agent did not decide");
-      expect(queue?.problem?.detail).toContain("this is BROKEN");
+      expect(queue?.problem?.failure).toContain("this is BROKEN");
       expect(yield* cake.request("alpha")).toMatchObject({ state: "ready", readyToMerge: true });
       expect(yield* cake.stuck).toEqual(["alpha"]);
       const notices = yield* cake.notices;
@@ -443,7 +444,7 @@ it.each<{
       "The merge check failed, and an agent had to find out how the batch goes on. It ended its turn without a decision.",
       "The command “check.sh” failed, N after the check started.\nCake does not recognize an error in the output. Its last line: this is BROKEN",
       "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
-      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+      "You can leave this to Project Chat. It is told about this and can start the queue again.",
     ],
   },
   {
@@ -455,7 +456,7 @@ it.each<{
       "The check was not finished after N, which is its time limit, so Cake stopped it. Cake does not know why it took so long.",
       "The command “check.sh” was still running.",
       "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
-      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+      "You can leave this to Project Chat. It is told about this and can start the queue again.",
     ],
   },
   {
@@ -467,7 +468,7 @@ it.each<{
       "A program in the check crashed, so there is no result. Cake does not know why it crashed.",
       "It crashed with exit code 139, SIGSEGV. The check had run for N. The command “sh -c 'kill -SEGV $$'” was running at that point.",
       "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
-      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+      "You can leave this to Project Chat. It is told about this and can start the queue again.",
     ],
   },
   {
@@ -476,7 +477,7 @@ it.each<{
     by: "manager",
     problem: { summary: "Check failed", detail: "", cause: "batch" },
     message: [
-      "The check fails with the work of this batch together. Cake did not check the sessions one by one, so it does not know which one causes it.",
+      "Cake checked the sessions of this batch together, so it does not know which one causes this.",
       "The command “check.sh” failed, N after the check started.\nCake does not recognize an error in the output. Its last line: this is BROKEN",
     ],
   },
@@ -490,7 +491,7 @@ it.each<{
       "Cake met an error of its own and could not finish the batch. This says nothing about the work.",
       "The error: No space left",
       "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
-      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+      "You can leave this to Project Chat. It is told about this and can start the queue again.",
     ],
   },
   {
@@ -533,7 +534,7 @@ it.each<{
         const [notice] = yield* cake.notices;
         const text = notice
           ? notice.autoMergeOutcome?.message.replace(/^The merge queue stopped: .*\n\n/, "")
-          : queue.problem?.detail;
+          : queue.problem && problemText(queue.problem);
         expect(text?.replace(/\d+ seconds?/g, "N").split("\n\n")).toEqual(item.message);
         // A stop that somebody wanted, or that the merge manager gets as its result, wakes nobody.
         expect(notice === undefined).toBe(item.by !== undefined);

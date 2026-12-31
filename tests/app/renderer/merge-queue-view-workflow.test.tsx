@@ -447,12 +447,12 @@ it("shows a new stop that came before the batch was seen", async () => {
   });
   fixture.show(stop("Check failed"));
   await fixture.open();
-  await fixture.user.click(part("Problems").getByRole("button", { name: "Start again" }));
+  await fixture.user.click(view().getByRole("button", { name: "Start again" }));
   expect(headline()).toBe("Starting a batch of 1 session");
-  expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
+  expect(view().queryByRole("region", { name: "Problem" })).toBeNull();
   fixture.show(stop("Check failed again"));
-  expect(headline()).toBe("Stopped");
-  expect(part("Problems").getByText("Check failed again")).toBeTruthy();
+  expect(headline()).toBe("Check failed again");
+  expect(facts()).toContain("Stopped Nothing was merged 1 session waiting");
 });
 
 it("shows at the press what joins the next or the current batch, and what is held or stops", async () => {
@@ -523,8 +523,11 @@ it("holds, releases and sends back what the user selected", async () => {
   const next = part("Next batch");
   const button = (name: string) => next.getByRole("button", { name });
   expect(next.getByText("Held")).toBeTruthy();
+  // They act on a selection, so without one they are not there.
+  for (const name of ["Hold", "Release", "Request changes…"])
+    expect(next.queryByRole("button", { name })).toBeNull();
   await fixture.user.click(next.getByRole("checkbox", { name: "Select first" }));
-  expect(button("Release")).toHaveProperty("disabled", true);
+  expect(next.queryByRole("button", { name: "Release" })).toBeNull();
   await fixture.user.click(button("Hold"));
   const held = (...ids: string[]) =>
     waiting("first", "second").map((session) =>
@@ -532,7 +535,7 @@ it("holds, releases and sends back what the user selected", async () => {
     );
   fixture.show({ sessions: held("first", "second") });
   await fixture.user.click(next.getByRole("checkbox", { name: "Select second" }));
-  expect(button("Hold")).toHaveProperty("disabled", true);
+  expect(next.queryByRole("button", { name: "Hold" })).toBeNull();
   expect(button("Check and merge all")).toHaveProperty("disabled", true);
   await fixture.user.click(button("Release"));
   expect(fixture.holdMergeWork.mock.calls).toEqual([
@@ -624,7 +627,8 @@ it("says what the queue waits for while no timer runs", async () => {
   fixture.show({ sessions: [{ ...held, holdReason: reason }] });
   expect(rowText()).toBe(`Merge queue1 held${label}`);
   expect(facts()).toContain(label);
-  expect(part("Next batch").getByText(label)).toBeTruthy();
+  // The heading has the reason of all that is held, so the session does not repeat it.
+  expect(part("Next batch").getByText("Held")).toBeTruthy();
   expect(queueRow().getAttribute("aria-description")).toBe(label);
   // Two sessions that wait for the same thing say it once, whoever holds them.
   fixture.show({
@@ -636,6 +640,8 @@ it("says what the queue waits for while no timer runs", async () => {
   fixture.holdLanding({ sessionId: "second", reason });
   expect(rowText()).toBe(`Merge queue2 held${label}`);
   fixture.holdLanding({ sessionId: "second", reason: "Waiting for a decision" });
+  expect(part("Next batch").getByText(label)).toBeTruthy();
+  expect(part("Next batch").getByText("On hold: Waiting for a decision")).toBeTruthy();
   expect(rowText()).toBe(`Merge queue2 held${label}; Waiting for a decision`);
   fixture.holdLanding();
 
@@ -919,7 +925,7 @@ it("shows steps that run beside each other, each with its own time, output and r
   const steps = () =>
     within(running.getByRole("list", { name: "Check steps" }))
       .getAllByRole("listitem")
-      .map((step) => step.textContent);
+      .map((step) => within(step).getAllByRole("button")[0]?.textContent);
   expect(steps()).toEqual([
     expect.stringMatching(/^pnpm install.*Running.*1m/),
     expect.stringMatching(/^pnpm lint.*Waiting$/),
@@ -983,13 +989,15 @@ it("shows steps that run beside each other, each with its own time, output and r
   ];
   fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
   fixture.showBatches(record({ sessions, checks, problem, endedAt: now }));
-  const problems = part("Problems");
-  expect(problems.getByText("row.test.ts > counts rows")).toBeTruthy();
-  expect(
-    within(problems.getByRole("list", { name: "Failed steps" }))
-      .getAllByRole("listitem")
-      .map((step) => step.textContent),
-  ).toEqual(["pnpm lint Failed 8s Log", "pnpm test Failed 1m 0s Log"]);
+  const problems = part("Problem");
+  const [failedLint, failedTests] = [
+    ...problems.getByRole("list", { name: "Failed steps" }).children,
+  ].map((step) => within(step as HTMLElement));
+  if (!failedLint || !failedTests) throw new Error("Not every failed step is shown");
+  expect(failedLint.getByRole("button", { name: "pnpm lint Failed 8s Log" })).toBeTruthy();
+  expect(failedTests.getByRole("button", { name: "pnpm test Failed 1m 0s Log" })).toBeTruthy();
+  // Each failed test is in its own step.
+  expect(failedTests.getByText("row.test.ts > counts rows")).toBeTruthy();
   // The log that the user reads stays open where the problem is.
   expect(problems.getByLabelText("Output of pnpm lint").textContent).toBe("row.ts: unused name");
   await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
@@ -1051,7 +1059,7 @@ it("shows what each step says about itself with its link, also once the check fa
   const problem = { summary: "Check failed", detail: "It failed.", checkId: "failed" };
   fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
   show({ checks: [failed], problem, endedAt: now });
-  const problems = part("Problems");
+  const problems = part("Problem");
   expect(problems.getByText("2 pages are broken")).toBeTruthy();
   expect(problems.getByRole("button", { name: "Open preview" })).toBeTruthy();
 
@@ -1064,8 +1072,8 @@ it("shows what each step says about itself with its link, also once the check fa
     stopped: "problem",
   });
   show({ checks: [failed, again], problem, endedAt: now });
-  expect(problems.getByRole("list", { name: "Failed steps" })).toBeTruthy();
-  expect(problems.queryByRole("button", { name: "Open preview" })).toBeNull();
+  expect(part("Problem").getByRole("list", { name: "Failed steps" })).toBeTruthy();
+  expect(part("Problem").queryByRole("button", { name: "Open preview" })).toBeNull();
 });
 
 it("opens each step of a past batch, and says why a step has no log", async () => {
@@ -1192,7 +1200,8 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   using fixture = setup();
   const problem = {
     summary: "Check fails on main",
-    detail: "The check fails on main itself.\n\nThe tests failed after 1 minute.",
+    detail: "The check fails on main itself.\n\nIt fails since the last merge.",
+    failure: "The tests failed after 1 minute.",
     fix: "The failure on main has to be repaired first.",
     merged: ["Rename the row"],
     output: "12 lines of output",
@@ -1231,7 +1240,8 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
     }),
   );
   await fixture.open();
-  expect(headline()).toBe("Stopped");
+  expect(headline()).toBe("Check fails on main");
+  expect(facts()).toContain("Stopped “Rename the row” had already merged 1 session waiting");
   expect(queueRow().getAttribute("aria-label")).toBe("Merge queue: Stopped");
   expect(rowText()).toBe("Merge queueStoppedCheck fails on main");
   // The timer of work that joined later also starts the stopped work again.
@@ -1241,18 +1251,22 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
     stopped: "problem",
     startsAt: Date.now() + 90_000,
   });
-  expect(headline()).toBe("Stopped, starts again in 2 min");
+  expect(headline()).toBe("Check fails on main");
+  expect(facts()).toContain("Starts again in 2 min 2 sessions waiting");
   expect(rowText()).toBe("Merge queueStoppedStarts again in 2 min");
-  const problems = part("Problems");
+  const problems = part("Problem");
   expect(problems.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
-  expect(problems.queryByText(/12 lines of output/)).toBeNull();
   for (const text of [
     "The check fails on main itself.",
-    "The tests failed after 1 minute.",
-    "“Rename the row” had already merged. Nothing else was merged. “first” and “second” keep their places and wait.",
     "The failure on main has to be repaired first. The queue starts again by itself, together with work that joined later.",
   ])
     expect(problems.getByText(text)).toBeTruthy();
+  expect(problems.queryByText("It fails since the last merge.")).toBeNull();
+  await fixture.user.click(problems.getByRole("button", { name: "Details" }));
+  expect(problems.getByText("It fails since the last merge.")).toBeTruthy();
+  // The steps of the check show both.
+  expect(problems.queryByText("The tests failed after 1 minute.")).toBeNull();
+  expect(problems.queryByText(/12 lines of output/)).toBeNull();
   await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
   expect(problems.getByText("/logs/check.log")).toBeTruthy();
   await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
@@ -1272,10 +1286,13 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   );
   expect(
     problems.getByText(
-      "“fixer” is repairing this. No batch starts by itself in this project, so start the queue again after that.",
+      "A session is repairing this. No batch starts by itself in this project, so start the queue again after that.",
     ),
   ).toBeTruthy();
-  await fixture.user.click(problems.getByRole("button", { name: "Start again" }));
+  const repair = within(problems.getByRole("list", { name: "Active repair" }));
+  expect(repair.getByRole("button", { name: "fixer" })).toBeTruthy();
+  expect(view().queryByRole("region", { name: "Working for the queue" })).toBeNull();
+  await fixture.user.click(view().getByRole("button", { name: "Start again" }));
   expect(fixture.startMergeBatch.mock.calls).toEqual([[cake, undefined]]);
 
   expect(view().queryByRole("region", { name: "History" })).toBeNull();
@@ -1288,7 +1305,7 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   expect(fixture.print({ text: "1 failed" })).toEqual({ checkId: "check", step: 0 });
   expect(history.getByLabelText("Output of pnpm test").textContent).toBe("1 failed");
 
-  expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
+  expect(view().queryByRole("region", { name: "Problem" })).toBeNull();
   await fixture.user.click(view().getByRole("button", { name: "Queue" }));
   // A stop that the user wanted is explained, but it is not a problem.
   fixture.show({
@@ -1298,13 +1315,130 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   });
   expect(headline()).toBe("Stopped by you");
   expect(rowText()).toBe("Merge queue1 waitingStopped by you");
-  expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
-  const reason = part("Why it stopped");
+  expect(facts()).toContain("Nothing was merged 1 session waiting");
+  expect(view().queryByRole("button", { name: "Start again" })).toBeNull();
+  const reason = part("Problem");
+  expect(reason.queryByText("The user stopped this batch.")).toBeNull();
+  await fixture.user.click(reason.getByRole("button", { name: "Details" }));
   expect(reason.getByText("The user stopped this batch.")).toBeTruthy();
-  expect(reason.getByText("Nothing was merged. “first” keeps its place and waits.")).toBeTruthy();
   expect(
     reason.getByText("No batch starts by itself in this project, so start the queue again."),
   ).toBeTruthy();
+});
+
+it("tells a failed check once: who acts, the failed tests, the work, and the rest on demand", async () => {
+  using fixture = setup();
+  await fixture.open();
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Automatically" }));
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
+  const now = Date.now();
+  const tests = Array.from({ length: 8 }, (_, index) => `row.test.ts > case ${index + 1}`);
+  const problem = {
+    summary: "Check failed",
+    detail: "Cake does not know which session causes this.",
+    failure: `The tests failed.\n${tests[0]}\nError: expected 2 to be 3`,
+    fix: "What fails has to be repaired.",
+    merged: [],
+    cause: "batch" as const,
+    checkId: "check",
+  };
+  fixture.show({ sessions: waiting("first", "second", "third"), problem, stopped: "problem" });
+  fixture.showBatches(
+    record({
+      endedAt: now,
+      problem,
+      sessions: [
+        { ...member("first"), outcome: "left" },
+        { ...member("second"), outcome: "left" },
+      ],
+      checks: [
+        {
+          id: "check",
+          projectPath: cake,
+          command: "pnpm test",
+          of: "batch",
+          commit: "a".repeat(40),
+          sessionIds: ["first", "second"],
+          startedAt: now - 60_000,
+          endedAt: now,
+          result: "exit",
+          exitCode: 1,
+          logPath: "/logs/check.log",
+          failedTests: { names: tests },
+          error: "Error: expected 2 to be 3",
+        },
+      ],
+    }),
+  );
+  expect(headline()).toBe("Check failed");
+  expect(facts()).toContain("Stopped Nothing was merged 3 sessions waiting");
+  const failed = part("Problem");
+  expect(
+    failed.getByText(
+      "You can leave this to Project Chat. It is told about this and can have it solved, then start the queue again.",
+    ),
+  ).toBeTruthy();
+  expect(failed.getByText(problem.detail)).toBeTruthy();
+  expect(view().getAllByText(/case 1$/)).toHaveLength(1);
+  expect(failed.queryByText("row.test.ts > case 8")).toBeNull();
+  await fixture.user.click(failed.getByRole("button", { name: "Show 3 more" }));
+  expect(failed.getByText("row.test.ts > case 8")).toBeTruthy();
+  // There is nothing more to read than the log.
+  expect(failed.queryByRole("button", { name: "Details" })).toBeNull();
+  expect(failed.queryByText(/expected 2 to be 3/)).toBeNull();
+  await fixture.user.click(failed.getByRole("button", { name: /^pnpm test Failed/ }));
+  const log = within(failed.getByRole("region", { name: "Log of pnpm test" }));
+  expect(log.getByText("Error: expected 2 to be 3")).toBeTruthy();
+  expect(log.getByText(/^Failed with exit code 1 after 1m/).textContent).toContain("on aaaaaaaaa");
+
+  const work = part("Next batch")
+    .getAllByRole("listitem")
+    .map((item) => item.textContent?.includes("In the stopped batch"));
+  expect(work).toEqual([true, true, false]);
+});
+
+it("explains what else is in the way under its own heading", async () => {
+  using fixture = setup();
+  const blocked = {
+    summary: "Waiting for notes.txt",
+    detail: "The work passed its check, but it changes a file that is not committed: notes.txt.",
+    fix: "Commit this file or move it away.",
+    merged: ["Rename the row"],
+    resumes: true as const,
+  };
+  fixture.show({ sessions: batch("first"), activity: "merging", problem: blocked });
+  await fixture.open();
+  expect(headline()).toBe("Merging 1 session");
+  const waits = part("Waiting for notes.txt");
+  expect(waits.getByText("“Rename the row” had already merged")).toBeTruthy();
+  expect(waits.getByText(blocked.detail)).toBeTruthy();
+  expect(
+    waits.getByText("Commit this file or move it away. Then the queue goes on by itself."),
+  ).toBeTruthy();
+  expect(view().queryByRole("button", { name: "Start again" })).toBeNull();
+
+  const notMerged = {
+    summary: "Not merged",
+    detail: "Merging would write over beta.txt.\n\nCommit it. Then choose Merge now again.",
+  };
+  fixture.show(
+    {
+      sessions: [...batch("first"), ...waiting("second")],
+      activity: "checking",
+      notMerged,
+      managers: [{ projectPath: cake, sessionId: "planner", problem: "it was resolved" }],
+    },
+    { abandoned: [{ sessionId: "third", problem: "Git could not replay it." }] },
+  );
+  // What the user has to do is not hidden.
+  expect(part("Not merged").getByText(/Then choose Merge now again/)).toBeTruthy();
+  expect(
+    part("Merge manager is gone").getByText(/^Choose another one in Project settings\./),
+  ).toBeTruthy();
+  const left = part("Left the queue");
+  expect(left.getByRole("button", { name: "third" })).toBeTruthy();
+  expect(left.getByText("Git could not replay it.")).toBeTruthy();
 });
 
 it("says that a batch is paused, why, and which session repairs the target", async () => {
@@ -1319,10 +1453,11 @@ it("says that a batch is paused, why, and which session repairs the target", asy
   };
   fixture.show({ sessions: waiting("first"), paused });
   await fixture.open();
-  expect(headline()).toBe("Paused");
+  expect(headline()).toBe("Check fails on main");
+  expect(facts()).toContain("Paused Nothing was merged 1 session waiting");
   expect(rowText()).toBe("Merge queuePausedCheck fails on main");
-  const problems = part("Problems");
-  expect(problems.getByText("Paused: check fails on main")).toBeTruthy();
+  const problems = part("Problem");
+  await fixture.user.click(problems.getByRole("button", { name: "Details" }));
   expect(problems.getByText("sidebar > counts rows")).toBeTruthy();
   expect(
     problems.getByText(
@@ -1343,13 +1478,13 @@ it("says that a batch is paused, why, and which session repairs the target", asy
   fixture.fastTrack("fixer");
   fixture.show({ sessions: waiting("first"), paused }, work);
   expect(
-    problems.getByText("“fixer” is repairing this. Then the queue goes on by itself."),
+    problems.getByText("A session is repairing this. Then the queue goes on by itself."),
   ).toBeTruthy();
-  const repairing = part("Working for the queue");
-  expect(repairing.getByText("Repairing main: 1 failing test")).toBeTruthy();
+  const repairing = within(problems.getByRole("list", { name: "Active repair" }));
+  expect(repairing.getByRole("button", { name: "fixer" })).toBeTruthy();
   expect(repairing.getByRole("img", { name: "Fast track: skips the merge queue" })).toBeTruthy();
   // The user can still try again without waiting.
-  await fixture.user.click(problems.getByRole("button", { name: "Start again" }));
+  await fixture.user.click(view().getByRole("button", { name: "Start again" }));
   expect(fixture.startMergeBatch.mock.calls).toEqual([[cake, undefined]]);
 
   // Work that merges now runs beside the pause, which stays explained.
@@ -1359,7 +1494,7 @@ it("says that a batch is paused, why, and which session repairs the target", asy
     paused,
   });
   expect(headline()).toBe("Merging 1 session");
-  expect(part("Problems").getByText("Paused: check fails on main")).toBeTruthy();
+  expect(part("Check fails on main").getByText(/the queue goes on by itself/)).toBeTruthy();
 });
 
 it("marks in the history what merged on the fast track, between the batches", async () => {
@@ -1402,13 +1537,19 @@ it("shows the raw output of a stop once the history has forgotten its check", as
     problem: {
       summary: "Check crashed",
       detail: "A program in the check crashed.",
+      failure: "Before that, a test failed: counts rows",
       checkId: "forgotten",
       output: "12 lines of output",
     },
     stopped: "problem",
   });
   await fixture.open();
-  expect(part("Problems").getByText("12 lines of output")).toBeTruthy();
+  const problem = part("Problem");
+  // Nothing else says what failed.
+  expect(problem.getByText("Before that, a test failed: counts rows")).toBeTruthy();
+  expect(problem.queryByText("12 lines of output")).toBeNull();
+  await fixture.user.click(problem.getByRole("button", { name: "Details" }));
+  expect(problem.getByText("12 lines of output")).toBeTruthy();
 });
 
 it("shows the agent of a batch whose check failed, opens it, stops it and keeps what it decided", async () => {
@@ -1464,7 +1605,7 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   await fixture.open();
   expect(headline()).toBe("An agent is repairing the batch of 1 session");
   const running = part("Current batch");
-  expect(running.getByText("Repairing the merge check: 1 failing test")).toBeTruthy();
+  expect(running.getByText(/^You can leave this to the agent\./)).toBeTruthy();
   expect(running.getByText("row.test.ts > names the row")).toBeTruthy();
   await fixture.user.click(running.getByRole("button", { name: "Stop batch…" }));
   const confirmation = within(screen.getByRole("dialog", { name: "Stop this batch?" }));

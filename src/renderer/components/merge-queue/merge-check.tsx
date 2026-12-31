@@ -11,7 +11,6 @@ import { DisclosureTrigger } from "../ui/disclosure-trigger";
 import { formatElapsed } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { ProgressBar } from "../ui/progress-bar";
-import { MergeCheckFailure } from "./merge-check-failure";
 import { resultLabels } from "./merge-check-labels";
 import { MergeCheckSteps } from "./merge-check-steps";
 
@@ -99,14 +98,13 @@ export const MergeCheck = observer(function MergeCheck({
             ),
             running && kept > 0 && `${kept} kept`,
             running && failed > 0 && (
-              <span className="font-medium text-destructive">{failed} failed</span>
+              <span className="font-medium text-foreground">{failed} failed</span>
             ),
             result && resultLabels[result],
             running ? `${formatElapsed(elapsed)} elapsed` : formatElapsed(elapsed),
             estimate && <span title={estimate.source}>{estimate.text}</span>,
             check.slept && `Mac slept ${formatElapsed(check.slept)}`,
             batch.projectPaths.length > 1 && projectCatalogStore.nameForPath(check.projectPath),
-            check.commit && <code className="font-mono text-xs">{check.commit.slice(0, 9)}</code>,
           ]}
         />
       </div>
@@ -114,15 +112,6 @@ export const MergeCheck = observer(function MergeCheck({
         <ProgressBar value={estimate.portion} label="Estimated progress" text={estimate.text} />
       )}
       <MergeCheckSteps steps={steps} now={now} />
-      {runs.map(
-        ({ id, failedTests, error }) =>
-          (failedTests || error) && (
-            <div key={id} className="grid gap-0.5 text-xs">
-              {failedTests && <MergeCheckFailure tests={failedTests} />}
-              {error && <p className="wrap-anywhere text-muted-foreground">{error}</p>}
-            </div>
-          ),
-      )}
       {running && decisions.length > 0 && (
         <DisclosureTrigger
           className="min-h-7"

@@ -255,13 +255,12 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
 
       const broken = await commitFile(project, "broken.txt");
       await button("Check and merge all").click();
-      const problems = view.getByRole("region", { name: "Problems", exact: true });
+      const problem = view.getByRole("region", { name: "Problem", exact: true });
       // No model is signed in here, so the agent that gets the batch cannot work.
-      await expect(problems.getByText(/^(No agent could start|The agent failed)$/)).toBeVisible({
+      await expect(headline).toHaveText(/^(No agent could start|The agent failed)$/, {
         timeout: 45_000,
       });
-      await expect(headline).toHaveText("Stopped");
-      await expect(problems.getByText("sidebar.test.ts > counts rows")).toBeVisible();
+      await expect(problem.getByText("sidebar.test.ts > counts rows")).toBeVisible();
       await expect(row).toHaveAccessibleName("Merge queue: Stopped");
       expect(git(project, "rev-parse", "main")).toBe(broken);
       await page.mouse.move(1, 1);

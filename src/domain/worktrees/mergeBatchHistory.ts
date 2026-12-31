@@ -463,6 +463,7 @@ export const end = Effect.fn("MergeBatchHistory.end")(function* (
           problem: {
             ...problem,
             detail: problem.detail.slice(0, DETAIL_LIMIT),
+            ...(problem.failure ? { failure: problem.failure.slice(0, DETAIL_LIMIT) } : null),
             ...(problem.output ? { output: problem.output.slice(0, DETAIL_LIMIT) } : null),
           },
         }

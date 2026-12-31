@@ -35,6 +35,7 @@ import {
 import {
   managerGoneProblem,
   mergeStopText,
+  problemText,
   type MergeQueueRestart,
 } from "../../contracts/worktrees/merge-stop-text";
 import type { MergeReturn } from "../../contracts/worktrees/merge-queue-work";
@@ -720,7 +721,7 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
       resolutionSucceeded: false,
       message: [
         `The merge ${paused ? "batch is paused" : "queue stopped"}: ${problem.summary}.`,
-        problem.detail,
+        problemText(problem),
         work,
         next,
       ].join("\n\n"),
@@ -2923,7 +2924,7 @@ const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
       repository,
       { ...starter, requestIds: ids },
       (problem &&
-        [`${problem.summary}.`, problem.detail, problem.fix, problem.output]
+        [`${problem.summary}.`, problemText(problem), problem.fix, problem.output]
           .filter(Boolean)
           .join("\n\n")) ??
         (unconfirmed

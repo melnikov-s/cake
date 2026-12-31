@@ -10,6 +10,7 @@ import type { TargetFailure } from "../../services/worktrees/WorktreeLandingCoor
 /**
  * Why the merge queue stopped, in words for somebody who does not open a log. The first paragraph
  * says why, the next ones how it happened. They name a cause only if Cake has evidence for it.
+ * `failure` is what the check printed about it, which the view shows with the steps of the check.
  * `mergeStopText` adds what that means for the work, and what happens next.
  */
 
@@ -112,6 +113,10 @@ interface Limits {
 }
 const paragraphs = (...parts: ReadonlyArray<string | false | undefined>) =>
   parts.filter(Boolean).join("\n\n");
+const failureOf = (...parts: ReadonlyArray<string | false | undefined>) => {
+  const failure = paragraphs(...parts);
+  return failure ? { failure } : null;
+};
 
 /** A check that is no verdict on the work, or that failed for all of it together. */
 export function checkProblem(failures: Failures, limits: Limits): MergeQueueProblem {
@@ -119,7 +124,7 @@ export function checkProblem(failures: Failures, limits: Limits): MergeQueueProb
   const problem = firstProblem(failure, limits);
   return {
     ...problem,
-    detail: paragraphs(problem.detail, ...others.map((other) => besideText(other, limits))),
+    ...failureOf(problem.failure, ...others.map((other) => besideText(other, limits))),
     ...evidenceOf(failures),
   };
 }
@@ -167,6 +172,8 @@ function firstProblem(failure: Failure, { runs, timeLimit }: Limits): MergeQueue
           ]
             .filter(Boolean)
             .join(" "),
+        ),
+        ...failureOf(
           failedTests &&
             `Before that, a test failed:\n${failedTestText(failedTests, failure.error)}`,
         ),
@@ -191,10 +198,9 @@ function firstProblem(failure: Failure, { runs, timeLimit }: Limits): MergeQueue
     case "exit":
       return {
         summary: "Check failed",
-        detail: paragraphs(
-          "The check fails with the work of this batch together. Cake did not check the sessions one by one, so it does not know which one causes it.",
-          sentence(failureText(failure)),
-        ),
+        detail:
+          "Cake checked the sessions of this batch together, so it does not know which one causes this.",
+        failure: sentence(failureText(failure)),
         fix: "What fails has to be repaired, or the session that causes it left out.",
         ...common,
       };
@@ -210,14 +216,16 @@ export function agentProblem(
   failures: Failures,
   limits: Limits,
 ): MergeQueueProblem {
+  const noResult = failures[0].reason === "exit" ? undefined : checkProblem(failures, limits);
   return {
     ...lost,
     detail: paragraphs(
       lost.detail,
-      ...(failures[0].reason === "exit"
-        ? failures.map((failure) => besideText(failure, limits))
-        : [`The last check gave no result. ${checkProblem(failures, limits).detail}`]),
+      noResult && `The last check gave no result. ${noResult.detail}`,
     ),
+    ...(noResult
+      ? failureOf(noResult.failure)
+      : failureOf(...failures.map((failure) => besideText(failure, limits)))),
     ...evidenceOf(failures),
   };
 }
@@ -308,8 +316,8 @@ export function stoppedProblem(
           return `${sentence(ended.name)} ${ended.was} running${time ? `, ${since}` : ""}.`;
         })
         .join(" "),
-      ...failed.map((text, index) => (index ? sentence(text) : `Before that, ${text}`)),
     ),
+    ...failureOf(...failed.map((text, index) => (index ? sentence(text) : `Before that, ${text}`))),
     ...(first && evidenceOf([first, ...others])),
   };
 }

@@ -20,11 +20,18 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   const root = useStore(RootStore);
   const store = root.mergeQueueStore;
   const queue = store.queue(projectPath);
+  const running = queue.activity !== undefined;
   const waiting = store.waiting(projectPath);
+  const stoppedWith = store.stoppedWith(projectPath);
+  // With nothing else in the queue, its heading already has the reason.
+  const [heldFor, ...otherReasons] = store.holdReasons(projectPath);
+  const allHeldFor =
+    !running && !otherReasons.length && waiting.every((session) => session.held)
+      ? heldFor
+      : undefined;
   const selection = store.selection(projectPath);
   const held = selection.filter((session) => session.held);
   const ready = selection.filter((session) => !session.held);
-  const running = queue.activity !== undefined;
   const left = useTimeLeft(queue.startsAt);
   const shared = queue.projectPaths.length > 1;
   const all = useRef<HTMLInputElement>(null);
@@ -112,7 +119,10 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
                     />
                   }
                   facts={[
-                    held && (hold === undefined ? "Held" : landingHoldLabel(hold)),
+                    held &&
+                      (hold === undefined || hold === allHeldFor ? "Held" : landingHoldLabel(hold)),
+                    stoppedWith.has(sessionId) &&
+                      `In the ${queue.paused && !queue.problem ? "paused" : "stopped"} batch`,
                     chosen && "In the next batch",
                     adding && "Joins the current batch",
                     request?.queuedAt !== undefined && `Joined ${shortDateTime(request.queuedAt)}`,
@@ -147,30 +157,35 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
             >
               Merge now…
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!ready.length || holding}
-              onClick={() => void store.hold(projectPath, idsOf(ready), true)}
-            >
-              Hold
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!held.length || holding}
-              onClick={() => void store.hold(projectPath, idsOf(held), false)}
-            >
-              Release
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!selection.length}
-              onClick={() => store.askForNote(idsOf(selection))}
-            >
-              Request changes…
-            </Button>
+            {ready.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={holding}
+                onClick={() => void store.hold(projectPath, idsOf(ready), true)}
+              >
+                Hold
+              </Button>
+            )}
+            {held.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={holding}
+                onClick={() => void store.hold(projectPath, idsOf(held), false)}
+              >
+                Release
+              </Button>
+            )}
+            {selection.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => store.askForNote(idsOf(selection))}
+              >
+                Request changes…
+              </Button>
+            )}
           </div>
         </>
       )}

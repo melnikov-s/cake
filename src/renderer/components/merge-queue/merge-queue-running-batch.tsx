@@ -1,21 +1,21 @@
 import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { groupRuns, type MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
-import { joinedLabel, mergeQueueProblem, useNow, useTimeLeft } from "../../lib/merge-queue-status";
+import { mergedText, mergeStopText } from "../../../contracts/worktrees/merge-stop-text";
+import { joinedLabel, mergeQueueProblem, useTimeLeft } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
 import { MenuButton } from "../ui/context-menu";
 import { DisclosureTrigger } from "../ui/disclosure-trigger";
 import { MoreIcon } from "../ui/icons";
-import { formatElapsed } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { StatusDot } from "../ui/status-dot";
 import { MergeBatchRepair } from "./merge-batch-repair";
 import { MergeCheck } from "./merge-check";
-import { MergeCheckFailure } from "./merge-check-failure";
 import { MergeCheckSteps } from "./merge-check-steps";
-import { MergeQueueProblems } from "./merge-queue-problems";
+import { Elapsed } from "./merge-queue-elapsed";
+import { MergeQueueProblems } from "./merge-queue-problem";
 import { MergeQueueSession } from "./merge-queue-session";
 
 function StopBatch({ disabled, stop }: { disabled: boolean; stop: () => void }) {
@@ -51,11 +51,6 @@ function StopBatch({ disabled, stop }: { disabled: boolean; stop: () => void }) 
       </PopoverContent>
     </Popover>
   );
-}
-
-function Elapsed({ start }: { start: number }) {
-  const now = useNow(true);
-  return <span className="tabular-nums">{formatElapsed(now - start)} elapsed</span>;
 }
 
 function EarlierAttempts({
@@ -110,6 +105,12 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
   const batch = store.runningBatch(projectPath);
   const left = useTimeLeft(queue.startsAt);
   const { title, facts, countsDown } = store.state(projectPath, left);
+  const problem = mergeQueueProblem(queue);
+  const standstill = queue.activity ? undefined : store.standstill(projectPath);
+  // What went wrong says more than that the queue stands still.
+  const heading = standstill && problem ? problem.summary : title;
+  const explains = standstill?.headline === heading;
+  const restart = store.restart(projectPath);
   const members = queue.sessions.filter((session) => session.inBatch);
   // The place for what the record brings is there from the start.
   const starting = queue.starting !== undefined;
@@ -140,15 +141,22 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
       aria-label={queue.activity ? "Current batch" : "Queue status"}
       className="grid min-w-0 gap-3"
     >
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <header className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="grid min-w-0 flex-1 basis-48 gap-1">
           <h1 className="flex items-center gap-2.5 font-display text-xl font-semibold tracking-tight tabular-nums">
-            {queue.activity && (
-              <StatusDot size="lg" status={mergeQueueProblem(queue) ? "attention" : "running"} />
+            {queue.activity ? (
+              <StatusDot size="lg" status={problem ? "attention" : "running"} />
+            ) : (
+              explains && (
+                <StatusDot
+                  size="lg"
+                  status={standstill.wanted ? "stopped" : queue.problem ? "failed" : "attention"}
+                />
+              )
             )}
             {/* A countdown must not talk over the rest of the view. */}
             <span role="status" aria-live={countsDown ? "off" : undefined}>
-              {title}
+              {heading}
             </span>
           </h1>
           {startedAt !== undefined && !current.length && !repairing && (
@@ -156,13 +164,41 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
               <Elapsed start={startedAt} />
             </span>
           )}
-          {!queue.activity && facts.length > 0 && (
-            <MetaList className="text-sm wrap-anywhere text-foreground/80" items={facts} />
+          {!queue.activity && (explains || facts.length > 0) && (
+            <MetaList
+              className="text-sm wrap-anywhere text-foreground/80 tabular-nums"
+              items={[
+                heading !== title && title,
+                explains && standstill.problem.merged && mergedText(standstill.problem.merged),
+                ...facts,
+              ]}
+            />
           )}
           {!queue.activity && !queue.sessions.length && !queue.closing?.length && (
             <p className="text-sm text-foreground/80">Sessions join when they finish.</p>
           )}
         </div>
+        {standstill && problem && (
+          <Button
+            size="sm"
+            variant={
+              mergeStopText(problem, {
+                waiting: [],
+                restart,
+                repairing: standstill.repairs.length,
+              }).needsUser
+                ? "default"
+                : "outline"
+            }
+            disabled={
+              !store.waiting(projectPath).some((session) => !session.held) ||
+              store.isAsked(projectPath, "start")
+            }
+            onClick={() => void store.start(projectPath, true)}
+          >
+            Start again
+          </Button>
+        )}
         {queue.activity && (
           <div className="flex flex-wrap items-center gap-2">
             {(batch || starting) && (
@@ -184,9 +220,14 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
           </div>
         )}
       </header>
-      <MergeQueueProblems projectPath={projectPath} />
+      <MergeQueueProblems projectPath={projectPath} heading={heading} />
       {batch &&
         current.map((runs) => <MergeCheck key={runs[0].id} runs={runs} batch={batch} current />)}
+      {repairing && (
+        <p className="text-sm leading-relaxed">
+          You can leave this to the agent. The check runs again after the repair.
+        </p>
+      )}
       {repairing && agentId && (
         <ul aria-label="Active repair">
           <MergeQueueSession
@@ -194,25 +235,23 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
             title="Agent of this batch"
             label="Open repair session"
             facts={[
-              agent?.task ?? batch?.agent?.failure,
-              batch?.agent && <Elapsed start={batch.agent.startedAt} />,
+              // The failed steps below say it already.
+              !failure && (agent?.task ?? batch?.agent?.failure),
+              batch?.agent && <Elapsed key="elapsed" start={batch.agent.startedAt} />,
             ]}
             live
           />
         </ul>
       )}
       {failure && (
-        <div className="grid min-w-0 gap-1 text-xs">
-          {failure.failedTests && <MergeCheckFailure tests={failure.failedTests} />}
-          <MergeCheckSteps
-            label="Failed steps"
-            steps={store.lastSteps(projectPath, [failure.id])}
-            now={0}
-          />
-        </div>
+        <MergeCheckSteps
+          label="Failed steps"
+          steps={store.lastSteps(projectPath, [failure.id])}
+          now={0}
+        />
       )}
       {members.length > 0 && (
-        <div className="min-w-0">
+        <div className="min-w-0 pt-2">
           <h2 className="mb-1 text-base font-semibold tracking-tight">Included sessions</h2>
           <ul aria-label="Sessions in this batch">
             {members.map(({ sessionId }) => {
@@ -226,7 +265,7 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
                   actions={
                     // A merge that Cake has to finish first cannot lose a session any more.
                     !queue.stopping &&
-                    !mergeQueueProblem(queue) && (
+                    !problem && (
                       <MenuButton
                         menuLabel={name}
                         tooltip="Session actions"

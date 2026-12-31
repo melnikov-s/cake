@@ -71,6 +71,9 @@ export const mergeQueueProblem = (queue: MergeQueue) =>
     ? undefined
     : (queue.problem ?? (queue.activity ? undefined : queue.paused));
 
+export const stoppedByLabel = (by: "user" | "agent" | "problem" | undefined) =>
+  `Stopped by ${by === "user" ? "you" : "an agent"}`;
+
 export interface MergeQueueState {
   readonly title: string;
   /** Fits the sidebar beside the queue's name. */
@@ -136,13 +139,12 @@ export function mergeQueueState(
   // Work that joined after the stop has a timer, and its batch takes the stopped work along.
   if (problem) {
     const again =
-      left === undefined ? undefined : left ? `starts again in ${left}` : "starting again";
+      left === undefined ? undefined : left ? `Starts again in ${left}` : "Starting again";
     return {
-      title: again ? `Stopped, ${again}` : "Stopped",
+      title: "Stopped",
       short: withHeld("Stopped"),
-      facts,
-      why: again ? `${again[0]!.toUpperCase()}${again.slice(1)}` : problem.summary,
-      ...(left ? { countsDown: true } : null),
+      facts: again ? [again, ...facts] : facts,
+      why: again ?? problem.summary,
     };
   }
   if (!waiting) {
@@ -182,7 +184,7 @@ export function mergeQueueState(
     };
   const short = withHeld(`${waiting} waiting`);
   if (queue.stopped) {
-    const title = `Stopped by ${queue.stopped === "user" ? "you" : "an agent"}`;
+    const title = stoppedByLabel(queue.stopped);
     return { title, short, facts, why: title };
   }
   const sessions = countOf(waiting, "session waits", "sessions wait");

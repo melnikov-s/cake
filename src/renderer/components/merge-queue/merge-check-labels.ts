@@ -23,5 +23,10 @@ const stepLabels = {
   kept: "Kept",
 } satisfies Record<CheckStepStatus, string>;
 
-export const stepLabel = ({ status, last, run }: CheckStep) =>
-  last && run?.result ? resultLabels[run.result] : stepLabels[status];
+/** Fits a row. The heading of the problem and the log say more. */
+export function stepLabel({ status, last, run }: CheckStep) {
+  const result = last ? run?.result : undefined;
+  if (result === "exit" && run?.retry) return "Failed again";
+  if (result === "sleep") return "Failed";
+  return result ? resultLabels[result] : stepLabels[status];
+}

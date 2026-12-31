@@ -15,15 +15,15 @@ const headlines: Record<string, string | RegExp> = {
   "queue-settings": "Waiting for 2 working sessions",
   parallel: "Checking 2 sessions",
   reporting: "Checking 2 sessions",
-  "reported-failure": "Stopped",
+  "reported-failure": "Check failed",
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
   closing: "Waiting for 2 working sessions",
   "merge-now": "An agent is repairing the batch of 2 sessions",
-  stopped: "Stopped",
-  slept: "Stopped",
+  stopped: "The agent stopped the batch",
+  slept: "Mac slept during the check",
   empty: "Nothing is waiting",
-  paused: "Paused",
+  paused: "Check fails on main",
   "fast-track-menu": "Waiting for 2 working sessions",
   "fast-track-confirm": "Waiting for 2 working sessions",
   "fast-track-history": "Nothing is waiting",
@@ -150,6 +150,20 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
         .toBe(0);
       await view.mouse.move(1, 1);
       await view.waitForFunction(() => document.fonts.status === "loaded");
+      // On a phone the project drawer slides away. The pulse of a running dot never ends.
+      await expect
+        .poll(() =>
+          view.evaluate(
+            () =>
+              document
+                .getAnimations()
+                .filter(
+                  ({ effect, playState }) =>
+                    playState === "running" && effect?.getComputedTiming().iterations !== Infinity,
+                ).length,
+          ),
+        )
+        .toBe(0);
     },
     region: () => view.locator("body"),
   };

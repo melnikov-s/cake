@@ -127,9 +127,14 @@ place of the activity time. Those sessions appear only there and do not count as
 Beside its name the row counts down to the next batch ("3 in 12 min · 1 held"), in seconds during the
 last minute, or says what the running batch does. When no batch starts by itself, a second muted line
 says why, cut at the end with all of it in the tooltip: "On hold:" with the reason, "Waits for you to
-start", "Merge manager decides", or what stopped or paused the queue. The view says the same under its heading.
-The row opens the queue in the main pane in place of Project Chat, without a composer. The Queue view leads with the current state and batch actions, problems, live steps with
-timing and logs, and included sessions. Earlier checks and repairs open on demand. A divider
+start", "Merge manager decides", or what stopped or paused the queue. In the view the heading is the problem itself, such as
+"Check failed", with "Stopped" or "Paused" under it.
+The row opens the queue in the main pane in place of Project Chat, without a composer. The Queue view answers in this order: the state with its actions
+beside it, who acts next, what failed, why, and which work it is about. Each fact is there once. A
+problem has one colored dot, beside its heading, and no tinted panel. Each step of a check is one row with its
+time, failed tests, status and link, and opens its own log, error and commit in place. If only the user can go on, Start again is the
+primary button; otherwise the text names who sees to it. Longer explanations, earlier checks and repairs open on demand.
+Actions for selected work appear with the selection. A divider
 separates the next batch, even when it is empty. History shows past batches and fast-track merges separately. Settings
 opens the same batch-start controls as Project settings. In Code and Browser, the same Workspace strip also offers Chat,
 which shows the focused conversation without duplicating it in Main. Widgets is always available. It opens a directory of pinned tabs and recent widgets

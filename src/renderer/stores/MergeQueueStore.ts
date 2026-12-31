@@ -29,7 +29,12 @@ import {
   type MergeQueueRequest,
   type RequestedMergeQueue,
 } from "../lib/merge-queue-requests";
-import { checkingSince, hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
+import {
+  checkingSince,
+  hasMergeQueue,
+  mergeQueueState,
+  stoppedByLabel,
+} from "../lib/merge-queue-status";
 import { applyEarlierMergeCheckOutput } from "../reducers/MergeCheckLogReducer";
 import type { AutoMergeStore } from "./AutoMergeStore";
 import type { Client } from "../client/Client";
@@ -188,6 +193,39 @@ export class MergeQueueStore extends Store<{
         ),
       ),
     ];
+  }
+
+  /** Why nothing merges, what the view calls that, and who repairs it. */
+  standstill(projectPath: string) {
+    const queue = this.queue(projectPath);
+    const problem = queue.problem ?? queue.paused;
+    if (!problem) return undefined;
+    // A stop that somebody wanted is explained too, but it is no problem.
+    const wanted =
+      problem === queue.problem && (queue.stopped === "user" || queue.stopped === "agent");
+    return {
+      problem,
+      wanted,
+      headline: wanted ? stoppedByLabel(queue.stopped) : problem.summary,
+      repairs: this.workers(projectPath).filter(
+        ({ role }) => role === "repair-target" || role === "repair-batch",
+      ),
+    };
+  }
+
+  /** The work of the batch that this stop or pause ended, for as long as the history has it. */
+  stoppedWith(projectPath: string) {
+    const { activity, problem, paused } = this.queue(projectPath);
+    const { summary, checkId } = problem ?? paused ?? {};
+    const batch =
+      activity === undefined && summary !== undefined
+        ? this.history(projectPath).find(
+            (item) => item.problem?.summary === summary && item.problem.checkId === checkId,
+          )
+        : undefined;
+    return new Set(
+      batch?.sessions.flatMap(({ sessionId, outcome }) => (outcome === "left" ? [sessionId] : [])),
+    );
   }
 
   /** Why a session is held, by whoever decides for the queue or by its Project Chat. */

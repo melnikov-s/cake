@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MergeCheckRun } from "../../../src/contracts/worktrees/merge-queue-history";
 import {
   mergeStopText,
+  problemText,
   sessionTitles,
   type MergeQueueRestart,
 } from "../../../src/contracts/worktrees/merge-stop-text";
@@ -94,11 +95,11 @@ describe("why a check stopped the queue", () => {
     [[0, 1, 2], "The type check (pnpm typecheck)"],
     [[0, 1, 2, 3], "The tests (pnpm test)"],
   ])("names the step that failed", (started, step) => {
-    const { detail } = checkProblem(
+    const { failure: text } = checkProblem(
       [failure(run("exit", started, 4), { error: "src/a.ts(3,5): error TS2322: Wrong." })],
       limits,
     );
-    expect(detail).toContain(
+    expect(text).toBe(
       `${step} failed, 4 minutes after the check started.\nsrc/a.ts(3,5): error TS2322: Wrong.`,
     );
   });
@@ -107,7 +108,7 @@ describe("why a check stopped the queue", () => {
     const { steps: _, ...check } = run("exit", [], 4, {
       command: "pnpm lint && pnpm test || true",
     });
-    expect(checkProblem([failure(check)], limits).detail).toContain(
+    expect(checkProblem([failure(check)], limits).failure).toContain(
       "The command “pnpm lint && pnpm test || true” failed",
     );
   });
@@ -124,11 +125,10 @@ describe("why a check stopped the queue", () => {
       fix: "Repair it.",
     };
     const problem = agentProblem(lost, [failedTest], limits);
-    expect(problem.detail.split("\n\n")).toEqual([
-      "It gave up.",
-      "The tests (pnpm test) failed, 5 minutes after the check started.\nsidebar.test.ts > counts rows\nAssertionError: expected 2 to be 3\n1 more test failed.",
-    ]);
     expect(problem).toMatchObject({
+      detail: "It gave up.",
+      failure:
+        "The tests (pnpm test) failed, 5 minutes after the check started.\nsidebar.test.ts > counts rows\nAssertionError: expected 2 to be 3\n1 more test failed.",
       fix: "Repair it.",
       checkId: "run",
       output: failedTest.message,
@@ -137,7 +137,7 @@ describe("why a check stopped the queue", () => {
 
   it("says that the failed tests failed again alone", () => {
     const again = failure({ ...run("exit", [0], 1), retry: true }, { error: "Error: no" });
-    expect(agentProblem({ summary: "", detail: "Gone." }, [again], limits).detail).toContain(
+    expect(agentProblem({ summary: "", detail: "Gone." }, [again], limits).failure).toContain(
       "failed. Cake ran only the failed tests again, and they failed again after 60 seconds.\nError: no",
     );
   });
@@ -150,7 +150,7 @@ describe("why a check stopped the queue", () => {
   });
 
   it("does not say that nothing failed when somebody stops a repair", () => {
-    expect(stoppedProblem("user", [], [failedTest]).detail).toBe(
+    expect(problemText(stoppedProblem("user", [], [failedTest]))).toBe(
       "The user stopped this batch. Its check had failed before, and an agent had taken over the batch.\n\nBefore that, the tests (pnpm test) failed, 5 minutes after the check started.\nsidebar.test.ts > counts rows\nAssertionError: expected 2 to be 3\n1 more test failed.",
     );
   });
@@ -185,7 +185,7 @@ describe("why a check stopped the queue", () => {
 
     it("explains each step that failed, and points to the output of all", () => {
       const problem = checkProblem([lint, tests, types], limits);
-      expect(problem.detail.split("\n\n").slice(1)).toEqual([
+      expect(problem.failure?.split("\n\n")).toEqual([
         "The lint check (pnpm lint) failed after 2 minutes.\nsrc/a.ts: Unused variable",
         "The tests (pnpm test) failed after 20 minutes.\na.test.ts > adds",
         "The type check (pnpm typecheck) gave no result: it was not finished after 60 minutes, which is its time limit.",
@@ -198,12 +198,12 @@ describe("why a check stopped the queue", () => {
     });
 
     it("names all of them when the agent of the batch gives up", () => {
-      const { detail, otherCheckIds } = agentProblem(
+      const { otherCheckIds, ...problem } = agentProblem(
         { summary: "", detail: "Gone." },
         [lint, tests],
         limits,
       );
-      expect(detail).toBe(
+      expect(problemText(problem)).toBe(
         "Gone.\n\nThe lint check (pnpm lint) failed after 2 minutes.\nsrc/a.ts: Unused variable\n\nThe tests (pnpm test) failed after 20 minutes.\na.test.ts > adds",
       );
       expect(otherCheckIds).toEqual(["pnpm test"]);
@@ -224,7 +224,7 @@ describe("what a stop means and what happens next", () => {
   const next = (
     problem: Partial<Parameters<typeof mergeStopText>[0]>,
     restart: MergeQueueRestart,
-    repairing?: string[],
+    repairing?: number,
   ) =>
     mergeStopText(
       { summary: "", detail: "", ...problem },
@@ -234,7 +234,7 @@ describe("what a stop means and what happens next", () => {
   it.each<[MergeQueueRestart, string]>([
     [
       "project-chat",
-      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+      "You can leave this to Project Chat. It is told about this and can start the queue again.",
     ],
     ["user", "No batch starts by itself in this project, so start the queue again."],
     ["manager", "The merge manager decides when it starts again, or you start it yourself."],
@@ -251,11 +251,11 @@ describe("what a stop means and what happens next", () => {
   });
 
   it("names the session that repairs it", () => {
-    expect(next({ fix: "Repair it." }, "user", ["Fix main"])).toBe(
-      "“Fix main” is repairing this. No batch starts by itself in this project, so start the queue again after that.",
+    expect(next({ fix: "Repair it." }, "user", 1)).toBe(
+      "A session is repairing this. No batch starts by itself in this project, so start the queue again after that.",
     );
-    expect(next({ fix: "Repair it." }, "project-chat", [])).toBe(
-      "Repair it. Project Chat is told about this and can have that done and start the queue again. You don’t have to do anything.",
+    expect(next({ fix: "Repair it." }, "project-chat", 0)).toBe(
+      "Repair it. You can leave this to Project Chat. It is told about this and can have it solved, then start the queue again.",
     );
   });
 
