@@ -68,6 +68,7 @@ export interface WorkflowRun {
   readonly status: string;
   readonly conclusion: string | null;
   readonly html_url: string;
+  readonly run_attempt: number;
 }
 export interface WorkflowJob {
   readonly id: number;
@@ -98,15 +99,14 @@ const networkError =
 function finding(job: WorkflowJob, log: string | undefined): Finding | undefined {
   const { name, conclusion } = job;
   if (job.status === "completed" && conclusion === "success") return;
-  if (conclusion !== "failure")
-    return {
-      job: name,
-      blame: "github",
-      reason:
-        conclusion === "cancelled"
-          ? "was cancelled, or ran longer than its limit"
-          : `ended as "${conclusion ?? job.status}"`,
-    };
+  if (conclusion !== "failure") {
+    const cancelled = job.steps?.length
+      ? "was cancelled, or ran longer than its limit"
+      : "was cancelled before it got a machine";
+    const reason =
+      conclusion === "cancelled" ? cancelled : `ended as "${conclusion ?? job.status}"`;
+    return { job: name, blame: "github", reason };
+  }
   const output = log === undefined ? undefined : failedOutput(log);
   const failed = (job.steps ?? []).filter((step) => step.conclusion === "failure");
   const steps = failed.map((step) => step.name);

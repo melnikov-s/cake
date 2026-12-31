@@ -27,6 +27,7 @@ const run = (changes: Partial<WorkflowRun> = {}): WorkflowRun => ({
   status: "completed",
   conclusion: "success",
   html_url: "",
+  run_attempt: 1,
   ...changes,
 });
 const job = (id: number, name: string, changes: Partial<WorkflowJob> = {}): WorkflowJob => ({

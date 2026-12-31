@@ -59,6 +59,9 @@ async function setup() {
     status: "completed",
     cancelled: false,
     down: false,
+    attempt: 1,
+    /** The jobs after they ran again. */
+    rerun: undefined as readonly FakeJob[] | undefined,
     /** A branch of another check, whose run goes on. */
     active: "",
   };
@@ -79,6 +82,7 @@ async function setup() {
       status,
       conclusion: status === "completed" ? conclusion : null,
       html_url: "run",
+      run_attempt: github.attempt,
     };
     if (github.down) return answer(503);
     if (request.method === "DELETE") {
@@ -86,6 +90,11 @@ async function setup() {
       if (!branches().split("\n").includes(name)) return answer(422);
       git(origin, "update-ref", "-d", `refs/heads/${name}`);
       return answer(204);
+    }
+    if (path === "actions/runs/7/rerun-failed-jobs") {
+      github.attempt++;
+      github.jobs = [...(github.rerun ?? github.jobs)];
+      return answer(201);
     }
     if (request.method === "POST") {
       github.cancelled = true;
@@ -212,6 +221,20 @@ it("names a failed test, and runs only its file again", async () => {
   expect((await check(true)).code).toBe(170);
 });
 
+it("runs jobs again that got no machine", async () => {
+  const { github, check } = await setup();
+  github.rerun = github.jobs;
+  github.jobs = github.jobs.map((job, index) =>
+    index === 2 ? { ...job, conclusion: "cancelled" } : job,
+  );
+  const { code, output } = await check();
+  expect(output).toContain(
+    `${completeJobs[2]} was cancelled before it got a machine. It runs again.`,
+  );
+  expect(code).toBe(0);
+  expect(github.attempt).toBe(2);
+});
+
 it("never passes without a result, and does not blame the code", async () => {
   const { github, check, branches, readNote } = await setup();
   github.jobs = github.jobs.map((job, index) =>
@@ -220,6 +243,7 @@ it("never passes without a result, and does not blame the code", async () => {
   const cancelled = await check();
   expect(cancelled.code).toBe(170);
   expect(cancelled.output).toContain("not the fault of the checked code");
+  expect(github.attempt).toBe(3);
   expect(readNote()).toBe("");
   expect(branches()).toBe("");
 

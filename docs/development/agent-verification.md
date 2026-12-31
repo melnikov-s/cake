@@ -401,7 +401,9 @@ the commit public.** GitHub refuses a push with a secret that it recognizes.
   exactly this commit.
 - **Exit code 1** means that the commit failed. **170** means that GitHub gave no result: no
   network, a job that was cancelled, lost or missing, or a failed download. Cake's queue takes that
-  as a crash, so it stops and blames no session.
+  as a crash, so it stops and blames no session. Before that, the jobs without a result run again,
+  up to twice: GitHub gives up on a job after 15 minutes without a free machine, which happens with
+  macOS.
 - **A retry** starts a run with only the failed files, on the system where they failed. The name of
   its branch says which. With more than 25 failed files, or any other failure, there is no retry.
 - **When it is stopped,** a separate process cancels the run and deletes the branch. If that is

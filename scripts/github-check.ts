@@ -216,7 +216,7 @@ const minutes = (from: string, to: string) => {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 };
 
-async function waitForEnd(connection: Connection, { id }: WorkflowRun) {
+async function waitForEnd(connection: Connection, { id }: WorkflowRun, attempt: number) {
   let shown = "";
   for (;;) {
     const run = await get<WorkflowRun>(connection, `actions/runs/${id}`);
@@ -226,8 +226,43 @@ async function waitForEnd(connection: Connection, { id }: WorkflowRun) {
     const running = count("in_progress");
     const line = `Jobs: ${done} done, ${running} running, ${jobs.length - done - running} waiting for a machine.`;
     if (line !== shown) console.log((shown = line));
-    if (run.status === "completed") return { run, jobs };
+    // Right after a rerun was asked for, GitHub can still show the attempt before it.
+    if (run.status === "completed" && run.run_attempt >= attempt) return { run, jobs };
     await sleep(pollMs);
+  }
+}
+
+/** Also counts the first one. GitHub gives up on a job after 15 minutes without a free machine. */
+const maxAttempts = 3;
+
+/** Waits for the run. Jobs without a result run again, unless another one failed. */
+async function resultOf(
+  connection: Connection,
+  commit: string,
+  started: WorkflowRun,
+  required: readonly string[],
+) {
+  for (let attempt = started.run_attempt; ; attempt++) {
+    const { run, jobs } = await waitForEnd(connection, started, attempt);
+    const logs = new Map<number, string>();
+    for (const job of jobs.filter(({ conclusion }) => conclusion === "failure")) {
+      const log = await logOf(connection, job);
+      if (log !== undefined) logs.set(job.id, log);
+    }
+    const findings = judge({ commit, run, jobs, required, logs });
+    if (
+      findings.length === 0 ||
+      findings.some(({ blame }) => blame === "code") ||
+      attempt >= maxAttempts
+    )
+      return { jobs, findings };
+    const { status } = await request(
+      connection,
+      `actions/runs/${run.id}/rerun-failed-jobs`,
+      "POST",
+    );
+    if (status !== 201) return { jobs, findings };
+    for (const { job, reason } of findings) console.log(`${job} ${reason}. It runs again.`);
   }
 }
 
@@ -262,7 +297,7 @@ async function check() {
     await push(commit, branch);
     const started = await findRun(connection, commit, branch);
     console.log(started.html_url);
-    const { run, jobs } = await waitForEnd(connection, started);
+    const { jobs, findings } = await resultOf(connection, commit, started, required);
     runEnded = true;
 
     const ran = jobs.filter((job) => required.includes(job.name) && job.completed_at !== null);
@@ -270,12 +305,6 @@ async function check() {
       console.log(
         `${job.conclusion === "success" ? "✓" : "✗"} ${job.name}: ${minutes(job.started_at, job.completed_at!)}, after ${minutes(job.created_at, job.started_at)} of waiting`,
       );
-    const logs = new Map<number, string>();
-    for (const job of jobs.filter(({ conclusion }) => conclusion === "failure")) {
-      const log = await logOf(connection, job);
-      if (log !== undefined) logs.set(job.id, log);
-    }
-    const findings = judge({ commit, run, jobs, required, logs });
     if (findings.length === 0)
       return console.log(`Passed: all ${required.length} jobs succeeded for ${commit}.`);
 
