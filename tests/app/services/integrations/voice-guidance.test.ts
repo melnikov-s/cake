@@ -287,10 +287,13 @@ it("accepts only fixed words, numbers and IDs in the voice log", () => {
     agent: "claude",
     step: "ended",
     reason: "microphone",
+    speechMs: 1200,
+    peak: 0.4,
   };
   const accepts = Schema.is(VoiceTraceEvent);
   expect(accepts(event)).toBe(true);
   expect(accepts({ ...event, reason: "MacBook Pro Microphone" })).toBe(false);
   expect(accepts({ ...event, agent: "/Users/me/agent" })).toBe(false);
   expect(accepts({ ...event, run: "x".repeat(37) })).toBe(false);
+  expect(accepts({ ...event, peak: "MacBook Pro Microphone" })).toBe(false);
 });
