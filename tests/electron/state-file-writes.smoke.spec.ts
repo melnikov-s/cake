@@ -9,6 +9,7 @@ import { showSessions } from "./fixtures/workspace-navigation";
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const earlierText = "Unsent text from an earlier release";
 const first = largeStateSession(0);
+const second = largeStateSession(1);
 const composerFor = (page: Page, sessionId: string) =>
   page.locator(`textarea[aria-label="Message"][data-dictation-submission-owner="${sessionId}"]`);
 
@@ -126,3 +127,46 @@ for (const ending of ["quit", "window close", "reload", "crash"] as const) {
     }
   });
 }
+
+// Only a real browser shows this: jsdom orders the pagehide listeners of a window differently.
+test("an immediate reload keeps the latest text of each chat, and no deleted or sent text", async () => {
+  test.setTimeout(90_000);
+  const f = await openFixture();
+  const application = await f.launch();
+  try {
+    const reopened = async (sessionId: string, text: string) => {
+      const { page, composer } = await f.open(application, sessionId);
+      await expect(composer).toHaveValue(text);
+      return { page, composer };
+    };
+    const one = await reopened(first.id, "");
+    await one.composer.fill("Older text of the first chat");
+    const two = await reopened(second.id, "");
+    await two.composer.fill("Text of the second chat");
+    await two.page.reload();
+
+    await reopened(second.id, "Text of the second chat");
+    const edited = await reopened(first.id, "Older text of the first chat");
+    await edited.composer.fill("Newer text of the first chat");
+    await edited.page.reload();
+
+    await reopened(first.id, "Newer text of the first chat");
+    const deleted = await reopened(second.id, "Text of the second chat");
+    await deleted.composer.fill("");
+    await deleted.page.reload();
+
+    await reopened(second.id, "");
+    const sent = await reopened(first.id, "Newer text of the first chat");
+    await sent.composer.press("Enter");
+    await expect(sent.composer).toHaveValue("");
+    await sent.page.reload();
+
+    await reopened(first.id, "");
+    await reopened(second.id, "");
+    expect(await f.savedText()).not.toMatch(/Text of the second chat|text of the first chat/);
+    expect(await f.savedText()).toContain(earlierText);
+  } finally {
+    await application.close().catch(() => undefined);
+    await f.remove();
+  }
+});

@@ -55,9 +55,10 @@ export async function startDesktop(
   root: Root,
   shows: "app" | "cake-chat-overlay" | ArtifactWindowTarget,
 ) {
+  const persistence: PersistenceRef = {};
   const mountWindow = (runtime: Runtime, client: Client, connection: DesktopConnectionStore) =>
     shows === "app" || shows === "cake-chat-overlay"
-      ? mountDesktop(root, runtime, client, connection, shows === "cake-chat-overlay")
+      ? mountDesktop(root, runtime, client, connection, persistence, shows === "cake-chat-overlay")
       : mountArtifactWindow(root, runtime, client, connection, shows);
   const initialRuntime = makeRuntime(bridge.rpc);
   const host = await makeClient(initialRuntime).desktopHost.current();
@@ -110,12 +111,19 @@ export async function startDesktop(
       root.render(createElement(StartupScreen));
     }
   }
+  // Chromium runs the window's pagehide listeners in the order they were added, capturing or not.
+  // The last save needs the runtime, so one listener does both.
   window.addEventListener(
     "pagehide",
     () => {
-      client.outbox?.[Symbol.dispose]();
-      connection[Symbol.dispose]();
-      void runtime.dispose();
+      try {
+        persistence.current?.saveBeforeUnload();
+      } finally {
+        persistence.current?.[Symbol.dispose]();
+        client.outbox?.[Symbol.dispose]();
+        connection[Symbol.dispose]();
+        void runtime.dispose();
+      }
     },
     { once: true },
   );
@@ -132,6 +140,7 @@ async function mountDesktop(
   runtime: Runtime,
   client: Client,
   connection: DesktopConnectionStore,
+  persistenceRef: PersistenceRef,
   overlay: boolean,
 ) {
   let hydrationError: unknown;
@@ -162,7 +171,6 @@ async function mountDesktop(
       hydrationError = error;
     }
   const projection = RootProjection.create();
-  const persistenceRef: PersistenceRef = {};
   const rootStore = mountRootStore(
     client,
     snapshot,
@@ -287,20 +295,6 @@ async function mountDesktop(
   );
   // The window is already visible; the model loads in main's speech process, off this thread.
   if (!overlay) rootStore.dictationStore.preloadOnLaunch();
-  // Remote connections install their runtime teardown before the async mount finishes.
-  // Capture runs before either host tears down IPC, regardless of registration order.
-  if (persistence)
-    window.addEventListener(
-      "pagehide",
-      () => {
-        try {
-          persistence.saveBeforeUnload();
-        } finally {
-          persistence[Symbol.dispose]();
-        }
-      },
-      { capture: true, once: true },
-    );
   window.addEventListener(
     "pagehide",
     () => {
