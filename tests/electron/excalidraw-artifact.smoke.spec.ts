@@ -827,7 +827,14 @@ test("open copies and an agent draw together without losing anything or sharing 
         expect(Math.abs(editor[side] - box[side])).toBeLessThan(1);
       return box;
     };
-    expect((await fillsFrame(chatCopy(page))).height).toBeCloseTo(600);
+    // The inline Talk & Draw row and editor share the 600 px drawing area.
+    const talk = page.getByRole("button", { name: "Talk & Draw", exact: true });
+    await expect(talk).toBeVisible();
+    const toolbar = page.locator('[data-slot="widget-toolbar"]').filter({ has: talk });
+    const row = (await toolbar.locator("..").boundingBox())!;
+    const frame = await fillsFrame(chatCopy(page));
+    expect(frame.y).toBeCloseTo(row.y + row.height);
+    expect(row.height + frame.height).toBeCloseTo(600);
     await page.screenshot({
       path: join(repositoryRoot, ".visual-captures", "excalidraw-chat.png"),
     });

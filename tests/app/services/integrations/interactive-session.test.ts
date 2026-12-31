@@ -704,7 +704,7 @@ it.effect("changes a widget template by its edits, and never over a newer versio
 <p>free</p><p>free</p>
 </body></html>
 `;
-    let duringRender: Effect.Effect<unknown, unknown> = Effect.void;
+    let duringRender: ReturnType<WidgetTemplates["Service"]["save"]> | undefined;
     yield* inBackend(
       Effect.gen(function* () {
         const { call } = yield* openSession;
@@ -799,8 +799,8 @@ it.effect("changes a widget template by its edits, and never over a newer versio
       (_sessionId, { token }) =>
         Effect.gen(function* () {
           const competing = duringRender;
-          duringRender = Effect.void;
-          yield* Effect.orDie(competing);
+          duringRender = undefined;
+          if (competing) yield* Effect.orDie(competing);
           if (inlineWidgetDocument(token)?.includes("cannot start"))
             return yield* new RenderedWidgetCaptureError({
               kind: "widget",
