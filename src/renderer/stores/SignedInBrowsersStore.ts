@@ -62,7 +62,8 @@ export class SignedInBrowsersStore extends Store {
         if (!(leavesToo && error instanceof ClientError && error.kind === "transport")) throw error;
       }
     });
-    this.asked = undefined;
+    // The new list can hide this question before the answer, so another one may be open by now.
+    if (this.asked === asked) this.asked = undefined;
   }
 
   async allowNewSignIns() {

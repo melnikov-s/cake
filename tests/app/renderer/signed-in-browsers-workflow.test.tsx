@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SignedInBrowsers } from "../../../src/contracts/desktop/signed-in-browsers";
@@ -56,4 +56,24 @@ it("says when signing out failed", async () => {
   await f.user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
   await f.user.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByText("Cake couldn't save it.")).toBeTruthy();
+});
+
+it("keeps the next question open when the answer to the last sign-out comes late", async () => {
+  using f = setup();
+  const answer = Promise.withResolvers<void>();
+  f.signOut.mockReturnValueOnce(answer.promise);
+  await f.user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
+  await f.user.click(screen.getByRole("button", { name: "Sign out" }));
+
+  // The new list hides the question before the answer is there.
+  const rest = ["tablet", "laptop"].map((id) => ({ ...state.browsers[0]!, id, device: id }));
+  act(() => f.store.apply({ ...state, browsers: rest }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await f.user.click(screen.getByRole("button", { name: "Sign out all" }));
+  await act(async () => answer.resolve());
+
+  const question = screen.getByRole("alertdialog", { name: "Sign out all browsers?" });
+  await f.user.click(within(question).getByRole("button", { name: "Sign out all" }));
+  expect(f.signOut).toHaveBeenLastCalledWith({ stopNewSignIns: false });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });
