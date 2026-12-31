@@ -33,13 +33,13 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
     if (all.current) all.current.indeterminate = some;
   }, [some]);
   const idsOf = (sessions: typeof selection) => sessions.map(({ sessionId }) => sessionId);
-  const holding = store.isPending("hold");
+  const holding = store.isAsked(projectPath, "hold");
   // Without a selection, "Start again" beside the problem does the same.
   const restarts = !running && selection.length === 0 && mergeQueueProblem(queue) !== undefined;
   const startable =
     waiting.some((session) => !session.held) &&
     (selection.length === 0 || ready.length > 0) &&
-    !store.isPending("start");
+    !store.isAsked(projectPath, "start");
   const addable = store.addable(projectPath);
   // Then the next batch takes what waits anyway, so adding is what the user decides here.
   const addsFirst = running && store.startsByItself(projectPath);
@@ -47,7 +47,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
     <Button
       size="sm"
       variant={addsFirst ? "default" : "outline"}
-      disabled={!addable.length || store.isPending("add")}
+      disabled={!addable.length || store.isAsked(projectPath, "add")}
       onClick={() => store.askToAdd(projectPath)}
     >
       {`Add ${ready.length ? ready.length : "all"} to current batch`}

@@ -3369,7 +3369,10 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           ...(hold?.reason ? { holdReason: hold.reason } : null),
           ...(!inBatch && adding?.has(operationIdOf(item))
             ? { adding: true as const }
-            : !inBatch && chosen.has(operationIdOf(item))
+            : !inBatch &&
+                (chosen.has(operationIdOf(item)) ||
+                  // The user's start during a batch chose everything that is ready.
+                  (active && batch?.startNow && standings.get(item)?.status === "eligible"))
               ? { chosen: true as const }
               : null),
           ...(!inBatch && notAdded !== undefined ? { notAdded } : null),

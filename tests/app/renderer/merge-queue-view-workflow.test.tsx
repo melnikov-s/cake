@@ -302,13 +302,218 @@ it("starts only what the user selected, at the commits that were shown", async (
       ],
     ],
   ]);
+  // That batch began and ended.
+  fixture.show({ sessions: batch("first", "third"), activity: "checking" });
+  fixture.show({ sessions: waiting("first", "second", "third") });
   await fixture.user.click(next.getByRole("button", { name: "Check and merge all" }));
   expect(fixture.startMergeBatch.mock.calls[1]).toEqual([cake, undefined]);
+  fixture.show({ sessions: batch("first", "second", "third"), activity: "checking" });
+  fixture.show({ sessions: waiting("first", "second", "third") });
 
   // Work that left the queue meanwhile is not selected any more.
   await fixture.user.click(next.getByRole("checkbox", { name: "Select all" }));
   fixture.show({ sessions: waiting("second") });
   expect(next.getByRole("button", { name: "Check and merge 1 selected" })).toBeTruthy();
+});
+
+/** An answer of Cake that the test gives later. */
+function delayed<T>() {
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
+  return {
+    promise,
+    accept: (value: T) => act(async () => resolve(value)),
+    refuse: (message: string) => act(async () => reject(new Error(message))),
+  };
+}
+const included = () =>
+  within(view().getByRole("list", { name: "Sessions in this batch" }))
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector("button")?.getAttribute("aria-label"));
+const checked = () =>
+  part("Next batch")
+    .getAllByRole<HTMLInputElement>("checkbox", { name: /^Select (?!all)/ })
+    .flatMap((box) => (box.checked ? [box.getAttribute("aria-label")] : []));
+
+it("shows the starting batch at the press, in the place of the running one, and starts it once", async () => {
+  using fixture = setup();
+  const answer = delayed<undefined>();
+  fixture.startMergeBatch.mockReturnValue(answer.promise);
+  const held = { ...waiting("third")[0]!, held: true as const };
+  fixture.show({ sessions: [...waiting("first", "second"), held] });
+  await fixture.open();
+  const start = part("Next batch").getByRole("button", { name: "Check and merge all" });
+  act(() => {
+    start.click();
+    start.click();
+  });
+  const isStarting = () => {
+    expect(headline()).toBe("Starting a batch of 2 sessions");
+    expect(rowText()).toBe("Merge queueStarting 2");
+    expect(included()).toEqual(["first", "second"]);
+    for (const name of ["Merge now…", "Stop batch…"])
+      expect(part("Current batch").getByRole("button", { name })).toHaveProperty("disabled", true);
+  };
+  isStarting();
+  expect(part("Current batch").getByText(/elapsed$/)).toBeTruthy();
+  expect(part("Next batch").queryByRole("checkbox", { name: "Select first" })).toBeNull();
+  expect(part("Next batch").getByText("Held")).toBeTruthy();
+  const row = view().getByRole("button", { name: "first" });
+
+  // Cake accepted it, and its queue still shows the time before that. More work joins meanwhile.
+  await answer.accept(undefined);
+  isStarting();
+  fixture.show({ sessions: [...waiting("first", "second", "planner"), held] });
+  isStarting();
+  const next = part("Next batch").getByRole("button", { name: "Check and merge all next" });
+  expect(next).toHaveProperty("disabled", true);
+  expect(fixture.startMergeBatch.mock.calls).toEqual([[cake, undefined]]);
+
+  // One of them was not ready any more. What Cake says counts.
+  fixture.showBatches(record({ startedAt: Date.now() }));
+  fixture.show({
+    sessions: [...batch("first"), ...waiting("second", "planner"), held],
+    activity: "combining",
+  });
+  expect(headline()).toBe("Combining 1 session");
+  expect(included()).toEqual(["first"]);
+  expect(view().getByRole("button", { name: "first" })).toBe(row);
+  expect(part("Current batch").getByRole("button", { name: "Stop batch…" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(next).toHaveProperty("disabled", false);
+
+  // Nothing of the request is left once that batch is over.
+  fixture.show({ sessions: waiting("second") });
+  expect(headline()).toBe("1 session waits for you to start");
+});
+
+it("puts the work and the selection back with the reason if Cake refuses the start", async () => {
+  using fixture = setup();
+  const answer = delayed<undefined>();
+  fixture.startMergeBatch.mockReturnValueOnce(answer.promise);
+  fixture.show({ sessions: waiting("first", "second", "third") });
+  await fixture.open();
+  await fixture.user.click(part("Next batch").getByRole("checkbox", { name: "Select first" }));
+  await fixture.user.click(part("Next batch").getByRole("checkbox", { name: "Select third" }));
+  const press = () =>
+    fixture.user.click(
+      part("Next batch").getByRole("button", { name: "Check and merge 2 selected" }),
+    );
+  await press();
+  expect(included()).toEqual(["first", "third"]);
+  expect(checked()).toEqual([]);
+
+  await answer.refuse("Nothing started: look at the queue again.");
+  expect(headline()).toBe("3 sessions wait for you to start");
+  expect(view().queryByRole("list", { name: "Sessions in this batch" })).toBeNull();
+  expect(checked()).toEqual(["Select first", "Select third"]);
+  expect(fixture.root.toastStore.toasts).toMatchObject([
+    {
+      title: "Could not start the merge queue",
+      message: "Nothing started: look at the queue again.",
+    },
+  ]);
+  await press();
+  expect(headline()).toBe("Starting a batch of 2 sessions");
+  expect(fixture.startMergeBatch).toHaveBeenCalledTimes(2);
+});
+
+it("does not wait forever for a batch that Cake accepted and never began", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: waiting("first", "second") });
+  await fixture.open();
+  await fixture.user.click(part("Next batch").getByRole("checkbox", { name: "Select first" }));
+  vi.useFakeTimers({ now: Date.now() });
+  await act(async () =>
+    part("Next batch").getByRole("button", { name: "Check and merge 1 selected" }).click(),
+  );
+  act(() => vi.advanceTimersByTime(9_000));
+  expect(headline()).toBe("Starting a batch of 1 session");
+  act(() => vi.advanceTimersByTime(1_000));
+  expect(headline()).toBe("2 sessions wait for you to start");
+  expect(checked()).toEqual(["Select first"]);
+  expect(fixture.root.toastStore.toasts).toMatchObject([
+    { title: "The merge queue has not changed yet" },
+  ]);
+});
+
+it("shows a new stop that came before the batch was seen", async () => {
+  using fixture = setup();
+  const stop = (summary: string) => ({
+    sessions: waiting("first"),
+    problem: { summary, detail: "Nothing was merged.", merged: [], cause: "batch" as const },
+    stopped: "problem" as const,
+  });
+  fixture.show(stop("Check failed"));
+  await fixture.open();
+  await fixture.user.click(part("Problems").getByRole("button", { name: "Start again" }));
+  expect(headline()).toBe("Starting a batch of 1 session");
+  expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
+  fixture.show(stop("Check failed again"));
+  expect(headline()).toBe("Stopped");
+  expect(part("Problems").getByText("Check failed again")).toBeTruthy();
+});
+
+it("shows at the press what joins the next or the current batch, and what is held or stops", async () => {
+  using fixture = setup();
+  fixture.showBatches(checkOfFirst());
+  const queue = (...others: MergeQueue["sessions"]) =>
+    fixture.show({ sessions: [...batch("first"), ...others], activity: "checking" });
+  queue(...waiting("second", "third"));
+  await fixture.open();
+  const next = part("Next batch");
+  const rowOf = (name: string) =>
+    next.getByRole("checkbox", { name: `Select ${name}` }).closest("li")?.textContent;
+  const button = (name: string) => next.getByRole("button", { name });
+  const select = (name: string) =>
+    fixture.user.click(next.getByRole("checkbox", { name: `Select ${name}` }));
+
+  const start = delayed<undefined>();
+  fixture.startMergeBatch.mockReturnValueOnce(start.promise);
+  await select("second");
+  await fixture.user.click(button("Check and merge 1 selected next"));
+  expect(rowOf("second")).toContain("In the next batch");
+  expect(rowOf("third")).not.toContain("In the next batch");
+  expect(headline()).toBe("Checking 1 session");
+  expect(button("Check and merge all next")).toHaveProperty("disabled", true);
+  await start.refuse("Not now.");
+  expect(rowOf("second")).not.toContain("In the next batch");
+  expect(checked()).toEqual(["Select second"]);
+
+  const hold = delayed<undefined>();
+  fixture.holdMergeWork.mockReturnValueOnce(hold.promise);
+  await fixture.user.click(button("Hold"));
+  expect(rowOf("second")).toContain("Held");
+  await hold.accept(undefined);
+  // The queue does not show the hold yet, and the user changes that decision.
+  await select("second");
+  await fixture.user.click(button("Release"));
+  expect(rowOf("second")).not.toContain("Held");
+  expect(fixture.holdMergeWork.mock.calls.map(([, { held }]) => held)).toEqual([true, false]);
+
+  const add = delayed<Awaited<ReturnType<Commands["addToMergeBatch"]>>>();
+  fixture.addToMergeBatch.mockReturnValueOnce(add.promise);
+  await fixture.user.click(button("Add all to current batch"));
+  const dialog = within(screen.getByRole("dialog"));
+  await fixture.user.click(dialog.getByRole("button", { name: "Add and check again" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(rowOf("second")).toContain("Joins the current batch");
+  expect(rowOf("third")).toContain("Joins the current batch");
+  await add.accept({ batchId: "batch", notAdded: [{ sessionId: "third", reason: "Held" }] });
+  expect(rowOf("second")).toContain("Joins the current batch");
+  expect(rowOf("third")).not.toContain("Joins the current batch");
+
+  const stop = delayed<undefined>();
+  fixture.stopMergeBatch.mockReturnValueOnce(stop.promise);
+  const stopButton = () => part("Current batch").getByRole("button", { name: "Stop batch…" });
+  await fixture.user.click(stopButton());
+  await fixture.user.click(screen.getByRole("button", { name: "Stop batch" }));
+  expect(headline()).toBe("Stopping the batch");
+  expect(stopButton()).toHaveProperty("disabled", true);
+  await stop.refuse("Nothing was stopped.");
+  expect(headline()).toBe("Checking 1 session");
+  expect(stopButton()).toHaveProperty("disabled", false);
 });
 
 it("holds, releases and sends back what the user selected", async () => {
@@ -321,6 +526,11 @@ it("holds, releases and sends back what the user selected", async () => {
   await fixture.user.click(next.getByRole("checkbox", { name: "Select first" }));
   expect(button("Release")).toHaveProperty("disabled", true);
   await fixture.user.click(button("Hold"));
+  const held = (...ids: string[]) =>
+    waiting("first", "second").map((session) =>
+      ids.includes(session.sessionId) ? { ...session, held: true as const } : session,
+    );
+  fixture.show({ sessions: held("first", "second") });
   await fixture.user.click(next.getByRole("checkbox", { name: "Select second" }));
   expect(button("Hold")).toHaveProperty("disabled", true);
   expect(button("Check and merge all")).toHaveProperty("disabled", true);
@@ -331,6 +541,8 @@ it("holds, releases and sends back what the user selected", async () => {
   ]);
 
   // The user releases what Project Chat holds the same way.
+  fixture.show({ sessions: held() });
+  fixture.show({ sessions: held("second") });
   fixture.holdLanding({ sessionId: "second", reason: "Waiting for the full check of main" });
   expect(next.getByText("On hold: Waiting for the full check of main")).toBeTruthy();
   await fixture.user.click(next.getByRole("checkbox", { name: "Select second" }));

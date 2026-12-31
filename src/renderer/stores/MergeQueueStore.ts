@@ -1,6 +1,6 @@
 import { computed, observable, Store } from "r-state-tree";
 import { defaultProjectSettings } from "../../contracts/application/application-data";
-import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
+import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type { MergeNowResult, ReviewedSession } from "../../contracts/worktrees/merge-manager";
 import type { MergeQueueRestart } from "../../contracts/worktrees/merge-stop-text";
 import {
@@ -22,6 +22,13 @@ import {
   type MergeBatchField,
   type MergeBatchTexts,
 } from "../lib/merge-batch-settings";
+import {
+  isRequestShown,
+  standstillOf,
+  withRequest,
+  type MergeQueueRequest,
+  type RequestedMergeQueue,
+} from "../lib/merge-queue-requests";
 import { checkingSince, hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
 import { applyEarlierMergeCheckOutput } from "../reducers/MergeCheckLogReducer";
 import type { AutoMergeStore } from "./AutoMergeStore";
@@ -30,9 +37,12 @@ import { ClientContext } from "./context/ClientContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { ToastContext } from "./context/ToastContext";
 
-const emptyQueue: MergeQueue = { projectPaths: [], sessions: [] };
+const emptyQueue: RequestedMergeQueue = { projectPaths: [], sessions: [] };
+/** Cake shows what it accepted within a moment, unless something keeps it from looking. */
+const SHOWN_WITHIN_MS = 10_000;
 
-type Decision = "start" | "add" | "stop" | "hold" | "return" | "merge-now";
+/** What the user decides in a dialog, which stays open until Cake answers. */
+type Decision = "return" | "merge-now";
 const failureTitles = {
   start: "Could not start the merge queue",
   add: "Could not add this work",
@@ -40,11 +50,11 @@ const failureTitles = {
   hold: "Could not hold or release this work",
   return: "Could not send this work back",
   "merge-now": "Could not merge now",
-} satisfies Record<Decision, string>;
+} satisfies Record<Decision | MergeQueueRequest["kind"], string>;
 
 /**
  * One window's view of the merge queues. The backend owns every queue; this only joins what it
- * reports and keeps what the user is about to decide.
+ * reports with what the user asked for a moment ago, and keeps what the user is about to decide.
  */
 export class MergeQueueStore extends Store<{
   operations: WorktreeOperationCatalog;
@@ -56,6 +66,13 @@ export class MergeQueueStore extends Store<{
 }> {
   private readonly selected = observable(new Set<string>());
   private readonly pending = observable(new Set<Decision>());
+  /** What the backend's queues do not show yet. Each goes as soon as they do. */
+  private readonly requests = observable(
+    new Map<
+      string,
+      MergeQueueRequest & { readonly projectPath: string; readonly accepted?: boolean }
+    >(),
+  );
   /** Text of a project's fields for batches, from the first change until it is saved or dropped. */
   private readonly batchDrafts = observable(new Map<string, Partial<MergeBatchTexts>>());
   /** Work that the user is about to send back, with the note for it. */
@@ -90,6 +107,16 @@ export class MergeQueueStore extends Store<{
         this.mergingNow = undefined;
       },
     );
+    this.reaction(
+      () =>
+        [...this.requests].flatMap(([id, request]) => {
+          const queue = this.queueOf(request.projectPath);
+          return queue && !isRequestShown(queue, request) ? [] : [id];
+        }),
+      (shown) => {
+        for (const id of shown) this.requests.delete(id);
+      },
+    );
   }
 
   private project(projectPath: string) {
@@ -118,8 +145,16 @@ export class MergeQueueStore extends Store<{
     );
   }
 
-  queue(projectPath: string): MergeQueue {
-    return this.queueOf(projectPath) ?? emptyQueue;
+  /** The backend's queue, with what the user asked of it and it does not show yet. */
+  queue(projectPath: string): RequestedMergeQueue {
+    const queue = this.queueOf(projectPath);
+    if (!queue) return emptyQueue;
+    return [...this.requests.values()]
+      .filter(
+        (request) =>
+          queue.projectPaths.includes(request.projectPath) && !isRequestShown(queue, request),
+      )
+      .reduce<RequestedMergeQueue>(withRequest, queue);
   }
 
   /** What the queue does or waits for, with the time left until its next batch. */
@@ -332,14 +367,39 @@ export class MergeQueueStore extends Store<{
     return this.pending.has(decision);
   }
 
-  /** Without a selection, everything that waits and is not held. */
-  start(projectPath: string) {
-    const chosen = this.selection(projectPath).filter((session) => !session.held);
+  /** Whether the user has to wait before asking the same again. A second start would be another
+   * batch, so that waits until the first one shows. */
+  isAsked(projectPath: string, kind: MergeQueueRequest["kind"]) {
+    const projectPaths = this.projectPaths(projectPath);
+    return [...this.requests.values()].some(
+      (request) =>
+        request.kind === kind &&
+        projectPaths.includes(request.projectPath) &&
+        (kind === "start" || !request.accepted),
+    );
+  }
+
+  /** Without a selection, or with `everything`, all that waits and is not held. */
+  start(projectPath: string, everything = false) {
+    if (this.isAsked(projectPath, "start")) return undefined;
+    const queue = this.queue(projectPath);
+    const selection = this.selection(projectPath);
+    const chosen = everything ? [] : selection.filter((session) => !session.held);
     const sessions = chosen.flatMap(({ sessionId }) => this.reviewed(sessionId));
-    return this.decide("start", async (client) => {
-      await client.startMergeBatch(projectPath, chosen.length ? sessions : undefined);
-      this.selected.clear();
-    });
+    return this.ask(
+      projectPath,
+      {
+        kind: "start",
+        askedAt: Date.now(),
+        next: queue.activity !== undefined,
+        stopped: standstillOf(queue),
+        sessionIds: (chosen.length ? chosen : this.waiting(projectPath)).flatMap((session) =>
+          session.held || session.chosen || session.adding ? [] : [session.sessionId],
+        ),
+      },
+      (client) => client.startMergeBatch(projectPath, chosen.length ? sessions : undefined),
+      selection.map(({ sessionId }) => sessionId),
+    );
   }
 
   /** Whether batches start without the user or a merge manager. */
@@ -351,8 +411,8 @@ export class MergeQueueStore extends Store<{
 
   /** The running batch, while it can still take work. */
   private openBatch(projectPath: string) {
-    const { activity, stopping, mergingNow } = this.queue(projectPath);
-    return activity === "merging" || stopping || mergingNow
+    const { activity, starting, stopping, mergingNow } = this.queue(projectPath);
+    return activity === "merging" || starting !== undefined || stopping || mergingNow
       ? undefined
       : this.runningBatch(projectPath);
   }
@@ -373,7 +433,7 @@ export class MergeQueueStore extends Store<{
   }
 
   dropAdding() {
-    if (!this.isPending("add")) this.adding = undefined;
+    this.adding = undefined;
   }
 
   /** What joins the batch, and since when the check runs that starts again. Undefined once the batch
@@ -401,29 +461,49 @@ export class MergeQueueStore extends Store<{
   addToBatch(projectPath: string) {
     const { adding } = this;
     const review = this.addReview(projectPath);
-    if (!adding || !review) return undefined;
-    return this.decide("add", async (client) => {
-      await client.addToMergeBatch(projectPath, {
-        batchId: adding.batchId,
-        sessions: review.sessions,
-      });
-      this.select(
-        review.sessions.map(({ sessionId }) => sessionId),
-        false,
-      );
-      this.adding = undefined;
-    });
+    if (!adding || !review || this.isAsked(projectPath, "add")) return undefined;
+    const sessionIds = review.sessions.map(({ sessionId }) => sessionId);
+    this.adding = undefined;
+    return this.ask(
+      projectPath,
+      { kind: "add", sessionIds },
+      async (client) => {
+        const { notAdded } = await client.addToMergeBatch(projectPath, {
+          batchId: adding.batchId,
+          sessions: review.sessions,
+        });
+        return notAdded.map(({ sessionId }) => sessionId);
+      },
+      sessionIds,
+      // The user can try the same again.
+      () => {
+        if (this.shownProject === projectPath) this.adding ??= adding;
+      },
+    );
   }
 
   stop(projectPath: string) {
-    return this.decide("stop", (client) => client.stopMergeBatch(projectPath));
+    if (this.isAsked(projectPath, "stop")) return undefined;
+    return this.ask(projectPath, { kind: "stop", sessionIds: [] }, (client) =>
+      client.stopMergeBatch(projectPath),
+    );
   }
 
   hold(projectPath: string, sessionIds: readonly string[], held: boolean) {
-    return this.decide("hold", async (client) => {
-      await client.holdMergeWork(projectPath, { sessionIds, held });
-      this.select(sessionIds, false);
-    });
+    if (this.isAsked(projectPath, "hold")) return undefined;
+    // The last decision about a session counts.
+    for (const [id, request] of this.requests)
+      if (request.kind === "hold")
+        this.requests.set(id, {
+          ...request,
+          sessionIds: request.sessionIds.filter((sessionId) => !sessionIds.includes(sessionId)),
+        });
+    return this.ask(
+      projectPath,
+      { kind: "hold", held, sessionIds },
+      (client) => client.holdMergeWork(projectPath, { sessionIds, held }),
+      sessionIds,
+    );
   }
 
   askToMergeNow(work: NonNullable<MergeQueueStore["mergingNow"]>["work"]) {
@@ -525,6 +605,50 @@ export class MergeQueueStore extends Store<{
   private reviewed(sessionId: string) {
     const request = this.request(sessionId);
     return request ? [{ sessionId, commit: request.commit }] : [];
+  }
+
+  /**
+   * Shows what the user asked for at once, until the backend's queue shows it. If Cake refuses, the
+   * queue is as before, with the user's selection. `run` can return sessions that were left out.
+   */
+  private async ask(
+    projectPath: string,
+    request: MergeQueueRequest,
+    run: (client: Client["managedWorktrees"]) => Promise<readonly string[] | void>,
+    decided: readonly string[] = [],
+    onRefusal?: () => void,
+  ) {
+    if (this.signal.aborted) return;
+    const id = crypto.randomUUID();
+    const selected = decided.filter((sessionId) => this.selected.has(sessionId));
+    const takeBack = (title: string, error: unknown) => {
+      this.requests.delete(id);
+      if (this.shownProject === projectPath) this.select(selected, true);
+      this.fail(title, error);
+    };
+    this.requests.set(id, { ...request, projectPath });
+    this.select(selected, false);
+    try {
+      const leftOut = (await run(this.client())) ?? [];
+      const current = this.requests.get(id);
+      if (this.signal.aborted || !current) return;
+      this.requests.set(id, {
+        ...current,
+        accepted: true,
+        sessionIds: current.sessionIds.filter((sessionId) => !leftOut.includes(sessionId)),
+      });
+      setTimeout(() => {
+        if (!this.signal.aborted && this.requests.has(id))
+          takeBack(
+            "The merge queue has not changed yet",
+            "Cake accepted this, but the queue does not show it. Look at the queue again before you repeat it.",
+          );
+      }, SHOWN_WITHIN_MS);
+    } catch (error) {
+      if (this.signal.aborted) return;
+      takeBack(failureTitles[request.kind], error);
+      onRefusal?.();
+    }
   }
 
   private async decide(

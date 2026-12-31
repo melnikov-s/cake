@@ -5,6 +5,7 @@ import type { VisualCaptureScenario } from "./scenarios";
 const headlines: Record<string, string | RegExp> = {
   waiting: "Waiting for 2 working sessions",
   selected: "3 sessions wait for you to start",
+  starting: "3 sessions wait for you to start",
   checking: "Checking 2 sessions",
   "add-all": "Checking 2 sessions",
   "add-selected": "Checking 2 sessions",
@@ -69,6 +70,12 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
       if (state === "selected")
         for (const title of ["Sign in with a passkey", "Show plan usage in the sidebar"])
           await queue.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
+      if (state === "starting") {
+        await queue.getByRole("button", { name: "Check and merge all", exact: true }).click();
+        await expect(queue.getByRole("heading", { level: 1 })).toHaveText(
+          "Starting a batch of 3 sessions",
+        );
+      }
       if (state.startsWith("add-")) {
         const next = queue.getByRole("region", { name: "Next batch", exact: true });
         if (state !== "add-all")

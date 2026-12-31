@@ -17,7 +17,7 @@ import type { CakePaths } from "../config/CakePaths";
 import * as scheduledMessages from "../domain/scheduled-messages/scheduledMessages";
 import * as autoMerge from "../domain/worktrees/autoMerge";
 import * as managedWorktrees from "../domain/worktrees/managedWorktrees";
-import * as mergeQueue from "../domain/worktrees/mergeQueue";
+import * as mergeQueueWorker from "../domain/worktrees/mergeQueueWorker";
 import * as delegatedStalls from "../domain/session-families/delegatedStalls";
 import * as delegatedCompletionReviews from "../domain/worktrees/delegatedCompletionReviews";
 import * as sessionFamilies from "../domain/session-families/sessionFamilies";
@@ -558,11 +558,7 @@ export const makeBackendLive = <HostServices, HostError>(
         Effect.repeat(Schedule.spaced("1 second")),
         Effect.forkScoped,
       );
-      yield* mergeQueue.runPass().pipe(
-        Effect.catch((error) => Effect.logError("Merge queue pass failed", error)),
-        Effect.repeat(Schedule.spaced("1 second")),
-        Effect.forkScoped,
-      );
+      yield* mergeQueueWorker.run.pipe(Effect.forkScoped);
       yield* delegatedCompletionReviews.makeReconciler().pipe(
         Effect.catch((error) => Effect.logError("Delegated completion review pass failed", error)),
         Effect.repeat(Schedule.spaced("1 second")),

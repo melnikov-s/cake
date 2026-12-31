@@ -77,6 +77,29 @@ it("runs what the user selects during a batch as the next one, with the time of 
   expect(project.subjects()).toEqual(["Work of gamma", "Work of alpha", "Base"]);
 });
 
+it("shows what the next batch takes when the user starts everything during a batch", async () => {
+  const project = setup();
+  project.hold();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      yield* cake.join("gamma", { "gamma.txt": "gamma\n" });
+      yield* cake.user.hold(["gamma"], true);
+      yield* cake.startNow;
+      expect((yield* cake.pass)?.sessions).toEqual([
+        { sessionId: "alpha", inBatch: true },
+        { sessionId: "beta", inBatch: false, chosen: true },
+        { sessionId: "gamma", inBatch: false, held: true },
+      ]);
+      project.release();
+      yield* cake.until((item) => item?.sessions.length === 1 && item.activity === undefined);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+});
+
 it("keeps held work out of batches, also a running one and after a restart, until it is released", async () => {
   const project = setup();
   project.hold();

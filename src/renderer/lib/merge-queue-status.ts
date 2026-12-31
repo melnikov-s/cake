@@ -7,6 +7,7 @@ import {
 import { managerGoneProblem, mergeStopText } from "../../contracts/worktrees/merge-stop-text";
 import { batchDeadlineLabel, workingSessionsLabel } from "../../utils/next-merge-batch";
 import type { Project } from "../models/Project";
+import type { RequestedMergeQueue } from "./merge-queue-requests";
 import { landingHoldLabel } from "./session-wait";
 
 export type MergeQueueActivity = NonNullable<MergeQueue["activity"]>;
@@ -88,7 +89,7 @@ export const holdReasonsLabel = (reasons: readonly string[]) =>
 
 /** What a queue does, or what its next batch waits for. */
 export function mergeQueueState(
-  queue: MergeQueue,
+  queue: RequestedMergeQueue,
   {
     start,
     manager,
@@ -112,6 +113,12 @@ export function mergeQueueState(
   const facts = [...(waiting ? [`${countOf(waiting, "session")} waiting`] : []), ...heldFacts];
   const withHeld = (text: string) => [text, ...heldFacts].join(" · ");
   if (queue.stopping) return { title: "Stopping the batch", short: "Stopping", facts };
+  if (queue.starting !== undefined)
+    return {
+      title: `Starting a batch of ${countOf(inBatch, "session")}`,
+      short: `Starting ${inBatch}`,
+      facts,
+    };
   if (queue.activity) {
     const activity = mergeQueueActivityLabels[queue.activity];
     return {

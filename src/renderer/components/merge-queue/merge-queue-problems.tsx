@@ -69,14 +69,8 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={nobodyWaits || store.isPending("start")}
-                onClick={() => {
-                  store.select(
-                    store.selection(projectPath).map(({ sessionId }) => sessionId),
-                    false,
-                  );
-                  void store.start(projectPath);
-                }}
+                disabled={nobodyWaits || store.isAsked(projectPath, "start")}
+                onClick={() => void store.start(projectPath, true)}
               >
                 Start again
               </Button>

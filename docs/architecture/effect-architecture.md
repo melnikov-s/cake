@@ -989,7 +989,9 @@ the moved target like after any other merge.
 
 `mergeQueue.runPass` counts live working sessions that could still join each automatic queue,
 excluding user-input waits, holds, the fast track and existing readiness. It uses the session's own
-activity, not research or side chats on its behalf. The one-second pass sees the last worker stop
+activity, not research or side chats on its behalf. [`mergeQueueWorker`](../../src/domain/worktrees/mergeQueueWorker.ts)
+runs a pass every second, and at once after somebody starts, adds to or stops a batch or a batch goes a
+step further, so a start does not wait for the next second. The one-second pass sees the last worker stop
 even with no new declaration. [`nextBatchStart`](../../src/domain/worktrees/mergeBatchTiming.ts)
 starts ready work immediately then, or at the first applicable trigger or deadline while workers
 remain. The deadline runs from the oldest eligible non-stopped declaration's `queuedAt`, so it

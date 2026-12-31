@@ -358,6 +358,11 @@ const adding: Scene = {
   ],
 };
 const fastTrack: Scene = { ...collecting, fastTracks: ["retry"] };
+const manual: Scene = {
+  ...collecting,
+  automatic: false,
+  queue: { sessions: collecting.queue!.sessions },
+};
 const scenes: Record<string, Scene> = {
   "fast-track-menu": fastTrack,
   "fast-track-confirm": fastTrack,
@@ -411,11 +416,8 @@ const scenes: Record<string, Scene> = {
   "add-all": adding,
   "add-selected": adding,
   "add-confirm": adding,
-  selected: {
-    ...collecting,
-    automatic: false,
-    queue: { sessions: collecting.queue!.sessions },
-  },
+  selected: manual,
+  starting: manual,
   settings: collecting,
   "queue-settings": collecting,
   history: { automatic: true, batches: earlier },
@@ -779,7 +781,11 @@ const fixture = createRendererStoreFixture({
   client: {
     // The desktop app shows this menu natively, which no page can draw.
     electron: browserMenus(menus),
-    managedWorktrees: { setFastTrack: async () => ({ outcome: "confirm", inBatch: false }) },
+    managedWorktrees: {
+      setFastTrack: async () => ({ outcome: "confirm", inBatch: false }),
+      // Cake has not answered yet.
+      startMergeBatch: () => new Promise(() => undefined),
+    },
   },
   browserHost: query.has("browser"),
   projects: [

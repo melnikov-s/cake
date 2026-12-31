@@ -26,7 +26,6 @@ export const MergeQueueAddDialog = observer(function MergeQueueAddDialog({
   const store = root.mergeQueueStore;
   if (!store.adding) return null;
   const review = store.addReview(projectPath);
-  const adding = store.isPending("add");
   const restarts = review && !review.repairing && review.check !== "none";
   return (
     <DialogBackdrop
@@ -69,15 +68,11 @@ export const MergeQueueAddDialog = observer(function MergeQueueAddDialog({
           </div>
         )}
         <DialogFooter>
-          <Button variant="ghost" disabled={adding} onClick={() => store.dropAdding()}>
+          <Button variant="ghost" onClick={() => store.dropAdding()}>
             {review ? "Cancel" : "Close"}
           </Button>
           {review && (
-            <Button
-              disabled={adding}
-              aria-busy={adding}
-              onClick={() => void store.addToBatch(projectPath)}
-            >
+            <Button onClick={() => void store.addToBatch(projectPath)}>
               {restarts ? "Add and check again" : "Add to batch"}
             </Button>
           )}

@@ -111,6 +111,9 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
   const left = useTimeLeft(queue.startsAt);
   const { title, facts, countsDown } = store.state(projectPath, left);
   const members = queue.sessions.filter((session) => session.inBatch);
+  // The place for what the record brings is there from the start.
+  const starting = queue.starting !== undefined;
+  const startedAt = queue.starting ?? batch?.startedAt;
   const repairing = queue.activity === "repairing";
   const agentId = queue.agentSessionId ?? batch?.agent?.sessionId;
   const agent = store.workers(projectPath).find((worker) => worker.sessionId === agentId);
@@ -148,9 +151,9 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
               {title}
             </span>
           </h1>
-          {batch && !current.length && !repairing && (
+          {startedAt !== undefined && !current.length && !repairing && (
             <span className="text-sm text-foreground/80">
-              <Elapsed start={batch.startedAt} />
+              <Elapsed start={startedAt} />
             </span>
           )}
           {!queue.activity && facts.length > 0 && (
@@ -162,20 +165,20 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
         </div>
         {queue.activity && (
           <div className="flex flex-wrap items-center gap-2">
-            {batch && (
+            {(batch || starting) && (
               <Button
                 size="sm"
                 variant="outline"
                 // It asks again if something keeps the merge waiting.
-                disabled={queue.stopping || (queue.mergingNow && !queue.problem)}
-                onClick={() => store.askToMergeNow({ batchId: batch.id })}
+                disabled={starting || queue.stopping || (queue.mergingNow && !queue.problem)}
+                onClick={() => batch && store.askToMergeNow({ batchId: batch.id })}
               >
                 Merge now…
               </Button>
             )}
             <StopBatch
               key={batch?.id}
-              disabled={!!queue.stopping || store.isPending("stop")}
+              disabled={starting || !!queue.stopping}
               stop={() => void store.stop(projectPath)}
             />
           </div>
