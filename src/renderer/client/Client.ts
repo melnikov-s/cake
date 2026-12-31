@@ -153,7 +153,7 @@ export type SpeechOutputCommands = CommandGroup<CakeIpcClientService["speechOutp
 };
 
 /** Voice mode of a device that has only the microphone and the speaker. */
-export type VoiceModeCommands = CommandGroup<CakeIpcClientService["voiceMode"]> & {
+type VoiceModeCommands = CommandGroup<CakeIpcClientService["voiceMode"]> & {
   /** Speaks one phrase. After a lost connection it goes on where it was. */
   speak(
     text: string,

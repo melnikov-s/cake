@@ -34,7 +34,7 @@ export interface OpenHearing extends MicrophoneCapture {
   /** Closes the microphone. Returns the sound that arrived and that `audio` did not get. */
   takeUnheard(): readonly HeardSound[];
 }
-export interface HearingRequest {
+interface HearingRequest {
   readonly utteranceId: string;
   /** What is new since the last request for this utterance. */
   readonly sound: readonly HeardSound[];
