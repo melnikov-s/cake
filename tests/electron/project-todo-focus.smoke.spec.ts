@@ -122,11 +122,14 @@ for (const reducedMotion of [false, true]) {
         });
       });
       // Task 0 is the oldest row, below the virtualized fold; scroll to it with the wheel.
-      await pane.hover();
-      await expect(async () => {
-        await page.mouse.wheel(0, 800);
-        await expect(action(0)).toBeInViewport({ timeout: 250 });
-      }).toPass({ timeout: 10_000 });
+      const revealOldest = async () => {
+        await pane.hover();
+        await expect(async () => {
+          await page.mouse.wheel(0, 800);
+          await expect(action(0)).toBeInViewport({ timeout: 250 });
+        }).toPass({ timeout: 10_000 });
+      };
+      await revealOldest();
       expect(await pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(200);
       await action(0).click();
       await expect(
@@ -168,7 +171,8 @@ for (const reducedMotion of [false, true]) {
         category("Needs attention").getByRole("button", { name: "Task 31", exact: true }),
       ).toBeFocused();
       await expect(category("Needs attention").getByText("Review these findings")).toBeVisible();
-      // Keep a different row focused while updating attention and filtering.
+      // Clearing Task 31 restored the top of the virtualized list.
+      await revealOldest();
       await action(0).click();
       // Unrelated attention updates preserve scroll and the active composer, not the last focused row.
       await composer.fill("Keep this draft");

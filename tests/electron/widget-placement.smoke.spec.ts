@@ -6,7 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import { openSession } from "./fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "./fixtures/inline-widget";
-import { captureWidgetWindow } from "./fixtures/widget-pointer";
+import { captureWidgetWindow, keepWidgetFramesPainting } from "./fixtures/widget-pointer";
 import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -78,22 +78,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
       });
       try {
         const page = await app.firstWindow();
-        if (process.platform === "linux") {
-          // Chromium throttles undrawn native surfaces to one frame per second on X11.
-          // Consume tiny frames until this page closes, without mapping the window or
-          // dropping any of the real mouse moves that exercise dragging and resizing.
-          const cdp = await page.context().newCDPSession(page);
-          cdp.on("Page.screencastFrame", ({ sessionId }) => {
-            // The application can close while the final acknowledgment is in flight.
-            void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-          });
-          await cdp.send("Page.startScreencast", {
-            format: "jpeg",
-            maxWidth: 16,
-            maxHeight: 16,
-            quality: 1,
-          });
-        }
+        await keepWidgetFramesPainting(page);
         await app.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 1100),
         );

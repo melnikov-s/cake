@@ -54,6 +54,8 @@ export const macOnlySpecs = specs([
   "screen-capture",
   "widget-speech",
   // The fixture opens a real editor using the local Homebrew installation.
+  "changeset-branch-point-diff",
+  "document-links",
   "file-link",
   "layout-navigation",
   "remote-vscode",

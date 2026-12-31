@@ -558,10 +558,12 @@ test("shared model and session reference pickers preserve composer input and foc
     await selectInDraft("Use old now", 4, 7);
     await page.keyboard.press("Shift+Digit3");
     await expect(preview).toBeVisible();
-    await expect(composer).toHaveValue("Use # now");
+    // A sent reference can leave the rich editor mounted after reload. Both
+    // editors expose the canonical draft, but only a textarea supports toHaveValue.
+    await expect.poll(composerValue).toBe("Use # now");
     await pressPreviewControl(preview.getByText("Fixture preset", { exact: true }));
     await expect(reference.getByRole("button", { name: /Fixture preset/ })).toBeFocused();
-    await expect(composer).toHaveValue("Use old now");
+    await expect.poll(composerValue).toBe("Use old now");
     await page.mouse.up();
     await expect(reference).toBeHidden();
     await expect(chip).toContainText("Fixture preset");

@@ -193,7 +193,16 @@ test("capture completion reveals and focuses the Project Chat attachment destina
       return overlay;
     };
     let overlay = await openCapture();
-    await overlay.getByRole("button", { name: "Cancel", exact: true }).click();
+    await Promise.all([
+      overlay.waitForEvent("close"),
+      overlay
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click()
+        .catch((error: unknown) => {
+          // The native overlay can close before Playwright receives the click result.
+          if (!overlay.isClosed()) throw error;
+        }),
+    ]);
     await expect(inspection).toBeVisible();
     overlay = await openCapture();
     await expect(

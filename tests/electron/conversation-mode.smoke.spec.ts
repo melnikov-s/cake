@@ -56,6 +56,7 @@ async function launch({
     mkdir(join(cakeHome, "state"), { recursive: true }),
   ]);
   const responses: ServerResponse[] = [];
+  const sentMessages: string[] = [];
   const utilityRequests: string[] = [];
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -71,6 +72,11 @@ async function launch({
     }
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.flushHeaders();
+    if (holdFirstRecognition) {
+      // The provider receives the user's words followed by a voice-mode reminder.
+      const last = JSON.parse(body).messages.at(-1);
+      sentMessages.push(last.content[0].text.split("\n<system-reminder>")[0].trimEnd());
+    }
     responses.push(response);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -126,13 +132,17 @@ process.stdout.write(JSON.stringify({ready:true})+'\\n');
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const request = JSON.parse(line);
   if (request.operation === 'detectSpeech') {
-    const pcm = Buffer.from(request.pcm, 'base64'); let voiced = 0;
-    for (let offset = 0; offset < pcm.length; offset += 4) if (Math.abs(pcm.readFloatLE(offset)) >= 0.015) voiced++;
+    const pcm = Buffer.from(request.pcm, 'base64'); let voiced = 0, peak = 0;
+    for (let offset = 0; offset < pcm.length; offset += 4) {
+      const amplitude = Math.abs(pcm.readFloatLE(offset));
+      if (amplitude >= 0.015) voiced++;
+      peak = Math.max(peak, amplitude);
+    }
     const probability = voiced > pcm.length / 8 ? ${JSON.stringify(detectionProbability)} : 0.01;
     const thresholds = request.thresholds ?? { start: 0.6, continuation: 0.4 };
     const speech = probability >= (speaking.get(request.captureId) ? thresholds.continuation : thresholds.start);
     speaking.set(request.captureId, speech);
-    fs.appendFileSync(${JSON.stringify(detectionRequests)}, JSON.stringify({thresholds: request.thresholds, speech}) + '\\n');
+    fs.appendFileSync(${JSON.stringify(detectionRequests)}, JSON.stringify({thresholds: request.thresholds, speech, peak}) + '\\n');
     process.stdout.write(JSON.stringify({ speech }) + '\\n');
     return;
   }
@@ -355,6 +365,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     application,
     page,
     responses,
+    sentMessages,
     utilityRequests,
     configure,
     userData,
@@ -854,61 +865,88 @@ test("conversation controls enter, mute and exit with real capture and streaming
   }
 });
 
-test("unmute captures new speech while stale native recognition drains", async () => {
-  const f = await launch({
-    holdFirstRecognition: true,
-    recognitionTexts: ["Discarded old speech", "Speech after unmute"],
+for (const release of ["while muted", "after unmute"] as const) {
+  test(`unmute keeps both parts of a voice message when recognition finishes ${release}`, async () => {
+    const before = "Please check the kitchen";
+    const after = "and the lamp";
+    const f = await launch({
+      holdFirstRecognition: true,
+      onlyTestFrames: true,
+      recognitionTexts: [before, after],
+    });
+    const diagnostics: string[] = [];
+    f.page.on("console", (message) => {
+      if (message.text().startsWith("[cake.voice]")) diagnostics.push(message.text());
+    });
+    const capture = () =>
+      f.page.evaluate(() => {
+        const fixture = Reflect.get(globalThis, "conversationAudioFixture") as {
+          processors: AudioWorkletNode[];
+          tracks: MediaStreamTrack[];
+        };
+        return {
+          processors: fixture.processors.length,
+          live: fixture.tracks.filter((track) => track.readyState === "live").length,
+        };
+      });
+    try {
+      await f.configure();
+      await f.page.getByRole("button", { name: "Enter voice mode" }).click();
+      const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
+      const mute = f.page.getByRole("button", { name: "Mute input", exact: true });
+      await expect(mute).toBeVisible();
+      await f.frames([[0.1, 8]]);
+      await expect
+        .poll(async () => (await readFile(f.recognitionRequests, "utf8")).trim().length)
+        .toBeGreaterThan(0);
+      await mute.click();
+      await expect.poll(capture).toEqual({ processors: 1, live: 0 });
+      // Even queued audio from the stopped worklet must not reach speech detection.
+      await f.frames([
+        [0.75, 8],
+        [0, 33],
+      ]);
+      if (release === "while muted") {
+        await f.releaseRecognition();
+        await expect(composer).toHaveValue(before);
+        await expect(f.page.getByRole("button", { name: "Cancel automatic send" })).toHaveCount(0);
+      }
+      expect(f.responses).toHaveLength(0);
+      await f.page.getByRole("button", { name: "Unmute input", exact: true }).click();
+      // Reopening the microphone must not be queued behind outstanding recognition.
+      await expect.poll(capture).toEqual({ processors: 2, live: 1 });
+      await f.frames([[0.1, 8]]);
+      if (release === "after unmute") await f.releaseRecognition();
+      const message = `${before} ${after}`;
+      await expect(composer).toHaveValue(message);
+      expect(f.responses).toHaveLength(0);
+      await f.frames([[0, 33]]);
+      await expect.poll(() => f.responses.length).toBe(1);
+      await expect(composer).toHaveValue("");
+      expect(f.sentMessages).toEqual([message]);
+      const peaks = (await readFile(f.detectionRequests, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).peak);
+      expect(Math.max(...peaks)).toBeCloseTo(0.1);
+      expect((await readFile(f.modelStarts, "utf8")).trim().split("\n")).toHaveLength(1);
+      expect(diagnostics.filter((entry) => entry.includes('"event":"capture-ready"'))).toHaveLength(
+        2,
+      );
+      expect(diagnostics.some((entry) => entry.includes('"event":"input-audio"'))).toBe(true);
+      expect(diagnostics.some((entry) => entry.includes('"event":"input-speech"'))).toBe(true);
+      const completed = diagnostics.filter((entry) =>
+        entry.includes('"event":"recognition-complete"'),
+      );
+      expect(completed.length).toBeGreaterThanOrEqual(2);
+      for (const entry of completed) expect(entry).toContain('"state":"current"');
+      expect(diagnostics.join("\n")).not.toContain(before);
+      expect(diagnostics.join("\n")).not.toContain(after);
+    } finally {
+      await f.close();
+    }
   });
-  const diagnostics: string[] = [];
-  f.page.on("console", (message) => {
-    if (message.text().startsWith("[cake.voice]")) diagnostics.push(message.text());
-  });
-  try {
-    await f.configure();
-    await f.page.getByRole("button", { name: "Enter voice mode" }).click();
-    await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
-    await f.frames([[0.1, 8]]);
-    await expect
-      .poll(async () => (await readFile(f.recognitionRequests, "utf8")).trim().length)
-      .toBeGreaterThan(0);
-    await f.page.getByRole("button", { name: "Mute input", exact: true }).click();
-    await f.page.getByRole("button", { name: "Unmute input", exact: true }).click();
-    // The recognizer is deliberately still busy. Reopening the microphone must
-    // not wait behind it, otherwise the first words after unmute are lost.
-    await expect
-      .poll(() =>
-        f.page.evaluate(() => {
-          const fixture = Reflect.get(globalThis, "conversationAudioFixture") as {
-            processors: AudioWorkletNode[];
-            tracks: MediaStreamTrack[];
-          };
-          return {
-            processors: fixture.processors.length,
-            live: fixture.tracks.filter((track) => track.readyState === "live").length,
-          };
-        }),
-      )
-      .toEqual({ processors: 2, live: 1 });
-    await f.frames([[0.1, 8]]);
-    await f.releaseRecognition();
-    const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
-    await expect(composer).toHaveValue("Speech after unmute");
-    await f.frames([[0, 33]]);
-    await expect.poll(() => f.responses.length).toBe(1);
-    await expect(composer).toHaveValue("");
-    expect((await readFile(f.modelStarts, "utf8")).trim().split("\n")).toHaveLength(1);
-    expect(diagnostics.filter((entry) => entry.includes('"event":"capture-ready"'))).toHaveLength(
-      2,
-    );
-    expect(diagnostics.some((entry) => entry.includes('"event":"input-audio"'))).toBe(true);
-    expect(diagnostics.some((entry) => entry.includes('"event":"input-speech"'))).toBe(true);
-    expect(diagnostics.some((entry) => entry.includes('"state":"discarded"'))).toBe(true);
-    expect(diagnostics.join("\n")).not.toContain("Discarded old speech");
-    expect(diagnostics.join("\n")).not.toContain("Speech after unmute");
-  } finally {
-    await f.close();
-  }
-});
+}
 
 test("a fast reply reuses the ready output context and produces copyable voice diagnostics", async () => {
   const f = await launch();

@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { clickInFrame } from "./fixtures/widget-pointer";
+import { clickInFrame, keepWidgetFramesPainting } from "./fixtures/widget-pointer";
 import { expect, test } from "@playwright/test";
 import { Effect, Exit, Scope } from "effect";
 import { connectClient } from "../integration/fixtures/network-client";
@@ -259,6 +259,7 @@ export default function RemoteWidget() {
     });
     try {
       const page = await application.firstWindow();
+      await keepWidgetFramesPainting(page);
       await expect(page.getByText(`Remote: ${url}`, { exact: true })).toBeVisible({
         timeout: 20_000,
       });
@@ -275,6 +276,8 @@ export default function RemoteWidget() {
       await page.evaluate((widget) => {
         const frame = document.createElement("iframe");
         frame.title = "Remote widget smoke";
+        // A frame appended below the full-height shell never paints on hidden X11.
+        frame.style.cssText = "position:fixed;top:64px;left:80px;z-index:1";
         frame.sandbox.add("allow-scripts");
         frame.src = widget.url;
         document.body.append(frame);

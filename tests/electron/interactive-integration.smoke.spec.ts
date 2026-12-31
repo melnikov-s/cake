@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, keepWidgetFramesPainting } from "./fixtures/widget-pointer";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { pi, piReply } from "../fixtures/integration-acceptance";
 import { startFixtureModelServer, writeFixtureModels } from "./fixtures/fixture-model";
@@ -55,6 +56,7 @@ test("an integration session asks questions, shows HTML and builds a widget with
     await app?.close();
     await whileClosed?.();
     app = await electron.launch({
+      framePointer: true,
       args: [repository],
       cwd: repository,
       env: {
@@ -68,6 +70,7 @@ test("an integration session asks questions, shows HTML and builds a widget with
       },
     });
     const page = await app.firstWindow();
+    await keepWidgetFramesPainting(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     return page;
   };
@@ -133,7 +136,7 @@ test("an integration session asks questions, shows HTML and builds a widget with
     });
     const count = () => widget().contentFrame().locator("#count");
     await expect(count()).toHaveText("Count 3");
-    await widget().contentFrame().getByRole("button", { name: "Add one" }).click();
+    await clickInFrame(widget().contentFrame().getByRole("button", { name: "Add one" }));
     await expect(count()).toHaveText("Count 4");
     // The agent's own check of the unpublished widget stays inside its collapsed work.
     await expect(

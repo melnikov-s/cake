@@ -108,13 +108,17 @@ it("distributes the regular Electron files once across Linux shards, except thos
     "session-switching.performance",
     "transcript-follow.smoke",
   ].map(spec);
-  const mac = spec("keep-awake.smoke");
+  // Document navigation and branch diffs inspect real Monaco content. Like
+  // keep-awake, they must stay covered even without the prerequisite on Linux.
+  const mac = ["keep-awake.smoke", "document-links.smoke", "changeset-branch-point-diff.smoke"].map(
+    spec,
+  );
   const separate = [
     "screen-capture-native-mode.smoke",
     "user-performance",
     "session-churn.performance",
   ].map(spec);
-  commit(Object.fromEntries([...regular, mac, ...separate].map((file) => [file, ""])));
+  commit(Object.fromEntries([...regular, ...mac, ...separate].map((file) => [file, ""])));
   const list = (...args: string[]) =>
     execFileSync("node", ["scripts/merge-check.ts", "e2e", "--all", "--list", ...args], {
       cwd: root,
@@ -124,13 +128,13 @@ it("distributes the regular Electron files once across Linux shards, except thos
       .split("\n")
       .filter((line) => line.startsWith("  tests/"))
       .map((line) => line.trim());
-  expect(list().sort()).toEqual([...regular, mac].sort());
+  expect(list().sort()).toEqual([...regular, ...mac].sort());
   const first = list("--shard", "1/2");
   const second = list("--shard", "2/2");
   expect(first.length).toBeGreaterThan(0);
   expect(second.length).toBeGreaterThan(0);
   expect([...first, ...second].sort()).toEqual(regular.sort());
-  expect(list("--macos").sort()).toEqual([mac, spec("transcript-follow.smoke")].sort());
+  expect(list("--macos").sort()).toEqual([...mac, spec("transcript-follow.smoke")].sort());
 });
 
 it("names every failed test file, and runs only those again", () => {

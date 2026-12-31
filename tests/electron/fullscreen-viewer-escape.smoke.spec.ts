@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, keepWidgetFramesPainting } from "./fixtures/widget-pointer";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -17,6 +18,7 @@ async function openFixture(scenario: "relative-chat-images" | "inline-artifact")
   try {
     await findVisualCaptureScenario(scenario)!.seed(paths, "light");
     const app = await electron.launch({
+      framePointer: scenario === "inline-artifact",
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -80,6 +82,7 @@ test("Escape closes a fullscreen image after its menu, restores focus, and allow
 test("Escape from a focused widget iframe returns to the artifact pane without resetting the preview", async ({}, testInfo) => {
   await using fixture = await openFixture("inline-artifact");
   const page = await fixture.app.firstWindow();
+  await keepWidgetFramesPainting(page);
   await page.getByRole("button", { name: "Search sessions", exact: true }).click();
   const session = page
     .getByRole("dialog", { name: "Search sessions", exact: true })
@@ -93,7 +96,7 @@ test("Escape from a focused widget iframe returns to the artifact pane without r
   const opener = pane.getByRole("button", { name: "View Inline visualization fullscreen" });
   const inlineFrame = pane.locator("iframe");
   const inlineDetail = inlineFrame.contentFrame().getByRole("button", { name: "Explore detail" });
-  await inlineDetail.click();
+  await clickInFrame(inlineDetail);
   await opener.press("Enter");
   const viewer = page.getByRole("dialog", { name: "Inline visualization", exact: true });
   const iframe = viewer.locator("iframe");

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { pointInFrame, keepWidgetFramesPainting } from "./fixtures/widget-pointer";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { type Sketch, sketchWidget } from "../fixtures/sketch-widget";
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
@@ -30,6 +31,7 @@ async function startCake() {
     asked(`cake://artifact/${lineageId}\n\n![Live sketch](cake://artifact/${lineageId})`, 1),
   ]);
   const app = await electron.launch({
+    framePointer: true,
     args: [repositoryRoot],
     cwd: repositoryRoot,
     env: {
@@ -79,6 +81,7 @@ test("an artifact in its own window takes a pen and stays in step with the chat"
   test.setTimeout(120_000);
   await using cake = await startCake();
   const { app, page, invoke } = cake;
+  await keepWidgetFramesPainting(page);
   await mkdir(pictures, { recursive: true });
   const state = () => invoke("artifacts.state.read", { lineageId });
   const windows = () =>
@@ -125,6 +128,7 @@ test("an artifact in its own window takes a pen and stays in step with the chat"
   const opening = app.waitForEvent("window");
   await action.click();
   const own = await opening;
+  await keepWidgetFramesPainting(own);
   const iframe = own.locator("iframe");
   const window = sketch(iframe);
   await expect(window.heading).toHaveText("River");
@@ -146,6 +150,7 @@ test("an artifact in its own window takes a pen and stays in step with the chat"
   await action.click();
   await expect.poll(async () => (await windows()).length).toBe(1);
 
+  if (process.platform === "linux") await pointInFrame(window.area);
   const pen = await own.context().newCDPSession(own);
   const area = (await window.area.boundingBox())!;
   const pressures = [0.2, 0.3, 0.45, 0.6, 0.75, 0.9];
@@ -225,7 +230,8 @@ test("an artifact in its own window takes a pen and stays in step with the chat"
   });
   await closed;
   expect(await windows()).toEqual([]);
-  await chat.area.scrollIntoViewIfNeeded();
+  if (process.platform === "linux") await pointInFrame(chat.area);
+  else await chat.area.scrollIntoViewIfNeeded();
   const small = (await chat.area.boundingBox())!;
   await page.mouse.move(small.x + 40, small.y + 40);
   await page.mouse.down();

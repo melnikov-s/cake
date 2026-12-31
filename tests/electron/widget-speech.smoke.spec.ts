@@ -369,7 +369,7 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
   await page.getByRole("button", { name: "Browser", exact: true }).click();
   const companion = page.getByRole("complementary", { name: "Current conversation companion" });
   await companion.getByRole("button", { name: "Widgets", exact: true }).click();
-  await page.getByRole("button", { name: "Take minutes" }).click();
+  await page.getByRole("button", { name: "Take minutes", exact: true }).click();
   await companion.getByRole("button", { name: "Chat", exact: true }).click();
   await expect(floating.getByRole("button", { name: "Stop recording in Minutes" })).toBeVisible();
   const nativeTop = () =>
@@ -392,7 +392,7 @@ test("a widget records from Cake's toolbar and sends to its chat, from every pla
   await companion.getByRole("button", { name: "Widgets", exact: true }).click();
   await page.getByRole("button", { name: "Discard the recording in Minutes" }).click();
   await page.getByRole("button", { name: "Main", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Take minutes" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Take minutes", exact: true })).toBeVisible();
 
   // Its own window has its own toolbar, and still sends to the chat it was opened from.
   const opening = app.waitForEvent("window");

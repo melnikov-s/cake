@@ -1,6 +1,24 @@
 import { writeFile } from "node:fs/promises";
 import { expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 
+/** Chromium throttles undrawn native X11 surfaces to one frame per second.
+ * Consume tiny frames until the page closes so controls stabilize and pointer
+ * moves reach their targets, without showing the window or changing input. */
+export async function keepWidgetFramesPainting(page: Page) {
+  if (process.platform !== "linux") return;
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on("Page.screencastFrame", ({ sessionId }) => {
+    // The application can close while the final acknowledgment is in flight.
+    void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+  });
+  await cdp.send("Page.startScreencast", {
+    format: "jpeg",
+    maxWidth: 16,
+    maxHeight: 16,
+    quality: 1,
+  });
+}
+
 /** On hidden X11 windows, the iframe can still take the hit instead of its document while
  * Chromium updates its input regions. Move until the control itself receives the hover.
  * Never retry the click: it can already have changed the widget's state. */

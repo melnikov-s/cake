@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, keepWidgetFramesPainting } from "./fixtures/widget-pointer";
 import { expect, test } from "@playwright/test";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -197,6 +198,7 @@ button.onclick = async () => {
     expect(await readFile(join(artifactRoot, "catalog.json"), "utf8")).toBe(before);
     await runtime.dispose();
     app = await electron.launch({
+      framePointer: true,
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -209,6 +211,7 @@ button.onclick = async () => {
       },
     });
     const page = await app.firstWindow();
+    await keepWidgetFramesPainting(page);
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 6500),
     );
@@ -245,12 +248,13 @@ button.onclick = async () => {
     ).toBeVisible();
     expect(await readFile(join(artifactRoot, "catalog.json"), "utf8")).toBe(before);
     // HTML uses the real ArtifactHost, CAS repository and retained browser output, not a fixture state host.
-    await disclosures
-      .nth(3)
-      .locator("iframe")
-      .contentFrame()
-      .getByRole("button", { name: "Save HTML title" })
-      .click();
+    await clickInFrame(
+      disclosures
+        .nth(3)
+        .locator("iframe")
+        .contentFrame()
+        .getByRole("button", { name: "Save HTML title" }),
+    );
     for (const index of [2, 3, 4]) {
       await expect(
         disclosures

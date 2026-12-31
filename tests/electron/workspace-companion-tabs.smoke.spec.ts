@@ -18,7 +18,9 @@ async function expectSearchGap(search: Locator, header: Locator) {
 
 async function expectAlignedTabs(strip: Locator) {
   const geometry = await strip.evaluate((element) => {
-    const header = element.closest('[data-slot="workspace-tab-strip"]')!.parentElement!;
+    const row = element.closest('[data-slot="workspace-tab-strip"]')!;
+    const header = row.parentElement!;
+    const widgets = row.querySelector(':scope > button[aria-label="Widgets"]')!;
     const box = (node: Element) => {
       const { x, y, width, height } = node.getBoundingClientRect();
       return { x, y, width, height };
@@ -27,20 +29,24 @@ async function expectAlignedTabs(strip: Locator) {
       header: box(header),
       strip: box(element),
       tabs: [...element.querySelectorAll("button")].map(box),
-      icons: ![...element.querySelectorAll("button")].some((tab) => tab.innerText.includes("Chat")),
+      widgets: box(widgets),
+      stage: row.getAttribute("data-stage"),
     };
   });
-  // Companion tabs are content-sized pills in a 44px pane header (c7c99e7f), not an
-  // equal-width segmented track: at least 14px header inset, centered both ways (1a5ce08d),
-  // with 6px gaps, or 4px once the tabs collapse to icons (b5c47f9c).
+  // The four built-in tabs and the Widgets button beside them are centered
+  // together. Below 360px the pane header uses a 6px instead of a 14px inset.
+  const inset = geometry.header.width < 360 ? 6 : 14;
+  const right = geometry.widgets.x + geometry.widgets.width;
   expect(geometry.header.height).toBe(44);
-  expect(geometry.strip.x).toBeGreaterThanOrEqual(geometry.header.x + 14);
-  expect(geometry.strip.x + geometry.strip.width / 2).toBeCloseTo(
+  expect(geometry.strip.x).toBeGreaterThanOrEqual(geometry.header.x + inset);
+  expect((geometry.strip.x + right) / 2).toBeCloseTo(
     geometry.header.x + geometry.header.width / 2,
     0,
   );
   expect(geometry.tabs).toHaveLength(4);
-  for (const [index, tab] of geometry.tabs.entries()) {
+  const compact = geometry.stage === "compact" || geometry.stage === "widget-icons";
+  const gap = geometry.stage === "full" ? 6 : compact ? 2 : 4;
+  for (const [index, tab] of [...geometry.tabs, geometry.widgets].entries()) {
     expect(tab.height).toBe(28);
     expect(tab.y + tab.height / 2).toBeCloseTo(
       geometry.header.y + (geometry.header.height - 1) / 2,
@@ -48,12 +54,10 @@ async function expectAlignedTabs(strip: Locator) {
     );
     if (index > 0) {
       const previous = geometry.tabs[index - 1]!;
-      expect(tab.x - (previous.x + previous.width)).toBeCloseTo(geometry.icons ? 4 : 6, 1);
+      expect(tab.x - (previous.x + previous.width)).toBeCloseTo(index === 4 ? 6 : gap, 1);
     }
   }
-  expect(geometry.tabs.at(-1)!.x + geometry.tabs.at(-1)!.width).toBeLessThanOrEqual(
-    geometry.header.x + geometry.header.width - 14,
-  );
+  expect(right).toBeLessThanOrEqual(geometry.header.x + geometry.header.width - inset);
   return geometry.header;
 }
 
