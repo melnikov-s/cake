@@ -9,8 +9,8 @@ import {
   filesInBranch,
   filesToRetry,
   judge,
-  requiredJobs,
-  retryJobs,
+  macosJob,
+  retryJob,
   timesIn,
   type WorkflowJob,
   type WorkflowRun,
@@ -61,7 +61,7 @@ function verdict(
   jobs: readonly WorkflowJob[],
   { logs = {}, ...rest }: { logs?: Record<number, string>; run?: WorkflowRun } = {},
 ) {
-  const required = ["Types", "App tests 1/1", "macOS tests"];
+  const required = ["Types", "App tests 1/1", "Integration tests 1/1"];
   return judge({
     commit,
     run: rest.run ?? run(),
@@ -72,40 +72,44 @@ function verdict(
 }
 const types = job(1, "Types");
 const app = job(2, "App tests 1/1");
-const macos = job(3, "macOS tests");
+const integration = job(3, "Integration tests 1/1");
 
 describe("the result of a run on GitHub", () => {
   it("passes only if every required job of the commit succeeded", () => {
-    expect(verdict([types, app, macos])).toEqual([]);
+    expect(verdict([types, app, integration])).toEqual([]);
     const blames = (...args: Parameters<typeof verdict>) =>
       verdict(...args).map(({ job, blame }) => `${job}: ${blame}`);
-    expect(blames([types, app])).toEqual(["macOS tests: github"]);
+    expect(blames([types, app])).toEqual(["Integration tests 1/1: none"]);
     for (const conclusion of ["cancelled", "skipped", "timed_out", "neutral", null])
-      expect(blames([types, job(2, app.name, { conclusion }), macos])).toEqual([
-        "App tests 1/1: github",
+      expect(blames([types, job(2, app.name, { conclusion }), integration])).toEqual([
+        "App tests 1/1: none",
       ]);
-    expect(blames([types, job(2, app.name, { status: "in_progress" }), macos])).toHaveLength(1);
-    expect(blames([types, job(2, app.name, { head_sha: "b" }), macos])).toHaveLength(1);
-    expect(blames([types, app, macos], { run: run({ head_sha: "b" }) })).toEqual([
-      "The run: github",
+    expect(blames([types, job(2, app.name, { status: "in_progress" }), integration])).toHaveLength(
+      1,
+    );
+    expect(blames([types, job(2, app.name, { head_sha: "b" }), integration])).toHaveLength(1);
+    expect(blames([types, app, integration], { run: run({ head_sha: "b" }) })).toEqual([
+      "The run: none",
     ]);
-    expect(blames([types, app, macos], { run: run({ status: "queued" }) })).toHaveLength(1);
-    expect(blames([types, app, macos], { run: run({ conclusion: "failure" }) })).toHaveLength(1);
+    expect(blames([types, app, integration], { run: run({ status: "queued" }) })).toHaveLength(1);
+    expect(blames([types, app, integration], { run: run({ conclusion: "failure" }) })).toHaveLength(
+      1,
+    );
   });
 
   it("tells a failed check from trouble on GitHub", () => {
     const blame = (steps: string[], text?: string) =>
-      verdict([job(1, "Types", failedIn(...steps)), app, macos], {
+      verdict([job(1, "Types", failedIn(...steps)), app, integration], {
         logs: text === undefined ? {} : { 1: log(text) },
       })[0]?.blame;
     expect(blame(["Types"], "src/a.ts(1,1): error TS2322: no")).toBe("code");
     expect(blame(["Types"])).toBe("code");
-    expect(blame(["Check out"], "fatal: unable to access")).toBe("github");
-    expect(blame(["Install browsers"], "Error: Download failed")).toBe("github");
+    expect(blame(["Check out"], "fatal: unable to access")).toBe("none");
+    expect(blame(["Install browsers"], "Error: Download failed")).toBe("none");
     expect(blame(["Set up"], "ERR_PNPM_OUTDATED_LOCKFILE Cannot install")).toBe("code");
-    expect(blame(["Set up"], "ERR_PNPM_META_FETCH_FAIL ETIMEDOUT")).toBe("github");
+    expect(blame(["Set up"], "ERR_PNPM_META_FETCH_FAIL ETIMEDOUT")).toBe("none");
     // The machine was lost.
-    expect(blame([])).toBe("github");
+    expect(blame([])).toBe("none");
   });
 
   it("retries the failed files, unless something else is wrong too", () => {
@@ -114,24 +118,31 @@ describe("the result of a run on GitHub", () => {
         "✗ Test run failed in 3s",
         "App tests failed: tests/app/a.test.ts, tests/app/b.test.ts.",
       ),
-      3: log("App tests failed: tests/app/a.test.ts."),
+      3: log("Integration tests failed: tests/integration/a.test.ts."),
     };
     const failedApp = job(2, app.name, failedIn("Tests"));
     const files = (...args: Parameters<typeof verdict>) => filesToRetry(verdict(...args));
+    const failedOnGitHub = verdict(
+      [types, failedApp, job(3, integration.name, failedIn("Tests"))],
+      {
+        logs: failedTests,
+      },
+    );
+    const linux = ["tests/app/a.test.ts", "tests/app/b.test.ts", "tests/integration/a.test.ts"];
+    expect(filesToRetry(failedOnGitHub)).toEqual({ linux, macos: [] });
+    const onThisMac = { job: macosJob, blame: "code", reason: "failed" } as const;
     expect(
-      files([types, failedApp, job(3, macos.name, failedIn("Tests"))], { logs: failedTests }),
-    ).toEqual({
-      linux: ["tests/app/a.test.ts", "tests/app/b.test.ts"],
-      macos: ["tests/app/a.test.ts"],
-    });
+      filesToRetry([...failedOnGitHub, { ...onThisMac, failedFiles: ["tests/app/a.test.ts"] }]),
+    ).toEqual({ linux, macos: ["tests/app/a.test.ts"] });
+    expect(filesToRetry([...failedOnGitHub, { ...onThisMac, failedFiles: [] }])).toBeUndefined();
     expect(files([types, failedApp], { logs: failedTests })).toBeUndefined();
     expect(
-      files([job(1, "Types", failedIn("Types")), failedApp, macos], { logs: failedTests }),
+      files([job(1, "Types", failedIn("Types")), failedApp, integration], { logs: failedTests }),
     ).toBeUndefined();
     expect(
-      files([types, failedApp, macos], { logs: { 2: log("App tests failed: see above.") } }),
+      files([types, failedApp, integration], { logs: { 2: log("App tests failed: see above.") } }),
     ).toBeUndefined();
-    expect(files([types, failedApp, macos])).toBeUndefined();
+    expect(files([types, failedApp, integration])).toBeUndefined();
   });
 
   it("prints what failed without the additions of GitHub", () => {
@@ -153,17 +164,13 @@ describe("the result of a run on GitHub", () => {
 
 it("names the files of a retry in the branch", () => {
   const testFiles = Array.from({ length: 1200 }, (_, index) => `tests/app/${index}.test.ts`);
-  const retry = { linux: testFiles.slice(0, 24), macos: testFiles.slice(-1) };
+  const retry = testFiles.slice(0, 25);
   const branch = branchName(commit, "abc123", retry);
   expect(branch.length).toBeLessThan(250);
-  expect(filesInBranch(branch, "linux", testFiles)).toEqual(expect.arrayContaining(retry.linux));
-  expect(filesInBranch(branch, "macos", testFiles)).toEqual(expect.arrayContaining(retry.macos));
-  expect(() => filesInBranch(branch, "macos", [])).toThrow("No test file");
-  expect(() =>
-    filesInBranch(branchName(commit, "abc123", undefined), "linux", testFiles),
-  ).toThrow();
+  expect(filesInBranch(branch, testFiles)).toEqual(expect.arrayContaining(retry));
+  expect(() => filesInBranch(branch, [])).toThrow("No test file");
+  expect(() => filesInBranch(branchName(commit, "abc123"), testFiles)).toThrow("names no test");
   expect(canRetry({ linux: testFiles.slice(0, 26), macos: [] })).toBe(false);
-  expect(requiredJobs({ linux: [], macos: ["a"] })).toEqual([retryJobs.macos]);
 });
 
 it("divides the tests by their time, each into one group", () => {
@@ -187,7 +194,7 @@ it("requires exactly the jobs of the workflow", () => {
       const shards = /shard: \[(.+)\]/.exec(text)?.[1]?.split(", ") ?? [""];
       return shards.map((shard) => name.replace("${{ matrix.shard }}", shard));
     });
-  expect(names).toEqual([...completeJobs, ...Object.values(retryJobs)]);
+  expect(names).toEqual([...completeJobs, retryJob]);
 });
 
 it("runs every test for macOS on macOS", () => {

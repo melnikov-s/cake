@@ -1,5 +1,5 @@
-# The check of Cake's merge queue. scripts/github-check.ts starts it by pushing a temporary branch,
-# and knows its jobs and steps by name.
+# The Linux part of the check of Cake's merge queue. scripts/github-check.ts starts it by pushing a
+# temporary branch, knows its jobs and steps by name, and runs the tests for macOS on the user's Mac.
 name: Merge check
 
 on:
@@ -76,28 +76,9 @@ jobs:
       - name: Tests
         run: pnpm test:merge integration --all --shard ${{ matrix.shard }}/4 --base "$BASE"
 
-  macos:
-    name: macOS tests
-    if: ${{ !contains(github.ref_name, '/retry-') }}
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Set up
-        uses: ./.github/actions/set-up
-      - name: Install browsers
-        run: pnpm exec playwright install chromium
-      - name: Install code-server
-        run: brew install code-server
-      - name: Tests
-        run: pnpm test:merge app integration --all --macos --base "$BASE"
-
-  retry-linux:
-    name: Failed tests (Linux)
-    if: ${{ contains(github.ref_name, '/retry-') && contains(github.ref_name, '-linux-') }}
+  retry:
+    name: Failed tests
+    if: ${{ contains(github.ref_name, '/retry-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -111,26 +92,5 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium webkit
       - name: Tests
         run: |
-          node scripts/github-check.ts --failed-files linux > "$RUNNER_TEMP/failed-files"
-          CAKE_MERGE_CHECK_FAILURE="$RUNNER_TEMP/failed-files" CAKE_MERGE_CHECK_RETRY=1 pnpm test:merge --base "$BASE"
-
-  retry-macos:
-    name: Failed tests (macOS)
-    if: ${{ contains(github.ref_name, '/retry-') && contains(github.ref_name, '-macos-') }}
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Set up
-        uses: ./.github/actions/set-up
-      - name: Install browsers
-        run: pnpm exec playwright install chromium
-      - name: Install code-server
-        run: brew install code-server
-      - name: Tests
-        run: |
-          node scripts/github-check.ts --failed-files macos > "$RUNNER_TEMP/failed-files"
+          node scripts/github-check.ts --failed-files > "$RUNNER_TEMP/failed-files"
           CAKE_MERGE_CHECK_FAILURE="$RUNNER_TEMP/failed-files" CAKE_MERGE_CHECK_RETRY=1 pnpm test:merge --base "$BASE"

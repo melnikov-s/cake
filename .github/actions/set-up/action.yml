@@ -12,8 +12,7 @@ runs:
       run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
     # Only reads the cache that CI saves on main. A cache of a temporary branch would serve no
     # other run, and take the space of the useful ones.
-    - if: runner.os == 'Linux'
-      uses: actions/cache/restore@v4
+    - uses: actions/cache/restore@v4
       with:
         path: ${{ steps.store.outputs.path }}
         key: node-cache-Linux-x64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}

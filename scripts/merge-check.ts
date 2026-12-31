@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { TestModule } from "vitest/node";
@@ -19,9 +20,14 @@ and types first.
                checks choose end-to-end tests by the recording. \`pnpm check:main\` includes this.
   --list       Print the tests without running them.
   --base REF   Compare with the point where this branch left REF. Default: main.
-For the check on GitHub, with --all:
+For \`pnpm check:github\`, with --all:
   --shard I/N  Run one of N parts of each suite, which take about equally long.
-  --macos      Run only the test files with a part for macOS.`;
+  --macos      Run only the test files with a part for macOS. Needs a Mac with code-server.`;
+
+/** Without it a test for macOS skips itself. */
+const codeServer = "/opt/homebrew/bin/code-server";
+/** Not a failed test: the merge queue takes exit codes from 129 to 192 as a crash. */
+const cannotRunCode = 170;
 
 const suiteNames: Record<TestSuite, string> = {
   app: "App tests",
@@ -136,6 +142,11 @@ async function main() {
   const { list, record, macos } = values;
   const shard = values.shard === undefined ? undefined : parseShard(values.shard);
   if ((shard || macos) && !values.all) throw new Error("--shard and --macos need --all.");
+  if (macos && !existsSync(codeServer)) {
+    console.log(`The tests for macOS need ${codeServer}. On a Mac: brew install code-server`);
+    process.exitCode = cannotRunCode;
+    return;
+  }
   const unknown = positionals.find((name) => !suiteArguments.has(name));
   if (unknown !== undefined) throw new Error(`There is no suite "${unknown}".\n${usage}`);
   const names = record

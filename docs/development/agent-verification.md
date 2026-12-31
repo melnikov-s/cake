@@ -385,9 +385,10 @@ retry runs only the failed files of all of them.
 
 #### Merge check on GitHub
 
-`pnpm check:github` runs format, lint, types and every app and integration test on GitHub's
-machines instead of this Mac. As the project's check command it needs nothing before it, not even
-installed packages. To check locally again, set the check command back to the local one:
+`pnpm check:github` runs format, lint, types and every app and integration test on GitHub's Linux
+machines. At the same time it runs the few tests for macOS on this Mac, because a free Mac on GitHub
+can take longer than all Linux jobs. As the project's check command it needs nothing before it, not
+even installed packages. To check locally again, set the check command back to the local one:
 
 ```sh
 { [ ! -L node_modules ] || rm node_modules; } && pnpm install --frozen-lockfile && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge app integration --all
@@ -397,20 +398,26 @@ It pushes the commit to a temporary branch `merge-check/…`, which starts
 `.github/workflows/merge-check.yml`, waits, prints what failed and deletes the branch. **This makes
 the commit public.** GitHub refuses a push with a secret that it recognizes.
 
-- **It passes** only if every job in `completeJobs` in `scripts/github-check-plan.ts` succeeded for
-  exactly this commit.
-- **Exit code 1** means that the commit failed. **170** means that GitHub gave no result: no
-  network, a job that was cancelled, lost or missing, or a failed download. Cake's queue takes that
-  as a crash, so it stops and blames no session. Before that, the jobs without a result run again,
-  up to twice: GitHub gives up on a job after 15 minutes without a free machine, which happens with
-  macOS.
-- **A retry** starts a run with only the failed files, on the system where they failed. The name of
-  its branch says which. With more than 25 failed files, or any other failure, there is no retry.
-- **When it is stopped,** a separate process cancels the run and deletes the branch. If that is
-  killed too, as in a restart of the Mac, the run ends by itself, and a later check deletes the
-  branch.
-- **Machines:** all tests run on Linux. The files in `macosTests` in `scripts/test-shards.ts` have
-  parts that only macOS runs, so they run there as well.
+- **It passes** only if every job in `completeJobs` in `scripts/github-check-plan.ts` and the tests
+  on this Mac succeeded for exactly this commit. If one part fails, the other still runs to its end.
+- **On this Mac** run the files in `macosTests` in `scripts/test-shards.ts`, which have parts that
+  only macOS runs. They also run on Linux. They start at once in a merge check, and otherwise wait in
+  the [validation queue](#shared-local-validation-lane). They need Homebrew's `code-server`.
+- **Packages:** in a worktree it first runs `pnpm install --frozen-lockfile`. If `node_modules` is a
+  link to the main checkout, it removes the link before that, so the worktree gets packages of its
+  own. In the main checkout it installs nothing, and refuses to start if the packages are not those
+  of the lockfile.
+- **Exit code 1** means that the commit failed. **170** means that there is no result: no network, a
+  job that was cancelled, lost or missing, a failed download, or a Mac without `code-server`. Cake's
+  queue takes that as a crash, so it stops and blames no session. Before that, the jobs on GitHub
+  without a result run again, up to twice: GitHub gives up on a job after 15 minutes without a free
+  machine.
+- **A retry** runs only the failed files, where they failed. For those on GitHub it starts a run whose
+  branch name says which. If only tests on this Mac failed, GitHub runs nothing. With more than 25
+  failed files on GitHub, or any other failure, there is no retry.
+- **When it is stopped,** the tests on this Mac end, and a separate process cancels the run and
+  deletes the branch. If that is killed too, as in a restart of the Mac, the run ends by itself, and
+  a later check deletes the branch.
 - **Even parts:** `scripts/test-times.json` says how long each slow test file takes. Renew it after
   a complete run with `pnpm check:github --save-times <run ID>` if some jobs take much longer than
   others. To change the number of parts, change the workflow and `completeJobs`.

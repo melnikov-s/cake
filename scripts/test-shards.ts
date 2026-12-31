@@ -37,8 +37,8 @@ export function parseShard(text: string) {
 }
 
 /**
- * Test files with a part that only macOS runs. GitHub runs everything on Linux, and these on macOS
- * too. `tests/app/github-check.test.ts` fails if a test for macOS is missing here.
+ * Test files with a part that only macOS runs. GitHub runs everything on Linux, and
+ * `pnpm check:github` runs these on this Mac too. `tests/app/github-check.test.ts` fails if a test for macOS is missing here.
  */
 export const macosTests = [
   "tests/app/services/cake-chats/limitedShell.test.ts",

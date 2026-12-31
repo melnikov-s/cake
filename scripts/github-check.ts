@@ -1,37 +1,53 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { constants, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import {
   branchName,
+  completeJobs,
+  failedFilesIn,
   filesInBranch,
   filesToRetry,
   judge,
-  requiredJobs,
+  machineError,
+  macosJob,
+  retryJob,
   timesIn,
+  usefulOutput,
   workflowPath,
   type FailedFiles,
-  type Machine,
+  type Finding,
   type WorkflowJob,
   type WorkflowRun,
 } from "./github-check-plan.ts";
 import { leastSavedSeconds } from "./test-shards.ts";
 
 const usage = `pnpm check:github
-Checks the current commit on GitHub: format, lint, types and every app and integration test. It
-pushes the commit to a temporary branch, which makes it public, and deletes the branch afterwards.
-Cake's merge queue can use it as its check command.
+Checks the current commit: format, lint, types and every app and integration test on GitHub, and at
+the same time the tests for macOS on this Mac. It pushes the commit to a temporary branch, which
+makes it public, and deletes the branch afterwards. In a worktree it installs the packages of the
+commit. Cake's merge queue can use it as its check command.
   --save-times RUN    Save how long the tests took in this finished run, to divide them evenly.
 On GitHub:
-  --failed-files linux|macos   Print the test files that the name of the branch asks for.`;
+  --failed-files      Print the test files that the name of the branch asks for.`;
 
 /**
- * GitHub gave no result, which says nothing about the commit. Cake's merge queue takes exit codes
- * from 129 to 192 as a crash: it stops, and blames no session.
+ * GitHub or this Mac gave no result, which says nothing about the commit. Cake's merge queue takes
+ * exit codes from 129 to 192 as a crash: it stops, and blames no session.
  */
 const noResultCode = 170;
 class NoResult extends Error {}
@@ -42,6 +58,54 @@ const root = resolve(import.meta.dirname, "..");
 const pollMs = Number(process.env.CAKE_GITHUB_CHECK_POLL_MS ?? 10_000);
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1024 ** 3 }).trim();
+
+/** The programs of this check that run now. */
+const running = new Set<ChildProcess>();
+let stopping = false;
+
+/** Ends what runs here. The merge queue kills a check three seconds after it asked it to stop. */
+async function stopRunning() {
+  stopping = true;
+  if (running.size === 0) return;
+  const ends = [...running].map((child) => new Promise((done) => child.once("close", done)));
+  for (const child of running) child.kill("SIGTERM");
+  await Promise.race([Promise.all(ends), sleep(2_500)]);
+}
+
+interface RunOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly timeout?: number;
+  readonly onLine?: (line: string) => void;
+}
+
+/** Never settles once the check stops, so nothing takes that for a result or starts the next one. */
+function run(
+  command: string,
+  args: readonly string[],
+  { env, timeout, onLine }: RunOptions = {},
+): Promise<{ readonly code: number; readonly lines: readonly string[] }> {
+  return new Promise((done) => {
+    if (stopping) return;
+    const child = spawn(command, args, {
+      cwd: root,
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout,
+    });
+    running.add(child);
+    const lines: string[] = [];
+    for (const stream of [child.stdout, child.stderr])
+      createInterface({ input: stream }).on("line", (line) => {
+        lines.push(stripVTControlCharacters(line));
+        onLine?.(line);
+      });
+    child.once("error", (error) => lines.push(error.message));
+    child.once("close", (code, signal) => {
+      running.delete(child);
+      if (!stopping) done({ code: signal ? 128 + constants.signals[signal] : (code ?? 1), lines });
+    });
+  });
+}
 
 interface Connection {
   readonly api: string;
@@ -178,22 +242,17 @@ async function push(commit: string, branch: string) {
   let output = "";
   for (let attempt = 0; attempt < 4; attempt++) {
     if (attempt > 0) await sleep(pollMs * attempt);
-    const { status, stderr, error } = spawnSync(
+    const { code, lines } = await run(
       "git",
       [
         // The access of the GitHub CLI, whatever else is set up on this computer.
         ...["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"],
         ...["push", "--quiet", "origin", `${commit}:refs/heads/${branch}`],
       ],
-      {
-        cwd: root,
-        encoding: "utf8",
-        timeout: 5 * 60_000,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      },
+      { timeout: 5 * 60_000, env: { GIT_TERMINAL_PROMPT: "0" } },
     );
-    if (status === 0) return;
-    output = (error?.message ?? stderr).trim();
+    if (code === 0) return;
+    output = lines.join("\n").trim();
     // GitHub refuses commits that contain a secret, or a file that is too large.
     if (/GH\d{3}|declined/.test(output))
       throw new Failed(`GitHub refused the commits of this check:\n${output}`);
@@ -211,8 +270,9 @@ async function findRun(connection: Connection, commit: string, branch: string) {
   throw new NoResult("GitHub started no run for the pushed branch.");
 }
 
-const minutes = (from: string, to: string) => {
-  const seconds = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+const minutes = (from: string | number, to: string | number) => {
+  const ms = new Date(to).getTime() - new Date(from).getTime();
+  const seconds = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 };
 
@@ -271,6 +331,135 @@ interface RetryNote {
   readonly files: FailedFiles;
 }
 
+async function checkOnGitHub(
+  connection: Connection,
+  commit: string,
+  retry: readonly string[] | undefined,
+): Promise<readonly Finding[]> {
+  const required = retry ? [retryJob] : completeJobs;
+  const branch = branchName(commit, randomBytes(3).toString("hex"), retry);
+  let finish: ((runEnded: boolean) => Promise<void>) | undefined;
+  let runEnded = false;
+  try {
+    await deleteLeftBranches(connection);
+    finish = prepareCleanUp(connection, branch);
+    console.log(`Checking on GitHub, on the temporary branch ${branch}.`);
+    await push(commit, branch);
+    const started = await findRun(connection, commit, branch);
+    console.log(started.html_url);
+    const { jobs, findings } = await resultOf(connection, commit, started, required);
+    runEnded = true;
+    const ran = jobs.filter((job) => required.includes(job.name) && job.completed_at !== null);
+    for (const job of ran)
+      console.log(
+        `${job.conclusion === "success" ? "✓" : "✗"} ${job.name}: ${minutes(job.started_at, job.completed_at!)}, after ${minutes(job.created_at, job.started_at)} of waiting`,
+      );
+    return findings;
+  } catch (error) {
+    // This Mac can still find a failure.
+    if (error instanceof NoResult)
+      return [{ job: "GitHub", blame: "none", reason: `gave no result: ${error.message}` }];
+    if (error instanceof Failed)
+      return [{ job: "GitHub", blame: "code", reason: `refused it: ${error.message}` }];
+    throw error;
+  } finally {
+    await finish?.(runEnded);
+  }
+}
+
+const hasChanges = () => git("status", "--porcelain", "--untracked-files=no") !== "";
+
+/** The checkout that worktrees link to. Its packages belong to the user. */
+function isMainCheckout() {
+  const [own, shared] = git(
+    ...["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+  ).split("\n");
+  return own === shared;
+}
+
+function requirePackagesOfMain() {
+  const installed = join(root, "node_modules/.pnpm/lock.yaml");
+  const wanted = readFileSync(join(root, "pnpm-lock.yaml"), "utf8");
+  if (!existsSync(installed) || readFileSync(installed, "utf8") !== wanted)
+    throw new Error(
+      "The packages here are not those of this commit, and a check does not change them in the main checkout. Run pnpm install first.",
+    );
+}
+
+/** Gives this worktree the packages of its commit, without a change to those of the main checkout. */
+async function installPackages(): Promise<Finding | undefined> {
+  const modules = join(root, "node_modules");
+  // Through a link, pnpm would install into the main checkout. This removes only the link.
+  if (lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(modules);
+  const { code, lines } = await run("pnpm", ["install", "--frozen-lockfile"]);
+  if (code === 0) return;
+  const output = usefulOutput(lines);
+  return {
+    job: macosJob,
+    // The commit can have a lockfile that does not fit package.json, or a broken install script.
+    blame: code > 0 && code < 129 && !machineError.test(output) ? "code" : "none",
+    reason: "could not install the packages",
+    output,
+  };
+}
+
+async function runMacosTests(
+  commit: string,
+  retry: readonly string[] | undefined,
+): Promise<Finding | undefined> {
+  const browser = await run("pnpm", ["exec", "playwright", "install", "chromium"]);
+  const none = { job: macosJob, blame: "none" } as const;
+  if (browser.code !== 0)
+    return {
+      ...none,
+      reason: "could not install the browser",
+      output: usefulOutput(browser.lines),
+    };
+  const directory = mkdtempSync(join(tmpdir(), "cake-macos-tests-"));
+  process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
+  // How `pnpm test:merge` gets the files of a retry.
+  const note = join(directory, "failed-files");
+  writeFileSync(note, retry?.map((file) => `${file}\n`).join("") ?? "");
+  const { code, lines } = await run(
+    process.execPath,
+    [
+      // What `pnpm test:merge` starts. pnpm would not pass on every signal.
+      ...["scripts/validation-run.mjs", "test:merge", "app", "integration"],
+      ...["--all", "--macos", "--base", "HEAD"],
+    ],
+    {
+      env: { CAKE_MERGE_CHECK_FAILURE: note, CAKE_MERGE_CHECK_RETRY: retry ? "1" : "" },
+      // Says how long it waited for other work on this Mac.
+      onLine: (line) => {
+        if (line.startsWith("[cake:validation]")) console.log(line);
+      },
+    },
+  );
+  if (git("rev-parse", "HEAD") !== commit || hasChanges())
+    return { ...none, reason: "gave no result: the checkout changed while they ran" };
+  if (code === 0) return;
+  const output = usefulOutput(lines);
+  if (code >= 129)
+    return { ...none, reason: `ended with exit code ${code}, not with a result`, output };
+  const failedFiles = failedFilesIn(lines.join("\n"));
+  return { job: macosJob, blame: "code", reason: "failed", output, failedFiles };
+}
+
+async function checkOnThisMac(
+  commit: string,
+  retry: readonly string[] | undefined,
+  install: boolean,
+): Promise<readonly Finding[]> {
+  const from = Date.now();
+  const failedInstall = install ? await installPackages() : undefined;
+  const installed = Date.now();
+  const finding = failedInstall ?? (await runMacosTests(commit, retry));
+  console.log(
+    `${finding ? "✗" : "✓"} ${macosJob}: ${minutes(from, Date.now())}, of which ${minutes(from, installed)} to install the packages`,
+  );
+  return finding ? [finding] : [];
+}
+
 async function check() {
   // How Cake asks for only the failed tests. See `docs/agent/auto-merge.md`.
   const notePath = process.env.CAKE_MERGE_CHECK_FAILURE;
@@ -282,50 +471,44 @@ async function check() {
       throw new Error(`The failed tests belong to ${note.commit}, but this is ${commit}.`);
     retry = note.files;
   }
-  if (git("status", "--porcelain", "--untracked-files=no") !== "")
-    throw new Error("Commit your changes first: GitHub checks exactly one commit.");
+  if (hasChanges()) throw new Error("Commit your changes first: this checks exactly one commit.");
+  const onGitHub = !retry || retry.linux.length > 0;
+  const onThisMac = !retry || retry.macos.length > 0;
+  const isMain = isMainCheckout();
+  if (onThisMac && isMain) requirePackagesOfMain();
+  const connection = onGitHub ? connect() : undefined;
 
-  const connection = connect();
-  await deleteLeftBranches(connection);
-  const required = requiredJobs(retry);
-  const branch = branchName(commit, randomBytes(3).toString("hex"), retry);
-  const finish = prepareCleanUp(connection, branch);
-  let runEnded = false;
-  try {
-    console.log(`Checking ${commit} on GitHub, on the temporary branch ${branch}.`);
-    if (retry) console.log(`Only these failed before: ${Object.values(retry).flat().join(", ")}`);
-    await push(commit, branch);
-    const started = await findRun(connection, commit, branch);
-    console.log(started.html_url);
-    const { jobs, findings } = await resultOf(connection, commit, started, required);
-    runEnded = true;
+  const from = Date.now();
+  console.log(`Checking ${commit}.`);
+  if (retry) console.log(`Only these failed before: ${Object.values(retry).flat().join(", ")}`);
+  const parts = await Promise.all([
+    connection ? checkOnGitHub(connection, commit, retry?.linux) : [],
+    onThisMac ? checkOnThisMac(commit, retry?.macos, !isMain) : [],
+  ]);
+  const findings = parts.flat();
+  const names = [
+    ...(onGitHub ? [`${retry ? 1 : completeJobs.length} jobs on GitHub`] : []),
+    ...(onThisMac ? [macosJob] : []),
+  ].join(" and ");
+  const time = minutes(from, Date.now());
+  if (findings.length === 0)
+    return console.log(`Passed in ${time}: ${names} succeeded for ${commit}.`);
 
-    const ran = jobs.filter((job) => required.includes(job.name) && job.completed_at !== null);
-    for (const job of ran)
-      console.log(
-        `${job.conclusion === "success" ? "✓" : "✗"} ${job.name}: ${minutes(job.started_at, job.completed_at!)}, after ${minutes(job.created_at, job.started_at)} of waiting`,
-      );
-    if (findings.length === 0)
-      return console.log(`Passed: all ${required.length} jobs succeeded for ${commit}.`);
-
-    for (const { job, reason, output } of findings) {
-      console.log(`\n${job} ${reason}.`);
-      if (output) console.log(output);
-    }
-    const files = filesToRetry(findings);
-    if (files && notePath)
-      writeFileSync(notePath, JSON.stringify({ commit, files } satisfies RetryNote));
-    const without = findings.filter(({ blame }) => blame === "github");
-    if (without.length === findings.length)
-      throw new NoResult(`${without.map(({ job, reason }) => `${job} ${reason}`).join("; ")}.`);
-    throw new Failed(
-      without.length > 0
-        ? `The commit failed. GitHub also gave no result for: ${without.map(({ job }) => job).join(", ")}.`
-        : "The commit failed.",
-    );
-  } finally {
-    await finish(runEnded);
+  for (const { job, reason, output } of findings) {
+    console.log(`\n${job} ${reason}.`);
+    if (output) console.log(output);
   }
+  const files = filesToRetry(findings);
+  if (files && notePath)
+    writeFileSync(notePath, JSON.stringify({ commit, files } satisfies RetryNote));
+  const without = findings.filter(({ blame }) => blame === "none");
+  if (without.length === findings.length)
+    throw new NoResult(`${without.map(({ job, reason }) => `${job} ${reason}`).join("; ")}.`);
+  throw new Failed(
+    without.length > 0
+      ? `The commit failed after ${time}. There is also no result for: ${without.map(({ job }) => job).join(", ")}.`
+      : `The commit failed after ${time}.`,
+  );
 }
 
 async function saveTimes(id: string) {
@@ -346,7 +529,7 @@ async function saveTimes(id: string) {
 
 const { values } = parseArgs({
   options: {
-    "failed-files": { type: "string" },
+    "failed-files": { type: "boolean", default: false },
     "save-times": { type: "string" },
     "clean-up": { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
@@ -357,16 +540,22 @@ try {
   else if (values["clean-up"]) await cleanUp();
   else if (values["save-times"]) await saveTimes(values["save-times"]);
   else if (values["failed-files"]) {
-    const machine = values["failed-files"] as Machine;
     const testFiles = git("ls-files", "tests").split("\n");
-    for (const file of filesInBranch(process.env.GITHUB_REF_NAME ?? "", machine, testFiles))
+    for (const file of filesInBranch(process.env.GITHUB_REF_NAME ?? "", testFiles))
       console.log(file);
-  } else await check();
+  } else {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+      process.once(signal, async () => {
+        await stopRunning();
+        // The clean-up on GitHub starts when this process is gone.
+        process.exit(128 + constants.signals[signal]);
+      });
+    await check();
+  }
 } catch (error) {
+  await stopRunning();
   if (error instanceof NoResult) {
-    console.log(
-      `\nNo result from GitHub. This is not the fault of the checked code.\n${error.message}`,
-    );
+    console.log(`\nNo result. This is not the fault of the checked code.\n${error.message}`);
     process.exitCode = noResultCode;
   } else if (error instanceof Failed) {
     console.log(`\n${error.message}`);

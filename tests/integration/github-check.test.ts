@@ -2,11 +2,15 @@ import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -15,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { completeJobs, filesInBranch, retryJobs } from "../../scripts/github-check-plan";
+import { completeJobs, filesInBranch, macosJob, retryJob } from "../../scripts/github-check-plan";
 
 interface FakeJob {
   readonly name: string;
@@ -24,11 +28,32 @@ interface FakeJob {
   readonly log?: string;
 }
 
-/** The real script and real Git, with a stand-in for GitHub's API and its command-line program. */
+/** Stands in for `pnpm install` and the download of a browser. */
+const fakePnpm = `#!/bin/sh
+echo "pnpm $*" >> "$FAKE_MAC/log"
+[ "$1" != install ] || { mkdir -p node_modules && touch node_modules/installed; }
+[ ! -e "$FAKE_MAC/$1-fails" ] || { cat "$FAKE_MAC/$1-fails"; exit 1; }
+`;
+/** Stands in for the tests on this Mac, which `scripts/validation-run.mjs` starts. */
+const fakeTests = `import { appendFileSync, readFileSync } from "node:fs";
+const { FAKE_MAC, CAKE_MERGE_CHECK_FAILURE: note, CAKE_MERGE_CHECK_RETRY: retry } = process.env;
+const log = (line) => appendFileSync(FAKE_MAC + "/log", line + "\\n");
+log("tests " + process.argv.slice(2).join(" ") + (retry === "1" ? " retry " + readFileSync(note, "utf8").trim() : ""));
+const { output, code, waits } = JSON.parse(readFileSync(FAKE_MAC + "/tests", "utf8"));
+if (waits) { log("waits " + process.pid); setInterval(() => {}, 1000); }
+else { console.log(output); process.exitCode = code; }
+`;
+
+/**
+ * The real script, queue and Git, in a worktree whose packages are a link to the main checkout.
+ * GitHub's API, its command-line program, pnpm and the tests themselves are stand-ins.
+ */
 async function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "cake-github-check-")));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const main = join(root, "main");
   const checkout = join(root, "checkout");
+  const mac = join(root, "mac");
   const origin = join(root, "owner/cake.git");
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
@@ -36,20 +61,32 @@ async function setup() {
       encoding: "utf8",
       stdio: "pipe",
     }).trim();
-  mkdirSync(checkout);
+  mkdirSync(mac);
   mkdirSync(join(root, "bin"));
-  writeFileSync(join(root, "bin/gh"), "#!/bin/sh\necho token\n");
-  chmodSync(join(root, "bin/gh"), 0o755);
-  cpSync(resolve(import.meta.dirname, "../../scripts"), join(checkout, "scripts"), {
-    recursive: true,
-  });
-  mkdirSync(join(checkout, "tests/app"), { recursive: true });
-  writeFileSync(join(checkout, "tests/app/a.test.ts"), "");
+  for (const [name, program] of [
+    ["gh", "#!/bin/sh\necho token\n"],
+    ["pnpm", fakePnpm],
+  ] as const) {
+    writeFileSync(join(root, "bin", name), program);
+    chmodSync(join(root, "bin", name), 0o755);
+  }
+  const setTests = (tests: { output?: string; code?: number; waits?: boolean }) =>
+    writeFileSync(join(mac, "tests"), JSON.stringify({ output: "", code: 0, ...tests }));
+  setTests({});
+  cpSync(resolve(import.meta.dirname, "../../scripts"), join(main, "scripts"), { recursive: true });
+  writeFileSync(join(main, "scripts/merge-check.ts"), fakeTests);
+  writeFileSync(join(main, ".gitignore"), "node_modules\n");
+  writeFileSync(join(main, "pnpm-lock.yaml"), "packages\n");
+  mkdirSync(join(main, "node_modules"));
+  mkdirSync(join(main, "tests/app"), { recursive: true });
+  writeFileSync(join(main, "tests/app/a.test.ts"), "");
   git(root, "init", "-q", "--bare", origin);
-  git(checkout, "init", "-q");
-  git(checkout, "remote", "add", "origin", origin);
-  git(checkout, "add", ".");
-  git(checkout, "commit", "--no-gpg-sign", "-qm", "Change");
+  git(main, "init", "-q");
+  git(main, "remote", "add", "origin", origin);
+  git(main, "add", ".");
+  git(main, "commit", "--no-gpg-sign", "-qm", "Change");
+  git(main, "worktree", "add", "-q", "--detach", checkout);
+  symlinkSync(join(main, "node_modules"), join(checkout, "node_modules"));
   const commit = git(checkout, "rev-parse", "HEAD");
   const branches = () => git(origin, "for-each-ref", "--format=%(refname:lstrip=2)");
 
@@ -142,10 +179,10 @@ async function setup() {
 
   const note = join(root, "note");
   /** As the merge queue starts it: the leader of a process group. */
-  const start = (retry = false) => {
+  const start = (retry = false, cwd = checkout) => {
     if (!retry) writeFileSync(note, "");
     const child = spawn("node", ["scripts/github-check.ts"], {
-      cwd: checkout,
+      cwd,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
@@ -153,6 +190,9 @@ async function setup() {
         PATH: `${join(root, "bin")}:${process.env.PATH}`,
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
         CAKE_GITHUB_CHECK_POLL_MS: "5",
+        FAKE_MAC: mac,
+        // This suite can itself be part of a merge check.
+        CAKE_MERGE_CHECK: undefined,
         CAKE_MERGE_CHECK_FAILURE: note,
         CAKE_MERGE_CHECK_RETRY: retry ? "1" : "",
       },
@@ -172,7 +212,17 @@ async function setup() {
     lastBranch: () => branch,
     readNote: () => readFileSync(note, "utf8"),
     start,
-    check: (retry?: boolean) => start(retry).end(),
+    check: (retry?: boolean, cwd?: string) => start(retry, cwd).end(),
+    main,
+    checkout,
+    setTests,
+    failInstall: (output: string) => writeFileSync(join(mac, "install-fails"), output),
+    /** What ran on this Mac since `forget`. */
+    ranHere: () => {
+      const log = join(mac, "log");
+      return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+    },
+    forget: () => rmSync(join(mac, "log"), { force: true }),
   };
 }
 
@@ -190,17 +240,31 @@ const failedTest: FakeJob = {
   ].join("\n"),
 };
 
-it("passes when every job passed, and deletes the branch", async () => {
-  const { check, commit, branches, lastBranch } = await setup();
+/** What `pnpm test:merge` prints. */
+const failedHere = {
+  output:
+    "FAIL tests/app/a.test.ts > works on macOS\nAssertionError: expected 3 to be 4\nApp tests failed: tests/app/a.test.ts.",
+  code: 1,
+};
+const install = "pnpm install --frozen-lockfile";
+const installBrowser = "pnpm exec playwright install chromium";
+const macosTests = "tests app integration --all --macos --base HEAD";
+
+it("passes when every job and the tests on this Mac passed, and deletes the branch", async () => {
+  const { check, commit, branches, lastBranch, ranHere, main, checkout } = await setup();
   const { code, output } = await check();
-  expect(output).toContain(`jobs succeeded for ${commit}`);
+  expect(output).toContain(`11 jobs on GitHub and ${macosJob} succeeded for ${commit}`);
   expect(code).toBe(0);
+  expect(ranHere()).toEqual([install, installBrowser, macosTests]);
+  // Its own packages, instead of the link to those of the main checkout.
+  expect(readdirSync(join(main, "node_modules"))).toEqual([]);
+  expect(lstatSync(join(checkout, "node_modules")).isDirectory()).toBe(true);
   expect(lastBranch()).toContain("merge-check/");
   expect(branches()).toBe("");
 });
 
-it("names a failed test, and runs only its file again", async () => {
-  const { github, check, branches, lastBranch, readNote } = await setup();
+it("names a test that failed on GitHub, and runs only its file again there", async () => {
+  const { github, check, branches, lastBranch, readNote, ranHere, forget } = await setup();
   const all = github.jobs;
   github.jobs = all.map((job) => (job.name === failedTest.name ? failedTest : job));
   const { code, output } = await check();
@@ -211,14 +275,79 @@ it("names a failed test, and runs only its file again", async () => {
   expect(readNote()).toContain("tests/app/a.test.ts");
   expect(branches()).toBe("");
 
-  github.jobs = [{ name: retryJobs.linux, conclusion: "success" }];
+  forget();
+  github.jobs = [{ name: retryJob, conclusion: "success" }];
   expect(await check(true)).toMatchObject({ code: 0 });
-  expect(
-    filesInBranch(lastBranch(), "linux", ["tests/app/a.test.ts", "tests/app/b.test.ts"]),
-  ).toEqual(["tests/app/a.test.ts"]);
+  expect(filesInBranch(lastBranch(), ["tests/app/a.test.ts", "tests/app/b.test.ts"])).toEqual([
+    "tests/app/a.test.ts",
+  ]);
+  expect(ranHere()).toEqual([]);
   // The complete check has other jobs, which say nothing about the retry.
   github.jobs = all;
   expect((await check(true)).code).toBe(170);
+});
+
+it("names a test that failed on this Mac, and runs only its file again here", async () => {
+  const { github, check, lastBranch, readNote, setTests, ranHere, forget, seen } = await setup();
+  setTests(failedHere);
+  const { code, output } = await check();
+  expect(code).toBe(1);
+  expect(output).toContain(
+    `\n${macosJob} failed.\nFAIL tests/app/a.test.ts > works on macOS\nAssertionError: expected 3 to be 4\n`,
+  );
+  // The jobs on GitHub went on to their end.
+  expect(output).toContain(`✓ ${completeJobs.at(-1)}`);
+  expect(JSON.parse(readNote()).files).toEqual({ linux: [], macos: ["tests/app/a.test.ts"] });
+
+  forget();
+  seen.length = 0;
+  expect(await check(true)).toMatchObject({ code: 1 });
+  setTests({});
+  expect(await check(true)).toMatchObject({ code: 0 });
+  expect(ranHere().filter((line) => line.startsWith("tests"))).toEqual([
+    `${macosTests} retry tests/app/a.test.ts`,
+    `${macosTests} retry tests/app/a.test.ts`,
+  ]);
+  expect(seen).toEqual([]);
+
+  // Each part runs again what failed there.
+  setTests(failedHere);
+  github.jobs = github.jobs.map((job) => (job.name === failedTest.name ? failedTest : job));
+  expect((await check()).code).toBe(1);
+  setTests({});
+  github.jobs = [{ name: retryJob, conclusion: "success" }];
+  forget();
+  expect(await check(true)).toMatchObject({ code: 0 });
+  expect(filesInBranch(lastBranch(), ["tests/app/a.test.ts"])).toHaveLength(1);
+  expect(ranHere()).toContain(`${macosTests} retry tests/app/a.test.ts`);
+});
+
+it("does not blame the code if this Mac cannot run the tests", async () => {
+  const { check, setTests, failInstall, readNote } = await setup();
+  setTests({ output: "No code-server", code: 170 });
+  const { code, output } = await check();
+  expect(code).toBe(170);
+  expect(output).toContain(
+    `${macosJob} ended with exit code 170, not with a result.\nNo code-server`,
+  );
+  failInstall("ERR_PNPM_META_FETCH_FAIL  ENOTFOUND");
+  expect((await check()).code).toBe(170);
+  failInstall("ERR_PNPM_OUTDATED_LOCKFILE  Cannot install");
+  expect((await check()).code).toBe(1);
+  expect(readNote()).toBe("");
+});
+
+it("never installs packages into the main checkout", async () => {
+  const { check, main, ranHere } = await setup();
+  const refused = await check(false, main);
+  expect(refused.code).toBe(1);
+  expect(refused.output).toContain("Run pnpm install first");
+  expect(ranHere()).toEqual([]);
+
+  mkdirSync(join(main, "node_modules/.pnpm"));
+  cpSync(join(main, "pnpm-lock.yaml"), join(main, "node_modules/.pnpm/lock.yaml"));
+  expect(await check(false, main)).toMatchObject({ code: 0 });
+  expect(ranHere()).toEqual([installBrowser, macosTests]);
 });
 
 it("runs jobs again that got no machine", async () => {
@@ -266,15 +395,26 @@ it("deletes the branch of an earlier check that could not clean up", async () =>
   expect(branches()).toBe("merge-check/active");
 });
 
-it("cancels the run and deletes the branch after it was killed", async () => {
-  const { github, seen, start, branches } = await setup();
+it.each(["SIGTERM", "SIGKILL"] as const)("stops both parts after %s", async (signal) => {
+  const { github, seen, start, branches, setTests, ranHere } = await setup();
   github.status = "in_progress";
+  setTests({ waits: true });
   const { child, end } = start();
+  const pid = await vi.waitFor(
+    () => {
+      const found = /waits (\d+)/.exec(ranHere().join("\n"))?.[1];
+      expect(found).toBeDefined();
+      return Number(found);
+    },
+    { timeout: 20_000 },
+  );
   await vi.waitFor(() => expect(seen).toContain("run"), { timeout: 20_000 });
   expect(branches()).not.toBe("");
-  process.kill(-child.pid!, "SIGKILL");
+  // The merge queue asks the whole group to stop, somebody else perhaps only this process.
+  process.kill(signal === "SIGTERM" ? child.pid! : -child.pid!, signal);
   await end();
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow("ESRCH"), { timeout: 20_000 });
   await vi.waitFor(() => expect(github.cancelled).toBe(true), { timeout: 20_000 });
   expect(seen).toContain("actions/runs/7/cancel");
-  expect(branches()).toBe("");
+  await vi.waitFor(() => expect(branches()).toBe(""), { timeout: 20_000 });
 });
