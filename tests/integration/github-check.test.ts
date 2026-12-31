@@ -178,6 +178,7 @@ async function setup() {
   onTestFinished(() => void server.close());
 
   const note = join(root, "note");
+  const status = join(root, "status");
   /** As the merge queue starts it: the leader of a process group. */
   const start = (retry = false, cwd = checkout) => {
     if (!retry) writeFileSync(note, "");
@@ -195,8 +196,11 @@ async function setup() {
         CAKE_MERGE_CHECK: undefined,
         CAKE_MERGE_CHECK_FAILURE: note,
         CAKE_MERGE_CHECK_RETRY: retry ? "1" : "",
+        CAKE_MERGE_CHECK_STATUS: status,
       },
     });
+    // A failed test must not leave the check behind. This ends both of its parts.
+    onTestFinished(() => void child.kill("SIGTERM"));
     const output = Promise.all([text(child.stdout), text(child.stderr)]).then((all) =>
       all.join(""),
     );
@@ -211,6 +215,7 @@ async function setup() {
     leave: (name: string) => git(checkout, "push", "-q", "origin", `HEAD:refs/heads/${name}`),
     lastBranch: () => branch,
     readNote: () => readFileSync(note, "utf8"),
+    readStatus: () => JSON.parse(readFileSync(status, "utf8")),
     start,
     check: (retry?: boolean, cwd?: string) => start(retry, cwd).end(),
     main,
@@ -264,7 +269,8 @@ it("passes when every job and the tests on this Mac passed, and deletes the bran
 });
 
 it("names a test that failed on GitHub, and runs only its file again there", async () => {
-  const { github, check, branches, lastBranch, readNote, ranHere, forget } = await setup();
+  const { github, check, branches, lastBranch, readNote, readStatus, ranHere, forget } =
+    await setup();
   const all = github.jobs;
   github.jobs = all.map((job) => (job.name === failedTest.name ? failedTest : job));
   const { code, output } = await check();
@@ -273,11 +279,18 @@ it("names a test that failed on GitHub, and runs only its file again there", asy
     "\nFAIL tests/app/a.test.ts > works\nAssertionError: expected 1 to be 2\n",
   );
   expect(readNote()).toContain("tests/app/a.test.ts");
+  const count = completeJobs.length;
+  expect(readStatus()).toEqual({
+    status: `GitHub: ${count} of ${count} jobs done, 1 failed · This Mac: passed`,
+    name: "View on GitHub",
+    url: "run",
+  });
   expect(branches()).toBe("");
 
   forget();
   github.jobs = [{ name: retryJob, conclusion: "success" }];
   expect(await check(true)).toMatchObject({ code: 0 });
+  expect(readStatus()).toMatchObject({ status: "GitHub: 1 of 1 jobs done", url: "run" });
   expect(filesInBranch(lastBranch(), ["tests/app/a.test.ts", "tests/app/b.test.ts"])).toEqual([
     "tests/app/a.test.ts",
   ]);
@@ -288,7 +301,8 @@ it("names a test that failed on GitHub, and runs only its file again there", asy
 });
 
 it("names a test that failed on this Mac, and runs only its file again here", async () => {
-  const { github, check, lastBranch, readNote, setTests, ranHere, forget, seen } = await setup();
+  const { github, check, lastBranch, readNote, readStatus, setTests, ranHere, forget, seen } =
+    await setup();
   setTests(failedHere);
   const { code, output } = await check();
   expect(code).toBe(1);
@@ -302,6 +316,8 @@ it("names a test that failed on this Mac, and runs only its file again here", as
   forget();
   seen.length = 0;
   expect(await check(true)).toMatchObject({ code: 1 });
+  // Nothing runs on GitHub, so there is nothing to open.
+  expect(readStatus()).toEqual({ status: "This Mac: failed" });
   setTests({});
   expect(await check(true)).toMatchObject({ code: 0 });
   expect(ranHere().filter((line) => line.startsWith("tests"))).toEqual([
@@ -365,7 +381,7 @@ it("runs jobs again that got no machine", async () => {
 });
 
 it("never passes without a result, and does not blame the code", async () => {
-  const { github, check, branches, readNote } = await setup();
+  const { github, check, branches, readNote, readStatus } = await setup();
   github.jobs = github.jobs.map((job, index) =>
     index === 2 ? { ...job, conclusion: "cancelled" } : job,
   );
@@ -373,12 +389,14 @@ it("never passes without a result, and does not blame the code", async () => {
   expect(cancelled.code).toBe(170);
   expect(cancelled.output).toContain("not the fault of the checked code");
   expect(github.attempt).toBe(3);
+  expect(readStatus().status).toContain("jobs done, 1 without a result · ");
   expect(readNote()).toBe("");
   expect(branches()).toBe("");
 
   github.down = true;
   const down = await check();
   expect(down.code).toBe(170);
+  expect(readStatus()).toEqual({ status: "GitHub: no result · This Mac: passed" });
   expect(down.output).toContain("GitHub does not answer: HTTP 503");
 });
 
@@ -396,7 +414,7 @@ it("deletes the branch of an earlier check that could not clean up", async () =>
 });
 
 it.each(["SIGTERM", "SIGKILL"] as const)("stops both parts after %s", async (signal) => {
-  const { github, seen, start, branches, setTests, ranHere } = await setup();
+  const { github, seen, start, branches, setTests, ranHere, readStatus } = await setup();
   github.status = "in_progress";
   setTests({ waits: true });
   const { child, end } = start();
@@ -410,6 +428,12 @@ it.each(["SIGTERM", "SIGKILL"] as const)("stops both parts after %s", async (sig
   );
   await vi.waitFor(() => expect(seen).toContain("run"), { timeout: 20_000 });
   expect(branches()).not.toBe("");
+  await vi.waitFor(() =>
+    expect(readStatus()).toMatchObject({
+      status: `GitHub: 0 of ${completeJobs.length} jobs done · This Mac: running the macOS tests`,
+      url: "run",
+    }),
+  );
   // The merge queue asks the whole group to stop, somebody else perhaps only this process.
   process.kill(signal === "SIGTERM" ? child.pid! : -child.pid!, signal);
   await end();

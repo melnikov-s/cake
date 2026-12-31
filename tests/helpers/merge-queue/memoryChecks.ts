@@ -13,6 +13,8 @@ export type CheckProgram = (run: {
   readonly note: string;
   /** Writes to the log at once. `output` comes when the command ends. */
   readonly print: (text: string) => void;
+  /** Writes into its status file, which Cake reads while the command runs. */
+  readonly report: (text: string) => Effect.Effect<void>;
 }) => Effect.Effect<{
   readonly output?: string | undefined;
   readonly exit?: number;
@@ -36,6 +38,8 @@ interface Check {
   readonly progress: SubscriptionRef.SubscriptionRef<number | "ended">;
   /** The commands after the first that started, by position, with the time. */
   readonly marks: Array<readonly [position: number, at: number]>;
+  /** What each command wrote into its status file, by position. */
+  readonly reports: Map<number, string>;
   /** Undefined if it ended and nobody knows how. */
   readonly ended: Deferred.Deferred<CheckEnd | undefined>;
   note: string | undefined;
@@ -120,6 +124,10 @@ export function makeMemoryChecks(
             retry: request.retry,
             note: check.note ?? "",
             print: (text) => append(log, text),
+            report: (text) => {
+              check.reports.set(position, text);
+              return SubscriptionRef.set(progress, position);
+            },
           });
           append(log, result.output ?? "");
           slept += result.slept ?? 0;
@@ -154,6 +162,7 @@ export function makeMemoryChecks(
       const check: Check = {
         process,
         marks,
+        reports: new Map(),
         progress,
         ended,
         note: request.note,

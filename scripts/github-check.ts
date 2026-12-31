@@ -107,6 +107,29 @@ function run(
   });
 }
 
+/** What the two parts of this check do now. A retry can have only one of them. */
+let told: { readonly github?: string; readonly mac?: string; readonly url?: string } = {};
+/** Shows it in Cake's merge queue beside the check. See `docs/agent/auto-merge.md`. */
+function tell(change: typeof told) {
+  const path = process.env.CAKE_MERGE_CHECK_STATUS;
+  const before = JSON.stringify(told);
+  told = { ...told, ...change };
+  if (!path || JSON.stringify(told) === before) return;
+  const { github, mac, url } = told;
+  const status = [github && `GitHub: ${github}`, mac && `This Mac: ${mac}`]
+    .filter(Boolean)
+    .join(" · ");
+  try {
+    writeFileSync(
+      path,
+      JSON.stringify({ status, ...(url ? { name: "View on GitHub", url } : {}) }),
+    );
+  } catch (error) {
+    // The check counts without it.
+    console.log(`Could not tell Cake the status: ${String(error)}`);
+  }
+}
+
 interface Connection {
   readonly api: string;
   readonly repository: string;
@@ -286,6 +309,18 @@ async function waitForEnd(connection: Connection, { id }: WorkflowRun, attempt: 
     const running = count("in_progress");
     const line = `Jobs: ${done} done, ${running} running, ${jobs.length - done - running} waiting for a machine.`;
     if (line !== shown) console.log((shown = line));
+    const waiting = jobs.length - done - running;
+    const failed = jobs.filter(({ conclusion }) => conclusion === "failure").length;
+    const passed = jobs.filter(({ conclusion }) => conclusion === "success").length;
+    const lost = done - failed - passed;
+    tell({
+      github: [
+        `${done} of ${jobs.length} jobs done`,
+        ...(failed ? [`${failed} failed`] : []),
+        ...(lost ? [`${lost} without a result`] : []),
+        ...(waiting ? [`${waiting} waiting for a machine`] : []),
+      ].join(", "),
+    });
     // Right after a rerun was asked for, GitHub can still show the attempt before it.
     if (run.status === "completed" && run.run_attempt >= attempt) return { run, jobs };
     await sleep(pollMs);
@@ -340,6 +375,7 @@ async function checkOnGitHub(
   const branch = branchName(commit, randomBytes(3).toString("hex"), retry);
   let finish: ((runEnded: boolean) => Promise<void>) | undefined;
   let runEnded = false;
+  tell({ github: "starting" });
   try {
     await deleteLeftBranches(connection);
     finish = prepareCleanUp(connection, branch);
@@ -347,6 +383,7 @@ async function checkOnGitHub(
     await push(commit, branch);
     const started = await findRun(connection, commit, branch);
     console.log(started.html_url);
+    tell({ url: started.html_url });
     const { jobs, findings } = await resultOf(connection, commit, started, required);
     runEnded = true;
     const ran = jobs.filter((job) => required.includes(job.name) && job.completed_at !== null);
@@ -357,10 +394,14 @@ async function checkOnGitHub(
     return findings;
   } catch (error) {
     // This Mac can still find a failure.
-    if (error instanceof NoResult)
+    if (error instanceof NoResult) {
+      tell({ github: "no result" });
       return [{ job: "GitHub", blame: "none", reason: `gave no result: ${error.message}` }];
-    if (error instanceof Failed)
+    }
+    if (error instanceof Failed) {
+      tell({ github: "refused the commit" });
       return [{ job: "GitHub", blame: "code", reason: `refused it: ${error.message}` }];
+    }
     throw error;
   } finally {
     await finish?.(runEnded);
@@ -451,9 +492,12 @@ async function checkOnThisMac(
   install: boolean,
 ): Promise<readonly Finding[]> {
   const from = Date.now();
+  if (install) tell({ mac: "installing packages" });
   const failedInstall = install ? await installPackages() : undefined;
   const installed = Date.now();
+  if (!failedInstall) tell({ mac: "running the macOS tests" });
   const finding = failedInstall ?? (await runMacosTests(commit, retry));
+  tell({ mac: !finding ? "passed" : finding.blame === "code" ? "failed" : "no result" });
   console.log(
     `${finding ? "✗" : "✓"} ${macosJob}: ${minutes(from, Date.now())}, of which ${minutes(from, installed)} to install the packages`,
   );

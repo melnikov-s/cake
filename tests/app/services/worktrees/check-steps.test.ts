@@ -23,7 +23,7 @@ const marksIn = (file: string) => {
 
 const marked = (script: string, file: string, logs: ReadonlyArray<string> = []) => {
   const steps = checkStepsOf(script)!;
-  return steps.only(steps.commands.map((_, step) => ({ step }))).marked(file, logs);
+  return steps.only(steps.commands.map((_, step) => ({ step }))).marked(file, logs, []);
 };
 
 describe("the steps of a check command", () => {
@@ -94,7 +94,7 @@ describe("the steps of a check command", () => {
       const some = steps.only([{ step: 2 }, { step: 1 }]);
       expect(some).toMatchObject({ commands: ["{ echo two; }", "echo three"], steps: [1, 2] });
       expect(sh(some.script)).toEqual({ status: 0, stdout: "two\nthree\n" });
-      expect(sh(some.marked(file, []))).toEqual(sh(some.script));
+      expect(sh(some.marked(file, [], []))).toEqual(sh(some.script));
       expect(marksIn(file)).toBe("1\n");
       expect(steps.only([{ step: 0 }, { step: 1 }, { step: 2 }]).script).toBe(script);
     },

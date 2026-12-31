@@ -18,6 +18,7 @@ import type {
 import type { SessionFastTrack, UncheckedMerge } from "../../../src/contracts/worktrees/fast-track";
 import type { MergeQueueWork } from "../../../src/contracts/worktrees/merge-queue-work";
 import type { Client } from "../../../src/renderer/client/Client";
+import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { AppSurface } from "../../../src/renderer/components/app-surface";
 import { WorkspaceNavigatorContent } from "../../../src/renderer/components/workspace-navigator-content";
 import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
@@ -147,18 +148,22 @@ function setup(settings: Partial<ProjectSettings> = {}) {
   fixture.root.workspaceNavigatorStore.show("sessions");
   fixture.root.navigationStore.selectCakeChat(cakeChat);
   publish();
+  const openExternalUrl = vi.fn<(url: string) => void>();
   render(
     <StoreProvider store={fixture.root}>
-      <main>
-        <AppSurface browserMode={false} />
-      </main>
-      <WorkspaceNavigatorContent />
+      <MarkdownLinkProvider actions={{ openExternalUrl, openSession: () => undefined }}>
+        <main>
+          <AppSurface browserMode={false} />
+        </main>
+        <WorkspaceNavigatorContent />
+      </MarkdownLinkProvider>
     </StoreProvider>,
   );
   const user = userEvent.setup();
   return {
     ...fixture,
     user,
+    openExternalUrl,
     setAutoMerge,
     startMergeBatch,
     addToMergeBatch,
@@ -777,6 +782,78 @@ it("shows steps that run beside each other, each with its own time, output and r
   expect(problems.getByLabelText("Output of pnpm lint").textContent).toBe("row.ts: unused name");
   await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
   expect(problems.getByText("Failed after 1m 0s")).toBeTruthy();
+});
+
+it("shows what each step says about itself with its link, also once the check failed", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: batch("first"), activity: "checking" });
+  const now = Date.now();
+  const report = (status: string) => ({
+    status,
+    link: { name: "Open preview", url: "https://example.com/builds/7" },
+  });
+  const check: MergeCheckRun = {
+    id: "check",
+    projectPath: cake,
+    command: "pnpm lint && pnpm build",
+    of: "batch",
+    sessionIds: ["first"],
+    startedAt: now - 90_000,
+    steps: [
+      { command: "pnpm lint", startedAt: now - 90_000 },
+      { command: "pnpm build", startedAt: now - 60_000, report: report("12 of 40 pages built") },
+    ],
+  };
+  const show = (value: Partial<MergeBatchRecord>) =>
+    fixture.showBatches(
+      record({
+        sessions: [
+          { sessionId: "first", projectPath: cake, title: "first", commit: commits.first },
+        ],
+        ...value,
+      }),
+    );
+  show({ checks: [check] });
+  await fixture.open();
+  const running = part("Current batch");
+  const [lint, build] = within(running.getByRole("list", { name: "Check steps" })).getAllByRole(
+    "listitem",
+  );
+  expect(within(lint!).getAllByRole("button")).toHaveLength(1);
+  expect(within(build!).getByText("12 of 40 pages built")).toBeTruthy();
+  await fixture.user.click(within(build!).getByRole("button", { name: "Open preview" }));
+  expect(fixture.openExternalUrl.mock.calls).toEqual([["https://example.com/builds/7"]]);
+
+  // A command that Cake cannot take apart has one for all of it.
+  const failed: MergeCheckRun = {
+    id: "failed",
+    projectPath: cake,
+    command: "pnpm build || exit 1",
+    of: "batch",
+    sessionIds: ["first"],
+    startedAt: now - 60_000,
+    endedAt: now,
+    result: "exit",
+    report: report("2 pages are broken"),
+  };
+  const problem = { summary: "Check failed", detail: "It failed.", checkId: "failed" };
+  fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
+  show({ checks: [failed], problem, endedAt: now });
+  const problems = part("Problems");
+  expect(problems.getByText("2 pages are broken")).toBeTruthy();
+  expect(problems.getByRole("button", { name: "Open preview" })).toBeTruthy();
+
+  // Its second run said nothing.
+  const again: MergeCheckRun = { ...failed, id: "again", retry: true };
+  Reflect.deleteProperty(again, "report");
+  fixture.show({
+    sessions: waiting("first"),
+    problem: { ...problem, checkId: "again" },
+    stopped: "problem",
+  });
+  show({ checks: [failed, again], problem, endedAt: now });
+  expect(problems.getByRole("list", { name: "Failed steps" })).toBeTruthy();
+  expect(problems.queryByRole("button", { name: "Open preview" })).toBeNull();
 });
 
 it("opens each step of a past batch, and says why a step has no log", async () => {

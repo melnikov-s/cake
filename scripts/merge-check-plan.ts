@@ -8,13 +8,15 @@ import type { TestSuite } from "./affected-test-rules.ts";
  */
 const noteVariable = "CAKE_MERGE_CHECK_FAILURE";
 const retryVariable = "CAKE_MERGE_CHECK_RETRY";
+const statusVariable = "CAKE_MERGE_CHECK_STATUS";
 
-/** Reads both variables and hides them from the tests, which can run merge queues of their own. */
+/** Reads the first two variables and hides all of them from the tests, which can run merge queues of their own. */
 export function takeFailureNote(env = process.env) {
   const path = env[noteVariable];
   const isRetry = env[retryVariable] === "1";
   delete env[noteVariable];
   delete env[retryVariable];
+  delete env[statusVariable];
   let retry: string[] | undefined;
   if (isRetry) {
     retry = path === undefined ? [] : readFileSync(path, "utf8").split("\n").filter(Boolean);

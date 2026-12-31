@@ -1117,6 +1117,11 @@ each of them in `mergeBatchChecks` before anything else:
   proves whose group it is. Cake then signals nobody, starts no second check and shows a problem until
   the group is gone.
 
+The folder of a check also has one `report-<position>` file for each step, in which the command tells
+its status and a link. `resumeCheck` and `checkBatch` read them once a second and once more at the
+end. [`check-report`](../../src/services/worktrees/check-report.ts) is the only place that decides
+what of that text is safe to keep and show.
+
 A step that runs beside others is a run of its own: `mergeBatchChecks` starts one process for each,
 with its own folder, log and time limit, and saves all of them in `checks`. The runs of one check
 share a `round` in the history, by which the view puts them together. Only the project says which

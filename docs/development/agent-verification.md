@@ -394,6 +394,9 @@ even installed packages. To check locally again, set the check command back to t
 { [ ! -L node_modules ] || rm node_modules; } && pnpm install --frozen-lockfile && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge app integration --all
 ```
 
+While it runs, the merge queue shows how many jobs are done on GitHub, what this Mac does and a button
+that opens the run on GitHub ([how](../agent/auto-merge.md#status-and-link-of-a-check)).
+
 It pushes the commit to a temporary branch `merge-check/…`, which starts
 `.github/workflows/merge-check.yml`, waits, prints what failed and deletes the branch. **This makes
 the commit public.** GitHub refuses a push with a secret that it recognizes.

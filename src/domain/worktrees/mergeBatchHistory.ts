@@ -20,6 +20,7 @@ import {
   logPathOf,
   type MergeCheckLogTarget,
   type MergeCheckOutput,
+  type MergeCheckReport,
   type MergeCheckRun,
 } from "../../contracts/worktrees/merge-queue-history";
 import { readLogPart, withoutSqliteWarning } from "../../services/worktrees/log-tail";
@@ -565,6 +566,17 @@ export const followCheck = Effect.fn("MergeBatchHistory.followCheck")(function* 
               }
             : null),
         })).pipe(Effect.provideContext(services)),
+      reported: (index: number, report: MergeCheckReport) =>
+        changeRun(batchId, runId, (current) =>
+          current.steps
+            ? {
+                ...current,
+                steps: current.steps.map((step, position) =>
+                  position === index ? { ...step, report } : step,
+                ),
+              }
+            : { ...current, report },
+        ).pipe(Effect.provideContext(services)),
     },
     finish: Effect.fn("MergeBatchHistory.finishCheck")(function* (
       result: NonNullable<MergeCheckRun["result"]>,

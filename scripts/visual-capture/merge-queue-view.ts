@@ -13,6 +13,8 @@ const headlines: Record<string, string | RegExp> = {
   history: "Nothing is waiting",
   "queue-settings": "Waiting for 2 working sessions",
   parallel: "Checking 2 sessions",
+  reporting: "Checking 2 sessions",
+  "reported-failure": "Stopped",
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
   closing: "Waiting for 2 working sessions",

@@ -11,6 +11,9 @@ const readsPreviousStatus = /\$\{?\?|PIPESTATUS|\bset\s+\+|\btrap\b|\$'/;
 const changesShell =
   /(?:^|[\s;&|{])(?:(?:cd|export|set|unset|source|\.|umask|ulimit|alias|eval|pushd|popd)\s|\w+=[^\s;&|]*\s*(?:$|[;&|}]))/;
 
+/** The file in which a step tells its status and a link. Each step has one of its own. */
+export const REPORT_VARIABLE = "CAKE_MERGE_CHECK_STATUS";
+
 /** A step to run, by its position. With `command`, that runs in its place. */
 export interface CheckPart {
   readonly step: number;
@@ -22,8 +25,12 @@ interface CheckScript {
   readonly steps: ReadonlyArray<number>;
   readonly script: string;
   /** The same, but each later command first adds its position and the second to `file`, and then
-   * writes to its own one of `logs`. */
-  readonly marked: (file: string, logs: ReadonlyArray<string>) => string;
+   * writes to its own one of `logs` and finds its own one of `reports` in the environment. */
+  readonly marked: (
+    file: string,
+    logs: ReadonlyArray<string>,
+    reports: ReadonlyArray<string>,
+  ) => string;
 }
 export interface CheckSteps {
   readonly commands: ReadonlyArray<string>;
@@ -145,13 +152,13 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
         commands: told.map(({ command }) => command),
         steps: told.map(({ step }) => step),
         script: selected,
-        marked: (file, logs) =>
+        marked: (file, logs, reports) =>
           told.length === 1
             ? selected
             : // Always succeeds, so it neither ends the script nor lets a failed step pass.
               join((position) => {
                 const log = shellQuote(logs[position] ?? "");
-                return ` { echo ${position} $(date +%s) >>${shellQuote(file)} || :; } 2>/dev/null${separator} { [ ! -w ${log} ] || exec >>${log} 2>&1; }${separator}`;
+                return ` { echo ${position} $(date +%s) >>${shellQuote(file)} || :; } 2>/dev/null${separator} { [ ! -w ${log} ] || exec >>${log} 2>&1; }${separator} export ${REPORT_VARIABLE}=${shellQuote(reports[position] ?? "")}${separator}`;
               }),
       };
     },

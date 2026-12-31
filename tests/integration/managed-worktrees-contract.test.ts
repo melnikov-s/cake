@@ -26,6 +26,7 @@ import { makeTestWorktreeService } from "../helpers/worktree-service";
  * both have to do it, so that the tests of the queue's decisions cannot rest on a wrong fake.
  */
 
+const report = { status: "All pages built", name: "Open preview", url: "https://example.com/1" };
 /** Real commands, and what each of them does in the service of plain data. */
 const commands = {
   passes: "true",
@@ -38,6 +39,8 @@ const commands = {
   makesFile: "sh -c 'echo made > made.txt'",
   needsFile: "test -e made.txt",
   writesNote: `sh -c 'cat "$CAKE_MERGE_CHECK_FAILURE"; echo b.test.ts > "$CAKE_MERGE_CHECK_FAILURE"; exit 1'`,
+  reports: `sh -c 'printf %s "$1" > "$CAKE_MERGE_CHECK_STATUS"' report '${JSON.stringify(report)}'`,
+  breaksReport: `sh -c 'echo "{" > "$CAKE_MERGE_CHECK_STATUS"'`,
   isRetry: `sh -c 'test "$CAKE_MERGE_CHECK_RETRY" = 1'`,
 };
 const programs: Record<string, CheckProgram> = {
@@ -52,6 +55,8 @@ const programs: Record<string, CheckProgram> = {
   [commands.needsFile]: ({ files }) => Effect.succeed({ exit: files.has("made.txt") ? 0 : 1 }),
   [commands.writesNote]: ({ note }) =>
     Effect.succeed({ exit: 1, output: note, note: "b.test.ts\n" }),
+  [commands.reports]: ({ report: write }) => Effect.as(write(JSON.stringify(report)), {}),
+  [commands.breaksReport]: ({ report: write }) => Effect.as(write("{"), {}),
   [commands.isRetry]: ({ retry }) => Effect.succeed({ exit: retry ? 0 : 1 }),
 };
 
@@ -177,6 +182,7 @@ const watched = (observer: Partial<MergeCheckObserver> = {}): MergeCheckObserver
   save: () => Effect.void,
   started: () => Effect.void,
   stepStarted: () => Effect.void,
+  reported: () => Effect.void,
   whenUncertain: () => Effect.void,
   ...observer,
 });
@@ -458,6 +464,36 @@ describe.each([
         expect(yield* check(commands.isRetry, { failureNote: "" })).toMatchObject({
           passed: false,
         });
+      }),
+    );
+  });
+
+  it("tells what each step says about itself, and nothing for one that is silent or unreadable", async () => {
+    const { run, work, batch } = setup();
+    await run(
+      Effect.gen(function* () {
+        const worktrees = yield* ManagedWorktrees;
+        const batchPath = yield* batch;
+        const { commit } = yield* work("alpha", { "alpha.txt": "alpha\n" });
+        const { status, name, url } = report;
+        for (const script of [
+          `${commands.passes} && ${commands.reports} && ${commands.breaksReport}`,
+          `${commands.passes}\n# parallel\n${commands.reports}`,
+        ]) {
+          const told: unknown[] = [];
+          const reported: MergeCheckObserver["reported"] = (...item) =>
+            Effect.sync(() => void told.push(item));
+          const parts = script.includes("#") ? [{ step: 1 }] : undefined;
+          expect(
+            yield* worktrees.checkBatch(
+              batchPath,
+              commit,
+              checkOf(script, { parts }),
+              watched({ reported }),
+            ),
+          ).toMatchObject({ passed: true });
+          expect(told).toEqual([[parts ? 0 : 1, { status, link: { name, url } }]]);
+        }
       }),
     );
   });

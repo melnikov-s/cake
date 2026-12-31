@@ -3,6 +3,7 @@ import { observer, useStore } from "r-state-tree/react";
 import type { CheckStep, CheckStepStatus } from "../../../contracts/worktrees/merge-queue-history";
 import { cn } from "../../lib/utils";
 import { RootStore } from "../../stores/RootStore";
+import { useMarkdownLinkActions } from "../ai-elements/markdown";
 import { Button } from "../ui/button";
 import { ChevronIcon } from "../ui/icons";
 import { formatElapsed } from "../ui/loading-state";
@@ -31,6 +32,7 @@ export const MergeCheckSteps = observer(function MergeCheckSteps({
   label?: string;
 }) {
   const store = useStore(RootStore).mergeQueueStore;
+  const links = useMarkdownLinkActions();
   const id = useId();
   const open = steps.find((step) => step.key === store.openStep?.key);
   return (
@@ -40,7 +42,8 @@ export const MergeCheckSteps = observer(function MergeCheckSteps({
         className="@container grid min-w-0 divide-y divide-hairline-subtle rounded-md border border-hairline"
       >
         {steps.map((step) => {
-          const { key, command, status, startedAt, endedAt } = step;
+          const { key, command, status, startedAt, endedAt, report } = step;
+          const link = report?.link;
           const log = status === "running" ? "Live log" : status === "failed" ? "Log" : undefined;
           return (
             <li
@@ -75,6 +78,25 @@ export const MergeCheckSteps = observer(function MergeCheckSteps({
                   />
                 </span>
               </Button>
+              {(report?.status || link) && (
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pb-2 text-xs">
+                  {report?.status && (
+                    <span className="min-w-0 wrap-anywhere text-foreground/85">
+                      {report.status}
+                    </span>
+                  )}
+                  {link && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title={link.url}
+                      onClick={() => links?.openExternalUrl(link.url)}
+                    >
+                      {link.name}
+                    </Button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

@@ -20,7 +20,7 @@ import type {
   WorktreeRebaseOutcome,
   WorktreeStatus,
 } from "../../contracts/worktrees/worktree-contract";
-import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
+import type { FailedTests, MergeCheckReport } from "../../contracts/worktrees/merge-queue-history";
 import type { CheckPart } from "./check-steps";
 import type { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import type { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
@@ -135,6 +135,8 @@ export interface MergeCheckObserver {
     commands: ReadonlyArray<string> | undefined,
   ) => Effect.Effect<void>;
   readonly stepStarted: (index: number, at: number) => Effect.Effect<void>;
+  /** The step says something new about itself. Without steps, the whole command is the first one. */
+  readonly reported: (index: number, report: MergeCheckReport) => Effect.Effect<void>;
   readonly whenUncertain: WhenUncertain;
 }
 

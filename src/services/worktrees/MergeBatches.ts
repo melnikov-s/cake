@@ -13,7 +13,8 @@ import type {
   MergeCheckResult,
   ManagedWorktreesService,
 } from "./ManagedWorktrees";
-import { checkStepsOf, type CheckPart } from "./check-steps";
+import { readCheckReport } from "./check-report";
+import { checkStepsOf, REPORT_VARIABLE, type CheckPart } from "./check-steps";
 import { checkFailureIn } from "./check-failure";
 import { commandFailureMessage, crashSummary, readLogTail } from "./log-tail";
 import { MergeCheckProcesses, type MergeCheckProcess } from "./MergeCheckProcesses";
@@ -28,6 +29,7 @@ import type { WorktreeRepository } from "./WorktreeRepository";
 const FAILURE_TAIL_BYTES = 512 * 1_024;
 const OUTPUT_TAIL_BYTES = 16 * 1_024;
 const FAILURE_NOTE = "failure";
+const reportName = (position: number) => `report-${position + 1}`;
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const cwdOf = (record: WorktreeRecord) => record.checkoutPath ?? record.worktreePath;
 const named = (files: ReadonlyArray<string>) =>
@@ -323,13 +325,28 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         yield* observer.stepStarted(position, second ? Math.min(second * 1_000 + 999, now) : now);
       }
     });
+    const reports = (check.stepLogs ?? [check.logPath]).map((_, position) => ({
+      file: path.join(check.directory, reportName(position)),
+      told: "",
+    }));
+    const readReports = Effect.gen(function* () {
+      for (const [position, item] of reports.entries()) {
+        const report = yield* readCheckReport(fileSystem, item.file);
+        const content = JSON.stringify(report);
+        if (!report || content === item.told) continue;
+        item.told = content;
+        yield* observer.reported(position, report);
+      }
+    });
     const end = yield* Effect.scoped(
       Effect.gen(function* () {
         yield* look.pipe(Effect.repeat(Schedule.spaced("500 millis")), Effect.forkScoped);
+        yield* readReports.pipe(Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
         return yield* processes.awaitEnd(check, observer.whenUncertain);
       }),
     );
     yield* look;
+    yield* readReports;
     if (!end) return undefined;
     const { endedAt, exitCode } = end;
     if (end.reason === "exit" && exitCode === 0) return { passed: true as const, endedAt };
@@ -387,6 +404,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     yield* fileSystem.makeDirectory(directory);
     yield* fileSystem.writeFileString(path.join(directory, "steps"), "");
     const logs = processes.logPaths(command.batchId, command.runId, chosen?.commands.length ?? 1);
+    const reports = logs.map((_, position) => path.join(directory, reportName(position)));
     const note = path.join(directory, FAILURE_NOTE);
     if (command.failureNote !== undefined)
       yield* fileSystem.writeFileString(note, command.failureNote);
@@ -394,21 +412,23 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     const started = yield* processes
       .start({
         script:
-          chosen?.marked(path.join(directory, "steps"), logs) ??
+          chosen?.marked(path.join(directory, "steps"), logs, reports) ??
           command.parts?.[0]?.command ??
           command.script,
         workingDirectory: record.worktreePath,
         directory,
         logs,
         timeoutSeconds: command.timeoutSeconds,
-        environment:
-          command.failureNote === undefined
-            ? {}
+        environment: {
+          [REPORT_VARIABLE]: reports[0]!,
+          ...(command.failureNote === undefined
+            ? null
             : {
                 CAKE_MERGE_CHECK_FAILURE: note,
                 // Always set, because a check can itself run a Cake that checks something.
                 CAKE_MERGE_CHECK_RETRY: command.retry ? "1" : "",
-              },
+              }),
+        },
         save: observer.save,
       })
       .pipe(Effect.result);

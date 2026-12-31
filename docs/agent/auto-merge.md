@@ -70,6 +70,21 @@ The steps before that line run first and in order. If they pass, every line afte
 - **While Cake is closed,** steps that run go on, as [every check](#when-the-queue-stops) does. If the steps before the mark end meanwhile, the ones after it start when Cake opens again.
 - **No verdict:** if one step crashes or runs out of time and another one fails, the failure decides, and the step without a result has to run again.
 
+### Status and link of a check
+
+A check command can say how far it is and give a link, for example to a preview or to the same run on another service. Cake shows both under the step in the merge queue and does not need to know the service. The command writes one JSON object to the file named by `CAKE_MERGE_CHECK_STATUS`, again whenever something changes:
+
+```sh
+echo '{"status": "12 of 40 pages built", "name": "Open preview", "url": "https://example.com/builds/7"}' > "$CAKE_MERGE_CHECK_STATUS"
+```
+
+- **`status`** is one line, up to 160 characters. **`name`**, up to 40 characters, is the text of the button that opens **`url`**, an `http` or `https` address without a user name or password. The status works without a link. A link needs both `name` and `url`.
+- **Each write replaces everything before it,** so write the link every time. `{}` takes back what was shown.
+- **Each step has a file of its own,** also when several run at the same time, and what it says stands under that step. If Cake [cannot tell the steps apart](#merge-queue), the whole command has one.
+- **It stays with the check** after it passed, failed or was stopped, in the failure view, in the history and after a restart. A second run of failed tests and every new check start without one.
+- **It never changes the result.** Cake looks once a second. It ignores a file that is no JSON object or is larger than 8 KB and keeps what it had read before. A value that it cannot show is left out.
+- **Agents** find it in `worktrees.mergeQueue` as `report` of the step, `{status, link: {name, url}}`, or of the check if that has no steps.
+
 ### When a check fails
 
 1. **Only the failed tests, once more.** This needs a check command that says which tests failed and can run only those (below). Cake runs them on the same commit. If they pass, only the steps that had not run yet follow. If those pass too, the batch merges, and its history names the tests as unreliable.

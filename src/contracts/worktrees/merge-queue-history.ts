@@ -31,6 +31,14 @@ export const MergeStepDecision = Schema.Struct({
 });
 export interface MergeStepDecision extends Schema.Schema.Type<typeof MergeStepDecision> {}
 
+/** What a step of the check command said about itself last. Cake has made it short and plain. */
+export const MergeCheckReport = Schema.Struct({
+  status: Schema.optionalKey(Schema.String),
+  /** Only an http or https address. */
+  link: Schema.optionalKey(Schema.Struct({ name: Schema.String, url: Schema.String })),
+});
+export interface MergeCheckReport extends Schema.Schema.Type<typeof MergeCheckReport> {}
+
 /** One run of a project's check command in a batch. */
 export const MergeCheckRun = Schema.Struct({
   id: Schema.String,
@@ -68,6 +76,7 @@ export const MergeCheckRun = Schema.Struct({
         startedAt: Schema.optionalKey(Milliseconds),
         /** The file with the output of this step alone. */
         logPath: Schema.optionalKey(Schema.String),
+        report: Schema.optionalKey(MergeCheckReport),
       }),
     ),
   ),
@@ -80,6 +89,8 @@ export const MergeCheckRun = Schema.Struct({
   /** The output if the steps have no logs of their own: Cake cannot tell them apart, or the run is
    * from an older version, which also kept nothing of a run that passed. */
   logPath: Schema.optionalKey(Schema.String),
+  /** In place of those of the steps, if Cake cannot tell them apart. */
+  report: Schema.optionalKey(MergeCheckReport),
 });
 export interface MergeCheckRun extends Schema.Schema.Type<typeof MergeCheckRun> {}
 
@@ -284,7 +295,7 @@ export type CheckStepStatus =
 export function checkSteps(run: MergeCheckRun) {
   const steps = run.steps ?? [];
   const last = steps.findLastIndex((step) => step.startedAt !== undefined);
-  return steps.map(({ command, startedAt }, index) => {
+  return steps.map(({ command, startedAt, report }, index) => {
     const endedAt =
       startedAt === undefined
         ? undefined
@@ -302,7 +313,7 @@ export function checkSteps(run: MergeCheckRun) {
             : run.result === "exit"
               ? "failed"
               : "stopped";
-    return { command, status, startedAt, endedAt };
+    return { command, status, startedAt, endedAt, report };
   });
 }
 
@@ -329,6 +340,7 @@ export interface CheckStep {
   readonly status: CheckStepStatus;
   readonly startedAt?: number | undefined;
   readonly endedAt?: number | undefined;
+  readonly report?: MergeCheckReport | undefined;
   /** The run it is in, and its position there. Absent if no run has started it. */
   readonly run?: MergeCheckRun;
   readonly position?: number;
@@ -340,8 +352,9 @@ export interface CheckStep {
 
 /** The steps of one run. If Cake cannot tell them apart, the whole command is one. */
 function stepsOfRun(run: MergeCheckRun): ReadonlyArray<Omit<CheckStep, "key">> {
-  const { command, startedAt } = run;
-  const steps = checkSteps(run.steps?.length ? run : { ...run, steps: [{ command, startedAt }] });
+  const { command, startedAt, report } = run;
+  const whole = { command, startedAt, ...(report ? { report } : null) };
+  const steps = checkSteps(run.steps?.length ? run : { ...run, steps: [whole] });
   const last = steps.findLastIndex((step) => step.startedAt !== undefined);
   return steps.map((step, position) => ({ ...step, run, position, last: position === last }));
 }

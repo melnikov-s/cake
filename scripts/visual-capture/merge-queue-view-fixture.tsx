@@ -279,6 +279,31 @@ const slept = {
   merged: [],
 };
 
+/** A step that runs on another service and says how far it is. */
+const reporting = (value: Partial<MergeCheckRun>, status: string) =>
+  beside("pnpm check:github", 6.8, 12, {
+    steps: [
+      {
+        command: "pnpm check:github",
+        startedAt: ago(6.8),
+        logPath: "/logs/github.log",
+        report: {
+          status,
+          link: { name: "View on GitHub", url: "https://github.com/me/app/runs/7" },
+        },
+      },
+    ],
+    ...value,
+  });
+const reportedFailedRun = reporting(
+  { ...besideFailed, endedAt: ago(1), failedTests, error: testError },
+  "GitHub: 11 of 11 jobs done, 1 failed · This Mac: passed",
+);
+const reportedFailure = {
+  ...checkProblem([failedCheck(reportedFailedRun)], limits),
+  merged: [],
+};
+
 interface Scene {
   automatic: boolean;
   queue?: Omit<MergeQueue, "projectPaths">;
@@ -499,6 +524,61 @@ const scenes: Record<string, Scene> = {
           beside("pnpm typecheck", 1, 1.2),
           beside("pnpm test", 1, 14),
         ],
+      }),
+      ...earlier,
+    ],
+  },
+  reporting: {
+    automatic: true,
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        { sessionId: "usage", inBatch: true },
+        ...waiting("scroll"),
+      ],
+      activity: "checking",
+      startsAt: now + 21.5 * 60_000,
+    },
+    batches: [
+      batch({
+        startedBy: "timer",
+        startedAt: ago(7),
+        sessions: [inBatch("passkey"), inBatch("usage")],
+        checks: [
+          {
+            ...install,
+            startedAt: ago(7),
+            endedAt: ago(6.8),
+            steps: [{ command: install.command, startedAt: ago(7) }],
+            next: ["pnpm check:github"],
+          },
+          reporting(
+            {},
+            "GitHub: 9 of 11 jobs done, 1 waiting for a machine · This Mac: running the macOS tests",
+          ),
+        ],
+      }),
+      ...earlier,
+    ],
+  },
+  "reported-failure": {
+    automatic: true,
+    queue: {
+      sessions: waiting("passkey", "usage"),
+      problem: reportedFailure,
+      stopped: "problem",
+    },
+    batches: [
+      batch({
+        startedBy: "timer",
+        startedAt: ago(16),
+        endedAt: ago(1),
+        sessions: [
+          { ...inBatch("passkey"), outcome: "left" },
+          { ...inBatch("usage"), outcome: "left" },
+        ],
+        checks: [reportedFailedRun],
+        problem: reportedFailure,
       }),
       ...earlier,
     ],

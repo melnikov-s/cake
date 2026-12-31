@@ -39,6 +39,7 @@ it("notes the failed tests for the merge queue, and hides its variables from the
   const environment = (retry: string): NodeJS.ProcessEnv => ({
     CAKE_MERGE_CHECK_FAILURE: path,
     CAKE_MERGE_CHECK_RETRY: retry,
+    CAKE_MERGE_CHECK_STATUS: join(directory, "status"),
   });
   const first = environment("");
   const note = takeFailureNote(first);

@@ -1,7 +1,16 @@
 import { Clock, Effect, Fiber, Stream } from "effect";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   logPathOf,
@@ -9,6 +18,7 @@ import {
   type MergeCheckOutput,
   type MergeCheckRun,
 } from "../../src/contracts/worktrees/merge-queue-history";
+import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { isStopped, lastCheck, minute, settled } from "../helpers/merge-queue/harness";
 import {
   cleanedUp,
@@ -531,6 +541,126 @@ it("deletes the logs of a batch that leaves the history, and no others", async (
       expect(others.map(({ id }) => id)).toEqual(old.slice(0, -1));
       expect(readdirSync(logs).sort()).toEqual([batch?.id, ...old.slice(0, -1)].sort());
       expect(logOf(batch?.checks[0])).toBe("");
+    }),
+  );
+});
+
+/** A check that says what the test tells it to, in the file that Cake gave it. */
+function setupReports(script = "") {
+  const project = setup();
+  const { at } = project;
+  writeFileSync(
+    at("check.sh"),
+    `echo "$(git rev-parse HEAD)" >> '${at("checks")}'
+run=$(grep -c . '${at("checks")}')
+while [ -e '${at("hold")}' ]; do
+  if [ -e '${at("says")}' ]; then mv '${at("says")}' "$CAKE_MERGE_CHECK_STATUS"; fi
+  sleep 0.05
+done
+${script}
+`,
+  );
+  const link = { name: "Open preview", url: "https://example.com/builds/7" };
+  return {
+    ...project,
+    link,
+    says: (content: unknown) => {
+      writeFileSync(at("next"), typeof content === "string" ? content : JSON.stringify(content));
+      renameSync(at("next"), at("says"));
+    },
+    isRead: () => !existsSync(at("says")),
+  };
+}
+
+it("shows what a check says while it runs, and keeps it after the check and across restarts", async () => {
+  const project = setupReports();
+  const { link } = project;
+  project.hold();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      const shows = (report: unknown) =>
+        cake.until(() =>
+          Effect.map(lastCheck(cake), (run) => isDeepStrictEqual(run?.report, report)),
+        );
+      yield* cake.until(() => project.checks().length === 1);
+      expect(yield* lastCheck(cake)).not.toHaveProperty("report");
+      project.says({ status: "1 of 3 pages built" });
+      yield* shows({ status: "1 of 3 pages built" });
+      project.says({ status: "2 of 3 pages built", ...link });
+      yield* shows({ status: "2 of 3 pages built", link });
+      // Neither ends the check nor takes back what it said before.
+      for (const broken of ['{"status": "3 of', JSON.stringify({ status: "x".repeat(20_000) })]) {
+        project.says(broken);
+        yield* cake.until(() => project.isRead());
+        // test-time: process — Cake looks at the file of a real process once a second, and shows nothing for what it ignores.
+        yield* Effect.sleep("1500 millis");
+        expect((yield* lastCheck(cake)).report).toEqual({ status: "2 of 3 pages built", link });
+      }
+    }),
+  );
+  // While Cake is closed.
+  project.says({ status: "3 of 3 pages built", ...link });
+  await vi.waitFor(() => expect(project.isRead()).toBe(true));
+  const report = { status: "3 of 3 pages built", link };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.until(() =>
+        Effect.map(lastCheck(cake), (run) => isDeepStrictEqual(run.report, report)),
+      );
+      expect(yield* lastCheck(cake)).not.toHaveProperty("result");
+      const [batch] = (yield* cake.as(projectChatSessionId(project.root)).inspect).batches;
+      expect(batch?.checks[0]?.report).toEqual(report);
+      project.release();
+      yield* cake.until(settled);
+      yield* cleanedUp(project);
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      expect(yield* lastCheck(cake)).toMatchObject({ result: "passed", report });
+    }),
+  );
+});
+
+it("gives neither a second run nor the next check what an earlier one said", async () => {
+  const project = setupReports(`if [ $run = 1 ]; then
+  echo '{"status":"2 pages are broken","name":"Open preview","url":"https://example.com/builds/7"}' > "$CAKE_MERGE_CHECK_STATUS"
+  echo " FAIL  a.test.ts > adds"; echo a.test.ts > "$CAKE_MERGE_CHECK_FAILURE"; exit 1
+fi`);
+  project.configure({ mergeCheckCommand: `sh '${project.at("check.sh")}' && true` });
+  const { link } = project;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+      const [first, again] = (yield* cake.batches)[0]?.checks ?? [];
+      expect(first).toMatchObject({
+        result: "exit",
+        steps: [{ report: { status: "2 pages are broken", link } }, {}],
+      });
+      expect(again).toMatchObject({ result: "passed", retry: true });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      yield* cake.until(settled);
+      const next = yield* lastCheck(cake);
+      expect(next.id).not.toBe(again?.id);
+      expect(JSON.stringify([first?.steps?.[1], again, next])).not.toContain("report");
+    }),
+  );
+  expect(project.checks()).toHaveLength(3);
+});
+
+it("does not wait for a check that put a pipe in place of its status", async () => {
+  const project = setupReports(
+    'rm -f "$CAKE_MERGE_CHECK_STATUS"; mkfifo "$CAKE_MERGE_CHECK_STATUS"; sleep 2',
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled).pipe(Effect.timeout("30 seconds"));
+      const run = yield* lastCheck(cake);
+      expect(run.result).toBe("passed");
+      expect(run).not.toHaveProperty("report");
     }),
   );
 });

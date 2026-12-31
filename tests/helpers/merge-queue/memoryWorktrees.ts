@@ -19,6 +19,7 @@ import { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-w
 import type { WorktreeLandRequest } from "../../../src/contracts/worktrees/worktree-contract";
 import { Git, GitError } from "../../../src/services/git/Git";
 import { checkFailureIn } from "../../../src/services/worktrees/check-failure";
+import { checkReportIn } from "../../../src/services/worktrees/check-report";
 import { checkStepsOf } from "../../../src/services/worktrees/check-steps";
 import { crashSummary } from "../../../src/services/worktrees/log-tail";
 import {
@@ -515,12 +516,17 @@ export const memoryWorktrees = (
         const check = checks.find(process);
         if (!check) return undefined;
         let seen = 0;
-        const look = Effect.suspend(() => {
+        const told = new Map<number, string>();
+        const look = Effect.gen(function* () {
           const started = check.marks.slice(seen);
           seen += started.length;
-          return Effect.forEach(started, ([position, at]) => observer.stepStarted(position, at), {
-            discard: true,
-          });
+          for (const [position, at] of started) yield* observer.stepStarted(position, at);
+          for (const [position, text] of check.reports) {
+            const report = checkReportIn(text);
+            if (!report || told.get(position) === text) continue;
+            told.set(position, text);
+            yield* observer.reported(position, report);
+          }
         });
         // A new observer replays every mark, including those made while Cake was closed.
         yield* SubscriptionRef.changes(check.progress).pipe(
