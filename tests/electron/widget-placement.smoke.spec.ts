@@ -6,6 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import { openSession } from "./fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "./fixtures/inline-widget";
+import { captureWidgetWindow } from "./fixtures/widget-pointer";
 import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -63,6 +64,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
           (entry: { id: string }) => entry.id === "dashboard-left",
         );
       const app = await electron.launch({
+        framePointer: true,
         args: [repository],
         cwd: repository,
         env: {
@@ -129,18 +131,20 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
         await expect(menu.getByRole("button", { name: "Close Shared dashboard" })).toHaveClass(
           /text-destructive/,
         );
-        await page.screenshot({
-          scale: "css",
-          path: testInfo.outputPath(`widget-options-${scope}-${theme}.png`),
-        });
+        await captureWidgetWindow(
+          app,
+          page,
+          testInfo.outputPath(`widget-options-${scope}-${theme}.png`),
+        );
         await page.keyboard.press("Escape");
         await expect(page.locator("[data-widget-placement-overlay]")).toHaveCount(0);
 
         await beginDrag(page, header);
-        await page.screenshot({
-          scale: "css",
-          path: testInfo.outputPath(`widget-destinations-${scope}-${theme}.png`),
-        });
+        await captureWidgetWindow(
+          app,
+          page,
+          testInfo.outputPath(`widget-destinations-${scope}-${theme}.png`),
+        );
         await page.keyboard.press("Escape");
         await page.mouse.up();
         expect(await savedAttachment()).toEqual(original);
@@ -215,10 +219,11 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
           await expect
             .poll(async () => Number(await separator.getAttribute("aria-valuenow")))
             .toBeGreaterThan(desired - 3);
-          await page.screenshot({
-            scale: "css",
-            path: testInfo.outputPath(`widget-resized-${slot}-${theme}.png`),
-          });
+          await captureWidgetWindow(
+            app,
+            page,
+            testInfo.outputPath(`widget-resized-${slot}-${theme}.png`),
+          );
           await testInfo.attach(`resize-${slot}`, {
             body: JSON.stringify({
               slot,
@@ -320,10 +325,11 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
             await expect(panel).toBeVisible();
             await expect(page.locator("[data-widget-chat]")).not.toBeVisible();
             await beginDrag(page, header);
-            await page.screenshot({
-              scale: "css",
-              path: testInfo.outputPath(`widget-companion-destinations-${mode}.png`),
-            });
+            await captureWidgetWindow(
+              app,
+              page,
+              testInfo.outputPath(`widget-companion-destinations-${mode}.png`),
+            );
             await drop(page, "left");
             await expect(
               page.locator('[data-widget-slot="left"] [data-widget-attachment="dashboard-left"]'),
@@ -369,10 +375,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
         await expect(
           panel.locator("iframe").contentFrame().getByText("Shared count: 1"),
         ).toBeVisible();
-        await page.screenshot({
-          scale: "css",
-          path: testInfo.outputPath(`widget-workspace-${theme}.png`),
-        });
+        await captureWidgetWindow(app, page, testInfo.outputPath(`widget-workspace-${theme}.png`));
         await options.click();
         await page.getByRole("button", { name: "Close Shared dashboard", exact: true }).click();
         await expect(panel).toHaveCount(0);

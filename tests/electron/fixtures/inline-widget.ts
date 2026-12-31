@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { pointInFrame } from "./widget-pointer";
 import { expect, type Locator } from "@playwright/test";
 import {
   compileInlineWidget,
@@ -32,6 +33,7 @@ export async function compileFixtureInlineWidget(
  * real pointer until the control matches `:hover` proves routing before the click under test.
  */
 export async function pointAtWidgetControl(control: Locator) {
+  if (process.platform === "linux") return pointInFrame(control);
   await expect
     .poll(async () => {
       await control.hover();

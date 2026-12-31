@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame, captureWidgetWindow } from "./fixtures/widget-pointer";
 import { widgetTabsScenario } from "../../scripts/visual-capture/scenarios";
 import { workingDirectorySessionPath } from "../../src/services/storage/session-files";
 import { readStateDocument } from "../helpers/state-document";
@@ -61,6 +62,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     state.data.unreadSessionIds = ["review-release"];
     await writeFile(applicationFile, JSON.stringify(state));
     app = await electron.launch({
+      framePointer: true,
       args: [repository],
       cwd: repository,
       env: {
@@ -74,7 +76,13 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     });
     const page = await app.firstWindow();
     const screenshot = (name: string) =>
-      page.screenshot({ path: testInfo.outputPath(name), animations: "disabled", scale: "css" });
+      process.platform === "linux"
+        ? captureWidgetWindow(app!, page, testInfo.outputPath(name))
+        : page.screenshot({
+            path: testInfo.outputPath(name),
+            animations: "disabled",
+            scale: "css",
+          });
     const resizeWindow = (width: number) =>
       app!.evaluate(({ BrowserWindow }, width) => {
         BrowserWindow.getAllWindows()[0]!.setContentSize(width, 850);
@@ -214,7 +222,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expect(widgets).toHaveAttribute("aria-pressed", "true");
     await workspace.getByRole("button", { name: "Activity monitor", exact: true }).click();
     const frame = page.locator('[data-widget-attachment="activity-tab"] iframe').contentFrame();
-    await frame.getByRole("button", { name: "Change local count" }).click();
+    await clickInFrame(frame.getByRole("button", { name: "Change local count" }));
     await expect(frame.getByText("Local count: 1", { exact: true })).toBeVisible();
     await expect(workspace.getByRole("searchbox", { name: "Search to-dos" })).toHaveCount(0);
     await screenshot("workspace-chat-widget.png");
@@ -373,7 +381,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expectGeometry(main, workspace);
     await widgets.press("Enter");
     // In the narrow overlay, the widget must paint in front of the Workspace surface.
-    await frame.getByRole("button", { name: "Change local count" }).click();
+    await clickInFrame(frame.getByRole("button", { name: "Change local count" }));
     await expect(frame.getByText("Local count: 2", { exact: true })).toBeVisible();
   } finally {
     await app?.close();

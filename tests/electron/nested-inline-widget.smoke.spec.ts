@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame } from "./fixtures/widget-pointer";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { openSession } from "./fixtures/workspace-navigation";
@@ -90,6 +91,7 @@ test("codemode widget publications stay interactive inline after creation and tr
   );
   const launch = () =>
     electron.launch({
+      framePointer: true,
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -144,7 +146,7 @@ test("codemode widget publications stay interactive inline after creation and tr
         .filter({ has: page.locator('[data-artifact-id="nested-two"]') });
     await expect(inline().locator("iframe")).toHaveCount(1);
     const content = inline().locator("iframe").contentFrame();
-    await content.getByRole("button", { name: "Explore detail" }).click();
+    await clickInFrame(content.getByRole("button", { name: "Explore detail" }));
     await expect(content.getByRole("button", { name: "Hide detail" })).toBeVisible();
     await expect(
       page.locator('[data-slot="artifact-disclosure"] [data-artifact-id="nested-one"] iframe'),

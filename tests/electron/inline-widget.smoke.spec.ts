@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { captureWidgetWindow, clickInFrame } from "./fixtures/widget-pointer";
 import { expect, test } from "@playwright/test";
 import { callRpcHarness, openRpcHarness } from "./rpc-harness";
 
@@ -18,6 +19,7 @@ async function verifyInlineWidget(language: "react" | "html") {
     JSON.stringify({ schemaVersion: 1, projects: [] }),
   );
   const application = await electron.launch({
+    framePointer: true,
     args: [repositoryRoot],
     cwd: repositoryRoot,
     env: {
@@ -46,6 +48,10 @@ async function verifyInlineWidget(language: "react" | "html") {
       const frame = document.createElement("iframe");
       frame.title = "CSP React widget";
       frame.sandbox.add("allow-scripts");
+      // The app root fills the viewport. A frame appended below it may never paint in a
+      // hidden window, so the real controls never become stable for Playwright input.
+      // Keep clear of the native title-bar drag region and the project rail.
+      frame.style.cssText = "position:fixed;top:64px;left:80px;z-index:1";
       frame.src = url;
       document.body.append(frame);
     }, widgetUrl);
@@ -113,7 +119,7 @@ export default function ExpandingWidget() {
       const initialHeight = await iframe.evaluate(
         (element) => element.getBoundingClientRect().height,
       );
-      await expandingFrame.getByRole("button", { name: "Expand after ready" }).click();
+      await clickInFrame(expandingFrame.getByRole("button", { name: "Expand after ready" }));
       await expect
         .poll(() => iframe.evaluate((element) => element.getBoundingClientRect().height))
         .toBeGreaterThan(initialHeight + 500);
@@ -307,7 +313,7 @@ export default function Editor() {
       await save.focus();
       await expect(save).toBeFocused();
       await save.press("Enter");
-    } else await save.click();
+    } else await clickInFrame(save);
     await expect(artifactFrame.getByRole("button", { name: "Saved count 3" })).toBeVisible();
     await expect(artifactFrame.getByText("Project /a", { exact: true })).toBeVisible();
     await page.evaluate(() => Reflect.get(window, "__cakeArtifactNavigation")("/b"));
@@ -360,9 +366,9 @@ export default function Editor() {
     await expect(artifactFrame.getByRole("button", { name: "Saved count 8" })).toBeVisible();
 
     // Old rendered callbacks must use their original CAS version, not the bridge\'s latest version.
-    await artifactFrame.getByRole("button", { name: "Replay stale save" }).click();
+    await clickInFrame(artifactFrame.getByRole("button", { name: "Replay stale save" }));
     await expect(artifactFrame.getByText("save rejected after refresh 3:null")).toBeVisible();
-    await artifactFrame.getByRole("button", { name: "Replay stale replace" }).click();
+    await clickInFrame(artifactFrame.getByRole("button", { name: "Replay stale replace" }));
     await expect(artifactFrame.getByText("replace rejected after refresh 3:null")).toBeVisible();
     await expect(artifactFrame.getByRole("button", { name: "Saved count 8" })).toBeVisible();
     expect(await page.evaluate(() => Reflect.get(window, "__cakeArtifactStaleVersions"))).toEqual([
@@ -393,9 +399,12 @@ export default function Editor() {
     ).toEqual({ parentDom: false, node: "undefined", electron: "undefined" });
     if (language === "html") {
       await mkdir(join(repositoryRoot, ".visual-captures"), { recursive: true });
-      const screenshot = await iframe.screenshot({
-        path: join(repositoryRoot, ".visual-captures", "html-widget-state.png"),
-      });
+      const screenshot = await captureWidgetWindow(
+        application,
+        iframe,
+        join(repositoryRoot, ".visual-captures", "html-widget-state.png"),
+        "device",
+      );
       await test
         .info()
         .attach("html-widget-state.png", { body: screenshot, contentType: "image/png" });
@@ -461,7 +470,7 @@ export default function TourWidget() {
     }, interactive.widget);
     const interactiveFrame = iframe.contentFrame();
     await expect(interactiveFrame.getByRole("button", { name: "Next from 2" })).toBeVisible();
-    await interactiveFrame.getByRole("button", { name: "Next from 2" }).click();
+    await clickInFrame(interactiveFrame.getByRole("button", { name: "Next from 2" }));
     await expect
       .poll(() => page.evaluate(() => Reflect.get(window, "__cakeWidgetSmokeCall")))
       .toMatchObject({ command: "chat.prompt", input: { sessionId: "fixture", text: "Next" } });

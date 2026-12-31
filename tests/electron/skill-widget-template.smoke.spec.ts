@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { pointAtWidgetControl } from "./fixtures/inline-widget";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import {
   type Sketch,
@@ -40,6 +41,7 @@ test("a skill's template and an added library create independent widgets that ou
   let app: ElectronApplication | undefined;
   const launch = async (): Promise<Page> => {
     app = await electron.launch({
+      framePointer: true,
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -117,7 +119,9 @@ test("a skill's template and an added library create independent widgets that ou
     let river = await open("river", "River");
     await expect(river.iframe).toHaveAttribute("sandbox", "allow-scripts allow-downloads");
     await expect(river.frame.getByRole("status")).toHaveText("000 saved");
-    const area = (await river.frame.getByRole("img", { name: "Sketch" }).boundingBox())!;
+    const sketch = river.frame.getByRole("img", { name: "Sketch" });
+    await pointAtWidgetControl(sketch);
+    const area = (await sketch.boundingBox())!;
     await page.mouse.move(area.x + 40, area.y + 40);
     await page.mouse.down();
     await page.mouse.move(area.x + 120, area.y + 90, { steps: 4 });

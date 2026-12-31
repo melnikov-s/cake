@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { clickInFrame } from "./fixtures/widget-pointer";
 import { expect, test } from "@playwright/test";
 import {
   findVisualCaptureScenario,
@@ -45,6 +46,7 @@ for (const kind of ["widget", "html"] as const) {
           true,
         );
       const app = await electron.launch({
+        framePointer: true,
         args: [repositoryRoot],
         cwd: repositoryRoot,
         env: {
@@ -115,7 +117,7 @@ for (const kind of ["widget", "html"] as const) {
             .getByTestId("canvas")
             .evaluate((element) => element.getBoundingClientRect().height);
           expect(canvasHeight).toBeGreaterThan((await iframe.boundingBox())!.height - 250);
-          await frame.getByRole("button", { name: "Explore detail" }).click();
+          await clickInFrame(frame.getByRole("button", { name: "Explore detail" }));
           await expect(frame.getByRole("button", { name: "Hide detail" })).toBeVisible();
           // Simulate content growing after an interactive widget has mounted.
           await frame.locator("main").evaluate((main) => {

@@ -25,6 +25,7 @@ for (const language of ["react", "html"] as const) {
     // Compile and retain once; all subsequent opens use these same saved bytes.
     await scenario.seed(paths, "dark");
     const app = await electron.launch({
+      framePointer: true,
       args: ["--force-device-scale-factor=1", repositoryRoot],
       cwd: repositoryRoot,
       env: {
