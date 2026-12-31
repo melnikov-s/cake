@@ -45,9 +45,8 @@ const StepFindings = observer(function StepFindings({
           )}
           {link && (
             <Button
-              size="inline"
-              variant="link"
-              className="phone:min-h-10"
+              size="sm"
+              variant="outline"
               title={link.url}
               onClick={() => links?.openExternalUrl(link.url)}
             >
