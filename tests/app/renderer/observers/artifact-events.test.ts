@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { it } from "@effect/vitest";
 import { Effect, Queue, Schema, Stream } from "effect";
 import { describe, expect, vi } from "vitest";

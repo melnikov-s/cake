@@ -143,6 +143,8 @@ interface Current {
   readonly settledIds: Set<string>;
   /** Rows in which a skill was run. A row is reported again whenever it changes. */
   readonly skillRows: Set<string>;
+  /** Turns it was given since it was opened. Their rows can arrive after they settled. */
+  readonly givenTurns: Set<string>;
   /** How the IDs of the repeated request's live rows start, once the session has reported it. */
   requestRows?: string;
 }
@@ -730,7 +732,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       );
     }).pipe(Effect.catch((cause) => Effect.logError("Could not keep a skill active", cause)));
   const noteSkill = (owner: Current, part: UiPart) => {
-    if (running.size === 0 || owner.skillRows.has(part.id)) return;
+    // Without a turn it can only report skills that ran before it was opened.
+    if (owner.givenTurns.size === 0 || owner.skillRows.has(part.id)) return;
     if (part.kind === "skill") {
       owner.skillRows.add(part.id);
       spawn(activate(owner, { name: part.name, text: part.content, by: "user" }));
@@ -745,7 +748,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** The transcript shows a request once, although the session that finishes its reply got it too. */
   const repeatsRequest = (owner: Current, part: UiPart) => {
     const turnId = owner.setup?.continues;
-    if (turnId === undefined || !running.has(turnId)) return false;
+    if (turnId === undefined || !owner.givenTurns.has(turnId)) return false;
     if (owner.requestRows !== undefined) return part.id.startsWith(owner.requestRows);
     if (!isUser(reportMessage(part)) && !isAttachedRow(part)) return false;
     // Reports and attachments do not name their turn, but the request is the first message there.
@@ -969,6 +972,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       told: setup.guidance,
       settledIds: new Set(),
       skillRows: new Set(),
+      givenTurns: new Set(),
       earlier: { ...earlier, ...(previous ? { sessionId: previous.sessionId } : null) },
       ...opened,
     });
@@ -1005,6 +1009,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       told,
       settledIds: new Set(),
       skillRows: new Set(),
+      givenTurns: new Set(),
       earlier: older
         ? {
             ...(yield* page(chat, historyCursor({ source: older.sessionId }))),
@@ -1223,6 +1228,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       return yield* publish;
     }
     if (running.size === 0) lookups.startTurn();
+    session.givenTurns.add(item.turnId);
     running.set(item.turnId, {
       input: item,
       creating: [],
@@ -1384,6 +1390,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       yield* memory.saveContinues(owner.source.sessionId, id);
     });
     yield* continues(turnId);
+    owner.givenTurns.add(turnId);
     yield* owner.handle
       .submit({
         ...withContext(

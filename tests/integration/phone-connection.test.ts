@@ -532,8 +532,12 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await answered(page, "had");
       await expectOnce(setup, ["had"]);
       expect(model.questions).not.toContain("unsent");
+      const reconnecting = page.getByText("Reconnecting…");
+      await browserExpect(reconnecting).toHaveCount(0);
       network.conditions.offline = true;
       network.cut();
+      // Before the page notices, a message still leaves, and Cake must be asked to take it back.
+      await browserExpect(reconnecting).toBeVisible({ timeout: 15_000 });
       await send(page, "one");
       await send(page, "two");
       await composerOf(page).fill("Newer text");

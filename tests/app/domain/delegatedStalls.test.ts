@@ -635,7 +635,6 @@ describe("delegated sessions without a next step", () => {
       const reports = Array.from({ length: 5 }, (_, index) => ({
         id: `report-${index}`,
         recipientSessionId: chatId,
-        attentionTodoId: "to-do",
         text: encodeCrossSessionMessage("The checks passed.", {
           version: 1,
           messageId: id(index),
