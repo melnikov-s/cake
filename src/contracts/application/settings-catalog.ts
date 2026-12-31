@@ -367,7 +367,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Models",
     label: "End-of-speech model",
     description:
-      "Judges at each pause in voice mode whether the user has finished talking: finished sends after about 1 s, unfinished waits up to the longest wait (voice setting unfinishedWaitSeconds). kind classifier or chat; null is off, so the pause setting alone decides. The user's words and the end of the last reply go to this model's provider at each pause. settings.providers.list {type} has the models.",
+      "Judges at each pause in voice mode whether the user has finished talking: finished sends after about 1 s, unfinished is never sent by itself: Cake waits until the user goes on or presses Send now. kind classifier or chat; null is off, so the pause setting alone decides. The user's words and the end of the last reply go to this model's provider at each pause. settings.providers.list {type} has the models.",
     value: Schema.NullOr(SpeechEndModel),
   }),
   setting({

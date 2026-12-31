@@ -5,10 +5,11 @@ import {
   type SpeechEndQuestion,
 } from "../../contracts/dictation/speech-end";
 import type { VoiceTraceEvent } from "../../contracts/speech/voice-trace";
-import type { SpeechInputPreferences } from "../../utils/speech-input-settings";
 
 /** A finished turn is sent this long after the last word, or sooner if the usual pause is shorter. */
-export const FINISHED_PAUSE_SECONDS = 1;
+const FINISHED_PAUSE_SECONDS = 1;
+/** Shorter rests in a sentence are common while thinking, so nothing shows or sounds before. */
+const UNFINISHED_PAUSE_SECONDS = 3;
 const LONGEST_TIMEOUT_MS = 10_000;
 
 type SpeechEndTrace = Omit<
@@ -39,14 +40,14 @@ export class SpeechPause {
     return this.answer && "verdict" in this.answer ? this.answer.verdict : undefined;
   }
 
-  /** How long this pause may last. Without a verdict it is the usual one. */
-  seconds({
-    sendPauseSeconds,
-    unfinishedWaitSeconds,
-  }: Pick<SpeechInputPreferences, "sendPauseSeconds" | "unfinishedWaitSeconds">) {
-    if (this.verdict === "finished") return Math.min(FINISHED_PAUSE_SECONDS, sendPauseSeconds);
-    if (this.verdict === "unfinished") return Math.max(unfinishedWaitSeconds, sendPauseSeconds);
-    return sendPauseSeconds;
+  /**
+   * How long this pause lasts, until the turn is sent or Cake starts waiting for its rest. Without a
+   * verdict it is the usual one.
+   */
+  seconds(usual: number) {
+    if (this.verdict === "finished") return Math.min(FINISHED_PAUSE_SECONDS, usual);
+    if (this.verdict === "unfinished") return Math.max(UNFINISHED_PAUSE_SECONDS, usual);
+    return usual;
   }
 
   /** Undefined when nothing was said or the usual pause is over already. */

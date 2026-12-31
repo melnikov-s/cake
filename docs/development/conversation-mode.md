@@ -49,19 +49,25 @@ speaks new assistant prose rather than replaying history, code blocks or tool ou
 when a turn is sent. With a chat model or a classifier, Cake asks at each pause whether the user has
 finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three verdicts:
 
-| Verdict                                  | Sent after the last word                                     |
-| ---------------------------------------- | ------------------------------------------------------------ |
-| Finished: for a classifier, at least 70% | 1 second, or the normal pause if that is shorter             |
-| Unsure                                   | The normal pause                                             |
-| Unfinished                               | **Longest wait for unfinished speech**, 5 seconds by default |
+| Verdict                                  | Sent after the last word                         |
+| ---------------------------------------- | ------------------------------------------------ |
+| Finished: for a classifier, at least 70% | 1 second, or the normal pause if that is shorter |
+| Unsure                                   | The normal pause                                 |
+| Unfinished                               | Never by itself                                  |
 
 - The question goes out after the first quiet piece of 256 ms. Before that, `flush` makes the
   recognizer read everything heard so far, because its running text can lack the last word.
 - A late verdict still counts until the turn is sent. When speech goes on, the verdict is void and
   its request is canceled. In a widget, `finishedTalking` uses the same verdict, and drawing can
   still put off the turn.
-- While Cake waits for an unfinished sentence, the button says **Waiting for the rest**. Click it to
-  cancel the send. Sending by hand works, and what follows starts a new message.
+- An unfinished sentence stays in the composer. After the normal pause, but not before 3 seconds,
+  Cake starts waiting: **Not finished yet?** with **Send now** shows above the composer, or in the
+  toolbar of a widget that has joined. A soft sound (`waiting-sound.ts`) plays once at that moment,
+  unless the user is muted or the agent speaks. It has no setting.
+- The waiting ends with the next words, which join the same message, with **Send now**, and when the
+  user sends or clears the message by hand. Noise without words does not end it. The next pause asks
+  about everything the user has said for the message, but not about what they typed.
+- Reports from background work are not spoken into the waiting.
 - Without an answer before the normal pause ends, that pause ends as if the model were off. After
   three failures in a row, `SpeechEndHealth` asks no more for a minute, and then one pause tries
   again. A notice says why, once for each stretch of failures, and Settings says it too.

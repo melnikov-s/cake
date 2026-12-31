@@ -113,6 +113,7 @@ function fixture(
     enqueue: vi.fn(options.enqueue ?? (async () => {})),
     drain: vi.fn(options.drain ?? (async () => {})),
     mark: options.mark,
+    cue: vi.fn(),
     stop: vi.fn(),
   };
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -2572,8 +2573,9 @@ describe("every answer is spoken or has a reason", () => {
 
 describe("end-of-speech model", () => {
   /** Quiet detector frames of 256 ms until each kind of pause is over, with the usual 3 seconds. */
-  const PAUSE = { finished: 4, usual: 12, longest: 20 };
+  const PAUSE = { finished: 4, usual: 12, unfinished: 12 };
   const composer = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+  const question = () => screen.queryByText("Not finished yet?");
   const sent = (f: ReturnType<typeof fixture>) => f.prompt.mock.calls.map(([input]) => input.text);
   const judged = (f: ReturnType<typeof fixture>) =>
     f.traced().filter((event) => event.step === "speech-end");
@@ -2619,36 +2621,9 @@ describe("end-of-speech model", () => {
     await f.detectorFrames(0, 1);
     await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
     await expectSentAfter(f, PAUSE.usual);
-    expect(screen.queryByText("Waiting for the rest")).toBeNull();
+    expect(question()).toBeNull();
+    expect(f.playback.cue).not.toHaveBeenCalled();
     expect(judged(f)).toMatchObject([{ outcome: "sent", verdict: "unsure", probability: 60 }]);
-  });
-
-  it("waits longer for an unfinished sentence and says so", async () => {
-    const model = speechEndFixture(async () => chosen("unfinished", 0.02));
-    using f = fixture({ transcribe, speechEnd: model });
-    await f.enter();
-    await f.detectorFrames(0.1, 4);
-    await f.detectorFrames(0, 1);
-    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
-    await f.detectorFrames(0, 2);
-    // A finished turn would not have been sent yet either.
-    expect(screen.queryByText("Waiting for the rest")).toBeNull();
-    await f.detectorFrames(0, 1);
-    expect(screen.getByText("Waiting for the rest")).toBeTruthy();
-    await expectSentAfter(f, PAUSE.longest - 3);
-    expect(screen.queryByText("Waiting for the rest")).toBeNull();
-    expect(judged(f)).toMatchObject([{ outcome: "sent", verdict: "unfinished", probability: 2 }]);
-  });
-
-  it("uses the longest wait of the settings", async () => {
-    const model = speechEndFixture(async () => chosen("unfinished", 0));
-    using f = fixture({ transcribe, speechEnd: model });
-    act(() => f.root.speechInputSettingsStore.setNumber("unfinishedWaitSeconds", 4));
-    await f.enter();
-    await f.detectorFrames(0.1, 4);
-    await f.detectorFrames(0, 1);
-    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
-    await expectSentAfter(f, 16);
   });
 
   it("still uses a verdict that comes late in the pause", async () => {
@@ -2689,11 +2664,10 @@ describe("end-of-speech model", () => {
     await waitFor(() =>
       expect(model.asked()).toEqual(["Put it in the kitchen", "Put it in the kitchen and then"]),
     );
-    await f.detectorFrames(0, 14);
+    await f.detectorFrames(0, 8);
     expect(sent(f)).toEqual([]);
     expect(judged(f)).toMatchObject([{ outcome: "resumed" }]);
     expect(judged(f)[0]).not.toHaveProperty("verdict");
-    // An unfinished sentence goes on after a long wait, still as one message.
     words = "Put it in the kitchen and then open the window";
     answers.push(Promise.resolve(chosen("finished", 0.95)));
     await f.detectorFrames(0.1, 3);
@@ -2704,51 +2678,219 @@ describe("end-of-speech model", () => {
     expect(new Set(f.transcribe.mock.calls.map(([input]) => input.utteranceId)).size).toBe(1);
   });
 
-  it("does not cut off speech that follows a long wait at the longest utterance", async () => {
-    const model = speechEndFixture(async () => chosen("unfinished", 0));
-    using f = fixture({ transcribe, speechEnd: model });
-    act(() => {
-      f.root.speechInputSettingsStore.setNumber("maximumUtteranceSeconds", 5);
-      f.root.speechInputSettingsStore.setNumber("unfinishedWaitSeconds", 10);
-    });
+  /** Stops in the middle of "Put it in the", until Cake waits for the rest. */
+  async function startWaiting(f: ReturnType<typeof fixture>) {
     await f.enter();
     await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.unfinished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+  }
+  /** One verdict for each pause, the last one for all that follow. */
+  function waitingFixture(
+    verdicts: ("unfinished" | "finished")[],
+    options: Parameters<typeof fixture>[0] = {},
+  ) {
+    const model = speechEndFixture(async () => {
+      const verdict = verdicts.length > 1 ? verdicts.shift()! : verdicts[0]!;
+      return chosen(verdict, verdict === "finished" ? 0.95 : 0.02);
+    });
+    const heard = { words: "Put it in the" };
+    const f = fixture({ transcribe: async () => heard.words, speechEnd: model, ...options });
+    return { f, model, heard, [Symbol.dispose]: () => f[Symbol.dispose]() };
+  }
+
+  it("never sends an unfinished sentence by itself, and asks about it with one soft sound", async () => {
+    using test = waitingFixture(["unfinished"]);
+    const { f } = test;
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.unfinished - 1; index++) await f.detectorFrames(0, 1);
+    await settleTranscriptFrames();
+    expect(test.model.provider).toHaveBeenCalledTimes(1);
+    // A normal rest shows and sounds nothing, not even a countdown to a send that will not come.
+    expect(question()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel automatic send" })).toBeNull();
+    expect(f.playback.cue).not.toHaveBeenCalled();
     await f.detectorFrames(0, 1);
-    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
-    await expectSentAfter(f, 40);
+    await waitFor(() => expect(question()).toBeTruthy());
+    for (let index = 0; index < 40; index++) await f.detectorFrames(0, 6);
+    expect(sent(f)).toEqual([]);
+    expect(composer().value).toBe("Put it in the");
+    expect(question()).toBeTruthy();
+    expect(f.playback.cue).toHaveBeenCalledTimes(1);
+    expect(test.model.provider).toHaveBeenCalledTimes(1);
+    expect(judged(f)).toMatchObject([{ outcome: "not-sent", verdict: "unfinished" }]);
   });
 
-  it("lets the user send by hand while it waits, and hears what they say next", async () => {
-    const model = speechEndFixture(async () => chosen("unfinished", 0));
+  it("does not ask before 3 seconds when the usual pause is shorter", async () => {
+    using test = waitingFixture(["unfinished"]);
+    const { f } = test;
+    act(() => f.root.speechInputSettingsStore.setNumber("sendPauseSeconds", 1));
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < 11; index++) await f.detectorFrames(0, 1);
+    await settleTranscriptFrames();
+    expect(question()).toBeNull();
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+    expect(sent(f)).toEqual([]);
+  });
+
+  it("sends with Send now, and hears what follows as a new message", async () => {
+    using test = waitingFixture(["unfinished", "finished"]);
+    const { f } = test;
+    await startWaiting(f);
+    await f.user.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the"]));
+    expect(question()).toBeNull();
+    test.heard.words = "That was all.";
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.finished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the", "That was all."]));
+    expect(test.model.asked()).toEqual(["Put it in the", "That was all."]);
+  });
+
+  it("adds what the user says next to the same message, and judges all of it", async () => {
+    using test = waitingFixture(["unfinished", "unfinished", "finished"]);
+    const { f } = test;
+    await startWaiting(f);
+    test.heard.words = "kitchen and";
+    await f.detectorFrames(0.1, 4);
+    await waitFor(() => expect(composer().value).toBe("Put it in the kitchen and"));
+    expect(question()).toBeNull();
+    for (let index = 0; index < PAUSE.unfinished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+    expect(f.playback.cue).toHaveBeenCalledTimes(2);
+    expect(sent(f)).toEqual([]);
+    test.heard.words = "that's it";
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.finished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen and that's it"]));
+    expect(test.model.asked()).toEqual([
+      "Put it in the",
+      "Put it in the kitchen and",
+      "Put it in the kitchen and that's it",
+    ]);
+  });
+
+  it("goes on waiting after a noise without words", async () => {
+    using test = waitingFixture(["unfinished"]);
+    const { f } = test;
+    await startWaiting(f);
+    test.heard.words = "";
+    await f.detectorFrames(0.1, 4);
+    expect(question()).toBeTruthy();
+    // Recognition can also take back a word that it heard in the noise.
+    test.heard.words = "Mm";
+    await f.detectorFrames(0.1, 3);
+    await waitFor(() => expect(question()).toBeNull());
+    test.heard.words = "";
+    for (let index = 0; index < PAUSE.usual + 2; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+    expect(composer().value.trim()).toBe("Put it in the");
+    expect(sent(f)).toEqual([]);
+    expect(f.playback.cue).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting when the user sends or clears the draft by hand", async () => {
+    using test = waitingFixture(["unfinished"]);
+    const { f } = test;
+    await startWaiting(f);
+    await f.user.type(composer(), "{Enter}");
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the"]));
+    expect(question()).toBeNull();
+    test.heard.words = "And the lamp on";
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.unfinished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+    expect(composer().value).toBe("And the lamp on");
+    await f.user.clear(composer());
+    expect(question()).toBeNull();
+    test.heard.words = "Never mind the";
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 1);
+    await waitFor(() => expect(test.model.asked().at(-1)).toBe("Never mind the"));
+    expect(sent(f)).toHaveLength(1);
+  });
+
+  it("plays no sound while the agent speaks", async () => {
+    using test = waitingFixture(["unfinished"], { drain: untilAborted });
+    const { f } = test;
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    f.publish([consumed(), assistant("An answer.", "complete")]);
+    await waitFor(() => expect(f.root.conversationModeStore.speaking).toBe(true));
+    for (let index = 0; index < PAUSE.unfinished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+    expect(f.playback.cue).not.toHaveBeenCalled();
+  });
+
+  const mute = (f: ReturnType<typeof fixture>, muted: boolean) =>
+    f.user.click(screen.getByRole("button", { name: muted ? "Mute input" : "Unmute input" }));
+
+  it("sends nothing after a mute in the pause, also not with a late verdict", async () => {
+    const answer = deferred<ReturnType<typeof chosen>>();
+    const answers = [answer.promise, Promise.resolve(chosen("finished", 0.95))];
+    const model = speechEndFixture(() => answers.shift()!);
     let words = "Put it in the kitchen";
     using f = fixture({ transcribe: async () => words, speechEnd: model });
     await f.enter();
     await f.detectorFrames(0.1, 4);
     await f.detectorFrames(0, 6);
-    await waitFor(() => expect(screen.getByText("Waiting for the rest")).toBeTruthy());
-    await f.user.type(composer(), "{Enter}");
-    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen"]));
-    await f.detectorFrames(0, 1);
-    expect(screen.queryByText("Waiting for the rest")).toBeNull();
-    words = "And the lamp";
+    await waitFor(() => expect(model.provider).toHaveBeenCalledTimes(1));
+    await mute(f, true);
+    await act(async () => answer.resolve(chosen("finished", 0.99)));
+    await f.detectorFrames(0, 30);
+    expect(sent(f)).toEqual([]);
+    expect(composer().value).toBe("Put it in the kitchen");
+
+    // Silence and a noise after the unmute send nothing either.
+    await mute(f, false);
+    words = "";
+    await f.detectorFrames(0.1, 2);
+    await f.detectorFrames(0, 30);
+    await settleTranscriptFrames();
+    expect(sent(f)).toEqual([]);
+    words = "and the lamp";
     await f.detectorFrames(0.1, 4);
-    await f.detectorFrames(0, PAUSE.longest);
-    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen", "And the lamp"]));
+    for (let index = 0; index < PAUSE.finished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen and the lamp"]));
+    expect(model.asked()).toEqual(["Put it in the kitchen", "Put it in the kitchen and the lamp"]);
   });
 
-  it("keeps the words when the user cancels the waiting send", async () => {
-    const model = speechEndFixture(async () => chosen("unfinished", 0));
-    using f = fixture({ transcribe, speechEnd: model });
+  it("keeps asking while muted, without a sound of its own", async () => {
+    using test = waitingFixture(["unfinished"]);
+    const { f } = test;
     await f.enter();
     await f.detectorFrames(0.1, 4);
     await f.detectorFrames(0, 6);
-    await waitFor(() => expect(screen.getByText("Waiting for the rest")).toBeTruthy());
-    await f.user.click(screen.getByRole("button", { name: "Cancel automatic send" }));
-    expect(screen.queryByText("Waiting for the rest")).toBeNull();
-    await f.detectorFrames(0, 20);
+    await waitFor(() => expect(test.model.provider).toHaveBeenCalledTimes(1));
+    await settleTranscriptFrames();
+    await mute(f, true);
+    expect(question()).toBeTruthy();
+    expect(f.playback.cue).not.toHaveBeenCalled();
+    await f.user.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the"]));
+    expect(question()).toBeNull();
+    expect(f.root.conversationModeStore.muted).toBe(true);
+  });
+
+  it("sends nothing after a mute with the model off, and goes on after it", async () => {
+    let words = "Put it in the kitchen";
+    using f = fixture({ transcribe: async () => words });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, 8);
+    await mute(f, true);
+    await f.detectorFrames(0, 30);
+    await mute(f, false);
+    await f.detectorFrames(0, 30);
     expect(sent(f)).toEqual([]);
-    expect(composer().value).toBe("Put it in the kitchen");
-    expect(judged(f)).toMatchObject([{ outcome: "not-sent", verdict: "unfinished" }]);
+    expect(question()).toBeNull();
+    words = "and the lamp";
+    await f.detectorFrames(0.1, 4);
+    await f.detectorFrames(0, PAUSE.usual);
+    await waitFor(() => expect(sent(f)).toEqual(["Put it in the kitchen and the lamp"]));
   });
 
   it("asks nobody when it is off", async () => {

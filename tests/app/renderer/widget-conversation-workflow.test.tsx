@@ -79,10 +79,12 @@ async function setup({
   let spoken = Promise.withResolvers<void>();
   const stopPlayback = vi.fn(() => spoken.resolve());
   const play = vi.fn(async () => {});
+  const cue = vi.fn();
   const playback: SpeechPlayback = {
     start: async () => {},
     enqueue: play,
     drain: () => spoken.promise,
+    cue,
     stop: stopPlayback,
   };
   const synthesize = vi.fn<Client["speechOutput"]["synthesize"]>(async (_request, consume) =>
@@ -196,6 +198,7 @@ async function setup({
     synthesize,
     traced: () => trace.mock.calls.map(([event]) => event),
     play,
+    cue,
     stopPlayback,
     pen: { down: () => pen("pointerdown"), up: () => pen("pointerup") },
     /** Draws one short stroke. */
@@ -723,31 +726,37 @@ it("sends a finished turn after one second, unless the user is drawing", async (
   expect(model.asked()).toEqual(["what is this", "and this"]);
 });
 
-it("waits for the rest of an unfinished turn, and says so", async () => {
+it("waits for the rest of an unfinished turn, and asks about it", async () => {
   const answers = [chosen("unfinished", 0.1), chosen("finished", 0.9)];
   const model = speechEndFixture(async () => answers.shift()!);
   using test = await setup({ speechEnd: model });
   await test.press("Voice mode");
   await test.user.say("move this to");
-  await test.user.wait(PAUSE_MS + 1_000);
+  await test.user.wait(PAUSE_MS - 500);
+  expect(test.status()).toBe("Listening");
+  await test.user.wait(1_000);
+  expect(test.status()).toBe("Not finished yet?");
+  await test.stroke();
+  await test.user.wait(PAUSE_MS * 4);
   expect(test.prompt).not.toHaveBeenCalled();
-  expect(test.status()).toBe("Waiting for the rest");
+  expect(test.cue).toHaveBeenCalledTimes(1);
   await test.user.say("the left");
   expect(test.status()).toBe("Listening");
   await test.user.wait(1_500);
-  expect(test.sent()).toEqual(["move this to the left"]);
+  expect(test.sent()).toEqual(["move this to[^1] the left"]);
   expect(model.asked()).toEqual(["move this to", "move this to the left"]);
 });
 
-it("sends an unfinished turn after the longest wait, and a failed check after the usual pause", async () => {
+it("sends an unfinished turn with Send now, and a failed check after the usual pause", async () => {
   const model = speechEndFixture(async () => chosen("unfinished", 0.1));
   using test = await setup({ speechEnd: model });
   await test.press("Voice mode");
   await test.user.say("move this to");
-  await test.user.wait(4_600);
-  expect(test.prompt).not.toHaveBeenCalled();
-  await test.user.wait(900);
+  await test.user.wait(PAUSE_MS + 500);
+  await act(async () => test.ui.getByRole("button", { name: "Send now" }).click());
+  await test.user.wait(300);
   expect(test.sent()).toEqual(["move this to"]);
+  expect(test.ui.queryByRole("button", { name: "Send now" })).toBeNull();
 
   model.provider.mockRejectedValue(new Error("fetch failed"));
   await test.user.say("and rename it");
@@ -755,4 +764,19 @@ it("sends an unfinished turn after the longest wait, and a failed check after th
   expect(test.sent()).toHaveLength(1);
   await test.user.wait(1_000);
   expect(test.sent()[1]).toBe("and rename it");
+});
+
+it("gives an unfinished turn to the composer, which goes on asking, when the widget closes", async () => {
+  const model = speechEndFixture(async () => chosen("unfinished", 0.1));
+  using test = await setup({ speechEnd: model });
+  await test.press("Voice mode");
+  await test.user.say("move this to");
+  await test.user.wait(PAUSE_MS + 500);
+  await test.close();
+  expect(test.composer.text).toBe("move this to");
+  expect(test.root.conversationModeStore.waitingForMore).toBe(true);
+  await test.user.wait(PAUSE_MS * 2);
+  expect(test.prompt).not.toHaveBeenCalled();
+  await act(() => test.root.conversationModeStore.sendNow());
+  expect(test.prompt).toHaveBeenCalledTimes(1);
 });

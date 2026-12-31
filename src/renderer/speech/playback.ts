@@ -1,5 +1,6 @@
 import type { SpeechOutputAudio } from "../../contracts/speech/speech-output-data";
 import { recordVoiceDiagnostic } from "./diagnostics";
+import { playWaitingSound } from "./waiting-sound";
 
 const RESUME_TIMEOUT_MS = 5000;
 
@@ -12,6 +13,8 @@ export interface SpeechPlayback {
   ): Promise<void>;
   /** A rendered-buffer boundary, not a synthesis or scheduling receipt. */
   mark?(callback: () => void): void;
+  /** Plays the soft sound with which Cake starts to wait for the rest of a sentence. */
+  cue?(): void;
   drain(signal: AbortSignal): Promise<void>;
   stop(): void;
 }
@@ -94,6 +97,7 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
   };
   return {
     stop,
+    cue: playWaitingSound,
     async start(signal) {
       signal.throwIfAborted();
       // Keep the context opened on entry instead of closing/recreating it for

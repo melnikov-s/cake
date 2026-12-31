@@ -1,7 +1,8 @@
 import { observer } from "r-state-tree/react";
-import type {
-  ConversationModeStore,
-  ConversationModeTarget,
+import {
+  WAITING_QUESTION,
+  type ConversationModeStore,
+  type ConversationModeTarget,
 } from "../stores/ConversationModeStore";
 import { Button } from "./ui/button";
 import { VoiceConversationControls } from "./ui/voice-conversation-controls";
@@ -22,7 +23,6 @@ export const ChatConversationControls = observer(function ChatConversationContro
       reconnecting={selected && conversation.reconnecting}
       loadingVoice={selected && conversation.loadingVoice}
       muted={conversation.muted}
-      waitingForMore={selected && conversation.waitingForMore}
       sendProgress={selected ? conversation.sendProgress : undefined}
       onCancelSend={() => conversation.cancelPendingSend()}
       disabled={!target.canEnter()}
@@ -30,6 +30,39 @@ export const ChatConversationControls = observer(function ChatConversationContro
       onMute={(muted) => void conversation.setMuted(muted)}
       onExit={() => void conversation.exit()}
     />
+  );
+});
+
+const noticeClass = "flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground";
+const noticeButtonClass = "h-6 shrink-0 px-2 font-normal";
+
+/** Above the words that Cake holds back, because the user stopped in the middle of a sentence. */
+export const VoiceWaitingNotice = observer(function VoiceWaitingNotice({
+  conversation,
+  target,
+}: {
+  conversation: ConversationModeStore;
+  target: ConversationModeTarget;
+}) {
+  // A widget that has joined holds the words, and asks in its own toolbar.
+  const waiting =
+    conversation.waitingForMore &&
+    !conversation.turns &&
+    conversation.sessionId === target.sessionId;
+  if (!waiting) return null;
+  return (
+    <div className={noticeClass} role="status">
+      <span className="min-w-0">{WAITING_QUESTION}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={noticeButtonClass}
+        onClick={() => void conversation.sendNow()}
+      >
+        Send now
+      </Button>
+    </div>
   );
 });
 
@@ -44,13 +77,13 @@ export const VoiceStopNotice = observer(function VoiceStopNotice({
   const message = conversation.stopNotice(target.sessionId);
   if (!message) return null;
   return (
-    <div className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground" role="status">
+    <div className={noticeClass} role="status">
       <span className="min-w-0">{message}</span>
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="h-6 shrink-0 px-2 font-normal"
+        className={noticeButtonClass}
         onClick={() => conversation.dismissStopNotice()}
       >
         Dismiss

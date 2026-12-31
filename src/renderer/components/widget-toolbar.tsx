@@ -12,7 +12,7 @@ import { captureTime } from "../../contracts/desktop/capture-text";
 import { visibleActions } from "../lib/visible-actions";
 import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
-import type { ConversationActivity } from "../stores/ConversationModeStore";
+import { WAITING_QUESTION, type ConversationActivity } from "../stores/ConversationModeStore";
 import type { WidgetViewStore } from "../stores/WidgetViewStore";
 import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-state";
@@ -239,6 +239,7 @@ const ConversationStatus = observer(function ConversationStatus({
   const silent = muted || voice.reconnecting;
   const name =
     listening && voice.reconnecting ? "Reconnecting microphone" : activityNames[activity];
+  const waiting = voice.waitingForMore && activity !== "sending";
   return (
     <>
       <span
@@ -258,8 +259,18 @@ const ConversationStatus = observer(function ConversationStatus({
             <LoadingSpinner />
           </span>
         )}
-        {!muted ? name : listening ? "Muted" : `Muted · ${name}`}
+        {waiting ? WAITING_QUESTION : !muted ? name : listening ? "Muted" : `Muted · ${name}`}
       </span>
+      {waiting && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => void voice.sendNow()}
+        >
+          Send now
+        </Button>
+      )}
       <Button
         size="sm"
         variant={muted ? "default" : "outline"}
