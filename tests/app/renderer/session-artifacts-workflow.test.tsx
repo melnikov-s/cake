@@ -105,6 +105,7 @@ function renderSessionArtifacts(
       inlineWidgets,
       artifacts: {
         effective: async (id) => (id === "unrelated" ? [] : [effective()]),
+        reportWidgetError: async () => undefined,
         catalog: async () => ({
           items: [reportSummary()],
           offset: 0,

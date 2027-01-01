@@ -15,12 +15,10 @@ import type { JsonObject } from "../../../src/contracts/serialization/json-contr
 import * as agentControl from "../../../src/domain/application/agentControl";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
+import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
 import { updateNonChatModelPreference } from "../../../src/domain/model-preferences/non-chat-model-preferences";
 import { WorkspaceFiles } from "../../../src/services/filesystem/WorkspaceFiles";
-import {
-  CakeSessionRuntimes,
-  type CakeSessionHandle,
-} from "../../../src/services/integrations/CakeSessionRuntimes";
+import type { CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
@@ -307,12 +305,12 @@ try {
       );
       const binding = bindings[0];
       assert.equal(binding?.integration, "cake.claude");
-      const sessions = yield* CakeSessionRuntimes;
-      // Kept open, as by a window that shows it.
-      claudeSession = yield* sessions
-        .acquireSession(binding.sessionId)
+      // Kept open, as by a window that shows it. Its first turn can already be over, and Cake then
+      // closed it.
+      claudeSession = yield* openRecipient(binding.sessionId).pipe(
         // test-time: process — The new CLI binding can precede availability of its native session.
-        .pipe(Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 200 }));
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 200 }),
+      );
       yield* attempt("pi", throughPi);
       yield* attempt("off", whileOff);
       yield* attempt("codex", throughCodex);

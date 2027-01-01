@@ -266,7 +266,7 @@ describe("ArtifactHost rendering integration", () => {
     const stateReplace = vi.fn<Client["artifacts"]["stateReplace"]>();
     using fixture = renderArtifactHost(widget(source), {
       inlineWidgets: { open },
-      artifacts: { stateRead, stateReplace },
+      artifacts: { stateRead, stateReplace, reportWidgetError: async () => undefined },
     });
     await waitFor(() => expect(fixture.container.querySelector("iframe")).not.toBeNull());
     expect(open).toHaveBeenCalledExactlyOnceWith({ digest: "b".repeat(64) });
@@ -310,6 +310,7 @@ describe("ArtifactHost rendering integration", () => {
     });
     using fixture = renderArtifactHost(widget("<p>Widget</p>", "html"), {
       inlineWidgets: { open },
+      artifacts: { reportWidgetError: async () => undefined },
     });
     expect(await screen.findByText("Readable fallback")).toBeDefined();
     expect(fixture.container.querySelector("iframe")).toBeNull();
