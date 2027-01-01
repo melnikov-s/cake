@@ -59,6 +59,7 @@ import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { Freezes } from "../../../src/services/diagnostics/Freezes";
 import { NetworkUse } from "../../../src/services/diagnostics/NetworkUse";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
+import { WidgetErrorsLive } from "../../../src/services/widgets/WidgetErrors";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../../../src/services/storage/ActivityHistory";
 import { join } from "node:path";
@@ -336,6 +337,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     Layer.mock(NetworkUse, {}),
     Layer.mock(ProcessUse, {}),
     Layer.mock(ResourceIncidents, {}),
+    WidgetErrorsLive,
     clients,
     coordinator,
     host,

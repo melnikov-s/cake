@@ -13,6 +13,7 @@ import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { Freezes } from "../../../src/services/diagnostics/Freezes";
 import { NetworkUse } from "../../../src/services/diagnostics/NetworkUse";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
+import { WidgetErrorsLive } from "../../../src/services/widgets/WidgetErrors";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { ActivityHistory } from "../../../src/services/storage/ActivityHistory";
 import { AgentAvailability } from "../../../src/services/pi/AgentAvailability";
@@ -90,6 +91,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(NetworkUse, {}),
   Layer.mock(ProcessUse, {}),
   Layer.mock(ResourceIncidents, {}),
+  WidgetErrorsLive,
   fakeRendererRequestCoordinator(),
   Layer.mock(ArtifactStorage, {}),
   Layer.mock(IntegrationPlugins, {}),

@@ -39,6 +39,11 @@ import type {
   WidgetTemplateUpdate,
 } from "../../contracts/widgets/widget-template";
 import type { WidgetViewToolResult } from "../../contracts/widgets/widget-view";
+import type {
+  WidgetErrorReport,
+  WidgetRepairInput,
+  WidgetRepairReceipt,
+} from "../../contracts/widgets/widget-errors";
 import type { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import type { DictationError } from "../../contracts/dictation/dictation-data";
 import type { SharedRun } from "../../contracts/conversations/shared-run";
@@ -759,6 +764,13 @@ interface ArtifactCommands {
     options?: ClientCommandOptions,
   ): Promise<WidgetTemplateUpdate>;
   reportViewing(input: ArtifactViewingReport, options?: ClientCommandOptions): Promise<void>;
+  /** For the user's next message in that chat. */
+  reportWidgetError(input: WidgetErrorReport, options?: ClientCommandOptions): Promise<void>;
+  /** Sends the request to the chat that it returns. */
+  repairWidget(
+    input: WidgetRepairInput,
+    options?: ClientCommandOptions,
+  ): Promise<WidgetRepairReceipt>;
   /** Answers a call to a tool of an open view in this window. */
   respondViewTool(
     input: { callId: string; result: WidgetViewToolResult },

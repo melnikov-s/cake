@@ -953,6 +953,18 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.artifacts.reportViewing(input),
           options,
         ),
+      reportWidgetError: (input, options) =>
+        execute(
+          "artifacts.reportWidgetError",
+          (client) => client.artifacts.reportWidgetError(input),
+          options,
+        ),
+      repairWidget: (input, options) =>
+        execute(
+          "artifacts.repairWidget",
+          (client) => client.artifacts.repairWidget(input),
+          options,
+        ),
       respondViewTool: (input, options) =>
         execute(
           "artifacts.respondViewTool",

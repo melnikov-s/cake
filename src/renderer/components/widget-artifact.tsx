@@ -188,6 +188,10 @@ const WidgetFrame = observer(function WidgetFrame({
   useWidgetSpeech(iframe, activeToken, inlineWidgets?.speech);
   useWidgetUpdates(iframe, activeToken, inlineWidgets, id);
   useEffect(postContext, [postContext]);
+  useLayoutEffect(
+    () => (inlineWidgets && view ? inlineWidgets.showIn(id, view) : undefined),
+    [id, inlineWidgets, view],
+  );
   useEffect(() => {
     if (inlineWidgets) inlineWidgets.prepareBrowser(id, { digest: browserDigest });
     if (inlineWidgets)
@@ -279,6 +283,8 @@ const WidgetFrame = observer(function WidgetFrame({
         setHeight(Math.max(120, Math.min(1_200, Math.ceil(parsed.value.value))));
       if (parsed.value.type === "error")
         inlineWidgets.reportRuntimeError(id, String(parsed.value.value));
+      if (parsed.value.type === "problem")
+        inlineWidgets.reportProblem(id, parsed.value.value.kind, parsed.value.value.text);
       if (
         parsed.value.type === "artifact-tool-call" ||
         parsed.value.type === "artifact-cake-call"
@@ -436,7 +442,8 @@ const WidgetFrame = observer(function WidgetFrame({
           loading={state.failure === "loading"}
           repair={
             inlineWidgets.canRepair && state.failure !== "loading"
-              ? () => inlineWidgets.repair(artifact, state.diagnostic ?? "Widget view unavailable")
+              ? () =>
+                  inlineWidgets.repair(id, artifact, state.diagnostic ?? "Widget view unavailable")
               : undefined
           }
         />

@@ -12,7 +12,7 @@ const asDeliverError = Effect.mapError((error: { readonly message: string }) =>
   deliverError(error.message),
 );
 
-const deliverFromRenderer = (
+export const deliverFromRenderer = (
   input: Parameters<typeof sessionChats.deliver>[0],
   delivery: "prompt" | "steer" | "follow-up",
 ) =>

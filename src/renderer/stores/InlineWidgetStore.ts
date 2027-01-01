@@ -9,7 +9,10 @@ import type { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser
 import { ClientContext } from "./context/ClientContext";
 import { ArtifactNavigationContext } from "./context/ArtifactNavigationContext";
 import type { ArtifactState } from "../../contracts/artifacts/artifact-state";
-import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
+import {
+  decodeArtifactRevisionNumber,
+  type ArtifactLineageId,
+} from "../../contracts/artifacts/artifact-lineage";
 import type {
   WidgetEventSubscription,
   WidgetPollOptions,
@@ -25,6 +28,12 @@ import type {
 } from "../../contracts/widgets/widget-composer-item";
 import type { WidgetComposerStore, WidgetViewSession } from "./WidgetComposerStore";
 import type { WidgetViewsStore } from "./WidgetViewsStore";
+import type { WidgetViewStore } from "./WidgetViewStore";
+import {
+  MAX_WIDGET_DIAGNOSTIC,
+  type WidgetErrorKind,
+  type WidgetRepairReceipt,
+} from "../../contracts/widgets/widget-errors";
 import type { ClientReport } from "../../contracts/diagnostics/client-report";
 import { isReportableId } from "../../contracts/diagnostics/client-report";
 import { ClientError } from "../client/Client";
@@ -49,13 +58,22 @@ export interface InlineWidgetState {
   downloaded?: number;
   /** The frame has shown its content. */
   running?: boolean;
+  /** How many problems that did not stop it were passed on. */
+  problems?: number;
 }
 
 const LOADING_LIMIT_SECONDS = 15;
+/** A widget can repeat a problem with each frame that it draws. */
+const PROBLEM_LIMIT = 5;
 
 /** Owns compilation state for sandboxed inline transcript widgets. */
 export class InlineWidgetStore extends Store<{
-  repair?: (artifact: CakeArtifactV1, diagnostic: string) => Promise<void>;
+  /** Asks the most fitting chat for a repair and tells which one it was. */
+  repair?: (
+    artifact: CakeArtifactV1,
+    diagnostic: string,
+    shownIn: string | undefined,
+  ) => Promise<WidgetRepairReceipt>;
   composer?: () => WidgetComposerStore;
   /** Buttons, recordings and messages of the widgets in this window. */
   views?: WidgetViewsStore;
@@ -68,9 +86,44 @@ export class InlineWidgetStore extends Store<{
   get canRepair() {
     return Boolean(this.props.repair);
   }
-  async repair(artifact: CakeArtifactV1, diagnostic: string) {
+  async repair(id: string, artifact: CakeArtifactV1, diagnostic: string) {
     if (!this.props.repair) throw new Error("Widget repair is unavailable in this surface");
-    await this.props.repair(artifact, diagnostic);
+    const text = this.withoutAddress(id, diagnostic);
+    return this.props.repair(artifact, text, this.shown.get(id)?.chat?.sessionId);
+  }
+
+  /** The views of mounted frames. They know which chat shows them. */
+  private readonly shown = observable(new Map<string, WidgetViewStore>());
+  showIn(id: string, view: WidgetViewStore) {
+    this.shown.set(id, view);
+    return () => void (this.shown.get(id) === view && this.shown.delete(id));
+  }
+  /** Keeps an error for the next message that the user sends in the chat of this view. */
+  private tellChat(id: string, kind: WidgetErrorKind, text: string) {
+    const { chat, origin } = this.shown.get(id)?.source ?? {};
+    const described = this.withoutAddress(id, text).trim().slice(0, MAX_WIDGET_DIAGNOSTIC);
+    if (!chat || !origin || !described) return;
+    void ClientContext.consume(this)!
+      .artifacts.reportWidgetError({
+        sessionId: chat.sessionId,
+        lineageId: origin.lineageId,
+        revision: decodeArtifactRevisionNumber(origin.revision),
+        kind,
+        text: described,
+      })
+      // The view itself shows the error, and Cake's log has it.
+      .catch(() => undefined);
+  }
+  /** Stack traces name the address of this one opening, which is a key to its files. */
+  private withoutAddress(id: string, text: string) {
+    const token = this.states[id]?.compiled?.token;
+    return token ? text.replaceAll(token, "widget") : text;
+  }
+  reportProblem(id: string, kind: Exclude<WidgetErrorKind, "stopped">, text: string) {
+    const state = this.states[id];
+    if (!state || state.status !== "ready" || (state.problems ?? 0) >= PROBLEM_LIMIT) return;
+    state.problems = (state.problems ?? 0) + 1;
+    this.tellChat(id, kind, text);
   }
 
   get navigationContext() {
@@ -377,6 +430,8 @@ export class InlineWidgetStore extends Store<{
       phase: problem.phase,
       ...(artifactId !== undefined && isReportableId(artifactId) ? { artifactId } : null),
     });
+    // With files that did not arrive, nothing is wrong with the widget itself.
+    if (problem.failure === "widget") this.tellChat(id, "stopped", problem.diagnostic);
   }
 
   /** Retry the accepted immutable browser output, never regenerate or recompile source. */

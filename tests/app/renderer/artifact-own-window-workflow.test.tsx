@@ -327,6 +327,54 @@ it("passes saved changes both ways between the chat and the window, which can cl
   mainView.unmount();
 });
 
+it("sends a repair to a chat and shows the way to it in the main window", async () => {
+  const backend = artifactBackend("widget");
+  const repairWidget = vi.fn<Client["artifacts"]["repairWidget"]>(async () => ({
+    sessionId: "calling",
+    title: "Planner",
+  }));
+  const reportWidgetError = vi.fn<Client["artifacts"]["reportWidgetError"]>(async () => undefined);
+  const showMainWindow = vi.fn<Client["electron"]["showMainWindow"]>(async () => undefined);
+  using own = artifactWindow(
+    {
+      ...backend.client,
+      electron: { ...backend.client.electron, showMainWindow },
+      artifacts: { ...backend.client.artifacts, repairWidget, reportWidgetError },
+    },
+    { lineageId, sessionId: "calling" },
+  );
+  const view = mount(own.root, "artifact");
+  const frame = await waitFor(() => {
+    const found = view.container.querySelector("iframe");
+    expect(found?.src).toMatch(/00000000-/);
+    return found!;
+  });
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: {
+          source: "cake-inline-widget",
+          token: /00000000-0000-4000-8000-\d{12}/.exec(frame.src)![0],
+          type: "error",
+          value: "Error: no rooms",
+        },
+      }),
+    );
+  });
+  const expected = { sessionId: "calling", lineageId, revision: 1, text: "Error: no rooms" };
+  await waitFor(() =>
+    expect(reportWidgetError.mock.calls).toEqual([[{ ...expected, kind: "stopped" }]]),
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Repair" }));
+  await user.click(await screen.findByRole("button", { name: "Open chat" }));
+  expect(repairWidget.mock.calls).toEqual([[expected]]);
+  expect(showMainWindow.mock.calls).toEqual([["cake://session/calling"]]);
+  expect(own.openChat).not.toHaveBeenCalled();
+  view.unmount();
+});
+
 it.each([
   [{ stateSessionId: "other" }, { sessionId: "other" }],
   [{ attachmentId: "pinned" }, { attachmentId: "pinned" }],

@@ -25,6 +25,11 @@ import {
   ArtifactExecutionStatus,
 } from "../../contracts/artifacts/global-artifact-control";
 import { WidgetTemplateCheck, WidgetTemplateUpdate } from "../../contracts/widgets/widget-template";
+import {
+  WidgetErrorReport,
+  WidgetRepairInput,
+  WidgetRepairReceipt,
+} from "../../contracts/widgets/widget-errors";
 import { WidgetViewToolResult } from "../../contracts/widgets/widget-view";
 import { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import { ArtifactLineageSummary } from "../../contracts/artifacts/artifact-lineage";
@@ -171,6 +176,14 @@ export const ArtifactRpc = RpcGroup.make(
   Rpc.make("artifacts.reportViewing", {
     payload: ArtifactViewingReport,
     success: Schema.Void,
+    error: ArtifactRuntimeError,
+  }),
+  /** Waits for the user's next message in that chat and starts nothing. */
+  Rpc.make("artifacts.reportWidgetError", { payload: WidgetErrorReport, success: Schema.Void }),
+  /** The user's click on Repair. Sends the request to the most fitting chat. */
+  Rpc.make("artifacts.repairWidget", {
+    payload: WidgetRepairInput,
+    success: WidgetRepairReceipt,
     error: ArtifactRuntimeError,
   }),
   Rpc.make("artifacts.respondViewTool", {

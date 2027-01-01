@@ -1,5 +1,6 @@
 import { splitArtifactPresentationReminder } from "../../../contracts/artifacts/artifact-presentation-context";
 import { splitStandaloneArtifactsReminder } from "../../../contracts/artifacts/standalone-artifacts-context";
+import { splitWidgetErrorsReminder } from "../../../contracts/widgets/widget-errors";
 import {
   responseModeReminderBoundary,
   stripResponseModeReminder,
@@ -42,7 +43,8 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
   // What the user has open is for the agent. The user sees it on the screen.
   const artifact = splitArtifactPresentationReminder(bodyWithContext);
   const standalone = splitStandaloneArtifactsReminder(artifact.text);
-  const references = splitReferenceNotifications(standalone.text);
+  const errors = splitWidgetErrorsReminder(standalone.text);
+  const references = splitReferenceNotifications(errors.text);
   const digest = splitSessionDigestReminder(references.text);
   const todos = splitProjectTodoReminder(digest.text);
   const batch = splitUpdateBatchReminder(todos.text);

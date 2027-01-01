@@ -1,6 +1,7 @@
 import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
+import * as widgetErrors from "../widgets/widgetErrors";
 import {
   passiveNoticeContext,
   type StoredPassiveNotice,
@@ -344,13 +345,14 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       : yield* prepareForChat(input.sessionId, userMessage?.text ?? message.text).pipe(
           asError("deliver"),
         );
+    const human = !message.crossSession && !/^[!/]/.test(message.text);
+    const errors =
+      human && origin === "human" ? yield* widgetErrors.take(handle, input.sessionId) : undefined;
+    const body = message.crossSession
+      ? encodeCrossSessionMessage(message.text, message.crossSession)
+      : addReferenceNotifications(prepared.text, reportPage, references.length);
     const transportText = yield* artifactPresentationContext
-      .prepareInput(
-        input,
-        message.crossSession
-          ? encodeCrossSessionMessage(message.text, message.crossSession)
-          : addReferenceNotifications(prepared.text, reportPage, references.length),
-      )
+      .prepareInput(input, errors?.addTo(body) ?? body)
       .pipe(asError("deliver"));
     const text = reviewContext ? reviewChatReminder(reviewContext) + transportText : transportText;
     if (locked && storage && !message.crossSession)
@@ -358,7 +360,6 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
     const carriesUpdates = Boolean(
       takesUpdates && storage && !message.crossSession && !/^[!/]/.test(message.text),
     );
-    const human = !message.crossSession && !/^[!/]/.test(message.text);
     const original = human && origin === "human" ? input.original : undefined;
     const passive: readonly StoredPassiveNotice[] =
       storage && human && origin === "human"
@@ -447,6 +448,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
             ),
       ).pipe(asError("deliver")),
     );
+    if (errors) yield* errors.delivered(turnId);
     if (storage && admissionId && passive.length)
       yield* storage.markPassiveNoticeAdmission(
         passive.map((notice) => notice.id),
@@ -780,6 +782,10 @@ export const updateQueuedMessage = Effect.fn("SessionChats.updateQueuedMessage")
         (item) => item.partId === partId || item.itemId === partId,
       );
       const queued = yield* handle.updateQueuedMessage(partId, text);
+      const { integration = "pi" } = yield* handle.snapshot();
+      // Only Pi's own queue keeps the hidden context of a message that was edited.
+      if (row?.turnId && (integration !== "pi" || handle.profile === "CakeChatSession"))
+        yield* widgetErrors.undelivered(target.sessionId, [row.turnId]);
       // Whoever wrote the text last asks for what it says.
       yield* recordSender(row?.inputId ?? row?.turnId ?? partId, connectionId);
       return queued;
@@ -872,10 +878,25 @@ export const editMessage = Effect.fn("SessionChats.editMessage")(function* (
 ) {
   const handle = yield* acquire(input.sessionId);
   const turnId = TurnId.make(input.clientId ?? crypto.randomUUID());
+  // The edit drops this message and all after it, with the errors that came along.
+  const { parts } = yield* handle.snapshot().pipe(asError("editMessage"));
+  const edited = parts.findIndex((part) => "entryId" in part && part.entryId === input.entryId);
+  if (edited >= 0)
+    yield* widgetErrors.undelivered(
+      input.sessionId,
+      parts
+        .slice(edited)
+        .flatMap((part) => ("turnId" in part && part.turnId ? [String(part.turnId)] : [])),
+    );
+  const errors = /^[!/]/.test(input.text)
+    ? undefined
+    : yield* widgetErrors.take(handle, input.sessionId);
   yield* editConversationMessage(
     Effect.succeed(handle),
     input.entryId,
-    yield* artifactPresentationContext.prepareInput(input, input.text).pipe(asError("editMessage")),
+    yield* artifactPresentationContext
+      .prepareInput(input, errors?.addTo(input.text) ?? input.text)
+      .pipe(asError("editMessage")),
     projectAttachments(
       yield* prepareTaskInputs(
         input.sessionId,
@@ -888,6 +909,7 @@ export const editMessage = Effect.fn("SessionChats.editMessage")(function* (
     input.responseMode,
     turnId,
   ).pipe(asError("editMessage"));
+  if (errors) yield* errors.delivered(turnId);
   yield* handle.publishSessionChanged().pipe(asError("editMessage"));
   return turnId;
 });

@@ -86,6 +86,9 @@ work) and on the Automations page (`automations`, `automation`).
 `widget-template-update` shows a widget whose template has a newer version: the Update button in the chat (`inline`) and
 full screen (`fullscreen`), and the same chat card with the new program and Undo after a click (`updated`).
 
+`widget-repair` shows a widget in a chat that stopped (`default`), and the same card after a click on Repair, with the
+chat that got the request (`requested`).
+
 `widget-recording` shows a widget in a chat with its own recording button (`default`), and full screen after one click
 on it (`recording`).
 

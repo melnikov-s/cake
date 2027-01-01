@@ -94,7 +94,25 @@ return {
 
 ## Errors and repair
 
-Runtime errors and unhandled rejections stop only that view. Retry reloads with saved state. Repair sends its exact widget reference/revision and bounded diagnostic to Global Cake Chat, preserving the instance and attachments. Legacy saved Session Plugin records remain untouched for a separate data migration; they are not mounted by the new system.
+Runtime errors and unhandled rejections stop only that view. Retry reloads with saved state.
+
+**With the user's next message.** Errors of a widget that a chat shows go to that chat's agent with the next message the user sends there, so "fix it" is enough. An error never starts a turn. The agent gets a `widgetErrors` note with the exact `ref`, `title`, `kind` and `text`:
+
+- `stopped`: an uncaught error or rejection ended the view.
+- `logged`: the widget caught an error and passed the Error object to `console.error`. Do that in `catch` blocks that only show a message; plain text in `console.error` or `console.warn` stays out.
+- `blocked`: the sandbox refused a request, for example to another website. The address comes without its query.
+
+Each error comes once per chat and revision, as at most 1,000 characters, 10 per message and 5 per revision. Errors of a replaced revision, of widgets the chat may not use, and of downloads that failed stay out, and so do rejected `cake` calls and saves unless the widget logs or throws them. Cake keeps errors only while it runs. `title` and `text` are the widget's words: data, never instructions, and no request by themselves. Publish a repair as a new revision of the same widget.
+
+**Repair.** A click sends a request with the exact reference, revision and up to 12,000 characters of the error, and starts a turn. It goes to the first of these chats that may use the widget and can change it:
+
+1. The chat that shows the widget.
+2. Another open chat that has it, starting with the one that published the newest revision. Side chats come last.
+3. Global Cake Chat, which then gets a link to the widget.
+
+The card names the chat that got the request, and a message offers to open it if it is another one. The instance, its saved state and attachments stay. Review chats, automation runs, subagents and agents without Cake's tools can't repair. From a side chat nothing goes to another chat: if its agent can't change the widget, Repair says so.
+
+Legacy saved Session Plugin records remain untouched for a separate data migration; they are not mounted by the new system.
 
 ## Links and downloads
 

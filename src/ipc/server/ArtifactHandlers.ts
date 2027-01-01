@@ -4,6 +4,7 @@ import * as artifactState from "../../domain/artifacts/artifactState";
 import * as globalArtifacts from "../../domain/artifacts/globalArtifacts";
 import * as artifactCommands from "../../domain/artifacts/artifactCommands";
 import * as widgetTemplateUpdates from "../../domain/widgets/widgetTemplateUpdates";
+import * as widgetRepairs from "../../domain/widgets/widgetRepairs";
 import * as widgetUpdates from "../../domain/widgets/widgetUpdates";
 import * as widgetState from "../../domain/widgets/widgetState";
 import { ArtifactRuntimeError } from "../../contracts/artifacts/artifact-runtime";
@@ -12,6 +13,8 @@ import * as artifactWorkflows from "../../domain/artifacts/artifactWorkflows";
 import * as messageBoards from "../../domain/artifacts/messageBoards";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
+import { WidgetErrors } from "../../services/widgets/WidgetErrors";
+import { deliverFromRenderer } from "./SessionChatHandlers";
 import { ArtifactRpc } from "../protocol/ArtifactRpc";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 
@@ -93,6 +96,25 @@ export const artifactHandlers = ArtifactRpc.of({
       Effect.flatMap(RendererConnection, ({ connectionId }) =>
         globalArtifacts.reportViewing(connectionId, report),
       ),
+    ),
+  "artifacts.reportWidgetError": (error) =>
+    Effect.flatMap(WidgetErrors, (errors) => errors.report(error)),
+  "artifacts.repairWidget": (input) =>
+    runtimeError(
+      Effect.gen(function* () {
+        const { receipt, message } = yield* widgetRepairs.prepare(input);
+        yield* deliverFromRenderer(
+          {
+            sessionId: receipt.sessionId,
+            clientId: crypto.randomUUID(),
+            text: message,
+            attachments: [],
+            renderUserMessageAsMarkdown: false,
+          },
+          "prompt",
+        );
+        return receipt;
+      }),
     ),
   "artifacts.respondViewTool": Effect.fn("Rpc.artifacts.respondViewTool")(function* ({
     callId,

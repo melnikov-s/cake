@@ -60,6 +60,7 @@ function openDrawing() {
         },
         release,
       },
+      artifacts: { reportWidgetError: async () => undefined },
     },
   });
   const store = fixture.root.inlineWidgetStore;
@@ -139,7 +140,6 @@ it("shows a slow download that goes on, however long it takes, and then the widg
 it("ends a download that got stuck with a clear message, no repair, and a log entry", async () => {
   const requests = server();
   using drawing = openDrawing();
-  Object.defineProperty(drawing.store, "canRepair", { configurable: true, get: () => true });
   await seconds(0);
   await drawing.askForDocument();
   requests[0]!.send("0123456789");
@@ -171,7 +171,6 @@ it("ends a download that got stuck with a clear message, no repair, and a log en
 it("offers a repair for a widget whose own code fails, and logs where", async () => {
   server();
   using drawing = openDrawing();
-  Object.defineProperty(drawing.store, "canRepair", { configurable: true, get: () => true });
   await seconds(0);
   await drawing.say("height", 300);
   // A browser's announcement of a harmless layout loop is no failure.

@@ -1,8 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { applySnapshot } from "r-state-tree";
-import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -10,7 +8,6 @@ import {
   type ApplicationState as State,
 } from "../../../src/contracts/application/application-data";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { WidgetSlot } from "../../../src/renderer/components/widget-slot";
 import { WidgetSlotLayout } from "../../../src/renderer/components/widget-slot-layout";
 import type { ReactNode } from "react";
@@ -23,7 +20,7 @@ import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { widgetInstance } from "../helpers/widget-instance";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { artifactObserverWorkflowEvents } from "./artifact-observer-workflow-events";
-import type { Client } from "../../../src/renderer/client/Client";
+import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import type { ArtifactState } from "../../../src/contracts/artifacts/artifact-state";
 
 function renderSlots(children: ReactNode) {
@@ -80,9 +77,15 @@ async function setup() {
     stops.push(stop);
     return stop;
   });
-  const start = vi.fn<Client["cakeChats"]["start"]>(async () =>
-    TurnId.make("10000000-0000-4000-8000-000000000002"),
-  );
+  const open = vi.fn<Client["inlineWidgets"]["open"]>(async () => ({
+    token,
+    url: `cake-widget://document/${token}`,
+  }));
+  const reportWidgetError = vi.fn<Client["artifacts"]["reportWidgetError"]>(async () => undefined);
+  const repairWidget = vi.fn<Client["artifacts"]["repairWidget"]>(async () => ({
+    sessionId: "maker",
+    title: "Planner",
+  }));
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
     TurnId.make("10000000-0000-4000-8000-000000000001"),
   );
@@ -95,6 +98,8 @@ async function setup() {
           publish(await runtime.runPromise(attachments.setHidden(id, hidden))),
       },
       artifacts: {
+        reportWidgetError,
+        repairWidget,
         detail: async () => widget.detail,
         readExact: async () => widget.revision,
         stateRead: async () => current,
@@ -104,10 +109,9 @@ async function setup() {
           return current;
         },
       },
-      inlineWidgets: { open: async () => ({ token, url: `cake-widget://document/${token}` }) },
+      inlineWidgets: { open },
       widgetUpdates: { events, poll },
       sessionChats: { prompt },
-      cakeChats: { start },
     },
   });
   publish(
@@ -124,7 +128,9 @@ async function setup() {
     fixture,
     runtime,
     prompt,
-    start,
+    open,
+    reportWidgetError,
+    repairWidget,
     stops,
     events,
     poll,
@@ -361,71 +367,75 @@ it("shares instance state while delivering different current sessions to each vi
   view.unmount();
 });
 
-it.each([true, false])(
-  "isolates a crash and repairs through Global Cake Chat (materialized=%s)",
-  async (materialized) => {
-    await using f = await setup();
-    const user = userEvent.setup();
-    const view = renderSlots(
-      <WidgetSlot
-        slot="bottom"
-        session={{ sessionId: "one", kind: "project-session" }}
-        store={f.fixture.root.widgetAttachmentStore}
-        widgets={f.fixture.root.inlineWidgetStore}
-      />,
-    );
-    await waitFor(() => expect(view.container.querySelector("iframe")).not.toBeNull());
-    const frame = view.container.querySelector("iframe")!;
-    act(() => {
-      request(frame, "widget-subscribe", {
-        id: "event",
-        subscriptionId: "event",
-        kind: "event",
-        topic: "session.changed",
-        filter: {},
-      });
-      request(frame, "error", "Error: fixture crash");
+it("isolates a crash, keeps its errors for the chat that shows it and repairs there", async () => {
+  await using f = await setup();
+  const user = userEvent.setup();
+  const view = renderSlots(
+    <WidgetSlot
+      slot="bottom"
+      session={{ sessionId: "one", kind: "project-session" }}
+      store={f.fixture.root.widgetAttachmentStore}
+      widgets={f.fixture.root.inlineWidgetStore}
+    />,
+  );
+  await waitFor(() => expect(view.container.querySelector("iframe")).not.toBeNull());
+  const frame = view.container.querySelector("iframe")!;
+  const target = { sessionId: "one", lineageId: widget.revision.lineageId, revision: 1 };
+  act(() => {
+    request(frame, "widget-subscribe", {
+      id: "event",
+      subscriptionId: "event",
+      kind: "event",
+      topic: "session.changed",
+      filter: {},
     });
-    await screen.findByText("Error: fixture crash");
-    expect(view.container.querySelector("iframe")).toBeNull();
-    expect(f.stops[0]).toHaveBeenCalledTimes(1);
-    if (materialized) {
-      f.fixture.root.cakeChatCollectionStore.pendingSessions.markMaterialized(CAKE_CHAT_SESSION_ID);
-      applySnapshot(f.fixture.models.cakeChatCatalog, {
-        loaded: true,
-        sessions: [{ sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" }],
-      });
-      const chat = f.fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
-      applyConversationUpdate(chat.model, {
-        _tag: "Snapshot",
-        revision: 1,
-        snapshot: {
-          sessionId: CAKE_CHAT_SESSION_ID,
-          sessionFile: "/cake-chat.sqlite",
-          parts: [],
-          models: [],
-          thinkingLevel: "off",
-          availableThinkingLevels: ["off"],
-          streaming: false,
-          diagnostics: [],
-          commands: [],
-          compatibility: { resources: [], diagnostics: [] },
-          extensionUi: { statuses: [] },
-          tree: [],
-        },
-      });
-    }
-    await user.click(screen.getByRole("button", { name: "Repair" }));
-    await waitFor(() => expect(f.prompt.mock.calls.length + f.start.mock.calls.length).toBe(1));
-    const repair = materialized ? f.prompt.mock.calls[0]?.[0] : f.start.mock.calls[0]?.[0];
-    expect(repair).toMatchObject({
-      sessionId: CAKE_CHAT_SESSION_ID,
-      text: expect.stringContaining("fixture crash"),
-    });
-    expect(repair?.text).toContain("cake://artifact/widget-fixture@r1");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(view.container.querySelector("iframe")).not.toBeNull());
-    expect(f.current().value).toEqual({ selected: "saved" });
-    view.unmount();
-  },
-);
+    // A view that redraws can repeat what it survives without end.
+    for (let index = 0; index < 20; index++)
+      request(frame, "problem", { kind: "logged", text: `Error: row ${index}` });
+    request(frame, "error", "ResizeObserver loop completed with undelivered notifications.");
+    request(frame, "problem", { kind: "stopped", text: "Error: not for the widget to say" });
+  });
+  expect(view.container.querySelector("iframe")).toBe(frame);
+  expect(f.reportWidgetError.mock.calls.map(([report]) => report)).toEqual(
+    Array.from({ length: 5 }, (_, index) => ({
+      ...target,
+      kind: "logged",
+      text: `Error: row ${index}`,
+    })),
+  );
+
+  act(() => request(frame, "error", `Error: fixture crash\n at cake-widget://document/${token}:3`));
+  await screen.findByText(/Error: fixture crash/);
+  expect(view.container.querySelector("iframe")).toBeNull();
+  expect(f.stops[0]).toHaveBeenCalledTimes(1);
+  // The address of this opening is a key to its files.
+  const text = "Error: fixture crash\n at cake-widget://document/widget:3";
+  expect(f.reportWidgetError.mock.calls.slice(5)).toEqual([[{ ...target, kind: "stopped", text }]]);
+
+  f.repairWidget.mockRejectedValueOnce(new Error("No chat can take it"));
+  await user.click(screen.getByRole("button", { name: "Repair" }));
+  await screen.findByText("No chat can take it");
+  await user.click(screen.getByRole("button", { name: "Repair" }));
+  expect((await screen.findByRole("status")).textContent).toBe("Repair request sent to “Planner”");
+  expect(f.repairWidget.mock.lastCall).toEqual([{ ...target, text }]);
+  expect(f.prompt).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Repair" })).toBeNull();
+  // Another chat than the open one got it, so Cake offers the way there.
+  expect(f.fixture.root.toastStore.toasts.at(-1)).toMatchObject({
+    title: "Repair request sent to “Planner”",
+    action: { label: "Open chat" },
+  });
+
+  // A lost connection says nothing about the widget.
+  f.open.mockRejectedValueOnce(
+    new ClientError("transport", "inlineWidgets.open", "Connection lost", ""),
+  );
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Widget not loaded");
+  expect(f.reportWidgetError).toHaveBeenCalledTimes(6);
+
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(view.container.querySelector("iframe")).not.toBeNull());
+  expect(f.current().value).toEqual({ selected: "saved" });
+  view.unmount();
+});

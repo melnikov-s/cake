@@ -58,6 +58,15 @@ export const inlineWidgetMessageSchema = Schema.Union([
     value: Schema.Number,
   }),
   Schema.Struct({ ...inlineWidgetMessageBase, type: Schema.Literal("error"), value: Schema.Json }),
+  /** Something went wrong, and the widget goes on. */
+  Schema.Struct({
+    ...inlineWidgetMessageBase,
+    type: Schema.Literal("problem"),
+    value: Schema.Struct({
+      kind: Schema.Literals(["logged", "blocked"]),
+      text: Schema.NonEmptyString,
+    }),
+  }),
   Schema.Struct({ ...inlineWidgetMessageBase, type: Schema.Literal("submit"), value: Schema.Json }),
   Schema.Struct({
     ...inlineWidgetMessageBase,

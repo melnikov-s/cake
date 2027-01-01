@@ -934,8 +934,14 @@ Source or image descriptions alone are never visual verification. Read source se
 behavior, without importing the generation conversation. Compare the implementation's real
 screenshot against the approved view and verify relevant interactions.
 
-Normal artifact presentation does not expose generated Source or a renderer-local
-Repair control. User-requested repair is a durable `artifacts.replace`: a new
+A widget that fails where it is shown has Retry and Repair. The window reports its errors with the
+chat that shows it. `WidgetErrors` keeps them in memory, and `sessionChats.deliver` adds them to the
+user's next message there as hidden context, for every integration, after checking that the chat may
+use the widget and that the revision is the newest. Repair sends a message to the chat that
+`widgetRepairs` chooses. The [authoring guide](../agent/widget-authoring.md#errors-and-repair) has
+the kinds, limits and order of chats.
+
+Normal artifact presentation does not expose generated Source. User-requested repair is a durable `artifacts.replace`: a new
 restricted descendant of the accepted artifact generation branch receives stored
 source, stored brief, requested delta, and bounded diagnostics as untrusted data.
 It retains the artifact branch's context rather than silently importing later

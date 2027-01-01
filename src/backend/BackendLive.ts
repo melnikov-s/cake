@@ -85,6 +85,7 @@ import { makeArtifactStorageLive } from "../services/storage/ArtifactStorageLive
 import { ArtifactRuntimeLive } from "../services/artifact-runtime/ArtifactRuntimeLive";
 import { WidgetRunGate } from "../services/artifact-runtime/WidgetRunGate";
 import { ArtifactViewsLive } from "../services/artifacts/ArtifactViews";
+import { WidgetErrorsLive } from "../services/widgets/WidgetErrors";
 import { ArtifactRuntimeHostLive } from "../layers/ArtifactRuntimeHostLive";
 import { WidgetCakeOperationsLive } from "../layers/WidgetCakeOperationsLive";
 import * as globalArtifacts from "../domain/artifacts/globalArtifacts";
@@ -392,6 +393,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
         Layer.provide(Layer.mergeAll(StorageLive, ClientStateLive, WidgetRunGateLive)),
       ),
       ArtifactViewsLive.pipe(Layer.provide(ClientStateLive)),
+      WidgetErrorsLive,
       PreviewLeasesLive.pipe(Layer.provide(ClientStateLive)),
       GitLive,
       ManagedWorktreesCapabilityLive,
