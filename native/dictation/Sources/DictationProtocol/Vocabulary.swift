@@ -56,7 +56,8 @@ public func applyingVocabularyCorrections(
     result.append(
       RecognizedWord(
         text: text, startSample: words[range.lowerBound].startSample,
-        endSample: words[range.upperBound - 1].endSample))
+        endSample: words[range.upperBound - 1].endSample,
+        confidence: words[range].reduce(1) { min($0, $1.confidence) }))
     offset = range.upperBound
   }
   result.append(contentsOf: words[offset...])

@@ -1,7 +1,11 @@
 import { observable, Store, createContext, untracked } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { InputSource } from "../../utils/agent-activity";
-import type { SpokenWord, TextProcessingMode } from "../../contracts/dictation/dictation-data";
+import type {
+  SpeechEvidence,
+  SpokenWord,
+  TextProcessingMode,
+} from "../../contracts/dictation/dictation-data";
 import {
   SPEECH_END_REPLY_CHARACTERS,
   type SpeechEndAnswer,
@@ -53,6 +57,7 @@ import {
   type TurnFacts,
 } from "../speech/diagnostics";
 import { isSpeechInterruption } from "../speech/interruption";
+import { isInvented } from "../speech/invented-words";
 import { SpeechPause } from "../speech/speech-pause";
 import type { HostConnection } from "./context/HostConnectionContext";
 import type { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
@@ -359,7 +364,13 @@ interface Utterance {
   /** Grows with each result that sounds like an interruption but has an echo in it. */
   doubts: number;
   /** Everything the engine heard of it so far, and whether that is all. */
-  heard?: { readonly text: string; readonly final: boolean };
+  heard?: {
+    /** Empty if nobody said the words. */
+    readonly text: string;
+    readonly final: boolean;
+    readonly invented: boolean;
+    readonly evidence?: SpeechEvidence;
+  };
   draftInvalid: boolean;
   /** It ended in the middle of a sentence, so nothing sends it by itself. */
   unfinished: boolean;
@@ -692,13 +703,19 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.submitting?.stage("dispatched");
   }
   private heard(run: Utterance, outcome: VoiceHeardOutcome, reason?: VoiceKeptReason) {
+    const { evidence, invented } = run.heard ?? {};
+    const noise = invented && (outcome === "empty" || outcome === "ignored");
     this.trace((context) => ({
       ...context,
       step: "heard",
-      outcome,
+      outcome: noise ? "noise" : outcome,
       ...(reason ? { reason } : null),
       recognized: run.draftText.trim().length > 0,
       durationMs: Math.round(run.duration / 16),
+      ...(evidence && {
+        confidence: Math.round(evidence.confidence * 100),
+        speech: Math.round(evidence.speech * 100),
+      }),
     }));
   }
   private begin(part: TextPart, kind: VoiceReplyProgress["kind"] = replyKind(part)) {
@@ -1756,8 +1773,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       },
       { signal: this.signal },
     );
-    run.heard = { text: heard.text, final };
-    return heard;
+    const { evidence } = heard;
+    const invented = isInvented(evidence);
+    const { text, words } = invented ? { text: "", words: undefined } : heard;
+    run.heard = { text, final, invented, ...(evidence && { evidence }) };
+    return { text, words };
   }
   private async recognizeNext() {
     const run = this.finalizing[0] ?? this.utterance;

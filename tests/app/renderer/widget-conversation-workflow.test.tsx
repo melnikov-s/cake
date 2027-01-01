@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { createHash } from "node:crypto";
+import { Schema } from "effect";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { applySnapshot, createStore, mount } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
@@ -10,6 +11,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { VoiceDevice } from "../../../src/contracts/speech/voice-mode-data";
+import { VoiceTraceEvent } from "../../../src/contracts/speech/voice-trace";
 import type { TaskInputReference } from "../../../src/contracts/conversations/task-input";
 import type { EarlierPicture } from "../../../src/contracts/widgets/widget-view";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -1277,6 +1279,92 @@ describe("voice mode of the browser app", () => {
     test.synthesize.mockClear();
     await test.answer("It has two methods.", 1);
     expect(test.synthesize).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(devices)("words that nobody said, in the microphone of the $name", (host) => {
+  // Measured with the real engine: a cough, a knock, and the end of Cake's own voice.
+  const cough = { confidence: 0.21, speech: 0.02 };
+  const knock = { confidence: 0.61, speech: 0.01 };
+  const leftover = { confidence: 0.19, speech: 0.05 };
+  const heard = (test: Awaited<ReturnType<typeof setup>>) =>
+    test.traced().flatMap((event) => (event.step === "heard" ? [event] : []));
+
+  it("are not sent, and the voice log says why without the words", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("Yeah.", cough);
+    await test.user.wait(PAUSE_MS * 2);
+    await test.user.say("Okay.", knock);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
+    expect(heard(test)).toMatchObject([
+      { outcome: "noise", recognized: false, confidence: 21, speech: 2 },
+      { outcome: "noise", recognized: false, confidence: 61, speech: 1 },
+    ]);
+    for (const event of test.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
+    expect(JSON.stringify(test.traced())).not.toMatch(/Yeah|Okay/);
+  });
+
+  it("don't reach the message that the user speaks after them", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("Yeah.", cough);
+    await test.user.wait(PAUSE_MS + 500);
+    await test.user.say("make this one red");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["make this one red"]);
+  });
+
+  it.each([
+    { name: "a normal yes", word: "Yes.", proof: { confidence: 0.6, speech: 0.61 } },
+    { name: "a very quiet yes", word: "Yes.", proof: { confidence: 0.55, speech: 0.17 } },
+    { name: "an unclear yeah", word: "Yeah.", proof: { confidence: 0.28, speech: 0.6 } },
+    { name: "a no", word: "No.", proof: { confidence: 0.35, speech: 0.44 } },
+  ])("lets $name through", async ({ word, proof }) => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say(word, proof);
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual([word]);
+    expect(heard(test)).toMatchObject([
+      { outcome: "to-widget", confidence: Math.round(proof.confidence * 100) },
+    ]);
+  });
+
+  it("don't interrupt an answer, and a real stop does", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public interface of the message queue.", 1);
+    test.stopPlayback.mockClear();
+    await test.user.say("Wait.", leftover);
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(heard(test).at(-1)).toMatchObject({ outcome: "noise" });
+    await test.user.say("Stop.", { confidence: 0.58, speech: 0.5 });
+    await test.user.wait(1_000);
+    expect(test.stopPlayback).toHaveBeenCalled();
+  });
+
+  it("neither end the waiting for an unfinished sentence nor reach the end-of-speech model", async () => {
+    const answers = [chosen("unfinished", 0.1), chosen("finished", 0.9)];
+    const model = speechEndFixture(async () => answers.shift()!);
+    using test = await setup({ ...host, speechEnd: model });
+    await test.press("Voice mode");
+    await test.user.say("move this to");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Not finished yet?");
+    await test.user.say("Yeah.", cough);
+    expect(test.status()).toBe("Not finished yet?");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.status()).toBe("Not finished yet?");
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.say("the left side");
+    await test.user.wait(1_500);
+    expect(test.sent()).toEqual(["move this to the left side"]);
+    expect(model.asked()).toEqual(["move this to", "move this to the left side"]);
   });
 });
 

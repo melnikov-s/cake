@@ -4,11 +4,14 @@ public struct RecognizedWord: Sendable {
   public let text: String
   public let startSample: Int
   public let endSample: Int
+  /// From 0 to 1, how sure the recognizer is of the least certain part of this word.
+  public let confidence: Float
 
-  public init(text: String, startSample: Int, endSample: Int) {
+  public init(text: String, startSample: Int, endSample: Int, confidence: Float = 1) {
     self.text = text
     self.startSample = startSample
     self.endSample = endSample
+    self.confidence = confidence
   }
 
   fileprivate var midpoint: Int { startSample + (endSample - startSample) / 2 }
@@ -26,6 +29,7 @@ public struct RollingTranscript: Sendable {
   public static let maximumSamples = 14 * sampleRate
   public static let revisionSamples = 6 * sampleRate
   public static let contextSamples = 2 * sampleRate
+  public static let doubtfulWords = 3
   public private(set) var audio: [Float] = []
   public private(set) var startSample = 0
   private var confirmed: [RecognizedWord] = []
@@ -41,6 +45,13 @@ public struct RollingTranscript: Sendable {
   public var words: [RecognizedWord] { confirmed + pending }
   public var text: String {
     words.map(\.text).filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  /// What to look at before believing these words: the recognizer invents a word or two for a noise,
+  /// but not a sentence, and not beside real words. Missing for anything longer.
+  public var doubtful: (confidence: Float, audio: [Float])? {
+    guard (1...Self.doubtfulWords).contains(words.count), !audio.isEmpty else { return nil }
+    return (words.reduce(1) { min($0, $1.confidence) }, audio)
   }
 
   public mutating func append(_ samples: [Float]) throws {

@@ -25,6 +25,8 @@ private final class Recognition {
   private let engine: AsrManager
   private let detector: SpeechDetector
   private let boosting: VocabularyBoosting
+  /// Missing if this Mac does not have it. Then nothing says that words are false.
+  private let sounds = try? SoundClassifier()
   private var speaker: VoiceExtractor?
   private var references: VoiceReferences?
   private let speakerDirectory: URL
@@ -130,11 +132,20 @@ private final class Recognition {
       RecognizedWord(
         text: word.word,
         startSample: start + Int(word.startTime * 16_000),
-        endSample: start + Int(word.endTime * 16_000))
+        endSample: start + Int(word.endTime * 16_000),
+        confidence: confidence(of: word, in: timings))
     }
     let corrections = try await boosting.corrections(
       text: result.text, timings: timings, audio: audio, words: words)
     return applyingVocabularyCorrections(corrections, to: words)
+  }
+
+  /// Punctuation is a guess about the sentence, not about what was heard.
+  private func confidence(of word: WordTiming, in tokens: [TokenTiming]) -> Float {
+    tokens.filter {
+      $0.startTime >= word.startTime && $0.startTime < word.endTime
+        && $0.token.contains { $0.isLetter || $0.isNumber }
+    }.reduce(1) { min($0, $1.confidence) }
   }
 
   private func consume(_ events: [SpeechGate.Event]) async throws {
@@ -336,6 +347,11 @@ private final class Recognition {
     var response: [String: Any] = ["text": transcript.text]
     if let speakerPassedSpeech { response["speakerPassedSpeech"] = speakerPassedSpeech }
     if request.wordTimes == true { response["words"] = spokenWords }
+    if request.evidence == true, let doubtful = transcript.doubtful,
+      let speech = try? sounds?.speech(in: doubtful.audio)
+    {
+      response["evidence"] = ["confidence": doubtful.confidence, "speech": speech]
+    }
     if request.final {
       // Explicit finalization releases capture-local audio, including the retained overlap.
       resetSpan()

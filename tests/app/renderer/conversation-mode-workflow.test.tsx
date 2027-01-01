@@ -148,7 +148,7 @@ function fixture(
         listVoices: async () => ({ voices: [] }),
         prepareSpeaker: async () => ({ reused: false }),
         release,
-        transcribe,
+        transcribeWords: async (input, settings) => ({ text: await transcribe(input, settings) }),
         detectSpeech: options.detectSpeech ?? detectFixtureSpeech,
       },
       voiceMode: { hold: () => () => {} },

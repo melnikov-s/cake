@@ -377,10 +377,10 @@ export class ParakeetWorker {
     wordTimes = false,
   ) {
     if (this.failure) throw this.failure;
-    const { utteranceId, pcm, final, flush, speakerRoundId, settings } = audio;
+    const { utteranceId, pcm, final, flush, speakerRoundId, settings, evidence } = audio;
     const response = this.response(30_000);
     this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, final, flush, speakerRoundId, settings, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
+      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, final, flush, speakerRoundId, settings, evidence, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");

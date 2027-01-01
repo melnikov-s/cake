@@ -107,6 +107,8 @@ export const DictationAudio = Schema.Struct({
   speakerRoundId: Schema.optionalKey(SpeakerRoundId),
   voiceIds: Schema.optionalKey(DictationVoiceIds),
   settings: Schema.optionalKey(SpeechRecognitionSettings),
+  /** Also return `evidence`. */
+  evidence: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (audio) => (audio.speakerRoundId === undefined) === (audio.voiceIds === undefined),
@@ -121,10 +123,21 @@ export const SpokenWord = Schema.Struct({
   endMs: Schema.Number,
 });
 export interface SpokenWord extends Schema.Schema.Type<typeof SpokenWord> {}
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+/** What speaks for and against a few words having been said at all. */
+export const SpeechEvidence = Schema.Struct({
+  /** How sure the recognizer is of its least certain piece of a word. */
+  confidence: Share,
+  /** How much the sound is speech and not, for example, a cough, by the classifier of macOS. */
+  speech: Share,
+});
+export interface SpeechEvidence extends Schema.Schema.Type<typeof SpeechEvidence> {}
 /** `words` is missing when the engine could not time them; `text` is always complete. */
 export const TimedTranscript = Schema.Struct({
   text: Schema.String,
   words: Schema.optionalKey(Schema.Array(SpokenWord)),
+  /** Missing for more than three words, which the recognizer does not invent. */
+  evidence: Schema.optionalKey(SpeechEvidence),
 });
 export interface TimedTranscript extends Schema.Schema.Type<typeof TimedTranscript> {}
 

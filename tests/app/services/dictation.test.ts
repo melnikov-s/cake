@@ -10,7 +10,8 @@ import {
   VoiceEnrollment,
   DictationState,
   DictationTrace,
-  type SpokenWord,
+  type SpeechEvidence,
+  SpokenWord,
 } from "../../../src/contracts/dictation/dictation-data";
 import { RendererDocumentLifetime } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { dictationHandlers } from "../../../src/ipc/server/DictationHandlers";
@@ -31,6 +32,7 @@ const native = vi.hoisted(() => ({
     async (): Promise<{
       text: string;
       words?: SpokenWord[];
+      evidence?: SpeechEvidence;
       speakerPassedSpeech?: boolean;
     }> => ({ text: "hello" }),
   ),
@@ -554,6 +556,11 @@ it.effect("concurrent prepare calls acquire one bundled worker and wait for warm
     native.transcribe.mockResolvedValueOnce({ text: "hello", words, speakerPassedSpeech: true });
     expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello", words });
     expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, [], true);
+    const evidence = { confidence: 0.2, speech: 0.01 };
+    const doubted = { ...configuredAudio, evidence: true };
+    native.transcribe.mockResolvedValueOnce({ text: "hello", words, evidence });
+    expect(yield* service.transcribeWords(doubted)).toEqual({ text: "hello", words, evidence });
+    expect(native.transcribe).toHaveBeenLastCalledWith(doubted, [], true);
     // An engine that can't time words still gives the text.
     expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello" });
     yield* service.release();

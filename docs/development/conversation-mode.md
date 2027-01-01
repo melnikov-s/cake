@@ -51,6 +51,52 @@ words come before others, the interruption needs more proof, because the recogni
 for an echo that breaks off. Once the voice is silent, everything the user says is ordinary speech,
 also in an utterance that began over the voice.
 
+### Words that nobody said
+
+The recognizer makes a word or two of sounds that are not speech: coughs, sneezes, breathing, sips,
+knocks and steps, and the remains of Cake's own voice after echo cancellation. Almost half of these
+words are “Yeah.” Silence, hum and steady noise don't do it, because the speech detector stops them.
+It happens on the Mac and in the web app alike, and in dictation, which uses the same recognizer.
+
+`isInvented` (`src/renderer/speech/invented-words.ts`) decides for both devices from two numbers that
+the native helper measures for an utterance of at most three words (`evidence`):
+
+- `confidence`: how sure the recognizer is of its least certain piece of a word.
+- `speech`: how much the sound is speech, by the sound classifier of macOS (`SoundClassifier.swift`).
+  The speech detector can't tell: it is often certain that a cough is speech.
+
+The odds of both are multiplied, and below 0.1 nobody said the words. For the same effect, `speech`
+alone loses about 1.6 times as many real answers, and `confidence` alone more than 30 times as many.
+There is no list of words.
+
+Voice mode then treats the sound like any noise without words: nothing is sent, no answer is interrupted, a wait for the rest of
+a sentence goes on, and the end-of-speech model is not asked. The noise itself still starts the pause
+again, like every sound that the detector takes for speech. Dictation does not ask for `evidence` and
+keeps such words. The check takes about 30 ms, and if macOS has no answer, the words count as said.
+
+Measured on public recordings (ESC-50 and Speech Commands v0.02), replayed like voice mode does. The
+rule was found on one part and did as well on the rest, and the limit was set on all of them. Answers are counted if they were recognized
+correctly. Their loudest sample was at −10, −30 and −42 dBFS, over a room noise of −60 dBFS:
+
+| Sound                                              | Words before | Words now |
+| -------------------------------------------------- | ------------ | --------- |
+| 1,664 clips of noises, half of them quiet          | 260          | 22        |
+| “Yeah.” among them                                 | 113          | 4         |
+| 160 clips of laughing and crying                   | 38           | 6         |
+| 23 clips of silence, hum and steady noise          | 0            | 0         |
+| “Yes”, “no”, “stop” at a normal level, 360 clips   | 334          | 334       |
+| The same, quiet                                    | 335          | 333       |
+| The same, so quiet that the recognizer misses most | 107          | 105       |
+| 240 pieces of Cake's voice, broken like an echo    | 186          | 118       |
+
+Through the Opus compression of the web app, the 260 clips with words gave words in 179 cases before
+and in 27 now, and 321 of 324 normal and quiet answers got through.
+
+What is left of the noises is mostly a sneeze or cough with a voice in it, or more than three words.
+Broken pieces of Cake's voice are speech, so this check can't find most of them. The rules for the
+echo above are for those. Beside real words in one utterance, the recognizer invented nothing in about
+220 mixed recordings. `dictation-native.test.ts` repeats the check with noise made by a formula.
+
 ## The end-of-speech model
 
 **Settings → Models → End-of-speech model** is off by default. Then the pause setting alone decides
@@ -276,8 +322,8 @@ Use **Speech input** settings to tune detection sensitivity and advanced send/in
 controls. Settings label which controls apply to both dictation and voice mode. Changes
 apply to the next capture: refocus a writing field or exit/re-enter voice mode.
 
-Stricter detection can reject more noise but also miss quiet speech. It cannot reliably
-separate a hallucinated short word from a genuine short reply. Use a closer/directional
+Stricter detection can reject more noise but also miss quiet speech. It is not needed against
+[words that nobody said](#words-that-nobody-said). Use a closer/directional
 microphone, reduce excessive input gain, or use headphones if speaker leakage triggers
 capture. Browser echo cancellation is not a guarantee of full-duplex audio quality.
 
@@ -314,8 +360,11 @@ each thing it heard, and for each reply. If it did not react to speech, look bet
 
 - `heard` says what became of the speech: `sent`, `kept` in the message box with a reason,
   `to-widget` if a widget that joined sends it with its next turn, `ignored` because it did not
-  interrupt an answer in time, `empty` because no words were recognized, or `stopped` because the
+  interrupt an answer in time, `empty` because no words were recognized, `noise` because
+  [nobody said](#words-that-nobody-said) the recognized words, or `stopped` because the
   microphone closed first. Repeated `empty` and `ignored` lines are collapsed to one a minute.
+- `confidence` and `speech` in a `heard` line are the two numbers of that decision, in percent. Every
+  utterance of at most three words has them, also one that was sent.
 - No `heard` line means that nothing was taken for speech. `ended` has the total, `speechMs`, and the
   loudest sample, `peak`, from 0 to 1. A peak of 0 is a silent microphone.
 - No `started` line means that dictation was listening, or nothing was. Dictation has
@@ -389,7 +438,8 @@ require explicit live validation, not inference from deterministic tests.
 
 `widget-conversation-workflow.test.tsx` runs the rules for turns, interruptions, mute and the echo
 twice: with the microphone of a desktop window, and with that of the web app and a Mac that knows only
-what it was sent. It also covers lost connections, a restart of Cake and a second device.
+what it was sent. It also covers words that nobody said, lost connections, a restart of Cake and a
+second device. `invented-words.test.ts` has the limit between noise and quiet answers.
 `voice-mode.test.ts` covers the Mac's side.
 
 `voice-background-turns.test.ts` runs voice mode on a chat that the real backend streams, and checks what

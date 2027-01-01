@@ -348,6 +348,7 @@ struct ProtocolTests {
     try opusPacketsAreBoundedAndMeasured()
     try streamRequestsNameTheirStream()
     try rollingTranscriptTests()
+    try doubtfulWordsTests()
     try vocabularyTests()
     try gateIgnoresNoiseBeforeAndAfterSpeech()
     try gateRetainsInternalPausesAndFinalizesShortSpeech()

@@ -10,6 +10,23 @@ private func word(_ text: String, _ start: Double, _ end: Double) -> RecognizedW
 }
 private func audio(_ seconds: Int) -> [Float] { [Float](repeating: 0.1, count: seconds * 16_000) }
 
+/// A word or two alone can be invented. They are only as certain as the least certain of them.
+func doubtfulWordsTests() throws {
+  var transcript = RollingTranscript()
+  try check(transcript.doubtful == nil, "Nothing heard is nothing to doubt")
+  try transcript.append([Float](repeating: 0.1, count: 8_000))
+  let sure = RecognizedWord(text: "Yeah", startSample: 0, endSample: 4_000, confidence: 0.9)
+  let unsure = RecognizedWord(text: "okay.", startSample: 4_000, endSample: 8_000, confidence: 0.2)
+  transcript.update([sure, unsure])
+  try check(transcript.doubtful?.confidence == 0.2, "The least certain word decides")
+  try check(transcript.doubtful?.audio.count == 8_000, "All of their sound is examined")
+  // The recognizer can hear nothing in the last pass and keep the words from before.
+  transcript.update([], endpoint: true)
+  try check(transcript.doubtful?.confidence == 0.2, "Kept words keep their confidence")
+  transcript.update([sure, unsure, sure, unsure])
+  try check(transcript.doubtful == nil, "A sentence is not doubted")
+}
+
 func rollingTranscriptTests() throws {
   // A new hypothesis replaces the passage, including old false punctuation and capitalization.
   var passage = RollingTranscript()

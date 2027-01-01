@@ -234,6 +234,7 @@ export const VoiceModeLive = Layer.effect(
                     final,
                     ...(input.flush && end >= to && !final ? { flush: true } : null),
                     settings: recognition,
+                    evidence: true,
                   },
                   vocabulary,
                   input.wordTimes && end >= to,
@@ -246,7 +247,11 @@ export const VoiceModeLive = Layer.effect(
             engine.setOwner(undefined);
             current.utterance = undefined;
           }
-          return { text: heard.text, ...(heard.words && { words: heard.words }) };
+          return {
+            text: heard.text,
+            ...(heard.words && { words: heard.words }),
+            ...(heard.evidence && { evidence: heard.evidence }),
+          };
         }),
       );
 

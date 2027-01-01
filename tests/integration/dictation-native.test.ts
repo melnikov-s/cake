@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { isInvented } from "../../src/renderer/speech/invented-words";
 import { waitingSound } from "../../src/renderer/speech/waiting-sound";
 import { voiceProfiles } from "../../src/services/dictation/voice-profiles";
 import vadManifest from "../../native/dictation/vad-manifest.json";
@@ -104,6 +105,39 @@ function generatedPcm(samples: number, sample: (index: number) => number) {
   for (let i = 0; i < samples; i++) pcm.writeFloatLE(sample(i), i * 4);
   return pcm;
 }
+/** A breath or a cough made by a formula: noise through two resonances of a throat, with a pause around it. */
+function throatNoise(seed: number, milliseconds: number, [low, high]: readonly [number, number]) {
+  let state = seed;
+  const random = () => {
+    state = (state * 48_271) % 2_147_483_647;
+    return (state / 2_147_483_647) * 2 - 1;
+  };
+  const resonance = (frequency: number, width: number) => {
+    const radius = Math.exp((-Math.PI * frequency) / width / 16_000);
+    let last = 0;
+    let before = 0;
+    return (input: number) => {
+      const output =
+        input +
+        2 * radius * Math.cos((2 * Math.PI * frequency) / 16_000) * last -
+        radius * radius * before;
+      before = last;
+      last = output;
+      return output;
+    };
+  };
+  const [first, second] = [resonance(low, 3), resonance(high, 4)];
+  const length = milliseconds * 16;
+  const noise = Array.from({ length }, (_, index) => {
+    const input = random();
+    return (first(input) + second(input)) * Math.sin((Math.PI * index) / length) ** 2;
+  });
+  const loudest = Math.max(...noise.map(Math.abs));
+  return generatedPcm(
+    length + 48_000,
+    (index) => ((noise[index - 24_000] ?? 0) / loudest) * 0.4 + random() * 0.001,
+  );
+}
 async function stream(
   worker: ParakeetWorker,
   id: string,
@@ -172,6 +206,51 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       await stream(f.worker, "unfiltered", pcm);
       const text = await f.transcribe({ utteranceId: "unfiltered", pcm: "", final: true });
       expect(text).toMatch(/review the new design/i);
+    }, 90_000);
+
+    test("tells words that it made of a noise from short answers, also quiet ones", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const hear = async (utteranceId: string, pcm: Buffer) => {
+        await stream(f.worker, utteranceId, pcm);
+        return f.worker.transcribe({ utteranceId, pcm: "", final: true, evidence: true });
+      };
+      const invented: string[] = [];
+      for (const seed of [1, 2, 3, 4])
+        for (const [low, high] of [
+          [500, 1_500],
+          [400, 2_000],
+        ] as const)
+          for (const milliseconds of [150, 300, 500]) {
+            const id = `noise-${seed}-${low}-${milliseconds}`;
+            const { text, evidence } = await hear(id, throatNoise(seed, milliseconds, [low, high]));
+            if (!text) continue;
+            invented.push(text);
+            expect({ id, text, invented: isInvented(evidence) }).toEqual({
+              id,
+              text,
+              invented: true,
+            });
+          }
+      expect(invented).toContain("Yeah.");
+
+      for (const answer of ["Yeah", "Yes", "No", "Okay", "Stop"]) {
+        const speech = await syntheticSpeech(f.root, `answer-${answer}`, answer);
+        for (const loudness of [1, 0.05]) {
+          const pcm = generatedPcm(speech.length / 4 + 48_000, (index) =>
+            index >= 24_000 && index * 4 - 96_000 < speech.length
+              ? speech.readFloatLE(index * 4 - 96_000) * loudness
+              : 0,
+          );
+          const { text, evidence } = await hear(`${answer}-${loudness}`, pcm);
+          expect({ text: text.replace(".", ""), invented: isInvented(evidence) }).toEqual({
+            text: answer,
+            invented: false,
+          });
+        }
+      }
+      const sentence = await syntheticSpeech(f.root, "sentence", "Please review the new design.");
+      expect(await hear("sentence", sentence)).not.toHaveProperty("evidence");
     }, 90_000);
 
     test("transcribes the compressed packets of the browser app, one recording after another", async () => {

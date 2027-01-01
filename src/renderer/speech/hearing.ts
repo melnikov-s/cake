@@ -68,7 +68,7 @@ export const desktopHearing = ({
 }: {
   recognition: Pick<
     Client["dictation"],
-    "prepare" | "release" | "transcribe" | "transcribeWords" | "detectSpeech"
+    "prepare" | "release" | "transcribeWords" | "detectSpeech"
   >;
   microphone: Microphone;
   deviceId(): string;
@@ -93,10 +93,11 @@ export const desktopHearing = ({
         events.level(Math.min(1, Math.sqrt(energy / samples.length) * 8));
       },
     ),
-  async recognize({ sound, wordTimes, ...request }, options) {
+  async recognize({ utteranceId, sound, final, flush, settings }, options) {
     const pcm = encodePcm(sound.filter((part) => part instanceof Float32Array));
-    return wordTimes
-      ? recognition.transcribeWords({ ...request, pcm }, options)
-      : { text: await recognition.transcribe({ ...request, pcm }, options) };
+    return recognition.transcribeWords(
+      { utteranceId, pcm, final, ...(flush && { flush }), settings, evidence: true },
+      options,
+    );
   },
 });

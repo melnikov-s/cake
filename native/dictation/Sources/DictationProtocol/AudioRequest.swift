@@ -22,6 +22,8 @@ public struct AudioRequest: Decodable, Sendable {
   public let speakerRoundId: String?
   /// Also return when each word was spoken, in milliseconds since this utterance's first sample.
   public let wordTimes: Bool?
+  /// Also return what says whether anybody spoke, if only a few words were recognized.
+  public let evidence: Bool?
 
   public static func validateID(_ id: String) throws {
     guard !id.isEmpty, id.utf8.count <= 400 else { throw ProtocolError.invalidRequest }

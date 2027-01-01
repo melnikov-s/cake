@@ -62,6 +62,8 @@ export const VoiceHeardOutcome = Schema.Literals([
   // Said over an answer, and not recognized as an interruption in time.
   "ignored",
   "empty",
+  // A word or two that nobody said: the recognizer made them of a noise.
+  "noise",
   // The microphone closed first.
   "stopped",
 ]);
@@ -106,6 +108,9 @@ export const VoiceTraceEvent = Schema.Union([
     /** Words were recognized in it. */
     recognized: Schema.Boolean,
     durationMs: Count,
+    /** Percent, for a few words alone: how sure the recognizer was, and how much it was speech. */
+    confidence: Schema.optionalKey(Count),
+    speech: Schema.optionalKey(Count),
   }),
   Schema.Struct({
     ...context,

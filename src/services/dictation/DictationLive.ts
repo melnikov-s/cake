@@ -631,9 +631,10 @@ export const makeDictationLive = (
         transcribe: (audio, document) =>
           Effect.map(recognize(audio, document, false), ({ text }) => text),
         transcribeWords: (audio, document) =>
-          Effect.map(recognize(audio, document, true), ({ text, words }) => ({
+          Effect.map(recognize(audio, document, true), ({ text, words, evidence }) => ({
             text,
             ...(words && { words }),
+            ...(evidence && { evidence }),
           })),
       });
     }),

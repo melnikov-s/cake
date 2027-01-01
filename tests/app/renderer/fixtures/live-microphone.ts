@@ -2,6 +2,7 @@ import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import type {
   DictationAudio,
+  SpeechEvidence,
   SpokenWord,
 } from "../../../../src/contracts/dictation/dictation-data";
 import { unframePackets } from "../../../../src/contracts/dictation/opus-packets";
@@ -34,6 +35,7 @@ const lost = () => new ClientError("transport", "test", "The connection was lost
  */
 export function liveMicrophone() {
   const vocabulary: string[] = [];
+  const evidence = new Map<string, SpeechEvidence>();
   let listen: ((samples: Float32Array) => void) | undefined;
   let opened = 0;
   let next: string[] = [];
@@ -52,12 +54,20 @@ export function liveMicrophone() {
     // Parakeet does this too: its last word goes on into the silence.
     return final ? [...words, { ...final, endMs: final.endMs + 500 }] : words;
   };
+  /** Like the real engine, it says nothing about more than three words. */
+  const transcript = (words: readonly SpokenWord[]) => {
+    const doubted = words.length <= 3 ? words.find(({ text }) => evidence.has(text)) : undefined;
+    return {
+      text: words.map(({ text }) => text).join(" "),
+      ...(doubted && { evidence: evidence.get(doubted.text)! }),
+    };
+  };
   const transcribe = ({ utteranceId, pcm }: DictationAudio) => {
     const bytes = Uint8Array.from(atob(pcm), (character) => character.charCodeAt(0));
     const chunks = [...(heard.get(utteranceId) ?? []), new Float32Array(bytes.buffer)];
     heard.set(utteranceId, chunks);
     const words = recognize(chunks.flatMap((chunk) => [...chunk]));
-    return { text: words.map(({ text }) => text).join(" "), words };
+    return { ...transcript(words), words };
   };
   /** The device takes this long to open the microphone. */
   const device: { opening?: Promise<void> } = {};
@@ -169,7 +179,7 @@ export function liveMicrophone() {
             cause: new RecordedDictationError({ code: "incomplete", message: "Sound is missing." }),
           });
         const words = recognize(samplesOf(sound).between(input.start, input.to));
-        return { text: words.map(({ text }) => text).join(" "), ...(input.wordTimes && { words }) };
+        return { ...transcript(words), ...(input.wordTimes && { words }) };
       }),
     ),
   } satisfies Partial<Client["voiceMode"]>;
@@ -216,8 +226,10 @@ export function liveMicrophone() {
     get opened() {
       return opened;
     },
-    async say(text: string) {
+    /** `proof` is what the engine measures of these words, if it is asked about them alone. */
+    async say(text: string, proof?: SpeechEvidence) {
       const words = text.split(" ");
+      if (proof) for (const word of words) evidence.set(word, proof);
       for (const word of words) if (!vocabulary.includes(word)) vocabulary.push(word);
       next = words.flatMap((word) => [
         ...Array.from({ length: WORD_MS / STEP_MS }, () => word),

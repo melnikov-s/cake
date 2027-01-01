@@ -165,6 +165,22 @@ it("asks for word times only when wanted, and accepts an answer without them", a
   expect(JSON.parse(request.mock.lastCall![0].toString())).not.toHaveProperty("wordTimes");
 });
 
+it("passes on what the helper measured of a few words, and rejects impossible numbers", async () => {
+  const active = await readyWorker();
+  const helper = native.processes[0]!;
+  const request = vi.fn();
+  helper.stdin.on("data", request);
+  const audio = { utteranceId: "field", pcm: "", final: true, evidence: true };
+  const evidence = { confidence: 0.2, speech: 0.01 };
+  const doubted = active.transcribe(audio);
+  helper.stdout.write(JSON.stringify({ text: "Yeah.", evidence }) + "\n");
+  await expect(doubted).resolves.toEqual({ text: "Yeah.", evidence });
+  expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({ evidence: true });
+  const broken = active.transcribe(audio);
+  helper.stdout.write('{"text":"Yeah.","evidence":{"confidence":20,"speech":1}}\n');
+  await expect(broken).rejects.toThrow("Invalid response");
+});
+
 it("keeps startup's 180-second deadline and explicit close distinct from transient failures", async () => {
   const startup = worker();
   const result = expect(startup.ready).rejects.toMatchObject({ code: "engine-timeout" });

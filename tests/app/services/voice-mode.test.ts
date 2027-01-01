@@ -92,7 +92,7 @@ function fakeEngine() {
           // Speech is everything from the second detector frame on.
           return Buffer.from(pcm, "base64").readFloatLE(0) > 1;
         },
-        transcribe: async ({ utteranceId, pcm, final, flush = false }) => {
+        transcribe: async ({ utteranceId, pcm, final, flush = false, evidence }) => {
           await engine.recognizing;
           maybeCrash("transcribe");
           const packets = packetsIn(pcm);
@@ -100,7 +100,11 @@ function fakeEngine() {
           const all = [...(heard.get(utteranceId) ?? []), ...packets];
           heard.clear();
           heard.set(utteranceId, all);
-          return { text: `heard ${all[0]} to ${all.at(-1)}` };
+          return {
+            text: `heard ${all[0]} to ${all.at(-1)}`,
+            // Too little sound to be sure.
+            ...(evidence && all.length < 10 && { evidence: { confidence: 0.2, speech: 0.01 } }),
+          };
         },
         close: () => {},
       };
@@ -191,6 +195,22 @@ it.effect("flushes the last word without repeating audio or ending the page's ut
       [50, true, false],
     ]);
     expect(new Set(engine.requests.map(({ utteranceId }) => utteranceId)).size).toBe(1);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("tells the page how sure the engine is that somebody spoke", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    yield* voice.listen(listen(0, 64));
+    const utterance = { id: SOUND, utteranceId: FIRST, start: 0, final: false };
+    expect(yield* voice.recognize({ ...utterance, to: 5 * PACKET })).toEqual({
+      text: "heard 1 to 5",
+      evidence: { confidence: 0.2, speech: 0.01 },
+    });
+    expect(yield* voice.recognize({ ...utterance, to: 64 * PACKET })).toEqual({
+      text: "heard 1 to 64",
+    });
   }).pipe(Effect.provide(layer(engine)));
 });
 
