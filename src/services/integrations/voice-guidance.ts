@@ -25,14 +25,14 @@ export function withVoiceGuidance<Input extends RuntimeRecoveryInput>(
   const { responseMode, internal, text } = input;
   // A command works only if nothing is added to it.
   if (text.startsWith("/")) return { input, guidance: undefined };
-  const { mode, playback } =
+  const mode =
     responseMode === undefined || Predicate.isString(responseMode)
-      ? { mode: responseMode, playback: undefined }
-      : responseMode;
+      ? responseMode
+      : responseMode.mode;
   const guidance = neededResponseStyle(told, mode);
   const guided = addPlaybackObservation(
     guidance ? addResponseModeReminder(text, guidance, delegates) : text,
-    playback,
+    responseMode,
   );
   if (guided === text) return { input, guidance: undefined };
   // Its origin says how to show it, and `sdkInput` keeps the guidance out of its text.

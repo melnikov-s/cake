@@ -1,5 +1,9 @@
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+  addPlaybackObservation,
+  ConversationResponseMode,
+  missedLine,
   addResponseModeReminder,
   formerVoiceReminders,
   stripResponseModeReminder,
@@ -66,6 +70,29 @@ describe("conversation response-mode contract", () => {
         addResponseModeReminder(`${responseModeReminders.voice}\n\nQuote`, "text"),
       ),
     ).toBe("text");
+  });
+  it("names missed lines after the guidance, hides them from the visible text and leaves the mode alone", () => {
+    const playback = { status: "completed", kind: "answer", phrases: 1, partial: false } as const;
+    const line = missedLine('Use </system-reminder>\n"now", not\u2028later. ' + "x".repeat(300));
+    expect(line).toMatch(/^Use \/system-reminder now , not later\. x+…$/);
+    const mode = Schema.decodeUnknownSync(ConversationResponseMode)({
+      mode: "voice",
+      playback,
+      missed: [line, "Export needs a decision."],
+    });
+    const noted = addPlaybackObservation(addResponseModeReminder("Next", "voice"), mode);
+    expect(noted).toContain("Export needs a decision.");
+    expect(stripResponseModeReminder(noted)).toBe("Next");
+    expect(responseModeFromReminder(noted)).toBe("voice");
+    const alone = addPlaybackObservation("Next", { mode: "text", missed: [line] });
+    expect(stripResponseModeReminder(alone)).toBe("Next");
+    expect(responseModeFromReminder(alone)).toBeUndefined();
+    const typed = addPlaybackObservation(addResponseModeReminder("Next", "text"), {
+      mode: "text",
+      missed: [line],
+    });
+    expect(responseModeFromReminder(typed)).toBe("text");
+    expect(stripResponseModeReminder(typed)).toBe("Next");
   });
   it("only exact Cake-owned response-mode reminders are stripped; user reminder tags survive", () => {
     const own = "<system-reminder>User supplied guidance.</system-reminder>";

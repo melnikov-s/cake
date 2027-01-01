@@ -14,6 +14,13 @@ export class VoiceReplyProgress {
   readonly startedAt = performance.now();
   characters = 0;
   background = false;
+  /** Its place among the agent's messages, and how many of the user's came before it. */
+  place = 0;
+  question = 0;
+  /** Its sound went to the speaker. */
+  begun = false;
+  /** What identifies it in the chat: the first thing it says. */
+  line: string | undefined;
   /** The agent marked it as a result from the start. */
   result = false;
   /** A short line is spoken in place of text that cannot be read aloud. */
@@ -37,6 +44,7 @@ export class VoiceReplyProgress {
 
   phrase(text: string) {
     this.trace.output(this.kind, "firstPhrase");
+    this.line ??= text;
     return { text, reply: this, number: ++this.queued };
   }
 

@@ -188,7 +188,7 @@ export function turnInputContent(input: {
   );
   return addPlaybackObservation(
     needed ? addResponseModeReminder(presented, needed, input.delegates) : presented,
-    typeof responseMode === "object" ? responseMode.playback : undefined,
+    responseMode,
   );
 }
 

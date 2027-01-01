@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 /** Captured at submission, including while Pi holds a queued input. Not a new session. */
 export const VoicePlayback = Schema.Struct({
@@ -9,14 +9,29 @@ export const VoicePlayback = Schema.Struct({
 });
 export interface VoicePlayback extends Schema.Schema.Type<typeof VoicePlayback> {}
 
+export const MAX_MISSED_LINES = 10;
+const MISSED_LINE_LIMIT = 160;
+/** The beginning of a spoken line, as a name for it. It cannot end the reminder that quotes it. */
+export function missedLine(text: string) {
+  const line = text.replace(/[<>"\s]+/g, " ").trim();
+  return line.length > MISSED_LINE_LIMIT
+    ? `${line.slice(0, MISSED_LINE_LIMIT - 1).trimEnd()}…`
+    : line;
+}
+/** What the agent meant to say and the user did not hear in full, for example a skipped result. */
+const MissedLines = Schema.Array(
+  Schema.String.check(Schema.isMaxLength(MISSED_LINE_LIMIT), Schema.isPattern(/^[^<>"\n]+$/)),
+).check(Schema.isMaxLength(MAX_MISSED_LINES));
+
 // Only a submission can carry a playback observation. History recovers the *mode*, never the observation.
 export const ResponseStyle = Schema.Literals(["text", "voice"]);
 export type ResponseStyle = typeof ResponseStyle.Type;
 export const ConversationResponseMode = Schema.Union([
   ResponseStyle,
   Schema.Struct({
-    mode: Schema.Literal("voice"),
-    playback: VoicePlayback,
+    mode: ResponseStyle,
+    playback: Schema.optionalKey(VoicePlayback),
+    missed: Schema.optionalKey(MissedLines),
   }),
 ]);
 export type ConversationResponseMode = typeof ConversationResponseMode.Type;
@@ -101,18 +116,31 @@ export function addResponseModeReminder(
   return `${text}${text ? "\n\n" : ""}${responseModeReminders[mode === "voice" && delegates ? "delegatingVoice" : mode]}`;
 }
 
-export function addPlaybackObservation(text: string, playback?: VoicePlayback): string {
-  if (!playback) return text;
-  const { status, kind, phrases, partial } = playback;
-  return (
-    text +
-    (text ? "\n\n" : "") +
-    `<system-reminder>Cake voice playback at submission: ${status} (${kind}); confirmed through ${phrases} full phrases${partial ? " and part of the next" : ""}. Not evidence of hearing. This observation applies only to this input.</system-reminder>`
-  );
+/** Tells the agent what the user has heard so far, and which findings they have not. */
+export function addPlaybackObservation(
+  text: string,
+  responseMode: ConversationResponseMode | undefined,
+): string {
+  if (responseMode === undefined || Predicate.isString(responseMode)) return text;
+  const { playback, missed } = responseMode;
+  const notes: string[] = [];
+  if (playback) {
+    const { status, kind, phrases, partial } = playback;
+    notes.push(
+      `<system-reminder>Cake voice playback at submission: ${status} (${kind}); confirmed through ${phrases} full phrases${partial ? " and part of the next" : ""}. Not evidence of hearing. This observation applies only to this input.</system-reminder>`,
+    );
+  }
+  if (missed?.length)
+    notes.push(
+      `<system-reminder>Cake voice did not play these lines in full, and they are still in the chat: ${missed.map((line) => `"${line}"`).join("; ")}. Answer this input first. Then, at a natural break, offer the ones that still matter.</system-reminder>`,
+    );
+  return [...(text ? [text] : []), ...notes].join("\n\n");
 }
 
 const observation =
   /(?:^|\n\n)<system-reminder>Cake voice playback at submission: (?:interrupted|working|playing|completed|unknown) \((?:ack|answer|result|prose)\); confirmed through \d{1,5} full phrases(?: and part of the next)?\. Not evidence of hearing\. This observation applies only to this input\.<\/system-reminder>$/;
+const missedLines =
+  /(?:^|\n\n)<system-reminder>Cake voice did not play these lines in full, and they are still in the chat: [^<>\n]+<\/system-reminder>$/;
 
 // Pi appends these normalization hints after the decorated prompt, before persistence.
 const imageHint =
@@ -131,7 +159,9 @@ export function responseModeReminderBoundary(text: string) {
       .every(isPiImageHint)
       ? text.slice(hint)
       : "";
-  const body = text.slice(0, text.length - suffix.length);
+  const noted = text.slice(0, text.length - suffix.length);
+  const missed = missedLines.exec(noted);
+  const body = missed ? noted.slice(0, missed.index) : noted;
   const playback = observation.exec(body);
   const prefix = playback ? body.slice(0, playback.index) : body;
   for (const reminder of [...Object.values(responseModeReminders), ...formerVoiceReminders]) {
@@ -146,6 +176,8 @@ export function responseModeReminderBoundary(text: string) {
   }
   if (playback)
     return { mode: "voice" as const, start: body.lastIndexOf("<system-reminder>"), suffix };
+  // Comes with both modes, and says nothing about either.
+  if (missed) return { mode: undefined, start: noted.lastIndexOf("<system-reminder>"), suffix };
   return undefined;
 }
 

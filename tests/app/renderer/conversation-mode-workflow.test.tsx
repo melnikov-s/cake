@@ -2295,9 +2295,14 @@ describe("every answer is spoken or has a reason", () => {
   it("speaks a marked line after a line break, and a result that answers the user directly", async () => {
     using f = fixture();
     await f.enter();
-    f.publish([
+    const first = [
       consumed(),
       row("\n\nIt is ready.\nMore detail.", "one", { voiceLine: "answer" }),
+    ];
+    f.publish(first);
+    await waitFor(() => expect(f.replies()).toHaveLength(1));
+    f.publish([
+      ...first,
       consumed("second"),
       row("Tests passed.\nMore detail.", "two", { voiceLine: "result", renderKey: "two" }),
     ]);

@@ -138,10 +138,13 @@ type Admission = RuntimeRecoveryInput & { human?: boolean; skipPausedQueue?: boo
 const recoveryInput = ({ human: _human, skipPausedQueue: _skip, ...input }: Admission) => input;
 function sdkInput(input: Admission): IntegrationInput {
   const { turnId, delivery, text, attachments, ...metadata } = input;
+  const withoutGuidance = stripResponseModeReminder(text);
   const shown =
     input.internal?._tag === "UserWithReminders"
       ? input.internal.userText
-      : responseModeFromReminder(text) && stripResponseModeReminder(text);
+      : withoutGuidance === text
+        ? undefined
+        : withoutGuidance;
   return {
     turnId,
     delivery,

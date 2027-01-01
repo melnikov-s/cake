@@ -647,6 +647,57 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
     expect(test.spoken()).toEqual([...answered, "The queue is full."]);
   });
 
+  it("does not speak a result while a turn goes out or waits for its answer, nor after the answer", async () => {
+    using test = await setup({ ...host, cakeChat: true });
+    await test.press("Voice mode");
+    const input = { kind: "text", role: "user", text: "Done.", status: "complete" } as const;
+    const result = async (id: string, text: string) => {
+      await test.publish(false, { ...input, id: `report-${id}`, subagentReport: researchOrigin });
+      await test.publish(false, {
+        kind: "tool",
+        id: `show-${id}`,
+        name: "cake",
+        command: "messages.show-result",
+        input: "{}",
+        state: "success",
+      });
+      await test.publish(false, {
+        kind: "text",
+        role: "assistant",
+        id,
+        renderKey: id,
+        voiceLine: "result",
+        text,
+        status: "complete",
+      });
+    };
+    const delivery = Promise.withResolvers<void>();
+    test.prompt.mockImplementationOnce(async () => {
+      await delivery.promise;
+      return TurnId.make(crypto.randomUUID());
+    });
+    await test.user.say("what is this");
+    await result("early", "The queue is full.");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.prompt).toHaveBeenCalledOnce();
+    await test.user.wait(3_000);
+    await act(async () => delivery.resolve());
+    await test.user.wait(3_000);
+    expect(test.spoken()).toEqual(["Ready."]);
+
+    await test.answer("It is a queue.", 1);
+    await test.done(1);
+    await test.finishSpeaking();
+    await test.user.wait(5_000);
+    expect(test.spoken()).toEqual(["Ready.", "It is a queue."]);
+
+    await test.user.say("and what is that");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.prompt.mock.calls[1]![0].responseMode).toMatchObject({
+      missed: ["The queue is full."],
+    });
+  });
+
   it("counts a turn as answered only when the agent is done and its voice is silent", async () => {
     using test = await setup(host);
     await test.press("Voice mode");

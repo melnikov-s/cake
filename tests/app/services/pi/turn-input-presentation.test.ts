@@ -72,7 +72,12 @@ describe("turn input presentation", () => {
       delivery: "follow-up" as const,
     };
     const playback = { kind: "answer", status: "interrupted", phrases: 1, partial: true } as const;
-    const content = turnInputContent({ ...input, responseMode: { mode: "voice", playback } });
+    const missed = ["Export needs a decision."];
+    const content = turnInputContent({
+      ...input,
+      responseMode: { mode: "voice", playback, missed },
+    });
+    expect(content).toContain('"Export needs a decision."');
     expect(content).toContain("confirmed through 1 full phrases and part of the next");
     const hint = "[Image converted from image/heic to image/png.]";
     expect(stripResponseModeReminder(content + "\n\n" + hint)).toBe("Continue\n\n" + hint);

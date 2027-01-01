@@ -201,9 +201,31 @@ In Project Chat, ask a quick question while a longer investigation runs. The coo
 chooses tools as usual. A delegated session or investigation launched from an attributable
 human voice turn defaults to an asynchronous reply unless explicitly overridden. Specify
 the job by name to change or stop it. Reports remain in chat; the window waits for input,
-foreground activity and other speech to clear before announcing a short finding. Only
-the latest eight announcements wait, for up to two minutes. Switching chats or exiting
-drops pending speech, not the work or its report.
+foreground activity and other speech to clear before announcing a short finding.
+
+### Order of spoken lines
+
+The user hears the newest line. Every line has the place of its message in the conversation, and once
+a line has begun, no older one begins. The rules are in `ConversationModeStore.outdated` and are the
+same on the Mac and the iPad, in chats and on boards:
+
+- **Answers.** As soon as a line of a newer answer is ready, what is left of an older answer is
+  dropped. Sound that is already playing finishes its sentence. The sentences and messages of one
+  answer stay in order.
+- **Lead-ins.** A `[[cake:ack]]` line is skipped if the next line is ready before it begins, also while
+  the voice still makes it. One that has begun finishes.
+- **Results of background work** wait while the user talks, while a message is unfinished, goes out or
+  is queued, and while an answer is due or plays. In the next quiet moment the newest one plays,
+  unless a newer line was spoken meanwhile. The older ones that waited with it are then outdated.
+  Up to eight wait, for two minutes each.
+
+A skipped line stays in the chat. The user's next message in that chat names it to the agent, after
+the playback observation, and asks to offer it at a natural break if it still matters. It starts no
+turn. This covers results that were outdated, expired, pushed out, interrupted, too long, or still
+waiting when voice mode ended, and answers that a newer one replaced. It does not cover lead-ins, or
+an answer that the user interrupted, which the playback observation describes. The list holds the
+beginnings of the last ten lines, is only in the window's memory, and goes out once: a message that is
+taken back takes it along.
 
 In Cake Chat and Project Chats, the agent offers new “Needs you” items by voice when a subject is
 settled, because the user may not see the bar above the message box. It names the item, gives the
@@ -232,7 +254,8 @@ and other sessions' messages, keep the current one.
 A voice follow-up can also carry a one-input playback observation. It counts complete
 phrases and notes a partial phrase only when a playback buffer ended. Scheduled audio
 alone confirms neither playback nor hearing. The observation is model context on that
-submission, not editable text or an inherited preference.
+submission, not editable text or an inherited preference. The
+[lines that were skipped](#order-of-spoken-lines) follow it, also on a typed message after voice mode.
 
 - **Project Sessions (plain Pi)** read the previous mode from the active Pi branch. When
   compaction drops the voice guidance, Cake puts it back right after the summary, so a run that goes

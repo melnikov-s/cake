@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
@@ -48,6 +48,16 @@ const showResult = (id: string): UiPart => ({
   input: "{}",
   state: "success",
 });
+/** Settles background turns one by one, each when the one before it had time to be announced. */
+async function publishTurns(publish: (parts: UiPart[]) => void, parts: readonly UiPart[]) {
+  const starts = parts.flatMap((part, index) =>
+    part.kind === "text" && part.subagentReport ? [index] : [],
+  );
+  for (const end of [...starts.slice(1), parts.length]) {
+    publish(parts.slice(0, end));
+    await act(async () => vi.advanceTimersByTimeAsync(800));
+  }
+}
 /** A background turn that shows these parts. */
 const shown = (id: string, parts: readonly UiPart[]) => [report(id), showResult(id), ...parts];
 
@@ -303,7 +313,7 @@ it("typed Cake Chat turns carry voice style only while voice mode is active", as
   expect(f.prompt.mock.calls[1]?.[0].responseMode).toBe("text");
 });
 
-it("Project Chat answers an unrelated turn before slow work returns and speaks one coordinator result only in a gap", async () => {
+it("Project Chat answers an unrelated turn before slow work returns and does not go back to a result after a newer answer", async () => {
   let finish!: () => void;
   const draining = new Promise<void>((resolve) => {
     finish = resolve;
@@ -389,15 +399,14 @@ it("Project Chat answers an unrelated turn before slow work returns and speaks o
   );
   f.publish(parts);
   await act(async () => vi.advanceTimersByTimeAsync(600));
-  expect(spoken()).toEqual([
-    "I'll check startup.",
-    "It's Tuesday.",
-    "The review is running.",
-    "Startup waits for indexing.",
-  ]);
+  expect(spoken()).toEqual(["I'll check startup.", "It's Tuesday.", "The review is running."]);
   f.publish(parts);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(spoken()).toHaveLength(4);
+  expect(spoken()).toHaveLength(3);
+  await submit("Thanks");
+  expect(f.prompt.mock.calls.at(-1)?.[0].responseMode).toMatchObject({
+    missed: ["Startup waits for indexing."],
+  });
   expect(document.body.textContent).toContain("Full diagnostic evidence.");
   expect(document.body.textContent).not.toContain("[[cake:");
 });
@@ -682,8 +691,7 @@ it.each(["streamed", "settled"])(
       await act(async () => vi.advanceTimersByTimeAsync(800));
       expect(f.synthesize).not.toHaveBeenCalled();
     }
-    f.publish(project(false));
-    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    await publishTurns(f.publish, project(false));
     f.publish(project(false));
     await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual([
@@ -927,45 +935,43 @@ it.each(["streamed", "settled"])(
       for (const [markdown] of markdownEdges) {
         const start = expected.length;
         const findings = markdownGaps.map((_, i) => "Finding " + (start + i) + ".");
-        const publish = (live: boolean, partial = false) =>
-          f.publish(
-            markdownGaps.flatMap((gap, i) => {
-              const id = "original-" + (start + i);
-              const split = [0, 1, 5, marker.length - 1][i]!;
-              const message = partsFromMessage(
-                {
-                  role: "assistant",
-                  timestamp: base + start + i,
-                  content: [
-                    textSlot(ack + markdown),
-                    ...gap,
-                    textSlot(marker.slice(0, split)),
-                    textSlot(
-                      partial
-                        ? ""
-                        : marker.slice(split) + " " + findings[i] + "\nPrivate sentinel.",
-                    ),
-                  ],
-                },
-                id,
-                live,
-                live ? undefined : id,
-              );
-              return shown(id, message);
-            }),
+        const turn = (i: number, live: boolean, partial = false) => {
+          const id = "original-" + (start + i);
+          const split = [0, 1, 5, marker.length - 1][i]!;
+          const message = partsFromMessage(
+            {
+              role: "assistant",
+              timestamp: base + start + i,
+              content: [
+                textSlot(ack + markdown),
+                ...markdownGaps[i]!,
+                textSlot(marker.slice(0, split)),
+                textSlot(
+                  partial ? "" : marker.slice(split) + " " + findings[i] + "\nPrivate sentinel.",
+                ),
+              ],
+            },
+            id,
             live,
+            live ? undefined : id,
           );
-        if (schedule === "streamed") {
-          publish(true, true);
-          publish(true);
+          return shown(id, message);
+        };
+        const settled: UiPart[] = [];
+        for (const [i, finding] of findings.entries()) {
+          if (schedule === "streamed") {
+            f.publish([...settled, ...turn(i, true, true)], true);
+            f.publish([...settled, ...turn(i, true)], true);
+            await act(async () => vi.advanceTimersByTimeAsync(800));
+            expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
+          }
+          settled.push(...turn(i, false));
+          f.publish([...settled]);
           await act(async () => vi.advanceTimersByTimeAsync(800));
-          expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
+          expected.push(finding);
         }
-        publish(false);
-        await act(async () => vi.advanceTimersByTimeAsync(3000));
-        publish(false);
+        f.publish([...settled]);
         await act(async () => vi.advanceTimersByTimeAsync(800));
-        expected.push(...findings);
         expect(
           f.synthesize.mock.calls.map(([req]) => req.text),
           ack + markdown,
@@ -1104,8 +1110,7 @@ it.each(["streamed", "settled"])(
       await act(async () => vi.advanceTimersByTimeAsync(800));
     }
     expect(f.synthesize).not.toHaveBeenCalled();
-    f.publish(finals);
-    await act(async () => vi.advanceTimersByTimeAsync(8000));
+    await publishTurns(f.publish, finals);
     f.publish(finals);
     await act(async () => vi.advanceTimersByTimeAsync(8000));
     expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
@@ -1233,6 +1238,8 @@ it.each([
       readFile("sessions"),
       ...says("a1", "[[cake:answer]] Two sessions are running."),
     ];
+    f.publish(before.slice(0, 3), true);
+    await f.pass(100);
     f.publish(before);
     await f.pass();
     const answered = ["I'll check the sessions.", "Two sessions are running."];
@@ -1448,6 +1455,216 @@ it("judges the user's words with an answer that the voice could only point to", 
   await f.pass(5000);
   expect(f.spoken()).toEqual(["The details are in the chat."]);
   expect(await f.replyJudged()).toContain("pnpm test");
+});
+
+describe("order of spoken lines", () => {
+  const result = (id: string, line: string) =>
+    shown(id, says(`r-${id}`, `[[cake:result]] ${line}\nEvidence of ${id}.`));
+  async function conversation() {
+    const f = await talking(true);
+    const answered = [question("q1", "Is it done?"), ...says("a1", "[[cake:answer]] Nearly.")];
+    f.publish(answered);
+    await f.pass();
+    expect(f.spoken()).toEqual(["Nearly."]);
+    const { chatStore } = f.chat.conversationSessionStore;
+    return Object.assign(f, {
+      answered,
+      one: result("one", "Search is fixed."),
+      two: result("two", "Export needs a decision."),
+      since: () => f.spoken().slice(1),
+      /** Sends a typed message, and says what the agent learns with it about lines it missed. */
+      async send(text: string) {
+        await act(async () => {
+          expect(await chatStore.submit(text)).toBe(true);
+        });
+        const mode = f.prompt.mock.calls.at(-1)?.[0].responseMode;
+        return typeof mode === "object" ? mode.missed : undefined;
+      },
+      lastMode: () => f.prompt.mock.calls.at(-1)?.[0].responseMode,
+    });
+  }
+
+  it("never goes back to two results from before the answer to a message that was held for long", async () => {
+    using f = await conversation();
+    const { answered, one, two } = f;
+    f.prompt.mockClear();
+    // He talks for a minute, with pauses, and the first result comes in the middle of it.
+    await f.audio(0.1, 4);
+    let parts = [...answered, ...one];
+    f.publish(parts);
+    for (let pause = 0; pause < 6; pause++) {
+      await f.audio(0, 2);
+      await f.pass(10_000);
+      await f.audio(0.1, 4);
+    }
+    expect(f.since()).toEqual([]);
+    await f.audio(0, 14);
+    await f.pass(100);
+    expect(f.prompt).toHaveBeenCalledOnce();
+    // Nothing is lost yet, so the agent hears of nothing.
+    expect(f.lastMode()).not.toHaveProperty("missed");
+    // His message waits for another background turn, which ends with the second result.
+    f.publish([...parts, report("two")], true);
+    await f.pass(18_000);
+    parts = [...parts, ...two];
+    f.publish(parts, true);
+    await f.pass(5_000);
+    expect(f.since()).toEqual([]);
+    parts.push(
+      question("q2", "What is running right now"),
+      ...says("lead", "[[cake:ack]] I'll look at the log."),
+    );
+    f.publish(parts, true);
+    await f.pass(9_000);
+    parts.push(readFile("log"), ...says("a2", "[[cake:display]] Filed it."));
+    f.publish(parts);
+    await f.pass(200_000);
+    expect(f.since()).toEqual(["I'll look at the log."]);
+    expect(f.shownText().join()).toContain("Evidence of one.");
+    expect(f.shownText().join()).toContain("Evidence of two.");
+    // No turn starts for it. His next message carries both, once.
+    expect(f.prompt).toHaveBeenCalledOnce();
+    expect(await f.send("And now?")).toEqual(["Search is fixed.", "Export needs a decision."]);
+    expect(await f.send("Hello?")).toBeUndefined();
+  });
+
+  it("skips a lead-in whose answer is ready, and finishes one that plays", async () => {
+    using f = await conversation();
+    const { answered } = f;
+    const asked = (n: number) => question(`q${n}`, `Question ${n}`);
+    const lead = (n: number) => says(`lead${n}`, `[[cake:ack]] I'll check ${n}.`);
+    const answer = (n: number) => says(`answer${n}`, `[[cake:answer]] It is ${n}.`);
+    let parts = [...answered, asked(2), ...lead(2), readFile("2"), ...answer(2)];
+    f.publish(parts);
+    await f.pass();
+    expect(f.since()).toEqual(["It is 2."]);
+
+    // The voice is still making the lead-in when the answer arrives.
+    const voice = Promise.withResolvers<void>();
+    f.synthesize.mockImplementationOnce(async (_request, consume) => {
+      await voice.promise;
+      await consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" });
+    });
+    vi.mocked(f.playback.enqueue).mockClear();
+    parts = [...parts, asked(3), ...lead(3)];
+    f.publish(parts, true);
+    await f.pass();
+    parts = [...parts, readFile("3"), ...answer(3)];
+    f.publish(parts);
+    await f.pass();
+    await act(async () => voice.resolve());
+    await f.pass();
+    expect(f.since()).toEqual(["It is 2.", "I'll check 3.", "It is 3."]);
+    expect(f.playback.enqueue).toHaveBeenCalledOnce();
+
+    const playing = Promise.withResolvers<void>();
+    vi.mocked(f.playback.drain).mockImplementationOnce(() => playing.promise);
+    parts = [...parts, asked(4), ...lead(4)];
+    f.publish(parts, true);
+    await f.pass();
+    vi.mocked(f.playback.stop).mockClear();
+    f.publish([...parts, readFile("4"), ...answer(4)]);
+    await f.pass();
+    await act(async () => playing.resolve());
+    await f.pass();
+    expect(f.since().slice(3)).toEqual(["I'll check 4.", "It is 4."]);
+    expect(f.playback.stop).not.toHaveBeenCalled();
+    // A skipped lead-in is no loss.
+    expect(await f.send("Thanks")).toBeUndefined();
+  });
+
+  it("drops what is left of an older answer once a newer one is ready, and says so", async () => {
+    using f = await conversation();
+    const { answered } = f;
+    const voice = Promise.withResolvers<void>();
+    f.synthesize.mockImplementationOnce(async (_request, consume) => {
+      await consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" });
+      await voice.promise;
+    });
+    const parts = [
+      ...answered,
+      question("q2", "Why?"),
+      ...says("a2", "It waits. It indexes. It is slow."),
+    ];
+    f.publish(parts);
+    await f.pass();
+    f.publish([...parts, question("q3", "Who?"), ...says("a3", "[[cake:answer]] The worker.")]);
+    await act(async () => voice.resolve());
+    await f.pass();
+    expect(f.since()).toEqual(["It waits.", "The worker."]);
+    expect(await f.send("Thanks")).toEqual(["It waits."]);
+  });
+
+  it("announces two results in a row, but only the newest of two that waited", async () => {
+    using f = await conversation();
+    const { answered, one, two } = f;
+    let parts = [...answered, ...one];
+    f.publish(parts);
+    await f.pass();
+    parts = [...parts, ...two];
+    f.publish(parts);
+    await f.pass();
+    expect(f.since()).toEqual(["Search is fixed.", "Export needs a decision."]);
+    expect(await f.send("Good")).toBeUndefined();
+    parts.push(question("q2", "Good"), ...says("a2", "[[cake:display]] Filed."));
+    f.publish(parts);
+
+    parts = [...parts, ...result("three", "Login is fixed."), ...result("four", "Sync is fixed.")];
+    f.publish(parts, true);
+    await f.pass(5_000);
+    expect(f.since()).toHaveLength(2);
+    f.publish(parts);
+    await f.pass(5_000);
+    expect(f.since().slice(2)).toEqual(["Sync is fixed."]);
+    expect(await f.send("Next")).toEqual(["Login is fixed."]);
+  });
+
+  it("tells the agent once of a result that the user interrupted", async () => {
+    using f = await conversation();
+    const { answered, one } = f;
+    const playing = Promise.withResolvers<void>();
+    vi.mocked(f.playback.drain).mockImplementationOnce(() => playing.promise);
+    vi.mocked(f.playback.stop).mockImplementation(() => playing.resolve());
+    f.publish([...answered, ...one]);
+    await f.pass();
+    expect(f.since()).toEqual(["Search is fixed."]);
+    act(() => f.root.conversationModeStore.interrupt());
+    await f.pass(5_000);
+    expect(f.since()).toHaveLength(1);
+    expect(await f.send("Wait")).toEqual(["Search is fixed."]);
+    expect(f.lastMode()).toMatchObject({
+      mode: "voice",
+      playback: { status: "interrupted", kind: "result", phrases: 0 },
+    });
+    expect(await f.send("Go on")).toBeUndefined();
+  });
+
+  it("names a result that expired while he talked in the message that he was saying", async () => {
+    using f = await conversation();
+    const { answered, one } = f;
+    f.prompt.mockClear();
+    await f.audio(0.1, 4);
+    f.publish([...answered, ...one]);
+    await f.pass(121_000);
+    await f.audio(0, 14);
+    await f.pass(100);
+    expect(f.prompt).toHaveBeenCalledOnce();
+    expect(f.lastMode()).toMatchObject({ mode: "voice", missed: ["Search is fixed."] });
+  });
+
+  it("names a result that still waited when voice mode ended in the next typed message", async () => {
+    using f = await conversation();
+    const { answered, one } = f;
+    await f.audio(0.1, 4);
+    f.publish([...answered, ...one]);
+    await f.pass();
+    await act(async () => f.root.conversationModeStore.exit());
+    expect(f.since()).toEqual([]);
+    expect(await f.send("What came back?")).toEqual(["Search is fixed."]);
+    expect(f.lastMode()).toMatchObject({ mode: "text" });
+    await f.send("Thanks");
+    expect(f.lastMode()).toBe("text");
+  });
 });
 
 it("leaving Cake Chat for a Project Session exits voice mode and releases capture", async () => {

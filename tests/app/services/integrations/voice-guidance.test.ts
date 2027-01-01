@@ -135,7 +135,9 @@ it.effect("tells the agent what the user heard, once, with the message", () =>
     yield* send("Two", {
       mode: "voice",
       playback: { status: "interrupted", kind: "answer", phrases: 1, partial: true },
+      missed: ["Export needs a decision."],
     });
+    expect(received[1]!.text).toContain('"Export needs a decision."');
     expect(received[1]!.text).toMatch(/^Two\n\n.*interrupted \(answer\).*1 full phrases/s);
     expect(received[1]!.text).not.toContain("Cake response mode");
     expect(received[1]!.displayText).toBe("Two");

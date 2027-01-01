@@ -36,6 +36,8 @@ export const VoiceSilenceReason = Schema.Literals([
   // Asked, or already being answered, before voice mode was on.
   "asked-before-voice-mode",
   "interrupted",
+  // A newer line was ready or had begun.
+  "outdated",
   // The agent marked it as text for the chat only.
   "display-only",
   // An integration changed the channel of a reply that was being spoken.
