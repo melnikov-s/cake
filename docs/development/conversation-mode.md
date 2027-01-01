@@ -113,6 +113,8 @@ finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three ve
   1 second, Cake would cut in between two of them.
 - A classifier's turn is held whenever "unfinished" has the highest score. Holding only from a
   higher score, such as 80%, sends more broken-off sentences, far more with some models.
+- If "finished" has the highest score but less than 70%, the runner-up decides: the turn is held if
+  "unfinished" scores higher than "unsure", and otherwise sent after the normal pause.
 - The model gets the user's words with the end of the reply that they heard last
   (`heardReply`), as far as it was spoken. That can be a background report, but only once it was
   spoken. Before anything was spoken, it is the last answer in the chat, without background work. An
@@ -425,7 +427,10 @@ When an answer was not spoken, look for its `reply` line first. Minimized backgr
 line; the copied diagnostics list it with the decision `minimized`. A `speech-end` line is one pause
 that a model was asked about: its verdict, or the reason for the normal pause, and the times from the
 last sound to the question, the answer and the send. A classifier's line also has its three scores in
-percent: `finished`, `unsure` and `unfinished`.
+percent: `finished`, `unsure` and `unfinished`. `wordsChanged` says whether the final recognition, which
+is what gets sent, has other words than the model was asked about. Case and punctuation don't count,
+and neither does the cleanup by a utility model. It is missing if the pause was over before the final
+recognition, as for a held turn.
 
 If a reply had pauses or cut words, its `reply` line says where they came from. Each field is the
 longest case in that reply, in milliseconds:

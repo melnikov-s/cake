@@ -7,7 +7,8 @@ const ECHO_SHARE = 0.75;
 /** A wrong word may stand for one or two spoken ones. */
 const SKIPPED_WORDS = 2;
 
-const wordsOf = (text: string) =>
+/** Without case and punctuation, which the recognizer often changes. */
+export const wordsOf = (text: string) =>
   (text.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? []).map((word) =>
     word.replace("’", "'"),
   );

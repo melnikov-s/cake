@@ -49,6 +49,15 @@ describe("verdicts", () => {
     expect(judged("unsure", [0.1, 0.5, 0.4])).toBe("unsure");
   });
 
+  it("lets the runner-up decide when finished wins below 70 percent", () => {
+    const judged = (finished: number, unsure: number, unfinished: number) =>
+      classifiedVerdict({ choice: "finished", probabilities: { finished, unsure, unfinished } });
+    expect(judged(0.69, 0.11, 0.2)).toBe("unfinished");
+    expect(judged(0.6, 0.4, 0)).toBe("unsure");
+    expect(judged(0.6, 0.2, 0.2)).toBe("unsure");
+    expect(judged(0.7, 0, 0.3)).toBe("finished");
+  });
+
   it("reads the word that a chat model answers", () => {
     expect(statedVerdict("Finished.")).toBe("finished");
     expect(statedVerdict("unfinished")).toBe("unfinished");

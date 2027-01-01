@@ -1557,6 +1557,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     const question = pause.question(
       this.heardReply?.text ?? this.shownReply(),
       run.turns?.unsent ?? `${said} ${text}`,
+      text,
       this.preferences.sendPauseSeconds,
     );
     if (!question) return;
@@ -1849,6 +1850,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         elapsedMillis: Math.round(performance.now() - started),
       });
       if (signal.aborted || revision !== this.revision) return;
+      if (final && this.pause?.utterance === run.id) this.pause.finallyRecognized(text);
       const { user, echoed } = run.overVoice
         ? separateEcho(text, this.said.join(" "))
         : { user: text, echoed: 0 };

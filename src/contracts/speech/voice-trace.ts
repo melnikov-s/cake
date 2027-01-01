@@ -130,6 +130,11 @@ export const VoiceTraceEvent = Schema.Union([
     unfinished: Schema.optionalKey(Count),
     /** Why the usual pause decided instead. */
     reason: Schema.optionalKey(SpeechEndProblem),
+    /**
+     * The final recognition has other words than the model was asked about, apart from case and
+     * punctuation. Missing if the pause was over before it.
+     */
+    wordsChanged: Schema.optionalKey(Schema.Boolean),
     askedMs: Schema.optionalKey(Count),
     answeredMs: Schema.optionalKey(Count),
     elapsedMs: Count,

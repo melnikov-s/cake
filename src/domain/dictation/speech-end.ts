@@ -34,10 +34,11 @@ ${Object.entries(verdicts)
   .join("\n")}`;
 
 export function classifiedVerdict({ choice, probabilities }: Classification): SpeechEndVerdict {
-  if (choice === "unfinished") return "unfinished";
-  return choice === "finished" && (probabilities.finished ?? 0) >= FINISHED_PROBABILITY
-    ? "finished"
-    : "unsure";
+  if (choice !== "finished") return choice === "unfinished" ? "unfinished" : "unsure";
+  const { finished = 0, unsure = 0, unfinished = 0 } = probabilities;
+  if (finished >= FINISHED_PROBABILITY) return "finished";
+  // Too weak to count, so the runner-up decides.
+  return unfinished > unsure ? "unfinished" : "unsure";
 }
 
 const percent = (probability = 0) => Math.round(Math.max(0, Math.min(1, probability)) * 100);

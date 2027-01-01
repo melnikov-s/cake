@@ -2799,8 +2799,46 @@ describe("end-of-speech model", () => {
       finished: 92,
       unsure: 8,
       unfinished: 0,
+      wordsChanged: false,
     });
     expect(event).not.toHaveProperty("reason");
+    expect(Schema.decodeUnknownSync(VoiceTraceEvent)(event)).toEqual(event);
+    expect(JSON.stringify(f.traced())).not.toContain("kitchen");
+  });
+
+  it("holds a turn that is weakly finished when unfinished comes second", async () => {
+    const model = speechEndFixture(async () => ({
+      choice: "finished",
+      probabilities: { finished: 0.69, unsure: 0.11, unfinished: 0.2 },
+    }));
+    using f = fixture({ transcribe, speechEnd: model });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.unfinished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(question()).toBeTruthy());
+    expect(sent(f)).toEqual([]);
+    const [event] = judged(f);
+    expect(event).toMatchObject({ outcome: "not-sent", verdict: "unfinished", finished: 69 });
+    // The pause is over before the final recognition, so there is nothing to compare.
+    expect(event).not.toHaveProperty("wordsChanged");
+  });
+
+  it.each([
+    ["other words", "Put it in the kitchen at", true],
+    ["only other punctuation", "put it in the kitchen.", false],
+  ])("logs whether the final recognition has %s than were judged", async (_, last, changed) => {
+    const model = speechEndFixture(async () => chosen("finished", 0.95));
+    using f = fixture({
+      transcribe: async ({ final }) => (final ? last : "Put it in the kitchen"),
+      speechEnd: model,
+    });
+    await f.enter();
+    await f.detectorFrames(0.1, 4);
+    for (let index = 0; index < PAUSE.finished; index++) await f.detectorFrames(0, 1);
+    await waitFor(() => expect(sent(f)).toEqual([last]));
+    expect(model.asked()).toEqual(["Put it in the kitchen"]);
+    const [event] = judged(f);
+    expect(event).toMatchObject({ outcome: "sent", verdict: "finished", wordsChanged: changed });
     expect(Schema.decodeUnknownSync(VoiceTraceEvent)(event)).toEqual(event);
     expect(JSON.stringify(f.traced())).not.toContain("kitchen");
   });

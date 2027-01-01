@@ -389,6 +389,7 @@ it.effect("keeps the verdict, scores and times of every pause in voice mode", ()
       finished: 92,
       unsure: 6,
       unfinished: 2,
+      wordsChanged: true,
       askedMs: 340,
       answeredMs: 480,
       elapsedMs: 1_080,
