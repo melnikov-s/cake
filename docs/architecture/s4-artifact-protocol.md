@@ -374,6 +374,10 @@ and when the session is opened again.
 buttons that the widget declared, and its recording. [The SDK](../agent/widget-sdk.md#toolbar-buttons-dictation-and-messages)
 describes the widget's side. Cake knows nothing about what a widget does with them. Talk & Draw, for example, is code of
 the `excalidraw` widget template in Cake's home folder (`~/.cake/widget-templates/excalidraw`), not of this repository.
+`tests/electron/drawing-template.smoke.spec.ts` tests that template with the real Excalidraw, and is skipped unless
+`CAKE_DRAWING_TEMPLATE` names a folder with it. Before you save a change of its saving or merging, run the spec on a copy.
+`CAKE_EARLIER_DRAWING_TEMPLATE`, such as the folder of a version before 8, adds a view with the program that still saves
+the whole drawing.
 
 - **Messages of the frame.** `use-widget-view.ts` accepts only `WidgetViewMessage`s with the token of the document and
   from its own frame. `widget-view.ts` bounds actions and messages. A new document announces itself (`view-opened`) before
