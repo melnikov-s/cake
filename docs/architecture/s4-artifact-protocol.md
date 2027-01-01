@@ -651,6 +651,14 @@ same-origin parent privilege, popups, downloads, or top-navigation grant.
 Mermaid output is also displayed in an empty-sandbox frame after Mermaid's
 strict-security render step.
 
+A PDF file snapshot is drawn on canvases by pdf.js, from `src/renderer/lib/pdf.ts`. It is read as
+data: scripts in the file never run, its links do nothing, and no frame, sandbox or content policy
+changes for it. Chromium's own viewer refuses every sandboxed frame. Without a sandbox, a script in
+the PDF can open dialogs and a click on a link replaces Cake's page. A file that pdf.js can't read,
+such as a web page labelled as a PDF, a damaged file or one with a password, gets its name and a
+download instead. pdf.js loads its image decoders and font data from Cake's own build. Without them
+scans and Asian text would be blank, so `tests/fixtures/pdf-artifacts.ts` has a page of each.
+
 Built-in media accepts HTTPS or type-matching data URLs only and sends no
 referrer. Raw Markdown continues to disable raw HTML through the existing
 Cake-owned Markdown component.

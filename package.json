@@ -137,6 +137,7 @@
     "knip": "^6.32.3",
     "oxfmt": "0.64.0",
     "oxlint": "1.87.0",
+    "pdfjs-dist": "6.5.438",
     "tailwindcss": "4.3.3",
     "typescript": "7.1.2",
     "typescript-compiler": "npm:typescript@6.0.3",
@@ -161,7 +162,8 @@
       "oxfmt>tinypool": "2.1.2"
     },
     "ignoredOptionalDependencies": [
-      "@anthropic-ai/claude-agent-sdk-*"
+      "@anthropic-ai/claude-agent-sdk-*",
+      "@napi-rs/canvas"
     ],
     "onlyBuiltDependencies": [
       "@google/genai",

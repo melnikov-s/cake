@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -23,10 +23,11 @@ import {
   revokeInlineWidget,
 } from "../../src/services/widgets/inline-widget-document-registry";
 import { expectFileArtifactLoads, fileArtifacts } from "../fixtures/file-artifacts";
+import { expectPdfArtifact, pdfArtifacts } from "../fixtures/pdf-artifacts";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 
-it("selects published widget, HTML and file artifacts through the real library projection in Chromium", async () => {
+it("selects published widget, HTML, file and PDF artifacts through the real library projection in Chromium", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(
@@ -109,6 +110,8 @@ it("selects published widget, HTML and file artifacts through the real library p
       });
       const files = fileArtifacts(controlled.existingId);
       for (const file of files) yield* publish(file.id, file);
+      const pdfs = pdfArtifacts(controlled.existingId);
+      for (const { artifact } of pdfs) yield* publish(artifact.id, artifact);
       const listener = yield* openNetworkListener(
         { port: 0, browserAssetsDirectory: resolve("out/browser") },
         {
@@ -181,6 +184,17 @@ it("selects published widget, HTML and file artifacts through the real library p
           for (const { title, payload } of files) {
             await page.getByRole("button", { name: new RegExp(title) }).click();
             await expectFileArtifactLoads(page.locator("main").first(), payload.mimeType);
+          }
+          for (const { artifact, content, readable } of pdfs) {
+            await page.getByRole("button", { name: new RegExp(artifact.title) }).click();
+            const shown = page.locator(`[data-artifact-id="${artifact.id}"]`);
+            await expectPdfArtifact({ within: shown, page }, readable);
+            if (readable) continue;
+            const downloading = page.waitForEvent("download");
+            await shown.getByRole("button", { name: "Download file" }).click();
+            const download = await downloading;
+            expect(download.suggestedFilename()).toBe(artifact.payload.name);
+            expect(await readFile(await download.path(), "utf8")).toBe(content);
           }
         } finally {
           await browser.close();

@@ -6,6 +6,7 @@ import { rStateTreeInspector } from "r-state-tree/devtools/vite";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
 import { recordUsedCode } from "./scripts/used-code/instrument";
+import { assetFileNames } from "./scripts/vite-pdf-decoders";
 import { standardDecorators } from "./scripts/vite-standard-decorators";
 import { buildIdentity, sourceCommit } from "./scripts/build-identity.mjs";
 import { buildNativeAssets, nativeBuildMode } from "./scripts/native-build-mode.mjs";
@@ -112,6 +113,7 @@ export default defineConfig({
           index: resolve(import.meta.dirname, "src/renderer/index.html"),
           "rpc-test-harness": resolve(import.meta.dirname, "src/renderer/rpc-test-harness.html"),
         },
+        output: { assetFileNames },
       },
     },
   },

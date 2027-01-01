@@ -120,7 +120,7 @@ export const ArtifactHost = observer(function ArtifactHost({
       {artifact.kind === "html" ? (
         <HtmlArtifact artifact={artifact} fill={fill} frameless={presentation === "page"} />
       ) : null}
-      {artifact.kind === "file" ? <FileArtifact artifact={artifact} /> : null}
+      {artifact.kind === "file" ? <FileArtifact artifact={artifact} fill={fill} /> : null}
     </>
   );
 

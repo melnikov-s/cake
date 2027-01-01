@@ -1,15 +1,18 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { ChatImage } from "./chat-image-blinders";
 import { FileCard, formatBytes } from "./file-card";
 import { MediaPlayer } from "./media-player";
+import { PdfDocument } from "./pdf-document";
 import { Button } from "@/components/ui/button";
 import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract";
 
 export function FileArtifact({
   artifact,
+  fill = false,
 }: {
   artifact: Extract<CakeArtifactV1, { kind: "file" }>;
+  fill?: boolean;
 }) {
   const { name, mimeType, data, byteSize } = artifact.payload;
   const bytes = useMemo(() => decodeBase64(data), [data]);
@@ -18,6 +21,8 @@ export function FileArtifact({
     [bytes, mimeType],
   );
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  // Any file can be labelled as a PDF, and a real one can be damaged or need a password.
+  const [unreadable, setUnreadable] = useState<Uint8Array>();
 
   const download = () => {
     const anchor = document.createElement("a");
@@ -49,18 +54,14 @@ export function FileArtifact({
         title={artifact.title ?? name}
       />
     );
-  if (mimeType === "application/pdf")
-    return (
-      <iframe
-        className="min-h-96 w-full rounded-lg border border-border/65 bg-background"
-        src={url}
-        title={artifact.title ?? name}
-        sandbox=""
-      />
-    );
+  if (mimeType === "application/pdf" && unreadable !== bytes)
+    return <PdfDocument bytes={bytes} fill={fill} onUnreadable={() => setUnreadable(bytes)} />;
 
   return (
-    <FileCard name={name} detail={`${mimeType}, ${formatBytes(byteSize)}`}>
+    <FileCard
+      name={name}
+      detail={`${unreadable === bytes ? "Cake can't show this file. " : ""}${mimeType}, ${formatBytes(byteSize)}`}
+    >
       <Button variant="outline" size="sm" onClick={download}>
         Download file
       </Button>

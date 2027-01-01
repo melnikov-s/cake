@@ -22,6 +22,7 @@ import { createTodoFocusDescriptionScenario } from "./todo-focus-description";
 import { createTodoInlineLabelsScenario } from "./todo-inline-labels";
 import { createTodoLinksScenario } from "./todo-links";
 import { createLinkedMediaScenario } from "./linked-media";
+import { createPdfArtifactScenario } from "./pdf-artifact";
 import { createAnswerButtonsScenario } from "./answer-buttons";
 import { createTodoLandingHoldScenario } from "./todo-landing-hold";
 import { createTodoResolvedSessionScenario } from "./todo-resolved-session";
@@ -11624,6 +11625,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createInterfaceIconsScenario(projectChatTodos),
   createTodoLinksScenario(projectChatTodos),
   createLinkedMediaScenario(projectChatTodos),
+  createPdfArtifactScenario(cakeChatScenario, seedArtifact),
   projectChatAttention,
   projectChatAttentionResults,
   projectChatTaskRails,

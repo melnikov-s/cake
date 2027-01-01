@@ -19,6 +19,7 @@ it("serves only the bounded browser build with HTTP authority checks and correct
     await writeFile(join(directory, "assets", "chat-123.js"), "export {};");
     const script = `export const text = ${JSON.stringify("Cake ".repeat(1000))};`;
     await writeFile(join(directory, "assets", "large-123.js"), script);
+    await writeFile(join(directory, "assets", "jbig2_nowasm_fallback.js"), "export {};");
     await writeFile(join(directory, "assets", "chat-123.js.map"), "secret map");
     await writeFile(join(directory, "secret.json"), "secret data");
     await symlink(join(directory, "secret.json"), join(directory, "assets", "symlink.js"));
@@ -87,6 +88,11 @@ it("serves only the bounded browser build with HTTP authority checks and correct
             status: 200,
             type: "text/javascript; charset=utf-8",
             body: "export {};",
+          });
+          // Its name stays the same when its content changes.
+          expect(await get("/assets/jbig2_nowasm_fallback.js")).toMatchObject({
+            status: 200,
+            caching: "no-store",
           });
           expect(await get("/", {}, "HEAD")).toMatchObject({ status: 200, body: "" });
           expect((await get("/", {}, "POST")).status).toBe(405);

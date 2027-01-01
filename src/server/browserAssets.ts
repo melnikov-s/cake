@@ -12,10 +12,13 @@ class BrowserAssetsError extends Schema.TaggedError<BrowserAssetsError>()("Brows
 const contentTypes = new Map([
   ["html", "text/html; charset=utf-8"],
   ["js", "text/javascript; charset=utf-8"],
+  ["mjs", "text/javascript; charset=utf-8"],
   ["css", "text/css; charset=utf-8"],
   ["woff", "font/woff"],
   ["woff2", "font/woff2"],
   ["ttf", "font/ttf"],
+  ["bcmap", "application/octet-stream"],
+  ["pfb", "application/octet-stream"],
   ["png", "image/png"],
   ["svg", "image/svg+xml"],
   ["webmanifest", "application/manifest+json"],
@@ -91,11 +94,14 @@ export function browserAssetAt(assets: ReadonlyMap<string, BrowserAsset>, url: s
   return assets.get(url) ?? (parsePageAddress(url) ? assets.get("/") : undefined);
 }
 
+/** pdf.js asks for these by a fixed name: see scripts/vite-pdf-decoders.ts. */
+const unhashedAsset = /_nowasm_fallback\.js$/;
+
 /** For addresses that contain a hash of the content, so a browser never has to ask for them again.
  * `private` keeps them out of shared caches, which know nothing about the sign-in. */
 export const immutableCaching = "private, max-age=31536000, immutable";
 export const browserAssetCaching = (url: string) =>
-  url.startsWith("/assets/") ? immutableCaching : undefined;
+  url.startsWith("/assets/") && !unhashedAsset.test(url) ? immutableCaching : undefined;
 
 const compressible =
   /^text\/|^font\/(?:ttf|otf)|^image\/svg|^application\/(?:manifest|json|wasm|octet-stream)/;

@@ -113,6 +113,7 @@ Pi original, and `attachment` opens authorized vault text without adding it to a
 and `missing` states follow them.
 `linked-media` shows the player that a link to a sound file opens (`default`), and with
 `CAKE_VISUAL_VIDEO=/path/to/clip.mp4` a link to a video (`video`). Both fail if the file does not seek.
+`pdf-artifact` shows a PDF file artifact beside the chat that links to it.
 `answer-buttons` shows the answers an agent offers under its messages (`default`) and the sent reply after a
 click (`answered`), or waiting in the queue while the agent works (`queued`); use `--height 1300` to see all three messages. `browser-phone-screens` has `answers` and `answers-sent`.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally

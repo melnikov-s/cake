@@ -12,6 +12,7 @@ import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOu
 import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetBrowserOutputsLive";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { expectFileArtifactLoads, fileArtifacts } from "../fixtures/file-artifacts";
+import { expectPdfArtifact, pdfArtifacts } from "../fixtures/pdf-artifacts";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -183,8 +184,8 @@ export default function Links() {
   });
 }
 
-// jsdom loads no media and enforces no content policy.
-test("image, sound and video file artifacts load under the desktop page's content policy", async () => {
+// jsdom draws nothing, loads no media and enforces no content policy.
+test("image, sound, video and PDF file artifacts load under the desktop page's content policy", async () => {
   const root = await mkdtemp(join(tmpdir(), "cake-file-artifacts-"));
   const paths = {
     cakeHome: join(root, "cake-home"),
@@ -194,7 +195,9 @@ test("image, sound and video file artifacts load under the desktop page's conten
   const scenario = findVisualCaptureScenario("cake-chat")!;
   await scenario.seed(paths, "dark");
   const artifacts = fileArtifacts(CAKE_CHAT_SESSION_ID);
-  for (const artifact of artifacts) await seedArtifact(paths, artifact, new Date(0).toISOString());
+  const pdfs = pdfArtifacts(CAKE_CHAT_SESSION_ID);
+  for (const artifact of [...artifacts, ...pdfs.map(({ artifact }) => artifact)])
+    await seedArtifact(paths, artifact, new Date(0).toISOString());
   const app = await electron.launch({
     args: [repositoryRoot],
     cwd: repositoryRoot,
@@ -216,6 +219,11 @@ test("image, sound and video file artifacts load under the desktop page's conten
         page.getByRole("complementary", { name: title, exact: true }),
         payload.mimeType,
       );
+    }
+    for (const { artifact, readable } of pdfs) {
+      await openArtifactLink(app, artifact.id);
+      const pane = page.getByRole("complementary", { name: artifact.title, exact: true });
+      await expectPdfArtifact({ within: pane, page }, readable);
     }
   } finally {
     await app.close();
