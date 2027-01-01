@@ -286,3 +286,75 @@ it("exposes cake.composer.attach/targets as host requests carrying only the widg
     window.close();
   }
 });
+
+it("saves changes from the real React hook, for the version that was drawn unless the widget names one", async () => {
+  const compiled = await compileInlineWidget(
+    "react",
+    `
+    import { useArtifactState } from "@cake/artifact-sdk";
+    import { useState } from "react";
+    export default function Board() {
+      const { value, hydrated, version, update } = useArtifactState({ title: "Seed" });
+      const [notice, setNotice] = useState("");
+      const save = (...rest) => update([{ op: "set", path: "/title", value: "Mine" }], ...rest)
+        .catch((error) => setNotice(error.conflict.path + " is now " + cakeArtifact.getSnapshot().value.title));
+      if (!hydrated) return null;
+      return <main><p>{value.title} {version} {notice}</p>
+        <button id="now" onClick={() => save()} /><button id="old" onClick={() => save(1)} /></main>;
+    }
+  `,
+    "artifact",
+  );
+  type Message = { type: string; value: { id: string } & Record<string, unknown> };
+  const sent: Message[] = [];
+  const { window } = new JSDOM(compiled.document, {
+    runScripts: "dangerously",
+    beforeParse(window) {
+      window.postMessage = (message: Message) => {
+        if (message.type.startsWith("artifact-state-")) sent.push(message);
+      };
+      window.ResizeObserver = class {
+        observe() {}
+        disconnect() {}
+      };
+    },
+  });
+  try {
+    const answer = (value: object) =>
+      window.dispatchEvent(
+        new window.MessageEvent("message", {
+          source: window,
+          data: {
+            source: "cake-artifact-host",
+            token: compiled.token,
+            type: "state-result",
+            value: { id: sent.at(-1)!.value.id, ...value },
+          },
+        }),
+      );
+    const shows = (text: string) =>
+      vi.waitFor(() => expect(window.document.querySelector("p")?.textContent).toBe(text));
+    const click = (id: string) =>
+      window.document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+    const edits = [{ op: "set", path: "/title", value: "Mine" }];
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    answer({ ok: true, state: { version: 0, value: null } });
+    await shows("Seed 0 ");
+    click("now");
+    expect(sent.at(-1)).toMatchObject({
+      type: "artifact-state-update",
+      value: { edits, expectedVersion: 0, initial: { title: "Seed" } },
+    });
+    answer({ ok: true, state: { version: 2, value: { title: "Mine" } } });
+    await shows("Mine 2 ");
+    click("old");
+    expect(sent.at(-1)!.value).toEqual({ id: expect.any(String), edits, expectedVersion: 1 });
+    answer({ ok: false, error: "Refused", conflict: { path: "/title", version: 3 } });
+    // The newest state is there before the widget hears of the clash.
+    await vi.waitFor(() => expect(sent.at(-1)!.type).toBe("artifact-state-read"));
+    answer({ ok: true, state: { version: 3, value: { title: "Theirs" } } });
+    await shows("Theirs 3 /title is now Theirs");
+  } finally {
+    window.close();
+  }
+});

@@ -127,8 +127,8 @@ export const artifactHandlers = ArtifactRpc.of({
   }),
   "artifacts.stateRead": ({ attachmentId, ...request }) =>
     attachmentId === undefined
-      ? artifactState.read(request)
-      : widgetState.read({ ...request, attachmentId }),
+      ? artifactState.readSince(request)
+      : widgetState.readSince({ ...request, attachmentId }),
   "artifacts.stateReplace": ({ attachmentId, ...request }) =>
     attachmentId === undefined
       ? artifactState.replace(request)

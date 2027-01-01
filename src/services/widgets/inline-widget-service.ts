@@ -147,7 +147,7 @@ function runtimeBridge(token: string, capability: InlineWidgetCapability) {
   let stateRequestId = 0;
   let stateSnapshot = Object.freeze({ hydrated: false, version: 0, value: null, error: null });
   const publishState = (next) => { stateSnapshot = Object.freeze(next); for (const listener of stateListeners) listener(); };
-  const requestState = (type, value) => new Promise((resolve, reject) => {
+  const requestState = (type, value, quiet = false) => new Promise((resolve, reject) => {
     const id = String(++stateRequestId);
     const timeout = setTimeout(() => {
       statePending.delete(id);
@@ -155,7 +155,7 @@ function runtimeBridge(token: string, capability: InlineWidgetCapability) {
       publishState({ ...stateSnapshot, hydrated: false, error });
       reject(new Error(error));
     }, 15000);
-    statePending.set(id, { resolve, reject, timeout });
+    statePending.set(id, { resolve, reject, timeout, quiet });
     try { send(type, { id, ...value }); }
     catch (error) { clearTimeout(timeout); statePending.delete(id); reject(error); }
   });
@@ -178,8 +178,10 @@ function runtimeBridge(token: string, capability: InlineWidgetCapability) {
         if (state.version >= stateSnapshot.version) publishState({ hydrated: true, version: state.version, value: state.value, error: null });
         operation.resolve(state);
       } else {
-        publishState({ ...stateSnapshot, error: message.value.error || "Artifact state operation failed" });
-        operation.reject(new Error(message.value.error || "Artifact state operation failed"));
+        const error = message.value.error || "Artifact state operation failed";
+        // A refused update says nothing about the saved state, so other saves can go on.
+        if (!operation.quiet) publishState({ ...stateSnapshot, error });
+        operation.reject(Object.assign(new Error(error), message.value.conflict && { conflict: Object.freeze(message.value.conflict) }));
       }
     }
   });
@@ -215,6 +217,13 @@ function runtimeBridge(token: string, capability: InlineWidgetCapability) {
       if (invalid) return Promise.reject(new Error("Invalid artifact state: " + invalid));
       if (!stateSnapshot.hydrated || stateSnapshot.error) return Promise.reject(new Error("Artifact state is not hydrated; read before saving"));
       return requestState("artifact-state-replace", { value, expectedVersion }).catch(async (error) => { await requestState("artifact-state-read", {}).catch(() => undefined); throw error; });
+    },
+    update(edits, expectedVersion = stateSnapshot.version, initialValue) {
+      const first = expectedVersion === 0 && initialValue !== undefined;
+      const invalid = first && stateWireError(initialValue) || Array.isArray(edits) && edits.map((edit) => edit?.op === "set" && stateWireError(edit.value)).find(Boolean);
+      if (invalid) return Promise.reject(new Error("Invalid artifact state update: " + invalid));
+      if (!stateSnapshot.hydrated || stateSnapshot.error) return Promise.reject(new Error("Artifact state is not hydrated; read before saving"));
+      return requestState("artifact-state-update", { edits, expectedVersion, ...(first && { initial: initialValue }) }, true).catch(async (error) => { await requestState("artifact-state-read", {}).catch(() => undefined); throw error; });
     },
   });
   addEventListener("DOMContentLoaded", () => { globalThis.__cakeArtifactBridge.read().catch(() => undefined); });
@@ -319,11 +328,14 @@ function widgetModulePlugin(source: string): Plugin {
           'import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";',
           "const bridge = globalThis.__cakeArtifactBridge;",
           'if (!bridge) throw new Error("@cake/artifact-sdk is only available in artifact widgets");',
-          "export function useArtifact() { const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getSnapshot); const context = useSyncExternalStore(bridge.subscribeContext, bridge.getContext, bridge.getContext); const replace = useCallback((value, expectedVersion = snapshot.version) => bridge.replace(value, expectedVersion), [snapshot.version]); return { ...snapshot, context, read: bridge.read, replace, callTool: bridge.callTool, cake: bridge.cake }; }",
+          "export function useArtifact() { const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getSnapshot); const context = useSyncExternalStore(bridge.subscribeContext, bridge.getContext, bridge.getContext); const replace = useCallback((value, expectedVersion = snapshot.version) => bridge.replace(value, expectedVersion), [snapshot.version]); const update = useCallback((edits, expectedVersion = snapshot.version, initialValue) => bridge.update(edits, expectedVersion, initialValue), [snapshot.version]); return { ...snapshot, context, read: bridge.read, replace, update, callTool: bridge.callTool, cake: bridge.cake }; }",
           "export function useArtifactState(initialValue = null) {",
           "  const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getSnapshot);",
           "  const save = useCallback((value) => bridge.replace(value, snapshot.version), [snapshot.version]);",
-          "  return { value: snapshot.version === 0 ? initialValue : snapshot.value, hydrated: snapshot.hydrated, version: snapshot.version, error: snapshot.error, save, reload: bridge.read };",
+          "  const initial = useRef(initialValue);",
+          "  initial.current = initialValue;",
+          "  const update = useCallback((edits, expectedVersion = snapshot.version) => bridge.update(edits, expectedVersion, initial.current), [snapshot.version]);",
+          "  return { value: snapshot.version === 0 ? initialValue : snapshot.value, hydrated: snapshot.hydrated, version: snapshot.version, error: snapshot.error, save, update, reload: bridge.read };",
           "}",
           ...widgetSdkHooks,
           useSpeechHook,

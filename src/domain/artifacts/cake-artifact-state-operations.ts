@@ -126,6 +126,7 @@ export function createCakeArtifactStateOperations(
       guidance: [
         "Edit existing data/content here without generation or compilation. Display with artifacts.present; use widgets.instantiate for an independent document, artifacts.replace for source/behavior changes or old hardcoded content.",
         "Read the parts you change first; expectedVersion required. The next edit can use the returned version without another read. JSON pointers: ~0/~1, /- appends, empty sets root. Parents must exist; edits run in order.",
+        "If someone saved meanwhile, edits of other places still go through; list entries are found by id. A clash on the same place saves nothing and names the path: read it again, then decide.",
       ],
       async execute(input) {
         if (!options.updateArtifactState) throw new Error("Artifact state is unavailable");

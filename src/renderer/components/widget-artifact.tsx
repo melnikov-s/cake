@@ -16,7 +16,7 @@ import {
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import { InlineWidgetFrame } from "./inline-widget-frame";
 import { decodeArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
-import { ArtifactState } from "../../contracts/artifacts/artifact-state";
+import { ArtifactState, ArtifactStateConflict } from "../../contracts/artifacts/artifact-state";
 import { artifactStateWireError } from "../../contracts/widgets/artifact-state-wire";
 import { useWidgetSpeech } from "../hooks/use-widget-speech";
 import { useWidgetView } from "../hooks/use-widget-view";
@@ -29,6 +29,14 @@ import {
 } from "../../contracts/widgets/widget-composer-item";
 
 const detachedState = Schema.decodeUnknownSync(Schema.fromJsonString(ArtifactState));
+
+/** What the widget's code gets to know about a save that somebody else's save refused. */
+const stateConflict = (error: unknown) => {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof ArtifactStateConflict
+    ? { conflict: { path: cause.path ?? null, version: cause.actualVersion } }
+    : null;
+};
 
 interface WidgetFrameProps {
   artifact: Extract<CakeArtifactV1, { kind: "widget" }>;
@@ -263,7 +271,9 @@ const WidgetFrame = observer(function WidgetFrame({
               ok: false,
               error: wireError
                 ? `Invalid artifact state: ${wireError}`
-                : "Invalid artifact state request: value must be JSON and expectedVersion a nonnegative integer",
+                : envelope.value.type === "artifact-state-update"
+                  ? 'Invalid artifact state update: 1 to 1000 edits such as {op:"set",path:"/title",value} or {op:"remove",path:"/title"}, JSON values, and expectedVersion a nonnegative integer'
+                  : "Invalid artifact state request: value must be JSON and expectedVersion a nonnegative integer",
             },
           },
           "*",
@@ -376,7 +386,8 @@ const WidgetFrame = observer(function WidgetFrame({
       }
       if (
         parsed.value.type === "artifact-state-read" ||
-        parsed.value.type === "artifact-state-replace"
+        parsed.value.type === "artifact-state-replace" ||
+        parsed.value.type === "artifact-state-update"
       ) {
         const message = parsed.value;
         const token = state.compiled.token;
@@ -384,11 +395,19 @@ const WidgetFrame = observer(function WidgetFrame({
         const operation =
           message.type === "artifact-state-read"
             ? inlineWidgets.readArtifactState(id)
-            : inlineWidgets.saveArtifactState(
-                id,
-                message.value.value,
-                message.value.expectedVersion,
-              );
+            : message.type === "artifact-state-replace"
+              ? inlineWidgets.saveArtifactState(
+                  id,
+                  message.value.value,
+                  message.value.expectedVersion,
+                )
+              : inlineWidgets.updateArtifactState(id, {
+                  expectedVersion: message.value.expectedVersion,
+                  edits: message.value.edits,
+                  ...(message.value.initial === undefined
+                    ? null
+                    : { initial: message.value.initial }),
+                });
         void operation.then(
           (next) =>
             target?.postMessage(
@@ -410,6 +429,7 @@ const WidgetFrame = observer(function WidgetFrame({
                   id: message.value.id,
                   ok: false,
                   error: error instanceof Error ? error.message : String(error),
+                  ...stateConflict(error),
                 },
               },
               "*",

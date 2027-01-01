@@ -1600,7 +1600,7 @@ export function createCakeArtifactOperations(
         "Data: state.read/update. Show: artifacts.present. Independent copy: widgets.instantiate exact reference. Source/behavior: artifacts.replace.",
         "Accepted PNG is initial state, not live selection. Before implementation inspect matching revision AND selected-state pixels; request a screenshot for live state. Compare real implementation pixels; source/descriptions are not visual proof.",
         "language: html for inline CSS/JS without packages/JSX; react (default) for components/libraries/prototype manifests. Repairs preserve language.",
-        "HTML: cakeArtifact read/getSnapshot/subscribe/replace(value,expectedVersion). React: @cake/artifact-sdk. Await hydration; JSON only; handle conflicts.",
+        "HTML: cakeArtifact read/getSnapshot/subscribe/replace(value,expectedVersion)/update(edits,expectedVersion). React: @cake/artifact-sdk. Await hydration; JSON only; handle conflicts.",
         "Speech: globalThis.cakeSpeech (HTML) or useSpeech (React); speak/pause/resume/stop, sentence progress. Request in brief. One speaker; closes stop it.",
         ...(builds ? chosenModelGuidance.widget : []),
         widgetGuideGuidance,

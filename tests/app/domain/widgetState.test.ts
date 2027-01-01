@@ -4,6 +4,7 @@ import { expect } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import {
   ArtifactStateConflict,
+  editArtifactState,
   type ArtifactState,
 } from "../../../src/contracts/artifacts/artifact-state";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
@@ -48,6 +49,13 @@ it.effect(
             };
             return current;
           }),
+        updateState: ({ edits, lineageId }) =>
+          Effect.sync(() => {
+            const { value, changes } = editArtifactState(current.value, edits);
+            current = { lineageId, version: current.version + 1, value };
+            return { state: current, changes };
+          }),
+        stateSince: (known) => Effect.succeed(known),
       }),
       fakeClientEvents({
         sendTo: () => false,
@@ -78,12 +86,22 @@ it.effect(
         (yield* Effect.result(state.replace({ ...scope, expectedVersion: 0, value: "stale" })))
           ._tag,
       ).toBe("Failure");
+      const change = {
+        expectedVersion: 1,
+        edits: [{ op: "set" as const, path: "/selected", value: "changed" }],
+      };
       yield* attachments.detach("one");
       expect((yield* Effect.result(state.read(scope)))._tag).toBe("Failure");
+      expect((yield* Effect.result(state.update({ ...scope, ...change })))._tag).toBe("Failure");
       expect((yield* state.read({ ...scope, attachmentId: "two" })).value).toEqual({
         selected: "saved",
       });
       expect(notifications).toEqual(["artifact-state-invalidated"]);
+      expect(yield* state.update({ ...scope, ...change, attachmentId: "two" })).toMatchObject({
+        version: 2,
+        value: { selected: "changed" },
+      });
+      expect(notifications).toHaveLength(2);
     }).pipe(Effect.provide(layer));
   },
 );

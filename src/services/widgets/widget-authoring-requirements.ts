@@ -11,14 +11,17 @@ const inlineWidgetReactRequirements =
 const widgetSpeechRequirements =
   "Read-aloud: speak(text,{from}?) returns a Promise; pause/resume/stop controls it. Snapshot: status, chunk/chunks, start/end offsets, error. One speaker; unmount stops. Show errors; text remains readable. Display/request widgets have no speech.";
 
+const widgetUpdateRequirements =
+  'Save a change to part of the data with update, not the whole value: others then can change other parts meanwhile. Edits: [{op:"set",path:"/cards/0/title",value},{op:"remove",path}], JSON pointers, /- appends. Give list entries unique IDs that are never reused (crypto.randomUUID()). update rejects with error.conflict {path} if someone else changed the same place: catch it, keep what the user entered and let them choose.';
+
 const inlineWidgetHtmlRequirements =
-  "Complete HTML document with inline CSS/JS; no JSX/imports/packages/remote resources. Accessible DOM/SVG, transparent outer background, host theme variables. Artifact state: globalThis.cakeArtifact.read(), getSnapshot(), subscribe(listener), replace(value,expectedVersion). Await hydration/read before editing; version 0 uses seed, saved null is real data. Save JSON with observed version; reread conflicts, never blindly retry. Async operations need async functions, not classic-script top-level await. Speech: globalThis.cakeSpeech. Display/request widgets have no durable state.";
+  "Complete HTML document with inline CSS/JS; no JSX/imports/packages/remote resources. Accessible DOM/SVG, transparent outer background, host theme variables. Artifact state: globalThis.cakeArtifact.read(), getSnapshot(), subscribe(listener), replace(value,expectedVersion), update(edits,expectedVersion,initialValue). Await hydration/read before editing; version 0 uses seed, saved null is real data. Save JSON with observed version; reread conflicts, never blindly retry. Async operations need async functions, not classic-script top-level await. Speech: globalThis.cakeSpeech. Display/request widgets have no durable state.";
 
 export const widgetRequirements = (language: "html" | "react") =>
-  `${inlineWidgetThemeRequirements} ${widgetSpeechRequirements} ${
+  `${inlineWidgetThemeRequirements} ${widgetSpeechRequirements} ${widgetUpdateRequirements} ${
     language === "html"
       ? inlineWidgetHtmlRequirements
-      : `${inlineWidgetReactRequirements} useArtifactState(initialValue) returns {value, hydrated, version, save(value): Promise<State>, error}; wait for hydration before mounting an editor or saving, use value as authoritative data, and choose your own state format and save timing. useSpeech() from @cake/artifact-sdk returns the Read-aloud snapshot plus speak, pause, resume and stop.`
+      : `${inlineWidgetReactRequirements} useArtifactState(initialValue) returns {value, hydrated, version, save(value): Promise<State>, update(edits,expectedVersion?): Promise<State>, error}; wait for hydration before mounting an editor or saving, use value as authoritative data, and choose your own state format and save timing. useSpeech() from @cake/artifact-sdk returns the Read-aloud snapshot plus speak, pause, resume and stop.`
   }`;
 
 export const inlineWidgetSandboxRequirements =

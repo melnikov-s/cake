@@ -183,7 +183,7 @@ it.effect("pages a long text, and never cuts a character in two", () =>
   ),
 );
 
-it.effect("answers a save with the version and the changes, and refuses a stale version", () =>
+it.effect("answers a save with the version and the changes, and refuses stale ones", () =>
   inSession((session) =>
     Effect.gen(function* () {
       const drawing = largeDrawing();
@@ -210,13 +210,13 @@ it.effect("answers a save with the version and the changes, and refuses a stale 
       expect(read(saved.row)).toEqual([JSON.stringify(receipt)]);
       const current = yield* savedState("drawing");
 
-      for (const edits of [
-        [{ op: "set", path: "/savedVersion", value: 9 }],
-        [{ op: "remove", path: "/files" }],
-      ]) {
-        const stale = yield* update(1, edits);
+      for (const path of ["/elements/0/text", "/elements/1/text"]) {
+        const stale = yield* update(1, [
+          { op: "set", path: "/savedVersion", value: 9 },
+          { op: "set", path, value: "Late" },
+        ]);
         expect(stale.row?.state).toBe("error");
-        expect(stale.result).toContain("is at version 2, not 1");
+        expect(stale.result).toContain(`${path} has changed since version 1. Nothing was saved.`);
       }
       const replace = (expectedVersion: number, value: unknown) =>
         session.call("artifacts.state.replace", {

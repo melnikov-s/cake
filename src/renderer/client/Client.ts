@@ -717,7 +717,8 @@ interface InterviewCommands {
 import type {
   ArtifactState,
   ArtifactStateReplacement,
-  ArtifactStateUpdate,
+  ArtifactStateSince,
+  ArtifactStateViewUpdate,
 } from "../../contracts/artifacts/artifact-state";
 
 interface ArtifactCommands {
@@ -777,17 +778,27 @@ interface ArtifactCommands {
     options?: ClientCommandOptions,
   ): Promise<void>;
   stateRead(
-    input: { sessionId?: string; attachmentId?: string; lineageId: ArtifactLineageId },
+    input: {
+      sessionId?: string;
+      attachmentId?: string;
+      lineageId: ArtifactLineageId;
+      /** The version that the caller already has: the answer can then be the edits since. */
+      knownVersion?: number;
+    },
     options?: ClientCommandOptions,
-  ): Promise<ArtifactState>;
+  ): Promise<ArtifactStateSince>;
   stateReplace(
     input: ArtifactStateReplacement & { sessionId?: string; attachmentId?: string },
     options?: ClientCommandOptions,
   ): Promise<ArtifactState>;
   stateUpdate(
-    input: ArtifactStateUpdate & { sessionId?: string; attachmentId?: string },
+    input: ArtifactStateViewUpdate & {
+      sessionId?: string;
+      attachmentId?: string;
+      knownVersion?: number;
+    },
     options?: ClientCommandOptions,
-  ): Promise<ArtifactState>;
+  ): Promise<ArtifactStateSince>;
   boardEntries(
     input: { lineageId: ArtifactLineageId; after?: number; limit?: number; recent?: boolean },
     options?: ClientCommandOptions,

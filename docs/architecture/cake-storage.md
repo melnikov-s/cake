@@ -1110,7 +1110,8 @@ and retained-lineage identities; cache deletion never affects authoritative blob
 ### Artifact state
 
 The mutable state of each widget is one compact file, replaced as a whole by each save.
-Older values are not kept, which is also why it has no [journal](#large-documents).
+Older values are not kept on disk, which is also why it has no [journal](#large-documents). Recent
+ones stay in memory to [merge partial saves](./s4-artifact-protocol.md#partial-saves).
 
 ```text
 artifacts/catalog.json         {"version": 6, "data": {…, "states": [{"lineageId": "…", "file": "<id>"}]}}

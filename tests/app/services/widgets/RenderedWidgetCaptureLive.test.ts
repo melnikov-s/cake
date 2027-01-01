@@ -1,8 +1,19 @@
+import { createRequire } from "node:module";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { beforeEach, describe, expect, vi } from "vitest";
 import { RenderedWidgetCapture } from "../../../../src/services/widgets/RenderedWidgetCapture";
 import { RenderedWidgetCaptureLive } from "../../../../src/services/widgets/RenderedWidgetCaptureLive";
+
+// SAFETY: jsdom's documented public constructor; the package has no installed declarations.
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (
+    html: string,
+    options: { runScripts: "outside-only" },
+  ) => {
+    window: Window & { eval(script: string): unknown; MessageEvent: typeof MessageEvent };
+  };
+};
 
 const native = vi.hoisted(() => ({
   create: vi.fn(),
@@ -102,6 +113,42 @@ describe("RenderedWidgetCaptureLive", () => {
       expect(native.executeJavaScript.mock.calls[0]?.[0]).toContain(
         "let artifactState = { version: 1, value: null }",
       );
+    }).pipe(Effect.provide(RenderedWidgetCaptureLive)),
+  );
+
+  it.effect("answers a widget that saves only its changes while it is drawn", () =>
+    Effect.gen(function* () {
+      const capture = yield* RenderedWidgetCapture;
+      yield* capture.capture("session", widget, new AbortController().signal);
+      const { window } = new JSDOM("<body></body>", { runScripts: "outside-only" });
+      window.eval(native.executeJavaScript.mock.calls[0]![0]);
+      const frame = window.document.querySelector("iframe")!;
+      const answer = vi.spyOn(frame.contentWindow!, "postMessage").mockReturnValue();
+      const update = (value: object) => {
+        window.dispatchEvent(
+          new window.MessageEvent("message", {
+            source: frame.contentWindow,
+            data: {
+              source: "cake-inline-widget",
+              token: widget.token,
+              type: "artifact-state-update",
+              value: { id: "save", expectedVersion: 0, ...value },
+            },
+          }),
+        );
+        return (answer.mock.lastCall![0] as { value: object }).value;
+      };
+      const initial = { list: [] };
+      expect(
+        update({ initial, edits: [{ op: "set", path: "/list/-", value: "first" }] }),
+      ).toMatchObject({ ok: true, state: { version: 1, value: { list: ["first"] } } });
+      expect(update({ initial, edits: [{ op: "set", path: "/a~1b", value: 1 }] })).toMatchObject({
+        ok: true,
+        state: { version: 2, value: { list: ["first"], "a/b": 1 } },
+      });
+      for (const edits of [[], [{ op: "remove", path: "/list/4" }]])
+        expect(update({ edits })).toMatchObject({ ok: false, error: expect.any(String) });
+      window.close();
     }).pipe(Effect.provide(RenderedWidgetCaptureLive)),
   );
 

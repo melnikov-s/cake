@@ -71,7 +71,9 @@ import {
 import {
   ArtifactState,
   ArtifactStateReplacement,
-  ArtifactStateUpdate,
+  ArtifactStateKnownVersion,
+  ArtifactStateSince,
+  ArtifactStateViewUpdate,
   ArtifactStateConflict,
   ArtifactStateError,
 } from "../../contracts/artifacts/artifact-state";
@@ -196,8 +198,9 @@ export const ArtifactRpc = RpcGroup.make(
       sessionId: Schema.optionalKey(SessionId),
       attachmentId: Schema.optionalKey(SessionId),
       lineageId: ArtifactLineageId,
+      knownVersion: ArtifactStateKnownVersion,
     }),
-    success: ArtifactState,
+    success: ArtifactStateSince,
     error: ArtifactOperationError,
   }),
   Rpc.make("artifacts.stateReplace", {
@@ -213,9 +216,10 @@ export const ArtifactRpc = RpcGroup.make(
     payload: Schema.Struct({
       sessionId: Schema.optionalKey(SessionId),
       attachmentId: Schema.optionalKey(SessionId),
-      ...ArtifactStateUpdate.fields,
+      ...ArtifactStateViewUpdate.fields,
+      knownVersion: ArtifactStateKnownVersion,
     }),
-    success: ArtifactState,
+    success: ArtifactStateSince,
     error: ArtifactOperationError,
   }),
   Rpc.make("artifacts.boardEntries", {

@@ -20,7 +20,11 @@ import type {
   ArtifactState,
   ArtifactStateReplacement,
   ArtifactStagedState,
+  ArtifactStateChange,
   ArtifactStateConflict,
+  ArtifactStateError,
+  ArtifactStateSince,
+  ArtifactStateViewUpdate,
 } from "../../contracts/artifacts/artifact-state";
 
 interface PublishArtifactRevision {
@@ -76,6 +80,22 @@ export interface ArtifactStorageService {
   readonly replaceState: (
     input: ArtifactStateReplacement,
   ) => Effect.Effect<ArtifactState, ArtifactStorageError | ArtifactStateConflict>;
+  /**
+   * Applies edits that were written for `expectedVersion` to the current state. They also go
+   * through on a newer one, as long as nobody else changed the same places meanwhile.
+   */
+  readonly updateState: (input: ArtifactStateViewUpdate) => Effect.Effect<
+    {
+      readonly state: ArtifactState;
+      readonly changes: readonly ArtifactStateChange[];
+    },
+    ArtifactStorageError | ArtifactStateConflict | ArtifactStateError
+  >;
+  /** The state for a reader that has `knownVersion`: only the edits since then, if possible. */
+  readonly stateSince: (
+    state: ArtifactState,
+    knownVersion: number | undefined,
+  ) => Effect.Effect<ArtifactStateSince>;
   readonly publish: (
     input: PublishArtifactRevision,
   ) => Effect.Effect<

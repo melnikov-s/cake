@@ -1,10 +1,11 @@
 import { Schema } from "effect";
+import { ArtifactStateViewUpdate } from "../contracts/artifacts/artifact-state";
 import { WidgetEventSubscription, WidgetPollOptions } from "../contracts/widgets/widget-updates";
 
 export const artifactStateRequestEnvelope = Schema.Struct({
   source: Schema.Literal("cake-inline-widget"),
   token: Schema.String,
-  type: Schema.Literals(["artifact-state-read", "artifact-state-replace"]),
+  type: Schema.Literals(["artifact-state-read", "artifact-state-replace", "artifact-state-update"]),
   value: Schema.Struct({
     id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
     value: Schema.optionalKey(Schema.Unknown),
@@ -100,6 +101,16 @@ export const inlineWidgetMessageSchema = Schema.Union([
       id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
       expectedVersion: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       value: Schema.Json,
+    }),
+  }),
+  Schema.Struct({
+    ...inlineWidgetMessageBase,
+    type: Schema.Literal("artifact-state-update"),
+    value: Schema.Struct({
+      id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+      expectedVersion: ArtifactStateViewUpdate.fields.expectedVersion,
+      edits: ArtifactStateViewUpdate.fields.edits,
+      initial: ArtifactStateViewUpdate.fields.initial,
     }),
   }),
   // The item stays unknown here so invalid input gets an explicit result, not silence.

@@ -6,6 +6,7 @@ import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { RenderedWidgetCapture } from "./RenderedWidgetCapture";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 
+import { applyStateEdit, statePointerKeys } from "../../contracts/artifacts/artifact-state-edit";
 import { artifactStateWireError } from "../../contracts/widgets/artifact-state-wire";
 
 /** Kept with an artifact and shown small, so its pixels are at 2x. */
@@ -29,6 +30,8 @@ const prepareScript = (
   const token = ${JSON.stringify(widget.token)};
   const diagnostics = [];
   const stateWireError = ${artifactStateWireError.toString()};
+  const applyStateEdit = ${applyStateEdit.toString()};
+  const statePointerKeys = ${statePointerKeys.toString()};
   // Candidate captures get an ephemeral scope, never a linked artifact capability.
   let artifactState = { version: ${initialState === undefined ? 0 : 1}, value: ${JSON.stringify(initialState ?? null)} };
   let contentHeight;
@@ -46,7 +49,7 @@ const prepareScript = (
     const value = event.data;
     if (event.source !== frame.contentWindow || !value || typeof value !== "object" ||
         value.source !== "cake-inline-widget" || value.token !== token) return;
-    if (value.type === "artifact-state-read" || value.type === "artifact-state-replace") {
+    if (value.type === "artifact-state-read" || value.type === "artifact-state-replace" || value.type === "artifact-state-update") {
       const request = value.value;
       if (!request || typeof request.id !== "string") return;
       let error;
@@ -55,6 +58,16 @@ const prepareScript = (
         if (!Number.isInteger(request.expectedVersion) || request.expectedVersion < 0) error = "expectedVersion must be a nonnegative integer";
         if (!error && request.expectedVersion !== artifactState.version) error = "Stale candidate capture state";
         if (!error) artifactState = { version: artifactState.version + 1, value: request.value };
+      }
+      if (value.type === "artifact-state-update") {
+        // Nobody else saves here, so every edit was written for the newest state.
+        try {
+          const { edits, initial } = request;
+          if (!Array.isArray(edits) || !edits.length || edits.length > 1000) throw new Error("An update needs 1 to 1000 edits");
+          const from = artifactState.version === 0 && initial !== undefined ? initial : artifactState.value;
+          const next = edits.reduce((root, edit) => applyStateEdit(root, edit, statePointerKeys(edit.path)), JSON.parse(JSON.stringify(from)));
+          artifactState = { version: artifactState.version + 1, value: next };
+        } catch (cause) { error = String(cause?.message ?? cause); }
       }
       frame.contentWindow.postMessage({ source: "cake-artifact-host", token, type: "state-result", value: { id: request.id, ok: !error, ...(error ? { error } : { state: artifactState }) } }, "*");
       return;

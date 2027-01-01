@@ -206,7 +206,7 @@ describe("artifact mutable state vertical domain/storage slice", () => {
             { op: "set", path: "/a~1b/-", value: 4 },
           ],
         });
-        expect(updated.value).toEqual({ "a/b": [3, 4], untouched: true });
+        expect(updated).toMatchObject({ value: { "a/b": [3, 4], untouched: true } });
         expect(
           (yield* Effect.flip(
             state.update({
@@ -226,11 +226,83 @@ describe("artifact mutable state vertical domain/storage slice", () => {
               sessionId: "owner",
               lineageId: id,
               expectedVersion: 1,
-              edits: [{ op: "set", path: "/untouched", value: false }],
+              edits: [
+                { op: "set", path: "/a~1b/-", value: 5 },
+                { op: "set", path: "/a~1b/0", value: 9 },
+              ],
             }),
           ),
         ).toBeInstanceOf(ArtifactStateConflict);
         expect(yield* state.read({ sessionId: "owner", lineageId: id })).toEqual(updated);
+      }).pipe(Effect.provide(f.layer)),
+    );
+  });
+
+  it("merges edits of an older version only with access and as long as that version is known", async () => {
+    const f = await fixture();
+    const save = (path: string, expectedVersion: number, sessionId = "owner") =>
+      state.updateWithReceipt({
+        sessionId,
+        lineageId: id,
+        expectedVersion,
+        edits: [{ op: "set", path, value: "new" }],
+      });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* workflows.create({
+          sessionId: "owner",
+          lineageId: id,
+          snapshot: widget(),
+          workingDirectory: "/project",
+          stagedState: { expectedVersion: 0, value: { list: [{ id: 1, a: "old" }], b: "old" } },
+        });
+        yield* state.replace({
+          sessionId: "owner",
+          lineageId: id,
+          expectedVersion: 1,
+          value: { list: [{ id: 2 }, { id: 1, a: "old" }], b: "old" },
+        });
+        expect((yield* Effect.flip(save("/b", 1, "stranger")))._tag).toBe("ArtifactNotLinked");
+        // The receipt names the place where the entry is now.
+        expect(yield* save("/list/0/a", 1)).toEqual({
+          lineageId: id,
+          version: 3,
+          changes: [{ path: "/list/1/a", change: "changed", was: "old" }],
+        });
+        // State that comes with a new revision is one more save in between.
+        yield* workflows.publish({
+          sessionId: "owner",
+          lineageId: id,
+          snapshot: widget(2),
+          workingDirectory: "/project",
+          expectedLatestRevision: 1,
+          stagedState: { expectedVersion: 3, value: { b: "old" } },
+        });
+        expect(yield* save("/b", 2)).toMatchObject({ version: 5 });
+        expect(yield* Effect.flip(save("/list/0/a", 2))).toMatchObject({ path: "/list/0/a" });
+        expect(
+          yield* Effect.flip(
+            state.update({
+              sessionId: "owner",
+              lineageId: id,
+              expectedVersion: 5,
+              edits: [{ op: "set", path: "/large", value: "x".repeat(16_777_210) }],
+            }),
+          ),
+        ).toMatchObject({ message: expect.stringContaining("16 MiB") });
+      }).pipe(Effect.provide(f.layer)),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        // After a restart of Cake, an older version is refused instead of guessed at.
+        const late = yield* Effect.flip(save("/c", 4));
+        expect(late).toBeInstanceOf(ArtifactStateConflict);
+        expect(late).not.toHaveProperty("path");
+        expect(yield* state.read({ sessionId: "owner", lineageId: id })).toEqual({
+          lineageId: id,
+          version: 5,
+          value: { b: "new" },
+        });
       }).pipe(Effect.provide(f.layer)),
     );
   });

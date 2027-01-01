@@ -1,13 +1,8 @@
 import { Predicate, Schema } from "effect";
 import type { JsonValue } from "../serialization/json-contract";
 import { ArtifactLineageId } from "./artifact-lineage";
-import {
-  ArtifactState,
-  ArtifactStateError,
-  isStateObject,
-  statePointer,
-  statePointerKeys,
-} from "./artifact-state";
+import { ArtifactState, ArtifactStateError, isStateObject, statePointer } from "./artifact-state";
+import { statePointerKeys } from "./artifact-state-edit";
 
 /** What an agent reads of a result before Cake cuts it. */
 export const maximumAgentResultCharacters = 24_000;

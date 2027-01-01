@@ -8,7 +8,12 @@ import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract
 import type { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
 import { ClientContext } from "./context/ClientContext";
 import { ArtifactNavigationContext } from "./context/ArtifactNavigationContext";
-import type { ArtifactState } from "../../contracts/artifacts/artifact-state";
+import {
+  editArtifactState,
+  type ArtifactState,
+  type ArtifactStateSince,
+  type ArtifactStateViewUpdate,
+} from "../../contracts/artifacts/artifact-state";
 import {
   decodeArtifactRevisionNumber,
   type ArtifactLineageId,
@@ -184,12 +189,16 @@ export class InlineWidgetStore extends Store<{
         attachmentId?: string;
         linkedStateOnly: boolean;
         lineageId: ArtifactLineageId;
+        /** Names this copy in its updates. */
+        writer: string;
         current?: ArtifactState;
         error?: string;
         loading: boolean;
       }
     >
   >({});
+  /** The last update of each copy. They are saved in the order in which the widget made them. */
+  private readonly updates = observable(new Map<string, Promise<unknown>>());
   bindArtifactState(
     id: string,
     sessionId: string | undefined,
@@ -210,12 +219,14 @@ export class InlineWidgetStore extends Store<{
       lineageId,
       attachmentId,
       linkedStateOnly,
+      writer: crypto.randomUUID(),
       loading: false,
     });
     void this.readArtifactState(id).catch(() => undefined);
   }
   releaseArtifactState(id: string) {
     delete this.artifactStates[id];
+    this.updates.delete(id);
   }
   refreshArtifactState(lineageId?: string) {
     for (const [id, state] of Object.entries(this.artifactStates))
@@ -292,18 +303,49 @@ export class InlineWidgetStore extends Store<{
     );
   }
 
+  /** The state that the backend answered with, or undefined if its edits start elsewhere. */
+  private receiveState(id: string, received: ArtifactStateSince): ArtifactState | undefined {
+    const binding = this.artifactStates[id];
+    const live = binding?.lineageId === received.lineageId && !this.signal.aborted;
+    let state: ArtifactState;
+    if ("edits" in received) {
+      const current = live ? binding.current : undefined;
+      if (!current) return undefined;
+      if (current.version >= received.version) return current;
+      if (current.version !== received.since) return undefined;
+      const { lineageId, version, edits } = received;
+      state = { lineageId, version, value: editArtifactState(current.value, edits).value };
+    } else state = received;
+    if (live && (!binding.current || binding.current.version <= state.version))
+      binding.current = state;
+    return state;
+  }
+
+  /** Only what changed since the version that this copy has, if the backend still knows that. */
+  private async fetchState(id: string): Promise<ArtifactState> {
+    const { artifacts } = ClientContext.consume(this)!;
+    const scope = this.stateScope(id);
+    const options = { signal: this.signal };
+    const knownVersion = this.artifactStates[id]?.current?.version;
+    if (knownVersion) {
+      const state = this.receiveState(
+        id,
+        await artifacts.stateRead({ ...scope, knownVersion }, options),
+      );
+      if (state) return state;
+    }
+    const whole = this.receiveState(id, await artifacts.stateRead(scope, options));
+    if (!whole) throw new Error("Cake did not send the saved state");
+    return whole;
+  }
+
   async readArtifactState(id: string) {
     const binding = this.artifactStates[id];
     if (!binding) throw new Error("This widget has no linked artifact state scope");
     binding.loading = true;
     try {
-      const state = await ClientContext.consume(this)!.artifacts.stateRead(this.stateScope(id), {
-        signal: this.signal,
-      });
-      if (!this.signal.aborted && this.artifactStates[id] === binding) {
-        if (!binding.current || binding.current.version <= state.version) binding.current = state;
-        binding.error = undefined;
-      }
+      const state = await this.fetchState(id);
+      if (!this.signal.aborted && this.artifactStates[id] === binding) binding.error = undefined;
       return state;
     } catch (error) {
       if (!this.signal.aborted && this.artifactStates[id] === binding)
@@ -334,6 +376,37 @@ export class InlineWidgetStore extends Store<{
       void this.readArtifactState(id).catch(() => undefined);
       throw error;
     }
+  }
+
+  /** Saves only what the widget changed. Other changes since `expectedVersion` stay. */
+  updateArtifactState(
+    id: string,
+    update: Pick<ArtifactStateViewUpdate, "expectedVersion" | "edits" | "initial">,
+  ): Promise<ArtifactState> {
+    const binding = this.artifactStates[id];
+    if (!binding?.current || binding.error)
+      return Promise.reject(new Error("Artifact state is not hydrated; read before saving"));
+    // Taken now: an update that still waits is saved also if the view closes meanwhile.
+    const scope = this.stateScope(id);
+    const save = async () => {
+      const knownVersion = binding.current?.version;
+      const received = await ClientContext.consume(this)!.artifacts.stateUpdate(
+        {
+          ...scope,
+          ...update,
+          writer: binding.writer,
+          ...(knownVersion ? { knownVersion } : null),
+        },
+        { signal: this.signal },
+      );
+      return this.receiveState(id, received) ?? (await this.fetchState(id));
+    };
+    const saved = (this.updates.get(id) ?? Promise.resolve()).then(save);
+    this.updates.set(
+      id,
+      saved.catch(() => undefined),
+    );
+    return saved;
   }
 
   readonly states: Record<string, InlineWidgetState> = observable({});

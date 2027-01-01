@@ -33,7 +33,9 @@ HTML widgets use cakeArtifact state; React uses @cake/artifact-sdk. Preserve lan
 
 A script gets the same result. Without input it gets the whole state, up to 1 MB.
 
-`artifacts.state.update {lineageId, expectedVersion, edits}` changes values by path. It returns the new version and what changed, with short earlier values as `was`, but not the state. Use that version for the next edit; you don't need to read again. `artifacts.state.replace` answers the same way. If someone saved in between, the call fails and changes nothing: read again the parts that you change.
+`artifacts.state.update {lineageId, expectedVersion, edits}` changes values by path. It returns the new version and what changed, with short earlier values as `was`, but not the state. Use that version for the next edit; you don't need to read again. `artifacts.state.replace` answers the same way.
+
+If someone saved after `expectedVersion`, an update still goes through as long as nobody changed the same places. An entry of a list is found by its `id`, so its position may have changed: `changes` names where it is now. If someone changed the same place, or a list without IDs, the call fails, names the path and saves nothing: read that part again, then decide. It also fails if the version is too old to compare, for example after a restart of Cake. `artifacts.state.replace` fails on any newer version.
 
 ## A widget's commands
 

@@ -165,6 +165,7 @@ export const widgetSdkBridge = `
     state: Object.freeze({
       read: () => globalThis.cakeArtifact.read(),
       replace: (value, version) => globalThis.cakeArtifact.replace(value, version),
+      update: (edits, version, initialValue) => globalThis.cakeArtifact.update(edits, version, initialValue),
       subscribe: (listener) => globalThis.cakeArtifact.subscribe(() => listener(globalThis.cakeArtifact.getSnapshot())),
     }),
   });

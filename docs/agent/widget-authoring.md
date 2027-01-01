@@ -40,6 +40,39 @@ Cake keeps the frame clear of rounded corners and system bars. Drawings from a t
 
 HTML uses `globalThis.cakeArtifact.read()`, `getSnapshot()`, `subscribe(listener)`, `replace(value,expectedVersion)`. Await hydration/read before mounting an editor or saving. Version zero uses seed; saved null is real data. Save against the observed version, reread conflicts, never blindly retry.
 React uses `useArtifactState(initialValue)` from `@cake/artifact-sdk`: value, hydrated, version, save and error. The hydrated value is authoritative; choose the JSON format and save timing.
+
+### Save only what changed
+
+Use `update` when a change touches part of the data. The user's other devices, other open copies and agents can then change other parts at the same time without a conflict, and only the change is sent. Save the whole value with `replace` or `save` when the parts depend on each other, or for a small value that one place edits.
+
+```jsx
+const { value, version, update } = useArtifactState({ title: "", cards: [] });
+await update([
+  { op: "set", path: "/title", value: "Lunch" },
+  { op: "set", path: `/cards/${index}/done`, value: true },
+  { op: "set", path: "/cards/-", value: { id: crypto.randomUUID(), text: "New" } },
+  { op: "remove", path: "/cards/4" },
+]);
+```
+
+- React: `update(edits, expectedVersion?)`. HTML: `cakeArtifact.update(edits, expectedVersion?, initialValue?)`; pass the seed as `initialValue`, because edits at version zero are edits of it. Both resolve to the new `{version, value}`.
+- Edits are those of `artifacts.state.update`: 1 to 1,000, JSON pointers (`~0` for `~`, `~1` for `/`), `/-` adds to the end of a list, parents must exist. They run in order; all are saved or none.
+- `expectedVersion` is the version that the user's change is based on. It defaults to the one on screen. For a draft that takes time, keep the `version` from when the user started and pass it with every save of that draft: your own earlier saves never clash with it.
+
+**If someone else changed the same place** since that version, nothing of the update is saved and it rejects. "Changed" includes set to the same value, removed, or anything inside a part that you replace or remove. What was saved first stays, and the user's change is still yours to show. `error.conflict` is `{path, version}`: the edit that clashed, or `path: null` if the version is too old for Cake to compare, for example after a restart. The snapshot is already current then. Always catch it. Keep what the user entered, show it next to the saved value and let them choose; to save theirs, call `update` again with the now current version. Never do that without asking.
+
+```js
+const saveTitle = (title, startedAt) =>
+  cakeArtifact.update([{ op: "set", path: "/title", value: title }], startedAt).catch((error) => {
+    if (!error.conflict) return showError(error.message);
+    showChoice({ mine: title, saved: cakeArtifact.getSnapshot().value });
+  });
+```
+
+**Lists.** Give every entry that can change a unique `id`, a string or number that is never used again, also not after a removal; `crypto.randomUUID()` instead of counting up. Cake then finds the entry of your edit by its `id` after others added, removed or moved entries. In a list without IDs, any change by someone else makes an edit by position clash; only adding with `/-` still works. To reorder, set the whole list, or give entries an `order` field and change only that.
+
+Derive totals and counters from the entries instead of saving them. Await an `update` before a `replace`.
+
 Display/request widgets have no durable artifact state. Source revisions and live lineage state are separate; a pinned source view may still show current saved state.
 
 ## A guide for agents that use the widget

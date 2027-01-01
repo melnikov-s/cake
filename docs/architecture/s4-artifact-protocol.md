@@ -1008,16 +1008,16 @@ value instead of timing out as a disconnected host. Retained older browser outpu
 still receive host-side validation; changing their source requires a new revision.
 
 Each lineage has one current JSON state, independent of immutable source revisions
-and Pi transcript history. It has only a compare-and-swap version, not document
-history, snapshots, patches, or an event log. The repository atomically overwrites
+and Pi transcript history. It has only a compare-and-swap version, not durable
+document history, snapshots, patches, or an event log. The repository atomically overwrites
 the lineage's own [state file](./cake-storage.md#artifact-state). State is shared across linked
 sessions and open instances, including views of older source revisions; restoring
 source does not restore old document data. Unrelated lineages remain isolated.
 
 HTML artifacts use `globalThis.cakeArtifact`, the same token-bound scoped state bridge
 used by the React SDK, without importing a package. It exposes `read()`,
-`getSnapshot()`, `subscribe(listener)` (returns unsubscribe), and
-`replace(jsonValue, expectedVersion)`. Read resolves `{version, value}`; snapshots
+`getSnapshot()`, `subscribe(listener)` (returns unsubscribe),
+`replace(jsonValue, expectedVersion)` and [`update`](#partial-saves). Read resolves `{version, value}`; snapshots
 also contain `hydrated` and `error`. No arbitrary lineage ID or host operation is
 accepted. Display widgets have no such capability. Example inside an inline script,
 after `<button disabled>Loading</button><output aria-live="polite"></output>` exists:
@@ -1062,7 +1062,7 @@ Reloading/reopening source rehydrates the current lineage document; DOM/JS varia
 are mount-local and are not saved automatically.
 
 `@cake/artifact-sdk` exposes `useArtifactState(initialValue)` returning
-`{ value, hydrated, version, save, error, reload }`, and a narrow read/replace API through
+`{ value, hydrated, version, save, update, error, reload }`, and a narrow read/replace/update API through
 `useArtifact()`. The host authenticates messages by frame source and compilation
 token and scopes access to the displayed lineage. Display widgets cannot acquire
 persistence. Hooks wait for hydration; saves before hydration reject. Version 0
@@ -1072,6 +1072,30 @@ a rejected CAS refreshes authoritative state before rejecting to the widget. The
 owns serialization, debounce, explicit-save controls, and error handling. Current
 state updates notify other open instances without reloading their browser output.
 No save is promised for abrupt application termination before a pending debounce.
+
+#### Partial saves
+
+`update(edits, expectedVersion, initialValue)` sends the edits of `artifacts.state.update`. Widgets
+and agents share one path: `ArtifactStorage.updateState` applies them to the current state under
+the storage lock. Authors find the rules in
+[widget authoring](../agent/widget-authoring.md#save-only-what-changed).
+
+An edit for an older version needs that version to compare with. `ArtifactStateHistory` keeps recent
+ones in memory: a full value at the start of a run of partial saves, then only their edits, at most
+32 Mi characters for all widgets. `carryStateEdits` applies the edits to the old and the current
+state side by side. Each goes through only if its place is the same in both, with list entries
+matched by `id`. Otherwise nothing is saved and `ArtifactStateConflict` names the edit's path. An
+unknown version, for example after a restart, is a conflict without a path.
+
+The first save wins because the other side can still act: the widget that is refused has the user's
+input, the one that saved earlier doesn't know of the clash. Setting the same value also clashes, or
+two people who each count one up would count once.
+
+Each open copy names itself as `writer`, so its own later saves are part of what its next edits
+were written for. The renderer Store sends the updates of a copy one after another.
+
+Copies also send the version that they have. The answer to an update or a reread is then the edits
+since that version, unless someone replaced the whole value or the edits are longer than it.
 
 ### Read-aloud
 

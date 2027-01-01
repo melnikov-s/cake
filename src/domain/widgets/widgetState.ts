@@ -1,10 +1,8 @@
 import { Effect } from "effect";
 import {
   ArtifactStateError,
-  ArtifactStateConflict,
-  editArtifactState,
   type ArtifactStateReplacement,
-  type ArtifactStateUpdate,
+  type ArtifactStateViewUpdate,
 } from "../../contracts/artifacts/artifact-state";
 import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -39,6 +37,14 @@ export const read = Effect.fn("WidgetState.read")(function* (input: AttachmentSc
   return yield* (yield* ArtifactStorage).readState(input.lineageId);
 });
 
+/** For an open copy that says which version it has. */
+export const readSince = Effect.fn("WidgetState.readSince")(function* ({
+  knownVersion,
+  ...input
+}: AttachmentScope & { knownVersion?: number }) {
+  return yield* (yield* ArtifactStorage).stateSince(yield* read(input), knownVersion);
+});
+
 export const replace = Effect.fn("WidgetState.replace")(function* (
   input: ArtifactStateReplacement & AttachmentScope,
 ) {
@@ -51,20 +57,16 @@ export const replace = Effect.fn("WidgetState.replace")(function* (
   return state;
 });
 
-export const update = Effect.fn("WidgetState.update")(function* (
-  input: ArtifactStateUpdate & AttachmentScope,
-) {
-  const current = yield* read(input);
-  if (current.version !== input.expectedVersion)
-    return yield* new ArtifactStateConflict({
-      lineageId: input.lineageId,
-      expectedVersion: input.expectedVersion,
-      actualVersion: current.version,
-    });
-  const { value } = yield* Effect.try({
-    try: () => editArtifactState(current.value, input.edits),
-    catch: (cause) =>
-      new ArtifactStateError({ message: cause instanceof Error ? cause.message : String(cause) }),
+export const update = Effect.fn("WidgetState.update")(function* ({
+  knownVersion,
+  ...input
+}: ArtifactStateViewUpdate & AttachmentScope & { knownVersion?: number }) {
+  yield* requireAttachment(input);
+  const storage = yield* ArtifactStorage;
+  const { state } = yield* storage.updateState(input);
+  (yield* ClientEvents).broadcast({
+    type: "artifact-state-invalidated",
+    lineageId: input.lineageId,
   });
-  return yield* replace({ ...input, value });
+  return yield* storage.stateSince(state, knownVersion);
 });

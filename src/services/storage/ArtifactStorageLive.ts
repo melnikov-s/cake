@@ -20,7 +20,11 @@ import { atomicWriteFile } from "./internal/atomicFile";
 import {
   type ArtifactState,
   ArtifactStateConflict,
+  ArtifactStateError,
   ArtifactStateReplacement,
+  ArtifactStateViewUpdate,
+  editArtifactState,
+  mergeArtifactStateEdits,
 } from "../../contracts/artifacts/artifact-state";
 
 import {
@@ -38,6 +42,7 @@ import {
   storageError,
   validateCatalog,
 } from "./artifactStorageCodec";
+import { ArtifactStateHistory } from "./artifactStateHistory";
 import { makeLegacyArtifactMigration } from "./artifactLegacyMigration";
 
 const STATE_FILE_NAME = /^([0-9a-f-]{36})\.json(\.[0-9a-f-]{36}\.tmp)?$/;
@@ -55,6 +60,7 @@ export const makeArtifactStorageLive = (
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const lock = yield* Semaphore.make(1);
+      const history = new ArtifactStateHistory();
       const catalogPath = path.join(root, "catalog.json");
       const stateDirectory = path.join(root, "states");
       const statePath = (file: string) => path.join(stateDirectory, `${file}.json`);
@@ -229,6 +235,7 @@ export const makeArtifactStorageLive = (
           (file) => !states.some((state) => "file" in state && state.file === file),
         );
         setStored(version, states);
+        history.keepOnly(lineageIds);
         if (added.length === 0 && unused.length === 0) return;
         // Later saves of a state do not touch the catalog, so it must be certain which file counts.
         // Until then the previous catalog may still need its files.
@@ -361,9 +368,10 @@ export const makeArtifactStorageLive = (
                 lineageId: input.lineageId,
                 ...input.stagedState,
               }).pipe(Effect.mapError((cause) => storageError("publishState", cause)));
-        const previousVersion = stagedState
-          ? (yield* readStateUnlocked(input.lineageId, lineage)).version
-          : 0;
+        const previousState = stagedState
+          ? yield* readStateUnlocked(input.lineageId, lineage)
+          : undefined;
+        const previousVersion = previousState?.version ?? 0;
         if (stagedState && previousVersion !== stagedState.expectedVersion)
           return yield* new ArtifactStateConflict({
             lineageId: input.lineageId,
@@ -461,6 +469,7 @@ export const makeArtifactStorageLive = (
             : [...catalog.lineages, nextLineage],
           links: initialLink ? [...catalog.links, initialLink] : catalog.links,
         });
+        if (previousState) history.remember(previousState);
         return yield* Schema.decodeUnknownEffect(ArtifactRevision)({
           lineageId: input.lineageId,
           metadata,
@@ -895,6 +904,24 @@ export const makeArtifactStorageLive = (
           }),
         ),
       );
+      const saveStateUnlocked = Effect.fn("ArtifactStorage.saveStateUnlocked")(function* (
+        catalog: ArtifactCatalog,
+        previous: ArtifactState,
+        value: ArtifactState["value"],
+      ) {
+        const next: ArtifactState = {
+          lineageId: previous.lineageId,
+          version: previous.version + 1,
+          value,
+        };
+        const stored = storedStates.find((state) => state.lineageId === next.lineageId);
+        if (stored && "file" in stored) yield* writeStateFile(stored.file, next);
+        else {
+          setState(next);
+          yield* saveUnlocked(catalog);
+        }
+        return next;
+      });
       const replaceState = Effect.fn("ArtifactStorage.replaceState")(
         (input: ArtifactStateReplacement) =>
           lock.withPermits(1)(
@@ -914,25 +941,63 @@ export const makeArtifactStorageLive = (
                   expectedVersion: decoded.expectedVersion,
                   actualVersion: previous.version,
                 });
-              const next: ArtifactState = {
-                lineageId: decoded.lineageId,
-                version: previous.version + 1,
-                value: decoded.value,
-              };
-              const stored = storedStates.find((state) => state.lineageId === next.lineageId);
-              if (stored && "file" in stored) yield* writeStateFile(stored.file, next);
-              else {
-                setState(next);
-                yield* saveUnlocked(catalog);
-              }
+              const next = yield* saveStateUnlocked(catalog, previous, decoded.value);
+              history.remember(previous);
               return next;
             }),
           ),
+      );
+      const updateState = Effect.fn("ArtifactStorage.updateState")(
+        (input: ArtifactStateViewUpdate) =>
+          lock.withPermits(1)(
+            Effect.gen(function* () {
+              const { lineageId, expectedVersion, edits, initial, writer } =
+                yield* Schema.decodeUnknownEffect(ArtifactStateViewUpdate)(input).pipe(
+                  Effect.mapError((cause) => storageError("updateState", cause)),
+                );
+              const catalog = yield* loadUnlocked();
+              const stored = yield* readWidgetStateUnlocked("updateState", catalog, lineageId);
+              const previous =
+                stored.version === 0 && initial !== undefined
+                  ? { ...stored, value: initial }
+                  : stored;
+              const conflict = { lineageId, expectedVersion, actualVersion: previous.version };
+              const result = yield* Effect.try({
+                try: () => {
+                  if (previous.version === expectedVersion)
+                    return { edits, ...editArtifactState(previous.value, edits) };
+                  const base = history.base(previous, expectedVersion, writer, initial);
+                  return base === undefined
+                    ? undefined
+                    : mergeArtifactStateEdits(base, previous.value, edits);
+                },
+                catch: (cause) =>
+                  new ArtifactStateError({
+                    message: cause instanceof Error ? cause.message : String(cause),
+                  }),
+              });
+              if (!result) return yield* new ArtifactStateConflict(conflict);
+              if ("clash" in result)
+                return yield* new ArtifactStateConflict({ ...conflict, path: result.clash });
+              const state = yield* saveStateUnlocked(catalog, previous, result.value);
+              history.remember(previous, {
+                edits: result.edits,
+                ...(writer === undefined ? null : { writer }),
+              });
+              return { state, changes: result.changes };
+            }),
+          ),
+      );
+      const stateSince = Effect.fn("ArtifactStorage.stateSince")(
+        (state: ArtifactState, knownVersion: number | undefined) =>
+          Effect.sync(() => history.since(state, knownVersion)),
       );
 
       return ArtifactStorage.of({
         readState,
         replaceState,
+        updateState,
+        stateSince,
         publish,
         publishWithLink,
         read,
