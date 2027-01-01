@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { servedFrom } from "./fixtures/https-proxy";
+import { MAX_BROWSER_MESSAGE_BYTES } from "../../src/contracts/artifacts/large-state-saves";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import { EditorBrowserPort } from "../../src/services/vscode/EditorBrowserPort";
 import { acquire } from "../../src/domain/application/embeddedEditor";
@@ -183,9 +184,9 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         });
       yield* Effect.promise(async () => {
         const app = await get(appPort, "/", "cake.example");
-        // The page knows its editor before it connects.
+        // The page knows its save limit and its editor before it connects.
         const served = page(
-          `<meta name="cake-editor-port" content="${editorPort}"><meta name="cake-editor-origin" content="${editorOrigin}">`,
+          `<meta name="cake-save-limit" content="${MAX_BROWSER_MESSAGE_BYTES}"><meta name="cake-editor-port" content="${editorPort}"><meta name="cake-editor-origin" content="${editorOrigin}">`,
         );
         expect(app).toMatchObject({ status: 200, body: served });
         expect(app.csp).toContain(`http://cake.example:${editorPort} ${editorOrigin}`);
