@@ -1,14 +1,24 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
+import {
+  chromium,
+  expect,
+  test,
+  type ElectronApplication,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
+import { rpcFrames } from "../integration/fixtures/rpc-frames";
 import { openArtifactLink } from "./main-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -208,7 +218,7 @@ const readTemplate = (directory = templateDirectory) =>
 
 /** Adds a test hook to the real editor source and fails if the source no longer has that place. */
 function inject(source: string, place: string, replacement: string) {
-  expect(source.split(place)).toHaveLength(2);
+  expect(source.split(place).length, place).toBe(2);
   return source.replace(place, () => replacement);
 }
 
@@ -242,13 +252,16 @@ async function controlledTemplate() {
   return exposeCanvas(
     inject(
       source,
-      "    } catch (cause) {\n      const newest",
-      `    } catch (cause) {
-      (globalThis.__cakeRefusals ??= []).push(cause.conflict ?? String(cause));
-      const newest`,
+      '      if (!Reflect.get(Object(cause), "conflict")) current.uncertain = true;',
+      `      (globalThis.__cakeRefusals ??= []).push(cause.conflict ?? String(cause));
+      if (!cause.conflict) current.uncertain = true;`,
     ),
   );
 }
+
+/** The program that also lets a test make the edits of a save itself. */
+const withSceneEdits = async () =>
+  `${await controlledTemplate()}\nReflect.set(globalThis, "__sceneEdits", sceneEdits);\n`;
 
 function exposeCanvas(source: string) {
   return inject(
@@ -1069,6 +1082,8 @@ test("copies and an agent save only their changes of a drawing with pictures", a
       },
       { change: [{ id: "client", fill: "#b2f2bb" }] },
     );
+    // It could equal a later version, which would then count as laid out.
+    expect((await stored()).value).not.toHaveProperty("savedVersion");
     expect((await element("plain")).x).toBeGreaterThan(480);
     expect((await element("store")).y).toBeGreaterThan(80);
     expect(await element("client")).toMatchObject({ backgroundColor: "#b2f2bb" });
@@ -1360,3 +1375,229 @@ test("a new drawing is set up once, and a picture is sent once", async () => {
     await cake.remove();
   }
 });
+
+test("what somebody draws on top stays there while another copy changes the order below", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const stored = () => savedFile(cake.cakeHome);
+  const order = async () => (await stored()).value.elements.map(({ id, text }) => text ?? id);
+  try {
+    const page = await openTwoCopies(cake);
+    await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+    await cake.publish(await controlledTemplate(), { artifactState: drawingWithPictures() });
+    const chat = drawingCopy(page, chatCopy(page));
+    await expect(chat.canvas).toBeVisible();
+    const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
+    await expect(pane.canvas).toBeVisible();
+    for (const copy of [chat, pane])
+      await expect.poll(async () => (await copy.shows()).elements.length).toBe(10);
+    const settles = () => settledDrawing(stored, chat, pane);
+
+    /** `below` is saved for a version that has neither the stroke nor the agent's shape yet. */
+    const meanwhile = async (agentShape: string, below: () => Promise<unknown>) => {
+      const before = (await settles()).value.elements.map(({ id }) => id);
+      await chat.holdSaves();
+      await below();
+      await chat.waitsToSave();
+      await pane.draw("p", [0.1, 0.7], [0.9, 0.8]);
+      await expect.poll(async () => (await stored()).value.elements.length).toBe(before.length + 1);
+      const { version, value } = await stored();
+      await cake.invoke("artifacts.state.update", {
+        ...stateScope,
+        expectedVersion: version,
+        edits: (await agentCommand({ add: [{ id: agentShape, at: [0, 500] }] }))(value),
+      });
+      await chat.releaseSaves();
+      const { value: now } = await settles();
+      inOrder(now.elements);
+      const top = now.elements.slice(-2);
+      expect(top[0]).toMatchObject({ type: "freedraw", isDeleted: false });
+      expect(top[1]).toMatchObject({ id: agentShape, isDeleted: false });
+      for (const copy of [chat, pane])
+        expect((await copy.shows()).elements.map(({ id }) => id)).toEqual(
+          now.elements.map(({ id }) => id),
+        );
+    };
+    // The first save of an old drawing clashes anyway, because it notes how all texts are laid out.
+    await chat.setAppState({ selectedElementIds: { store: true } });
+    await chat.press("ArrowDown");
+    await expect.poll(async () => (await stored()).value.laidOut).toBeTruthy();
+    await meanwhile("first", async () => {
+      await chat.setAppState({ selectedElementIds: { plain: true } });
+      await chat.press("Enter");
+      await page.keyboard.type("Note");
+      await page.keyboard.press("Escape");
+    });
+    expect((await order()).slice(8, 11)).toEqual(["plain", "Note", "request"]);
+    await meanwhile("second", async () => {
+      await chat.setAppState({ selectedElementIds: { request: true } });
+      await chat.press("ControlOrMeta+BracketLeft");
+    });
+    expect((await order()).slice(8, 11)).toEqual(["request", "plain", "Note"]);
+  } finally {
+    await cake.remove();
+  }
+});
+
+test("repeating a save that was stored without an answer changes no other shape", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const stored = () => savedFile(cake.cakeHome);
+  try {
+    const page = await openTwoCopies(cake);
+    await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+    const drawing = drawingWithPictures();
+    await cake.publish(await withSceneEdits(), { artifactState: drawing });
+    const chat = drawingCopy(page, chatCopy(page));
+    await expect(chat.canvas).toBeVisible();
+    await expect.poll(async () => (await chat.shows()).elements.length).toBe(10);
+    await settledDrawing(stored, chat);
+    // One shape is dropped from the list and one behind it moves, so all positions after it change.
+    const dropped = drawing.elements.filter(({ id }) => id !== "photo");
+    const next = {
+      ...drawing,
+      elements: dropped.map((item) => (item.id === "plain" ? { ...item, x: 900 } : item)),
+    };
+    await chat.frame.locator("body").evaluate(
+      async (_body, { before, after }) => {
+        const edits = Reflect.get(globalThis, "__sceneEdits");
+        const { update } = Reflect.get(globalThis, "cakeArtifact");
+        // Both are written for version 1. To Cake, the second follows the copy's own first one.
+        await Promise.all([
+          update(edits(before, after, false), 1),
+          update(edits(before, after, true), 1),
+        ]);
+      },
+      { before: drawing, after: next },
+    );
+    const { value } = await settledDrawing(stored, chat);
+    expect(value.elements.map(({ id, x }) => [id, x])).toEqual(
+      next.elements.map(({ id, x }) => [id, x]),
+    );
+  } finally {
+    await cake.remove();
+  }
+});
+
+/** Cake without a window, as a browser on another device uses it. It can stop at any moment. */
+async function serveCake(cakeHome: string) {
+  const reserved = createServer().listen(0, "127.0.0.1");
+  await once(reserved, "listening");
+  const { port } = reserved.address() as AddressInfo;
+  reserved.close();
+  await once(reserved, "close");
+  let server: ReturnType<typeof spawn> | undefined;
+  const start = async () => {
+    const child = spawn(process.execPath, [join(repositoryRoot, "out/server/main.mjs")], {
+      cwd: cakeHome,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cakeHome,
+        CAKE_HOME: cakeHome,
+        PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
+        PI_CODING_AGENT_SESSION_DIR: "",
+        CAKE_SERVER_ENABLED: "true",
+        CAKE_SERVER_BROWSER_ENABLED: "true",
+        CAKE_SERVER_PORT: String(port),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    server = child;
+    let output = "";
+    await new Promise<void>((ready, failed) => {
+      const note = (chunk: Buffer) => {
+        output += String(chunk);
+        if (output.includes("Cake browser chat at")) ready();
+      };
+      child.stdout.on("data", note);
+      child.stderr.on("data", note);
+      child.once("exit", () => failed(new Error(output)));
+    });
+  };
+  const kill = async () => {
+    if (!server || server.exitCode !== null || server.signalCode !== null) return;
+    const exited = once(server, "exit");
+    server.kill("SIGKILL");
+    await exited;
+  };
+  await start();
+  return { url: `http://127.0.0.1:${port}`, start, kill };
+}
+
+for (const { name, isStored, long } of [
+  { name: "was stored", isStored: true, long: false },
+  { name: "was not stored", isStored: false, long: false },
+  { name: "was not stored, and Cake stays away for long", isStored: false, long: true },
+])
+  test(`an open copy goes on after a restart during a save that ${name}`, async () => {
+    test.setTimeout(240_000);
+    const cake = await startCake();
+    const stored = () => savedFile(cake.cakeHome);
+    const strokes = async () =>
+      (await stored()).value.elements.filter(({ type }) => type === "freedraw").length;
+    const browser = await chromium.launch({ channel: "chromium-headless-shell" });
+    let server: Awaited<ReturnType<typeof serveCake>> | undefined;
+    try {
+      await cake.open();
+      await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+      await cake.publish(await controlledTemplate(), { artifactState: drawingWithPictures() });
+      await cake.close();
+      server = await serveCake(cake.cakeHome);
+      const { kill, start } = server;
+
+      const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+      const frames = rpcFrames();
+      let interrupt: "save" | "answer" | undefined;
+      const interrupted = Promise.withResolvers<void>();
+      const stop = () => {
+        interrupt = undefined;
+        void kill().then(interrupted.resolve, interrupted.reject);
+      };
+      await page.routeWebSocket("**/rpc", (socket) => {
+        const { fromPage, fromServer } = frames.connection();
+        const upstream = socket.connectToServer();
+        let saving: string | undefined;
+        socket.onMessage((message) => {
+          const save = fromPage(message).find(({ tag }) => tag === "artifacts.stateUpdate");
+          if (save && interrupt === "save") return stop();
+          if (save) saving = String(save.id);
+          upstream.send(message);
+        });
+        upstream.onMessage((message) => {
+          const answered = fromServer(message).some(
+            ({ _tag, requestId }) => _tag === "Exit" && String(requestId) === saving,
+          );
+          if (answered && interrupt === "answer") return stop();
+          socket.send(message);
+        });
+      });
+      await page.goto(server.url);
+      await page.getByRole("button", { name: "Cake Chat", exact: true }).click();
+      const copy = drawingCopy(page, chatCopy(page));
+      await expect(copy.canvas).toBeVisible();
+      await expect.poll(async () => (await copy.shows()).elements.length).toBe(10);
+      await copy.draw("p", [0.3, 0.5], [0.4, 0.6]);
+      await expect.poll(strokes).toBe(1);
+      const before = await settledDrawing(stored, copy);
+
+      interrupt = isStored ? "answer" : "save";
+      await copy.draw("p", [0.5, 0.5], [0.6, 0.6]);
+      await interrupted.promise;
+      expect(await strokes()).toBe(isStored ? 2 : 1);
+      const retry = copy.frame.getByRole("button", { name: "Retry saving drawing" });
+      if (long) await expect(retry).toBeVisible({ timeout: 90_000 });
+      await start();
+      await copy.draw("p", [0.7, 0.5], [0.8, 0.6]);
+      await expect.poll(strokes, { timeout: 30_000 }).toBe(3);
+      const after = await settledDrawing(stored, copy);
+      await expect(retry).toHaveCount(0);
+      await expect(copy.frame.getByRole("alert")).toHaveCount(0);
+      expect(after.value.elements.slice(0, 11)).toEqual(before.value.elements);
+      expect(after.value.elements).toHaveLength(13);
+      expect(after.value.files).toEqual(before.value.files);
+    } finally {
+      await browser.close();
+      await server?.kill();
+      await cake.remove();
+    }
+  });

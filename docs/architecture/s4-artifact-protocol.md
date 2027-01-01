@@ -376,6 +376,7 @@ describes the widget's side. Cake knows nothing about what a widget does with th
 the `excalidraw` widget template in Cake's home folder (`~/.cake/widget-templates/excalidraw`), not of this repository.
 `tests/electron/drawing-template.smoke.spec.ts` tests that template with the real Excalidraw, and is skipped unless
 `CAKE_DRAWING_TEMPLATE` names a folder with it. Before you save a change of its saving or merging, run the spec on a copy.
+It needs `pnpm build:slim` and then `pnpm build:server`, for a Cake that restarts under an open browser page.
 `CAKE_EARLIER_DRAWING_TEMPLATE`, such as the folder of a version before 8, adds a view with the program that still saves
 the whole drawing.
 
