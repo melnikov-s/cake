@@ -14,6 +14,28 @@ A browser can have [no address for VS Code](../development/headless-backend.md#b
 There `vscode.open` shows the file in the read-only viewer at that line and returns
 `view: "file"`. `vscode.enter` and the selection writes fail and say why.
 
+## Links to files in a chat
+
+`prepareFileLocation` decides by the file's content, after following symlinks:
+
+| File                                                                      | On the computer that runs Cake                               | On another device                       |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------- |
+| Text and code                                                             | VS Code inside the workspace, otherwise the read-only viewer | the same, or the viewer without VS Code |
+| Image up to 8 MB                                                          | VS Code inside the workspace, otherwise Cake                 | the same                                |
+| Sound and video that browsers play                                        | Cake's player                                                | Cake's player                           |
+| Passive document, such as a PDF or `.docx`                                | its default app                                              | download                                |
+| Anything else, such as an app, script, installer, archive or unknown kind | Finder                                                       | download                                |
+| Folder outside the workspace                                              | Finder                                                       | Cake says where it is                   |
+
+Agents write links, so a click must never run something. `isPassiveDocument` lists the kinds that may open
+in another app, each with the content it must have. A file with an execute permission, or with its own
+"Always open with" app, is only shown in Finder. Add a kind only if its app runs nothing from the file.
+Only a click opens another app: agent navigation to such a file fails and says so.
+
+Media and downloads are streamed by range from `/linked-files/<token>`, or `cake-file:` in the desktop app.
+A token names one file that a link already resolved under the chat's access rules, and stops working when
+another file takes its place. The listener's sign-in covers this address too, also while a file streams.
+
 ## Source selections
 
 `vscode.selections.add` and `vscode.selections.set` both accept:

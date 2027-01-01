@@ -14,7 +14,7 @@ const imageMimeTypes = new Map([
   [".svg", "image/svg+xml"],
 ]);
 
-const maxImageBytes = 8 * 1_024 * 1_024;
+export const maxImageBytes = 8 * 1_024 * 1_024;
 
 export function isImagePath(path: string) {
   return imageMimeTypes.has(extname(path).toLowerCase());

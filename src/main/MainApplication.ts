@@ -13,6 +13,7 @@ import { Browser } from "../services/browser/Browser";
 import { ProjectAccess } from "../services/projects/ProjectAccess";
 import { VsCodeViews } from "../services/vscode/VsCodeViews";
 import { handleInlineWidgetScheme } from "../services/electron/inline-widget-protocol";
+import { handleLinkedFileScheme } from "../services/electron/linked-file-protocol";
 import { handleExtensionCompanionScheme } from "../services/electron/extension-companion-protocol";
 import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics";
 
@@ -43,6 +44,7 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
   initializeNativeProtocols = () => {
     handleInlineWidgetScheme();
     handleExtensionCompanionScheme();
+    handleLinkedFileScheme();
   },
   initializeDeveloperTools,
 }: MainApplicationOptions) {

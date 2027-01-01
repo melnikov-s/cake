@@ -4,8 +4,9 @@ import { formatSourceLocation } from "../../utils/source-location";
 import { ChatImage } from "./chat-image-blinders";
 import { FullscreenMessage } from "./fullscreen-message";
 import { FullscreenSurface } from "./fullscreen-surface";
+import { LinkedFileView } from "./linked-file-view";
 
-/** Uses Cake's existing transient text or image reader, never a persisted artifact or transcript. */
+/** Shows a linked file for as long as it is open, never as a persisted artifact or transcript. */
 export const FileLocationPreview = observer(function FileLocationPreview({
   store,
 }: {
@@ -13,6 +14,8 @@ export const FileLocationPreview = observer(function FileLocationPreview({
 }) {
   const preview = store.filePreview;
   if (!preview) return null;
+  if (preview.viewer === "media" || preview.viewer === "external")
+    return <LinkedFileView key={preview.token} store={store} preview={preview} />;
   const location = preview.location;
   if (preview.viewer === "image")
     return (

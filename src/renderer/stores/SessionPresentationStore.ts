@@ -10,10 +10,13 @@ import {
   sourceAttachmentFromEditorSelection,
 } from "../../utils/editor-selection";
 import { reviewThreadAnnotations } from "../lib/review-thread-annotations";
+import type { PreparedFileLocation } from "../../contracts/filesystem/file-location";
 import {
+  defaultAppFailureToast,
   isAbortError,
   openFileFailureToast,
   selectionHighlightWarningToast,
+  shownInFinderToast,
 } from "../lib/open-file-failure";
 import { ToastContext } from "./context/ToastContext";
 import type { StoreEvent } from "../events/StoreEvent";
@@ -51,14 +54,19 @@ export interface SessionPresentationStoreProps {
   projectSidebarWidth(): number;
 }
 
+type PreparedFile = Exclude<PreparedFileLocation, { viewer: "vscode" }>;
+export type UnshownFile = Extract<PreparedFile, { viewer: "external" }>;
+
+/** Only a click may open another app, so agents get this as the error of their navigation. */
+class NotShownInCake extends Error {
+  constructor(readonly file: UnshownFile) {
+    super("Cake can't show this file. The user can open it by clicking a link to it in the chat.");
+  }
+}
+
 /** Coordinates Agent, embedded VS Code, and browser presentation for the active session. */
 export class SessionPresentationStore extends Store<SessionPresentationStoreProps> {
-  filePreview:
-    | ((
-        | { viewer: "text"; path: string; content: string }
-        | { viewer: "image"; path: string; data: string; mimeType: string }
-      ) & { location: EditorLocation })
-    | undefined;
+  filePreview: (PreparedFile & { location: EditorLocation }) | undefined;
 
   /** Bottom edge of the open menu of the Code or Browser pane's header, which floats over it. */
   headerMenuBottom = 0;
@@ -69,6 +77,43 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
 
   closeFilePreview() {
     this.filePreview = undefined;
+  }
+
+  private get linkedFiles() {
+    return ClientContext.consume(this)!.linkedFiles;
+  }
+  get linkedFilesAreLocal() {
+    return this.linkedFiles.local;
+  }
+  linkedFileAddress(token: string) {
+    return this.linkedFiles.address(token);
+  }
+
+  async openInDefaultApp(file: Pick<UnshownFile, "path" | "token" | "folder">) {
+    const toasts = ToastContext.consume(this);
+    try {
+      const shownIn = await this.linkedFiles.open(file.token, { signal: this.signal });
+      if (shownIn === "finder") toasts?.show(shownInFinderToast(file.path, file.folder));
+    } catch (error) {
+      if (this.signal.aborted) return;
+      toasts?.show(defaultAppFailureToast(file.path, error, () => this.showInFinder(file)));
+    }
+  }
+
+  async showInFinder({ path, token }: Pick<UnshownFile, "path" | "token">) {
+    try {
+      await this.linkedFiles.showInFinder(token, { signal: this.signal });
+    } catch (error) {
+      if (!this.signal.aborted) ToastContext.consume(this)?.show(openFileFailureToast(path, error));
+    }
+  }
+
+  async downloadLinkedFile({ path, token }: Pick<UnshownFile, "path" | "token">) {
+    try {
+      await this.linkedFiles.download(token, { signal: this.signal });
+    } catch (error) {
+      if (!this.signal.aborted) ToastContext.consume(this)?.show(openFileFailureToast(path, error));
+    }
   }
 
   /** Without it, nothing may offer VS Code, and files open in the read-only viewer. */
@@ -252,11 +297,27 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
       if (warning) ToastContext.consume(this)?.show(selectionHighlightWarningToast(warning));
     } catch (error) {
       if (this.signal.aborted || isAbortError(error)) return;
+      if (error instanceof NotShownInCake) {
+        // Another device shows what it can do, and nothing opens unseen on the computer.
+        if (!this.linkedFilesAreLocal) this.showFilePreview({ ...error.file, location });
+        else {
+          void this.browserStore.restore();
+          await this.openInDefaultApp(error.file);
+        }
+        return;
+      }
       // A failed editor launch already shows its own error card with recovery actions.
       const editor = this.embeddedEditorStore;
       if (editor.visible && editor.error) return;
       ToastContext.consume(this)?.show(openFileFailureToast(location.path, error));
     }
+  }
+
+  private showFilePreview(preview: NonNullable<SessionPresentationStore["filePreview"]>) {
+    this.embeddedEditorStore.suspend();
+    this.browserStore.suspend();
+    this.session?.showPresentation("normal");
+    this.filePreview = preview;
   }
 
   /** Tool navigation uses the VS Code server's workspace path policy. Only a window without VS Code
@@ -303,11 +364,9 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
         this.props.activeSessionResolved()
       )
         throw new Error("The active file context changed before navigation completed");
+      if (prepared.viewer === "external") throw new NotShownInCake(prepared);
       if (prepared.viewer !== "vscode") {
-        this.embeddedEditorStore.suspend();
-        this.browserStore.suspend();
-        session.showPresentation("normal");
-        this.filePreview = { ...prepared, location };
+        this.showFilePreview({ ...prepared, location });
         return {
           outcome: { view: "file" as const, fallback: "external-file" as const },
           locations: [],

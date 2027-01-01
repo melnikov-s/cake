@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { get as httpGet, request as httpRequest, type IncomingHttpHeaders } from "node:http";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -22,6 +22,7 @@ import type { Attachment } from "../../src/contracts/conversations/session-contr
 import { connectClient, rawClient } from "./fixtures/network-client";
 import { servedFrom } from "./fixtures/https-proxy";
 import { cakeBuildId } from "../../src/ipc/protocol/BackendConnectionRpc";
+import { BackendRpc } from "../../src/ipc/protocol/BackendRpc";
 import { generateReviewedWidget } from "../../src/domain/widgets/widgetGenerationReview";
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
 import { RemoteRenderedWidgetCaptureLive } from "../../src/services/widgets/RemoteRenderedWidgetCaptureLive";
@@ -577,6 +578,94 @@ it.live(
             }),
           );
           expect(escape._tag).toBe("Failure");
+        }).pipe(Effect.scoped),
+      (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
+    ),
+);
+
+it.live(
+  "a connected device streams and downloads linked files, under the chat's own access rules",
+  () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "cake-linked-files-"))),
+      (root) =>
+        Effect.gen(function* () {
+          const workspace = join(root, "project");
+          yield* Effect.promise(() => mkdir(workspace));
+          const movie = Buffer.concat([
+            Buffer.from([0, 0, 0, 24]),
+            Buffer.from("ftypisom\0\0\0\0"),
+            Buffer.alloc(5_000_000, 7),
+          ]);
+          const executable = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]);
+          yield* Effect.promise(async () => {
+            await writeFile(join(root, "movie.mp4"), movie);
+            await writeFile(join(root, "tööl (1)"), executable, { mode: 0o755 });
+            await symlink(join(root, "tööl (1)"), join(root, "report.pdf"));
+            await writeFile(join(root, "private.pdf"), "%PDF-1.7");
+            await chmod(join(root, "private.pdf"), 0o000);
+          });
+          const { backend, url } = yield* start();
+          yield* Context.get(backend.context, ProjectAccess).allow(workspace);
+          const { client } = yield* connectClient(url);
+          const link = (path: string, originatingDirectory = workspace) =>
+            client["filesystem.prepare-file-location"]({
+              originatingDirectory,
+              location: { kind: "working-directory", path },
+            });
+          const get = (path: string, init?: RequestInit) =>
+            Effect.promise(async () => {
+              const response = await fetch(new URL(path, url.replace("ws:", "http:")), init);
+              return { response, body: Buffer.from(await response.arrayBuffer()) };
+            });
+
+          const playable = yield* link("../movie.mp4");
+          assert.ok(playable.viewer === "media");
+          const address = `/linked-files/${playable.token}`;
+          const whole = yield* get(address);
+          expect(whole.response.status).toBe(200);
+          expect(whole.response.headers.get("content-type")).toBe("video/mp4");
+          expect(whole.response.headers.get("accept-ranges")).toBe("bytes");
+          expect(whole.body.equals(movie)).toBe(true);
+          const seek = yield* get(address, { headers: { Range: "bytes=4000000-4000009" } });
+          expect(seek.response.status).toBe(206);
+          expect(seek.response.headers.get("content-range")).toBe(
+            `bytes 4000000-4000009/${movie.length}`,
+          );
+          expect(seek.body).toHaveLength(10);
+          const head = yield* get(address, { method: "HEAD" });
+          expect(head.response.headers.get("content-length")).toBe(String(movie.length));
+          expect((yield* get(address, { method: "POST" })).response.status).toBe(405);
+          expect(
+            (yield* get(address, { headers: { Origin: "https://other.example" } })).response.status,
+          ).toBe(403);
+
+          // A program is only ever a download, whatever its link is called.
+          const program = yield* link("../report.pdf");
+          assert.ok(program.viewer === "external");
+          const saved = yield* get(`/linked-files/${program.token}?download`);
+          expect(saved.response.headers.get("content-type")).toBe("application/octet-stream");
+          expect(saved.response.headers.get("content-disposition")).toBe(
+            "attachment; filename*=UTF-8''t%C3%B6%C3%B6l%20%281%29",
+          );
+          expect(saved.body.equals(executable)).toBe(true);
+          // Nothing on this connection opens an app or Finder on the computer.
+          expect(
+            [...BackendRpc.requests.keys()].filter((name) => /^electron\./.test(name)),
+          ).toEqual([]);
+
+          for (const [path, origin] of [
+            ["../missing.mp4", workspace],
+            ["../private.pdf", workspace],
+            ["movie.mp4", root],
+          ] as const)
+            expect((yield* Effect.result(link(path, origin)))._tag, path).toBe("Failure");
+          for (const unknown of [
+            `/linked-files/${"0".repeat(64)}`,
+            `/linked-files/${encodeURIComponent(join(root, "movie.mp4"))}`,
+            `${address}/../movie.mp4`,
+          ])
+            expect((yield* get(unknown)).response.status).toBe(404);
         }).pipe(Effect.scoped),
       (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
     ),

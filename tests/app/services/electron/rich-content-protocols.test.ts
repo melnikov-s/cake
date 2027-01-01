@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 describe("desktop rich-content adapters", () => {
-  it("registers both schemes in one call so Electron preserves widget fetch privileges", () => {
+  it("registers all schemes in one call so Electron preserves widget fetch privileges", () => {
     registerRichContentSchemes();
     expect(native.registerSchemesAsPrivileged.mock.calls).toEqual([
       [
@@ -48,6 +48,10 @@ describe("desktop rich-content adapters", () => {
           {
             scheme: "cake-extension",
             privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+          },
+          {
+            scheme: "cake-file",
+            privileges: { standard: true, secure: true, stream: true },
           },
         ],
       ],

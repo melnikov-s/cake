@@ -121,6 +121,7 @@ export function makeRemoteAccess(options: RemoteAccessOptions) {
       return false;
     },
     authorizeUpgrade: sessions.authorizeUpgrade,
+    signedIn: sessions.signedIn,
     activeOn: sessions.activeOn,
     signOut: sessions.signOut,
     browsers: sessions.browsers,

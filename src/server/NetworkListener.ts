@@ -13,6 +13,9 @@ import {
 } from "effect";
 import { RpcSerialization } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
+import { Readable } from "node:stream";
+import type { ReadableStream } from "node:stream/web";
+import { pipeline } from "node:stream/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
   browserAssetAt,
@@ -32,6 +35,8 @@ import { extensionCompanionModuleSource } from "../services/pi/runtime/extension
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
 import { editorOriginMeta, editorPortMeta } from "../contracts/vscode/editor-page";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
+import { linkedFilesPath } from "../contracts/filesystem/linked-file-address";
+import { serveLinkedFile } from "../services/filesystem/linked-files";
 import { httpsHosts, isPublicRequest, type ProxyExpectations } from "./publicRequests";
 import { connectionDeadlines, limitWaitingConnections } from "./waitingConnections";
 import { editorProxyTarget, proxyEditorHttp, proxyEditorSocket } from "./editorProxy";
@@ -149,6 +154,28 @@ function sendAsset(request: IncomingMessage, response: ServerResponse, asset: Br
     },
     () => response.destroy(),
   );
+}
+
+/** Streams a file that a link already opened. It ends when the browser's sign-in does. */
+async function sendLinkedFile(
+  request: IncomingMessage,
+  response: ServerResponse,
+  allowed: () => boolean,
+) {
+  const { status, headers, body } = await serveLinkedFile(
+    request.url ?? "",
+    { method: request.method, range: request.headers.range },
+    allowed,
+  );
+  response.writeHead(status, headers);
+  if (!body) {
+    response.end();
+    return;
+  }
+  // SAFETY: both types describe Node's one web stream; the cast only joins duplicate lib definitions.
+  const source = Readable.fromWeb(body as ReadableStream);
+  // Players drop a stream whenever they seek.
+  await pipeline(source, response).catch(() => response.destroy());
 }
 
 /** Explicitly invoked by a host, never on import. Owns sockets/requests only.
@@ -338,6 +365,14 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
       if (request.method !== "GET" && request.method !== "HEAD") {
         response.writeHead(405, { Allow: "GET, HEAD" });
         response.end();
+        return;
+      }
+      if (request.url?.startsWith(linkedFilesPath)) {
+        void sendLinkedFile(
+          request,
+          response,
+          () => !authentication || authentication.signedIn(request),
+        );
         return;
       }
       // Exact, capability-addressed in-memory publications only. Never proxy a path or

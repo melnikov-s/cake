@@ -1,11 +1,13 @@
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { constants, type BigIntStats } from "node:fs";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   PrepareFileLocation,
   PreparedFileLocation,
 } from "../../contracts/filesystem/file-location";
-import { isImagePath, readLocalImage } from "./local-image";
+import { editorShows, FILE_HEAD_BYTES, playableMedia } from "./file-kinds";
+import { publishLinkedFile } from "./linked-files";
+import { isImagePath, maxImageBytes, readLocalImage } from "./local-image";
 import { expandHomePath } from "./local-path";
 import { resolveSourceTarget } from "../vscode/source-path-policy";
 
@@ -57,7 +59,99 @@ async function resolveExistingPath(path: string, directories: ReadonlyArray<stri
   );
 }
 
-/** Classify before starting VS Code; files outside the workspace open in Cake's read-only image or text viewer. */
+const openForReading = (path: string) =>
+  open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+
+/** Up to `length` bytes from the start. */
+async function readStart(handle: FileHandle, length: number, signal?: AbortSignal) {
+  const bytes = Buffer.alloc(length);
+  let total = 0;
+  while (total < length) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(bytes, total, length - total, total);
+    if (bytesRead === 0) break;
+    total += bytesRead;
+  }
+  return bytes.subarray(0, total);
+}
+
+const maxTextBytes = 2_000_000;
+
+function decodeText(data: Buffer): string | undefined {
+  if (data.length > maxTextBytes || data.includes(0) || data.toString("latin1", 0, 5) === "%PDF-")
+    return undefined;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Sound and video play in Cake. Their content is streamed, so any size works. */
+function playable(target: string, head: Buffer, metadata: BigIntStats) {
+  const media = playableMedia(target, head);
+  return (
+    media && {
+      viewer: "media" as const,
+      path: target,
+      token: publishLinkedFile(target, metadata, media.mimeType),
+      mediaType: media.mediaType,
+      byteSize: Number(metadata.size),
+    }
+  );
+}
+
+/** The desktop opens it in its default app or Finder. Other devices can download it. */
+const external = (target: string, metadata: BigIntStats) => ({
+  viewer: "external" as const,
+  path: target,
+  token: publishLinkedFile(target, metadata),
+  folder: metadata.isDirectory(),
+  byteSize: Number(metadata.size),
+});
+
+/** A file of the editor's workspace that the editor can't show, or that Cake plays. */
+async function notForEditor(target: string, signal?: AbortSignal) {
+  if (isImagePath(target)) return undefined;
+  const handle = await openForReading(target);
+  try {
+    const metadata = await handle.stat({ bigint: true });
+    if (!metadata.isFile()) return undefined;
+    const head = await readStart(handle, FILE_HEAD_BYTES, signal);
+    return (
+      playable(target, head, metadata) ??
+      (editorShows(target, head) ? undefined : external(target, metadata))
+    );
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The content decides, read from the same handle that the file's token is bound to. */
+async function prepareOutsideEditor(
+  target: string,
+  signal?: AbortSignal,
+): Promise<PreparedFileLocation> {
+  const handle = await openForReading(target);
+  try {
+    const metadata = await handle.stat({ bigint: true });
+    if (metadata.isDirectory()) return external(target, metadata);
+    if (!metadata.isFile()) throw new Error("This is not a file or folder");
+    if (isImagePath(target) && metadata.size <= maxImageBytes)
+      return { viewer: "image", path: target, ...(await readLocalImage(target)) };
+    const media = playable(target, await readStart(handle, FILE_HEAD_BYTES, signal), metadata);
+    if (media) return media;
+    const content = decodeText(await readStart(handle, maxTextBytes + 1, signal));
+    signal?.throwIfAborted();
+    return content === undefined
+      ? external(target, metadata)
+      : { viewer: "text", path: target, content };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Classify before starting VS Code; everything it does not show opens in Cake or outside it. */
 export async function prepareFileLocation(
   request: PrepareFileLocation & {
     /** Where the linking agent's commands ran, tried before the origin for relative paths. */
@@ -90,43 +184,19 @@ export async function prepareFileLocation(
     }
     throw cause;
   });
-  if (workspace && containsFile(workspace, target)) {
-    return {
-      viewer: "vscode",
-      location: {
-        ...request.location,
-        path: relative(workspace, target).split(sep).join("/"),
-        kind: "working-directory",
-      },
-    };
-  }
-  if (isImagePath(target))
-    return { viewer: "image", path: target, ...(await readLocalImage(target)) };
-  // Bounded read from the opened handle; directories, devices, binary and invalid UTF-8 are not text.
-  const handle = await open(
-    target,
-    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
-  );
-  try {
-    const metadata = await handle.stat();
-    if (!metadata.isFile()) throw new Error("The text viewer requires a regular file");
-    if (metadata.size > 2_000_000) throw new Error("File is too large to display");
+  if (!workspace || !containsFile(workspace, target)) return prepareOutsideEditor(target, signal);
+  if (request.location.view !== "changes") {
+    // VS Code itself reports a file that can't be read.
+    const prepared = await notForEditor(target, signal).catch(() => undefined);
     signal?.throwIfAborted();
-    const bytes = Buffer.alloc(2_000_001);
-    let total = 0;
-    while (total < bytes.length) {
-      signal?.throwIfAborted();
-      const { bytesRead } = await handle.read(bytes, total, bytes.length - total, total);
-      if (bytesRead === 0) break;
-      total += bytesRead;
-    }
-    if (total > 2_000_000) throw new Error("File is too large to display");
-    const data = bytes.subarray(0, total);
-    if (data.includes(0)) throw new Error("Binary files are not supported by the text viewer");
-    const content = new TextDecoder("utf-8", { fatal: true }).decode(data);
-    signal?.throwIfAborted();
-    return { viewer: "text", path: target, content };
-  } finally {
-    await handle.close();
+    if (prepared) return prepared;
   }
+  return {
+    viewer: "vscode",
+    location: {
+      ...request.location,
+      path: relative(workspace, target).split(sep).join("/"),
+      kind: "working-directory",
+    },
+  };
 }

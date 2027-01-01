@@ -65,7 +65,7 @@ export const makeRemoteMainLive = (
     ...options,
     preloadPath: join(import.meta.dirname, "../preload/preload.cjs"),
     rendererPath: join(import.meta.dirname, "../renderer/index.html"),
-    remote: true,
+    remote: host.url,
   }).pipe(Layer.provide(Clients));
   const BrowserHost = makeBrowserLive(true).pipe(Layer.provide(Layer.merge(Clients, Native)));
   const PreviewTunnels = makeNativePreviewTunnelsLive(host.url).pipe(

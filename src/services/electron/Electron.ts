@@ -97,6 +97,11 @@ export interface ElectronService {
     connectionId: number,
     request: Payload<"open-external-url">,
   ) => Effect.Effect<Success<"open-external-url">, ElectronError>;
+  /** Takes only tokens of links that were resolved under the chat's file access rules. */
+  readonly openLinkedFile: (
+    connectionId: number,
+    request: Payload<"open-linked-file">,
+  ) => Effect.Effect<Success<"open-linked-file">, ElectronError>;
   readonly showNotification: (
     connectionId: number,
     request: Payload<"show-notification">,

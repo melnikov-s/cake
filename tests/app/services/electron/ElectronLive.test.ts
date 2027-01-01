@@ -1174,12 +1174,41 @@ describe("ElectronLive client state", () => {
       }),
   );
 
+  it.effect("a desktop that shows another computer's Cake opens none of its files here", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(
+        makeElectronLive({ ...options, remote: "wss://cake.example/rpc" }).pipe(
+          Layer.provideMerge(Clients),
+        ),
+      );
+      const connectionId = Context.get(context, ClientConnections).desktop(42);
+      const downloadURL = vi.fn<(url: string) => void>();
+      native.fromId.mockReturnValue({ id: 42, isDestroyed: () => false, downloadURL });
+      const electron = Context.get(context, Electron);
+      const token = "a".repeat(64);
+      for (const action of ["open", "show-in-finder"] as const) {
+        const refused = yield* electron
+          .openLinkedFile(connectionId, { token, action })
+          .pipe(Effect.flip);
+        expect(refused.message).toBe("This file is on another computer");
+      }
+      expect(yield* electron.openLinkedFile(connectionId, { token, action: "download" })).toEqual({
+        shownIn: "download",
+      });
+      expect(downloadURL).toHaveBeenCalledExactlyOnceWith(
+        `https://cake.example/linked-files/${token}?download`,
+      );
+    }),
+  );
+
   it.effect("the Cake menu offers what the left bar does, in the usual macOS order", () =>
     Effect.gen(function* () {
-      const cakeMenu = Effect.fnUntraced(function* (remote: boolean) {
+      const cakeMenu = Effect.fnUntraced(function* (remote?: string) {
         native.destroyed = false;
         const context = yield* Layer.build(
-          makeElectronLive({ ...options, remote }).pipe(Layer.provideMerge(Clients)),
+          makeElectronLive({ ...options, ...(remote ? { remote } : null) }).pipe(
+            Layer.provideMerge(Clients),
+          ),
         );
         const electron = Context.get(context, Electron);
         yield* electron.start(windowLifecycle);
@@ -1191,7 +1220,7 @@ describe("ElectronLive client state", () => {
         ]);
         return items.map((item) => item.label ?? item.role ?? "-");
       });
-      const local = yield* cakeMenu(false);
+      const local = yield* cakeMenu();
       expect(local).toEqual([
         "About Cake",
         "Check for Updates…",
@@ -1213,7 +1242,9 @@ describe("ElectronLive client state", () => {
         "quit",
       ]);
       // Another computer's Cake cannot be shared from here, and the left bar has no such button.
-      expect(yield* cakeMenu(true)).toEqual(local.filter((label) => label !== "Browser sharing"));
+      expect(yield* cakeMenu("ws://cake.example:4317/rpc")).toEqual(
+        local.filter((label) => label !== "Browser sharing"),
+      );
     }),
   );
 

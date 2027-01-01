@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile, rm } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { createHash } from "node:crypto";
@@ -13,6 +14,7 @@ import {
 import { BackendRpc } from "../../src/ipc/protocol/BackendRpc";
 import { CakeRpc } from "../../src/ipc/protocol/CakeRpc";
 import { DesktopSharing } from "../../src/services/electron/DesktopSharing";
+import { publishLinkedFile } from "../../src/services/filesystem/linked-files";
 import { iPhone, mac, signedInSharing } from "./fixtures/signed-in-sharing";
 import { makeSoftwarePasskey, type SoftwarePasskey } from "./fixtures/software-passkey";
 
@@ -592,5 +594,42 @@ it.live("asks for settings that an address with sign-in can work with", () =>
     expect(yield* refusal({ ...local, enabled: true })).toMatch(/internet address/);
     yield* sharing.configure({ ...f.input, publicOrigin: "https://192.168.1.10" });
     expect((yield* sharing.startPasskeySetup().pipe(Effect.flip)).message).toMatch(/name/);
+  }),
+);
+
+it.live("a linked file streams only to a signed-in browser, and until it signs out", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const { sharing } = yield* f.start();
+    yield* sharing.configure(f.input);
+    const { device } = yield* f.addDevice(sharing);
+    const path = join(f.userData, "clip.mp4");
+    yield* Effect.promise(() => writeFile(path, Buffer.alloc(40_000_000, 97)));
+    const metadata = yield* Effect.promise(() => stat(path, { bigint: true }));
+    const address = `/linked-files/${publishLinkedFile(path, metadata, "video/mp4")}`;
+    expect((yield* f.send(address)).status).toBe(401);
+    const received = yield* Effect.promise(async () => {
+      const response = await new Promise<IncomingMessage>((resolve, reject) =>
+        httpRequest(
+          {
+            hostname: "127.0.0.1",
+            port: f.input.port,
+            path: address,
+            headers: { Host: new URL(origin).host, Cookie: device.session() },
+          },
+          resolve,
+        )
+          .once("error", reject)
+          .end(),
+      );
+      expect(response.statusCode).toBe(200);
+      await Effect.runPromise(sharing.signOut({ stopNewSignIns: false }));
+      let bytes = 0;
+      response.on("data", (data: Buffer) => (bytes += data.length));
+      await new Promise((resolve) => response.once("close", resolve).once("error", resolve));
+      return bytes;
+    });
+    expect(received).toBeLessThan(40_000_000);
+    expect((yield* device.send(address)).status).toBe(401);
   }),
 );

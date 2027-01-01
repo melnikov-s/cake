@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -194,7 +194,7 @@ describe("file location routing", () => {
   );
 
   it.effect(
-    "opens text files anywhere on the host but rejects unavailable, non-text and oversized targets",
+    "opens text files anywhere on the host, hands over what Cake can't show and rejects unavailable targets",
     () =>
       withFiles((root) =>
         Effect.gen(function* () {
@@ -238,22 +238,19 @@ describe("file location routing", () => {
               location: { kind: "working-directory", path: "inside.png" },
             }),
           ).toMatchObject({ viewer: "vscode", location: { path: "inside.png" } });
-          for (const path of [
-            "../allowed/missing",
-            "../allowed/binary",
-            "../allowed/invalid",
-            "../allowed/large",
-            "../allowed",
-          ]) {
-            const result = yield* Effect.result(
-              files.prepareFileLocation(1, {
-                workspacePath: project,
-                originatingDirectory: project,
-                location: { kind: "working-directory", path },
-              }),
-            );
-            expect(result._tag).toBe("Failure");
-          }
+          const link = (path: string) =>
+            files.prepareFileLocation(1, {
+              workspacePath: project,
+              originatingDirectory: project,
+              location: { kind: "working-directory", path },
+            });
+          for (const path of ["../allowed/binary", "../allowed/invalid", "../allowed/large"])
+            expect(yield* link(path), path).toMatchObject({ viewer: "external", folder: false });
+          expect(yield* link("../allowed")).toMatchObject({ viewer: "external", folder: true });
+          yield* Effect.promise(() => writeFile(join(external, "private"), "secret"));
+          yield* Effect.promise(() => chmod(join(external, "private"), 0o000));
+          for (const path of ["../allowed/missing", "../allowed/private"])
+            expect((yield* Effect.result(link(path)))._tag, path).toBe("Failure");
           for (const request of [
             { workspacePath: root, originatingDirectory: project },
             { workspacePath: project, originatingDirectory: root },
@@ -287,6 +284,96 @@ describe("file location routing", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("plays media by its content and leaves VS Code what it can show", () =>
+    withFiles((root) =>
+      Effect.gen(function* () {
+        const project = join(root, "project");
+        yield* Effect.promise(() => mkdir(project));
+        const box = (brand: string) =>
+          Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from(`ftyp${brand}\0\0\0\0`)]);
+        const wav = Buffer.from("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0", "latin1");
+        const webm = Buffer.from("\x1a\x45\xdf\xa3\x01\0\0\0\x42\x82\x84webm", "latin1");
+        const matroska = Buffer.from("\x1a\x45\xdf\xa3\x01\0\x42\x82\x88matroska", "latin1");
+        const mp3 = Buffer.from([0xff, 0xfb, 0x90, 0, 0, 0]);
+        const contents: Record<string, Buffer | string> = {
+          "before.wav": wav,
+          "no-extension": wav,
+          "song.mp3": mp3,
+          "song.m4a": box("M4A "),
+          "clip.mp4": box("isom"),
+          "clip.mov": box("qt  "),
+          "clip.webm": webm,
+          "clip.mkv": matroska,
+          "photo.heic": box("heic"),
+          "not-a-song.bin": mp3,
+          "paper.pdf": "%PDF-1.7\nplain text",
+          "ID3.md": "ID3 tags explained",
+          "notes.txt": "notes",
+          "icon.ico": Buffer.from([0, 0, 1, 0]),
+          "utf16.txt": Buffer.from("\ufeffhi", "utf16le"),
+        };
+        for (const directory of [root, project])
+          for (const [name, content] of Object.entries(contents))
+            yield* Effect.promise(() => writeFile(join(directory, name), content));
+        const files = yield* WorkspaceFiles;
+        const shown = Effect.fnUntraced(function* (directory: string, view?: "changes") {
+          const result: Record<string, string> = {};
+          for (const path of Object.keys(contents)) {
+            const prepared = yield* files.prepareFileLocation(1, {
+              workspacePath: project,
+              originatingDirectory: directory,
+              location: { kind: "working-directory", path, ...(view ? { view } : null) },
+            });
+            result[path] = prepared.viewer === "media" ? prepared.mediaType : prepared.viewer;
+          }
+          return result;
+        });
+        const media = {
+          "before.wav": "audio",
+          "no-extension": "audio",
+          "song.mp3": "audio",
+          "song.m4a": "audio",
+          "clip.mp4": "video",
+          "clip.mov": "video",
+          "clip.webm": "video",
+          "clip.mkv": "external",
+          "photo.heic": "external",
+          "not-a-song.bin": "external",
+          "paper.pdf": "external",
+        };
+        expect(yield* shown(root)).toEqual({
+          ...media,
+          "ID3.md": "text",
+          "notes.txt": "text",
+          "icon.ico": "external",
+          "utf16.txt": "external",
+        });
+        expect(yield* shown(project)).toEqual({
+          ...media,
+          "ID3.md": "vscode",
+          "notes.txt": "vscode",
+          "icon.ico": "vscode",
+          "utf16.txt": "vscode",
+        });
+        // A diff belongs to VS Code whatever the file is.
+        expect(new Set(Object.values(yield* shown(project, "changes")))).toEqual(
+          new Set(["vscode"]),
+        );
+      }).pipe(
+        Effect.provide(
+          makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
+            Layer.provide(
+              Layer.merge(
+                fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
+                fakeSavedImages(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 
   it.effect(

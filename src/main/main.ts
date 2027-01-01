@@ -21,6 +21,7 @@ import type { ResolveWidgetTemplate } from "../contracts/widgets/widget-template
 import { ClientEvents } from "../services/clients/ClientEvents";
 import { allowWindowStacks } from "../services/electron/cake-windows";
 import { handleInlineWidgetScheme } from "../services/electron/inline-widget-protocol";
+import { handleLinkedFileScheme } from "../services/electron/linked-file-protocol";
 import { registerRichContentSchemes } from "../services/electron/rich-content-protocols";
 import {
   publishInlineWidget,
@@ -193,6 +194,7 @@ function startMain() {
             allowWindowStacks();
             handleInlineWidgetScheme(endpoint);
             handleExtensionCompanionScheme(endpoint);
+            handleLinkedFileScheme(endpoint);
           },
         }),
       ),

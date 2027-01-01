@@ -560,7 +560,8 @@ port and origin into the page as `cake-editor-port` and `cake-editor-origin` tag
 Without an editor there is no **Code** tab, and no switcher if only **Chat** is left; the chat's
 title and buttons then take its row, on phones only when the screen is low. Chats saved
 in Code mode open in Chat. Files and changed files open in Cake's read-only viewer, without a
-diff, and the Toggle Changes shortcut shows Cake's own Changes panel.
+diff, and the Toggle Changes shortcut shows Cake's own Changes panel. Links to sound and video play in the
+browser, and [other files](../architecture/vscode-tools.md#links-to-files-in-a-chat) can be downloaded.
 
 VS Code must have a **different origin** from Cake, not `/editor/` on Cake's public
 hostname. Example: one TLS proxy serves `cake.example.com` and `editor.example.com`

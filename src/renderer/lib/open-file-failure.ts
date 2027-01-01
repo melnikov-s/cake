@@ -18,6 +18,29 @@ export function openFileFailureToast(path: string, error: unknown): ToastInput {
   };
 }
 
+/** Cake resolved the file, and its app did not open. */
+export function defaultAppFailureToast(
+  path: string,
+  error: unknown,
+  showInFinder: () => Promise<void>,
+): ToastInput {
+  return {
+    ...openFileFailureToast(path, error),
+    title: "No app opened this file",
+    action: { label: "Show in Finder", run: showInFinder },
+  };
+}
+
+export function shownInFinderToast(path: string, folder: boolean): ToastInput {
+  return {
+    title: "Shown in Finder",
+    message: folder
+      ? shortDisplayPath(path)
+      : `${shortDisplayPath(path)}. Cake opens only documents from a link, and this file could run something.`,
+    coalesceKey: `open-file:${path}`,
+  };
+}
+
 /** Highlight refresh is secondary to navigation: warn once, keep the selections. */
 export function selectionHighlightWarningToast(warning: string): ToastInput {
   return {

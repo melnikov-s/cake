@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { editorLocationSchema } from "../editor/editor-location";
+import { LinkedFileToken } from "./linked-file-address";
 
 export const PrepareFileLocation = Schema.Struct({
   workspacePath: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
@@ -23,6 +24,22 @@ export const PreparedFileLocation = Schema.Union([
     path: Schema.String,
     data: Schema.String.check(Schema.isMaxLength(11_184_812)),
     mimeType: Schema.String.check(Schema.isMaxLength(128)),
+  }),
+  /** Streamed from its token's address, never sent here. */
+  Schema.Struct({
+    viewer: Schema.Literal("media"),
+    path: Schema.String,
+    token: LinkedFileToken,
+    mediaType: Schema.Literals(["audio", "video"]),
+    byteSize: Schema.Number,
+  }),
+  /** Cake has no view for it. The device decides what it can do with the token. */
+  Schema.Struct({
+    viewer: Schema.Literal("external"),
+    path: Schema.String,
+    token: LinkedFileToken,
+    folder: Schema.Boolean,
+    byteSize: Schema.Number,
   }),
 ]);
 export type PreparedFileLocation = typeof PreparedFileLocation.Type;

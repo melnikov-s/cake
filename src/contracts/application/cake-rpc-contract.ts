@@ -17,6 +17,7 @@ import { WindowControlRequest } from "./window-control";
 import { Schema } from "effect";
 import { CakeMenuDestination } from "../desktop/cake-menu";
 import { browserCdpTimeoutSchema } from "../browser/browser-deadlines";
+import { LinkedFileToken } from "../filesystem/linked-file-address";
 import { PrepareFileLocation, PreparedFileLocation } from "../filesystem/file-location";
 import { piSettingsSchema } from "../conversations/session-contract";
 import { CleanedMessage, MessageCleanupInput } from "../conversations/message-cleanup";
@@ -559,6 +560,11 @@ export const cakeRpcPayloadSchemas = {
   "open-external-url": Schema.Struct({
     url: stringMax(8_192),
   }),
+  "open-linked-file": Schema.Struct({
+    token: LinkedFileToken,
+    /** `download` is for a desktop that shows another computer's Cake, the others are not. */
+    action: Schema.Literals(["open", "show-in-finder", "download"]),
+  }),
   "show-notification": Schema.Struct({
     title: bounded(1, 256),
     body: bounded(1, 2_000),
@@ -1074,6 +1080,7 @@ export const cakeRpcSuccessSchemas = {
   "respond-screen-capture-attachment": Schema.Struct({}),
   "choose-project": cakeRpcResultSchemas["project-chosen"],
   "open-external-url": cakeRpcResultSchemas["external-url-opened"],
+  "open-linked-file": Schema.Struct({ shownIn: Schema.Literals(["app", "finder", "download"]) }),
   "show-notification": cakeRpcResultSchemas["notification-shown"],
   "show-transcript-selection-context-menu":
     cakeRpcResultSchemas["transcript-selection-context-menu-closed"],

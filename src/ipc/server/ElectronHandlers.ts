@@ -66,6 +66,10 @@ export const electronHandlers = ElectronRpc.of({
     withConnection((connectionId) =>
       Effect.flatMap(Electron, (service) => service.openExternalUrl(connectionId, request)),
     ),
+  "electron.open-linked-file": (request) =>
+    withConnection((connectionId) =>
+      Effect.flatMap(Electron, (service) => service.openLinkedFile(connectionId, request)),
+    ),
   "electron.show-notification": (request) =>
     withConnection((connectionId) =>
       Effect.flatMap(Electron, (service) => service.showNotification(connectionId, request)),

@@ -42,6 +42,9 @@ import { type CakeMenuDestination, cakeMenuLabels } from "../../contracts/deskto
 import type { CakeEvent } from "../../contracts/application/cake-rpc-contract";
 import { ElectronError } from "../../contracts/desktop/electron-errors";
 import { makeElectronContextMenus } from "./ElectronContextMenus";
+import { openInDefaultApp, showInFinder } from "./linked-file-opening";
+import { linkedFileHost } from "./linked-file-protocol";
+import { linkedFileAddress } from "../../contracts/filesystem/linked-file-address";
 import { ClientConnections } from "../clients/ClientConnections";
 import { ActivityHistory } from "../storage/ActivityHistory";
 import { ClientEvents } from "../clients/ClientEvents";
@@ -59,8 +62,8 @@ export interface ElectronLiveOptions {
   readonly chatMenuIconPath: string;
   readonly preloadPath: string;
   readonly rendererPath: string;
-  /** This desktop shows the Cake of another computer, which it cannot share. */
-  readonly remote?: boolean;
+  /** Address of another computer's Cake that this desktop shows. It cannot share that Cake. */
+  readonly remote?: string;
 }
 
 const electronError = (cause: unknown) =>
@@ -927,6 +930,23 @@ const makeElectronService = (
         catch: electronError,
       });
     }),
+    openLinkedFile: Effect.fn("Electron.openLinkedFile")((connectionId, { token, action }) =>
+      Effect.tryPromise({
+        try: async () => {
+          const sender = requireRendererConnection(connectionId);
+          if (options.remote) {
+            // The path belongs to the other computer. Here it could name a different file.
+            if (action !== "download") throw new Error("This file is on another computer");
+            sender.downloadURL(linkedFileAddress(linkedFileHost(options.remote), token, true));
+            return { shownIn: "download" as const };
+          }
+          if (action === "open") return { shownIn: await openInDefaultApp(token) };
+          await showInFinder(token);
+          return { shownIn: "finder" as const };
+        },
+        catch: electronError,
+      }),
+    ),
     showNotification: Effect.fn("Electron.showNotification")(function* (connectionId, request) {
       yield* Effect.try({
         try: () => requireRendererConnection(connectionId),

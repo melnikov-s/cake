@@ -911,6 +911,19 @@ interface InlineWidgetCommands {
   ): Promise<CompiledInlineWidget>;
 }
 
+/** Files that `prepareFileLocation` found but did not send, by their token. */
+interface LinkedFileCommands {
+  /** Whether this window is on the computer that has the files. Only there can their apps open. */
+  readonly local: boolean;
+  /** Streams sound or video. */
+  address(token: string): string;
+  /** Opens a document in its default app. Anything that could run is shown in Finder instead. */
+  open(token: string, options?: ClientCommandOptions): Promise<"app" | "finder">;
+  showInFinder(token: string, options?: ClientCommandOptions): Promise<void>;
+  /** Saves a copy on a device that does not have the files. */
+  download(token: string, options?: ClientCommandOptions): Promise<void>;
+}
+
 /** Permanent renderer-facing Promise API grouped by semantic Cake capability. */
 export interface Client {
   /** On phones a relaunch can lose the entire tab, including its presentation snapshot. */
@@ -922,6 +935,7 @@ export interface Client {
     | undefined;
   /** Holds messages until Cake confirms them. Absent in a window on Cake's own computer. */
   readonly outbox?: MessageOutboxStore | undefined;
+  readonly linkedFiles: LinkedFileCommands;
   readonly dictation: CommandGroup<CakeIpcClientService["dictation"]>;
   readonly recordedDictation: CommandGroup<CakeIpcClientService["recordedDictation"]>;
   readonly speechOutput: SpeechOutputCommands;

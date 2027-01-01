@@ -29,6 +29,10 @@ import {
 import type { HostConnection } from "../stores/context/HostConnectionContext";
 import type { Runtime } from "../runtime";
 import { ClientError, type Client, type ClientCommandOptions } from "./Client";
+import {
+  linkedFileAddress,
+  linkedFileScheme,
+} from "../../contracts/filesystem/linked-file-address";
 import { DictationError } from "../../contracts/dictation/dictation-data";
 import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import type { Attachment } from "../../contracts/conversations/session-contract";
@@ -458,8 +462,40 @@ export function makeClient(
         ),
       );
   }
+  const linkedFile = (
+    token: string,
+    action: "open" | "show-in-finder" | "download",
+    options?: ClientCommandOptions,
+  ) =>
+    run(
+      "electron.open-linked-file",
+      withClient((client) => client.electron["open-linked-file"]({ token, action })),
+      options,
+    );
   return {
     outbox,
+    linkedFiles: {
+      local: host === undefined,
+      address: (token) =>
+        linkedFileAddress(host?.kind === "browser" ? "" : `${linkedFileScheme}://file`, token),
+      open: async (token, options) => {
+        const { shownIn } = await linkedFile(token, "open", options);
+        return shownIn === "finder" ? "finder" : "app";
+      },
+      showInFinder: async (token, options) => {
+        await linkedFile(token, "show-in-finder", options);
+      },
+      download: async (token, options) => {
+        if (host?.kind !== "browser") {
+          await linkedFile(token, "download", options);
+          return;
+        }
+        const anchor = document.createElement("a");
+        anchor.href = linkedFileAddress("", token, true);
+        anchor.download = "";
+        anchor.click();
+      },
+    },
     phoneDrafts: host?.kind === "browser" ? host.phoneDrafts : undefined,
     widgetDownloads: host?.kind === "browser" ? host.widgetDownloads : undefined,
     speechOutput: {

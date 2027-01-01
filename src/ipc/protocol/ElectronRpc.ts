@@ -23,6 +23,7 @@ type ElectronOperation = keyof Pick<
   | "respond-screen-capture-attachment"
   | "choose-project"
   | "open-external-url"
+  | "open-linked-file"
   | "show-notification"
   | "show-transcript-selection-context-menu"
   | "show-composer-context-menu"
@@ -55,6 +56,7 @@ export const ElectronRpc = RpcGroup.make(
   electronRpc("respond-screen-capture-attachment"),
   electronRpc("choose-project"),
   electronRpc("open-external-url"),
+  electronRpc("open-linked-file"),
   electronRpc("show-notification"),
   electronRpc("show-transcript-selection-context-menu"),
   electronRpc("show-composer-context-menu"),

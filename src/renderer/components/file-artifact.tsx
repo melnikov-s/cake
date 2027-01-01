@@ -1,6 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { ChatImage } from "./chat-image-blinders";
+import { FileCard, formatBytes } from "./file-card";
+import { MediaPlayer } from "./media-player";
 import { Button } from "@/components/ui/button";
 import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract";
 
@@ -23,7 +25,6 @@ export function FileArtifact({
     anchor.download = name;
     anchor.click();
   };
-  const metadata = `${mimeType}, ${formatBytes(byteSize)}`;
 
   if (mimeType === "text/markdown") return <Markdown>{new TextDecoder().decode(bytes)}</Markdown>;
   if (mimeType.startsWith("text/") || isTextualApplication(mimeType))
@@ -40,15 +41,12 @@ export function FileArtifact({
         alt={artifact.title ?? name}
       />
     );
-  if (mimeType.startsWith("audio/"))
-    return <audio className="w-full" src={url} title={artifact.title ?? name} controls />;
-  if (mimeType.startsWith("video/"))
+  if (mimeType.startsWith("audio/") || mimeType.startsWith("video/"))
     return (
-      <video
-        className="max-h-full w-full rounded-lg border border-border/65"
+      <MediaPlayer
+        mediaType={mimeType.startsWith("audio/") ? "audio" : "video"}
         src={url}
         title={artifact.title ?? name}
-        controls
       />
     );
   if (mimeType === "application/pdf")
@@ -62,15 +60,11 @@ export function FileArtifact({
     );
 
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-border/75 bg-card/50 p-6 text-center">
-      <div>
-        <p className="text-sm font-medium text-foreground">{name}</p>
-        <p className="mt-1 text-xs text-muted-foreground">{metadata}</p>
-      </div>
+    <FileCard name={name} detail={`${mimeType}, ${formatBytes(byteSize)}`}>
       <Button variant="outline" size="sm" onClick={download}>
         Download file
       </Button>
-    </div>
+    </FileCard>
   );
 }
 
@@ -86,10 +80,4 @@ function isTextualApplication(mimeType: string) {
     "application/yaml",
     "application/javascript",
   ].includes(mimeType);
-}
-
-function formatBytes(byteSize: number) {
-  if (byteSize < 1_024) return `${byteSize} B`;
-  if (byteSize < 1_048_576) return `${(byteSize / 1_024).toFixed(1)} KB`;
-  return `${(byteSize / 1_048_576).toFixed(1)} MB`;
 }
