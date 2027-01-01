@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { keepModelUnavailable } from "../../contracts/conversations/model-unavailable";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import { carryOperation } from "../../utils/promise-operation";
 
@@ -14,7 +15,11 @@ export const stoppedSubagentParent = () =>
   });
 
 export const sessionErrorValue = (operation: string) => (cause: unknown) =>
-  new SessionRuntimeError({ operation, message: messageOf(cause) });
+  new SessionRuntimeError({
+    operation,
+    message: messageOf(cause),
+    ...keepModelUnavailable(cause),
+  });
 
 /** Keeps the one failure that callers must recognize, whatever operation reports it. */
 export const sessionErrorFrom = (operation: string) => (cause: unknown) =>

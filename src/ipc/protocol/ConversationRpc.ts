@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
-  ConversationLifecycle,
+  ConversationLifecycleUpdate,
   ConversationUpdate,
   SessionChatConfiguration,
   SessionChatError,
@@ -26,7 +26,7 @@ const ConversationObservationTarget = Schema.TaggedUnion({
 export const ConversationRpc = RpcGroup.make(
   Rpc.make("conversations.observeLifecycle", {
     payload: ConversationObservationTarget,
-    success: ConversationLifecycle,
+    success: ConversationLifecycleUpdate,
     error: SessionChatError,
     stream: true,
   }),

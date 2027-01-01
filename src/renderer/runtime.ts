@@ -71,7 +71,7 @@ export const makeRuntime = (transport: ElectronRpcTransport) => {
     observe: <Value>(
       source: (client: CakeIpcClientService) => Stream.Stream<Value, unknown>,
       consume: (value: Value) => void,
-      options: StreamOptions,
+      options: StreamOptions<Value>,
     ) => observeStream(execute, source, consume, options),
     dispose: () => {
       closed = true;

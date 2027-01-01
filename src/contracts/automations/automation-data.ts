@@ -3,6 +3,7 @@ import { AgentListInput } from "../agent/agent-list-data";
 import { SessionChatConfiguration } from "../conversations/conversation-data";
 import { attachmentSchema } from "../conversations/session-contract";
 import { sharedRunField } from "../conversations/shared-run";
+import { modelUnavailableField } from "../conversations/model-unavailable";
 import { TriggerCause, TriggerCondition, TriggerState } from "../triggers/trigger-data";
 import { GitHubDeliveryId, GitHubReviewData, GitHubWebhookFilter } from "./github-webhooks";
 
@@ -263,4 +264,5 @@ export class AutomationError extends Schema.TaggedError<AutomationError>()("Auto
   code: Schema.Literals(["not-found", "invalid-configuration", "invalid-state", "unavailable"]),
   message: reason,
   ...sharedRunField,
+  ...modelUnavailableField,
 }) {}

@@ -422,6 +422,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
       });
       const reloadWorkingDirectory = Effect.fn("CakeSessionRuntimes.reloadWorkingDirectory")(
         function* (workingDirectory: string) {
+          registry.startMayDiffer();
           yield* reloadShared(
             "reloadWorkingDirectory",
             [...activeRuntimes].filter((shared) => shared.workingDirectory === workingDirectory),
@@ -429,6 +430,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         },
       );
       const reloadAll = Effect.fn("CakeSessionRuntimes.reloadAll")(function* () {
+        registry.startMayDiffer();
         yield* reloadShared("reloadAll", [...activeRuntimes]);
       });
       const reloadCakeChatContext = Effect.fn("CakeSessionRuntimes.reloadCakeChatContext")(
@@ -691,6 +693,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         currentTurnIds,
         executingTurnIds,
         turnSettlement,
+        startChanges: registry.startChanges,
         refreshModels: registry.refreshModels,
         reloadWorkingDirectory,
         reloadAll,

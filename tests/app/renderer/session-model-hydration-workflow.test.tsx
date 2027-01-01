@@ -85,9 +85,9 @@ function renderHydration() {
     user: userEvent.setup(),
     async publish(update: ConversationUpdate) {
       const snapshot =
-        update._tag !== "Event"
+        update._tag === "Preview" || update._tag === "Snapshot"
           ? update.snapshot
-          : update.event._tag === "SnapshotUpdated"
+          : update._tag === "Event" && update.event._tag === "SnapshotUpdated"
             ? update.event.snapshot
             : undefined;
       if (!snapshot) throw new Error("Expected hydration snapshot");

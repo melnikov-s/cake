@@ -12,6 +12,8 @@ import {
   Struct,
 } from "effect";
 import { keepSharedRun } from "../../contracts/conversations/shared-run";
+import { keepModelUnavailable } from "../../contracts/conversations/model-unavailable";
+import { openWhenModelAvailable } from "../conversations/openWhenModelAvailable";
 import { TaskInputReference } from "../../contracts/conversations/task-input";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import {
@@ -99,6 +101,7 @@ const asError = (operation: string) =>
           code: "unavailable",
           message: cause instanceof Error ? cause.message : String(cause),
           ...(cause instanceof Error ? keepSharedRun(cause) : null),
+          ...keepModelUnavailable(cause),
         }),
   );
 const archiveLocation = (run: AutomationRun) => ({
@@ -907,7 +910,15 @@ export const observeLifecycle = Effect.fn("Automations.observeLifecycle")(functi
     Stream.switchMap((resolved) =>
       resolved
         ? Stream.succeed(conversations.inactiveLifecycle(sessionId))
-        : Stream.unwrap(acquireSession(sessionId).pipe(Effect.map((handle) => handle.lifecycle))),
+        : openWhenModelAvailable(
+            sessionId,
+            Stream.unwrap(acquireSession(sessionId).pipe(Effect.map((handle) => handle.lifecycle))),
+            (message): conversations.ConversationLifecycleUpdate => ({
+              _tag: "ModelUnavailable",
+              sessionId,
+              message,
+            }),
+          ),
     ),
   );
 });
@@ -940,7 +951,15 @@ export const observeConversation = Effect.fn("Automations.observeConversation")(
                   })),
                 ),
             )
-          : Stream.unwrap(acquireSession(sessionId).pipe(Effect.map(conversations.observe))).pipe(
+          : openWhenModelAvailable(
+              sessionId,
+              Stream.unwrap(acquireSession(sessionId).pipe(Effect.map(conversations.observe))),
+              (message): conversations.ConversationUpdate => ({
+                _tag: "ModelUnavailable",
+                revision: 0,
+                message,
+              }),
+            ).pipe(
               Stream.mapError((cause) =>
                 cause instanceof AutomationError
                   ? cause

@@ -54,6 +54,7 @@ import type { ProjectSessionPresentationMode } from "../../contracts/project-ses
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
 import type { ScheduledInputReceipt } from "../../contracts/scheduled-messages/scheduled-input-receipt";
+import { modelUnavailableField } from "../../contracts/conversations/model-unavailable";
 import { sharedRunField } from "../../contracts/conversations/shared-run";
 import type { SessionDialogue } from "./dialogue";
 import type { PresentationEvent } from "./projection";
@@ -93,6 +94,7 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
     /** A failed send that cannot be treated as a rejection or retried automatically. */
     acceptanceUnknown: Schema.optionalKey(Schema.Boolean),
     ...sharedRunField,
+    ...modelUnavailableField,
   },
 ) {}
 
@@ -617,6 +619,11 @@ export class CakeSessionRuntimes extends Context.Service<
     ) => Effect.Effect<"running" | "complete" | "failed" | "aborted" | "unknown">;
     /** Called after permanent session/worker deletion, never on ordinary runtime release. */
     readonly forgetRecovery: (sessionId: string) => Effect.Effect<void, SessionRuntimeError>;
+    /** Follows from now on what can make a session start that could not. The returned Effect waits
+     * for the next such change: of the models or extensions, or something else started it. */
+    readonly startChanges: (
+      sessionId: string,
+    ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
     readonly refreshModels: () => Effect.Effect<void, SessionRuntimeError>;
     readonly reloadWorkingDirectory: (
       workingDirectory: string,

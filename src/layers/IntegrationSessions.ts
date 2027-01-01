@@ -409,6 +409,7 @@ export const IntegrationSessionsLive = Layer.effect(
       attach: makeAttach(registry, storage),
       // These are maintenance operations on the built-in settings and recovery journal.
       // They do not select or acquire an integration session.
+      startChanges: native.startChanges,
       refreshModels: native.refreshModels,
       reloadWorkingDirectory: native.reloadWorkingDirectory,
       reloadAll: native.reloadAll,

@@ -2,6 +2,7 @@ import { SessionPurpose } from "./session-purpose";
 import { validModelIdentity } from "../models/integration-model-data";
 import { Schema } from "effect";
 import { BackgroundJob } from "../conversations/background-work";
+import { modelUnavailableField } from "../conversations/model-unavailable";
 import { SessionContextMetadata } from "../conversations/session-context-metadata";
 import {
   conversationSnapshotSchema,
@@ -288,5 +289,6 @@ export class ProjectSessionError extends Schema.TaggedError<ProjectSessionError>
     missing: Schema.optional(Schema.Literal(true)),
     /** The agent may have taken the message although sending it failed. */
     acceptanceUnknown: Schema.optional(Schema.Literal(true)),
+    ...modelUnavailableField,
   },
 ) {}

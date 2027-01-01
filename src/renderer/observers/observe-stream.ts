@@ -8,7 +8,12 @@ const retrySchedule = Schedule.min([
 
 export type StreamFailureAction = "retry" | "stop";
 
-export interface StreamOptions {
+export interface StreamOptions<Value> {
+  /**
+   * Whether this value shows that the source works again, so that the next failure starts with a
+   * short wait. Without this, every value does.
+   */
+  readonly recovered?: (value: Value) => boolean;
   readonly classifyFailure?: (error: unknown) => StreamFailureAction;
   readonly onStopped?: (error: unknown) => void;
   readonly reportFailure: (error: unknown) => void;
@@ -24,7 +29,7 @@ export const observeStream = <Value, Failure>(
   execute: ExecuteRendererEffect,
   source: (client: CakeIpcClientService) => Stream.Stream<Value, Failure>,
   consume: (value: Value) => void,
-  options: StreamOptions,
+  options: StreamOptions<Value>,
 ) => {
   const controller = new AbortController();
   let reported: string | undefined;
@@ -40,12 +45,12 @@ export const observeStream = <Value, Failure>(
     Schedule.while(({ input }) => (options.classifyFailure?.(input) ?? "retry") === "retry"),
   );
   const attempt = Effect.suspend(() => {
-    let receivedValue = false;
+    let recovered = false;
     return Effect.flatMap(CakeIpcClient, (client) =>
       source(client).pipe(
         Stream.runForEach((value) =>
           Effect.sync(() => {
-            receivedValue = true;
+            recovered ||= options.recovered?.(value) ?? true;
             consume(value);
             reported = undefined;
           }),
@@ -55,7 +60,7 @@ export const observeStream = <Value, Failure>(
       Effect.catch((error) =>
         Effect.sync(() => reportOnce(error)).pipe(
           Effect.andThen(
-            (options.classifyFailure?.(error) ?? "retry") === "stop" || !receivedValue
+            (options.classifyFailure?.(error) ?? "retry") === "stop" || !recovered
               ? Effect.fail(error)
               : Effect.void,
           ),

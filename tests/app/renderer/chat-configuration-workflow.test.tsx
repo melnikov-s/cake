@@ -10,7 +10,10 @@ import type {
   ModelPreset,
 } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
-import { applyConversationLifecycle } from "../../../src/renderer/reducers/ConversationReducer";
+import {
+  applyConversationLifecycle,
+  applyConversationUpdate,
+} from "../../../src/renderer/reducers/ConversationReducer";
 import {
   configurationModel,
   configurationSnapshot,
@@ -519,10 +522,20 @@ describe("Chat configuration workflow", () => {
     using fixture = renderChatConfiguration({
       client: { models: { list }, sessionChats: { applyConfiguration, prompt } },
     });
+    const message = "Selected model openai/retired is unavailable.";
     act(() => {
-      fixture.conversation.lifecycleObserved = true;
-      fixture.conversation.lifecycleError = "Selected model openai/retired is unavailable.";
+      applyConversationUpdate(fixture.conversation, {
+        _tag: "ModelUnavailable",
+        revision: 1,
+        message,
+      });
+      applyConversationLifecycle(fixture.conversation, {
+        _tag: "ModelUnavailable",
+        sessionId: "first",
+        message,
+      });
     });
+    expect(screen.getByText(message, { exact: true })).toBeTruthy();
 
     await fixture.user.click(picker());
     await fixture.user.click(await screen.findByRole("button", { name: "GPT-5 gpt-5" }));

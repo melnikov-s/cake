@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { SemanticReviewRevision } from "../reviews/semantic-review";
 import { ThinkingLevel } from "../pi/model-data";
+import { modelUnavailableField } from "../conversations/model-unavailable";
 import { attachmentSchema } from "../conversations/session-contract";
 import {
   CakeSessionIdentity,
@@ -113,6 +114,7 @@ export interface DiscussionSessionProjection extends Schema.Schema.Type<
 export const DiscussionSessionUpdate = Schema.TaggedUnion({
   Snapshot: { revision: Schema.Int, snapshot: DiscussionSessionProjection },
   Event: { revision: Schema.Int, sessionId: boundedId, event: ConversationEvent },
+  ModelUnavailable: { revision: Schema.Int, sessionId: boundedId, message: Schema.String },
 });
 export type DiscussionSessionUpdate = Schema.Schema.Type<typeof DiscussionSessionUpdate>;
 
@@ -192,5 +194,5 @@ export interface DiscussionSessionMergeResult extends Schema.Schema.Type<
 
 export class DiscussionSessionError extends Schema.TaggedError<DiscussionSessionError>()(
   "DiscussionSessionError",
-  { operation: Schema.String, message: Schema.String },
+  { operation: Schema.String, message: Schema.String, ...modelUnavailableField },
 ) {}

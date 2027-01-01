@@ -8,6 +8,7 @@ import {
   PiQueuedMessages,
 } from "../../contracts/conversations/pending-message-data";
 import { ContextInspection } from "../../contracts/conversations/context-inspection";
+import { keepModelUnavailable } from "../../contracts/conversations/model-unavailable";
 import { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 import { QueuedSessionCommandReceipt } from "../../contracts/conversations/session-query-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
@@ -30,6 +31,7 @@ export function runtimeError(operation: string, cause: unknown) {
     : new SessionRuntimeError({
         operation,
         message: cause instanceof Error ? cause.message : String(cause),
+        ...keepModelUnavailable(cause),
       });
 }
 export function run<A>(operation: string, f: (signal: AbortSignal) => Promise<A>) {

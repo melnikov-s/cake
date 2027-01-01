@@ -7,6 +7,7 @@ import {
   Exit,
   Hash,
   PubSub,
+  Queue,
   RcMap,
   Ref,
   Result,
@@ -181,6 +182,22 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
     // retains a runtime.
     const activeRuntimes = new Set<SharedRuntime>();
     const { notify: workChanged, changes: workChanges } = yield* makeChangeSignal();
+    const awaitingStart = new Set<{ sessionId: string; changed: Queue.Queue<void> }>();
+    const startChanges = Effect.fn("CakeSessionRuntimes.startChanges")((sessionId: string) =>
+      Effect.acquireRelease(
+        Queue.sliding<void>(1).pipe(
+          Effect.map((changed) => ({ sessionId, changed })),
+          Effect.tap((waiter) => Effect.sync(() => awaitingStart.add(waiter))),
+        ),
+        (waiter) => Effect.sync(() => awaitingStart.delete(waiter)),
+      ).pipe(Effect.map(({ changed }) => Queue.take(changed))),
+    );
+    /** Without an ID, every session may start differently now. */
+    const startMayDiffer = (sessionId?: string) => {
+      for (const waiter of awaitingStart)
+        if (sessionId === undefined || sessionId === waiter.sessionId)
+          Queue.offerUnsafe(waiter.changed, undefined);
+    };
     let catalogRevision = 0;
     const catalogRefreshGate = yield* Semaphore.make(1);
     const refreshRuntimeModels = (runtime: CakeSessionRuntime) => {
@@ -190,6 +207,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
     const refreshModels = Effect.fn("CakeSessionRuntimes.refreshModels")(
       function* () {
         catalogRevision++;
+        startMayDiffer();
         const results = yield* Effect.forEach(
           [...activeRuntimes],
           (shared) =>
@@ -410,6 +428,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
         }
         activeRuntimes.add(shared);
         workChanged();
+        startMayDiffer(shared.runtime.sessionId);
         return shared;
       }),
     });
@@ -505,6 +524,14 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
         runtimes,
         new RuntimeKey(runtimeTarget(shared.acquireOptions), shared.acquireOptions),
       );
-    return { acquire, activeRuntimes: currentRuntimes, workChanges, refreshModels, retainCurrent };
+    return {
+      acquire,
+      activeRuntimes: currentRuntimes,
+      workChanges,
+      startChanges,
+      startMayDiffer,
+      refreshModels,
+      retainCurrent,
+    };
   },
 );

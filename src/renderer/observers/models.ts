@@ -37,7 +37,7 @@ import type {
   ProjectSessionTarget,
 } from "../../contracts/project-sessions/project-session-data";
 import type { SubagentWorkerTarget } from "../../contracts/subagents/subagent-data";
-import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
+import type { ConversationLifecycleUpdate } from "../../contracts/conversations/conversation-data";
 import { subagentTranscriptKey } from "../stores/SubagentTranscriptDemandStore";
 import type { ScheduledMessageUpdate } from "../../contracts/scheduled-messages/scheduled-message-data";
 import type { ManagedWorktreeCatalogUpdate } from "../../contracts/worktrees/managed-worktree-data";
@@ -86,7 +86,7 @@ import {
 } from "../reducers/ScheduledMessageReducer";
 import { applyManagedWorktreeCatalogUpdate } from "../reducers/WorktreeCatalogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../reducers/WorktreeOperationReducer";
-import type { StreamFailureAction } from "./observe-stream";
+import type { StreamFailureAction, StreamOptions } from "./observe-stream";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { ConversationNavigationMetadataTarget } from "../lib/conversation-navigation-tree";
 
@@ -145,7 +145,8 @@ interface ModelObservation {
   readonly refused?: (error: unknown) => boolean;
 }
 
-type ModelObservationOptions = Omit<ModelObservation, "model" | "stop">;
+type ModelObservationOptions<Update = unknown> = Omit<ModelObservation, "model" | "stop"> &
+  Pick<StreamOptions<Update>, "recovered">;
 
 type ModelInput = {
   readonly workerTranscripts?: readonly {
@@ -248,7 +249,7 @@ export const createModelObserver = (
     model: Model,
     stream: StreamFactory<Update>,
     apply: (update: Update) => void,
-    options: ModelObservationOptions,
+    options: ModelObservationOptions<Update>,
   ) => {
     const current = observations.get(key);
     if (current?.model === model) return;
@@ -270,6 +271,7 @@ export const createModelObserver = (
         }
       },
       {
+        recovered: options.recovered,
         onStopped: (error) => {
           // Stays registered, so nothing asks again until the reader closes and reopens it.
           if (options.refused?.(error)) return;
@@ -313,7 +315,7 @@ export const createModelObserver = (
       model: Model,
       stream: StreamFactory<Update>,
       apply: (update: Update) => void,
-      options: ModelObservationOptions = {},
+      options: ModelObservationOptions<Update> = {},
     ) => {
       active.add(key);
       observeModelStream(key, model, stream, apply, options);
@@ -365,7 +367,7 @@ export const createModelObserver = (
 
     const observeLifecycle = (
       model: Conversation,
-      stream: StreamFactory<ConversationLifecycle>,
+      stream: StreamFactory<ConversationLifecycleUpdate>,
     ) => {
       const clear = () => {
         model.runtimeReady = false;
@@ -463,7 +465,11 @@ export const createModelObserver = (
             applyConversationUpdate(conversation, update);
             if (initial) rendererStartupTiming("cake-chat-projection-reduced");
           },
-          transcriptOptions(conversation, target._tag === "CakeChatSession"),
+          {
+            ...transcriptOptions(conversation, target._tag === "CakeChatSession"),
+            // Saved history can be read although the session cannot start.
+            recovered: (update) => update._tag === "Snapshot" || update._tag === "Event",
+          },
         );
         observeEphemeralInstructions(conversation);
       }

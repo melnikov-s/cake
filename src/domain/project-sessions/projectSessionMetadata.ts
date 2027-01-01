@@ -1,5 +1,6 @@
 import { Cache, Effect, Stream } from "effect";
 import { subjectRelationships } from "./subjectSessions";
+import { keepModelUnavailable } from "../../contracts/conversations/model-unavailable";
 import { summary, archivedSummary } from "./projectSessionSummary";
 import {
   SESSION_TITLE_MAX_LENGTH,
@@ -61,6 +62,7 @@ export const asError = (operation: string) =>
         ...(error instanceof SessionRuntimeError && error.acceptanceUnknown
           ? { acceptanceUnknown: true as const }
           : null),
+        ...keepModelUnavailable(error),
       }),
   );
 

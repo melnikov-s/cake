@@ -33,6 +33,7 @@ const neutralCakeSessionRuntimes = (): Omit<Service, "sessionIdsAt"> => ({
   executingTurnIds: () => Effect.succeed([]),
   turnSettlement: () => Effect.succeed("unknown" as const),
   forgetRecovery: () => Effect.void,
+  startChanges: () => Effect.succeed(Effect.never),
   refreshModels: () => Effect.void,
   reloadWorkingDirectory: () => Effect.void,
   reloadAll: () => Effect.void,

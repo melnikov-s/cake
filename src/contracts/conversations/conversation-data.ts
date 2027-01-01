@@ -165,6 +165,14 @@ export const ConversationLifecycle = Schema.TaggedUnion({
 });
 export type ConversationLifecycle = typeof ConversationLifecycle.Type;
 
+/** What a window receives: also why there is no running session to follow. */
+export const ConversationLifecycleUpdate = Schema.Union([
+  ConversationLifecycle,
+  /** The session cannot start until its model is back or another one is chosen. */
+  Schema.TaggedStruct("ModelUnavailable", { sessionId: boundedId, message: Schema.String }),
+]);
+export type ConversationLifecycleUpdate = typeof ConversationLifecycleUpdate.Type;
+
 export const ConversationEvent = Schema.TaggedUnion({
   SnapshotUpdated: { snapshot: ConversationSnapshot },
   PartUpdated: { sessionId: boundedId, part: Schema.Json },
@@ -195,5 +203,7 @@ export const ConversationUpdate = Schema.TaggedUnion({
   Preview: { revision: Schema.Int, snapshot: ConversationSnapshot },
   Snapshot: { revision: Schema.Int, snapshot: ConversationSnapshot },
   Event: { revision: Schema.Int, event: ConversationEvent },
+  /** The session cannot start until its model is back or another one is chosen. */
+  ModelUnavailable: { revision: Schema.Int, message: Schema.String },
 });
 export type ConversationUpdate = Schema.Schema.Type<typeof ConversationUpdate>;

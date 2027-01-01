@@ -9209,7 +9209,7 @@ describe("Project Sessions domain", () => {
           ["Preview", "Snapshot"],
         );
         for (const update of updates)
-          if (update._tag !== "Event")
+          if (update._tag === "Preview" || update._tag === "Snapshot")
             assert.deepEqual(update.snapshot.parts, JSON.parse(JSON.stringify(snapshot.parts)));
       }).pipe(
         Effect.provide(makeLayer(undefined, { onRuntimeOptions: (mode) => modes.push(mode) })),
@@ -9482,7 +9482,7 @@ describe("Project Sessions domain", () => {
           ["Preview", "Snapshot", "Preview", "Preview", "Snapshot"],
         );
         for (const update of observed) {
-          if (update._tag === "Event") continue;
+          if (update._tag !== "Preview" && update._tag !== "Snapshot") continue;
           assert.deepEqual(update.snapshot.parts[1], {
             id: "compacted-tool",
             kind: "tool",

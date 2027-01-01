@@ -26,6 +26,8 @@ import * as projectSessionLifecycle from "./projectSessionLifecycle";
 import {
   TurnId,
   acquire as acquireConversation,
+  type ConversationLifecycleUpdate,
+  type ConversationUpdate,
   deliverWhenAvailable,
   inactiveLifecycle,
   observe as observeConversationUpdates,
@@ -33,6 +35,7 @@ import {
   projectPreviewSnapshot,
   use as useConversation,
 } from "../conversations/conversations";
+import { openWhenModelAvailable } from "../conversations/openWhenModelAvailable";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { observeRunnable } from "../../services/integrations/history";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
@@ -695,21 +698,29 @@ export const observeLifecycle = Effect.fn("ProjectSessions.observeLifecycle")(fu
     Stream.switchMap((readOnly) =>
       readOnly
         ? Stream.succeed(inactiveLifecycle(target.sessionId))
-        : Stream.unwrap(
-            Effect.gen(function* () {
-              const location = yield* findLocation(target);
-              const newSession = yield* isNewObservation(
-                target.sessionId,
-                location,
-                allowCreate,
-                configuration,
-              );
-              return (yield* acquireTarget(
-                location,
-                target.sessionId,
-                newSession,
-                newSession ? configuration : undefined,
-              )).lifecycle;
+        : openWhenModelAvailable(
+            target.sessionId,
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const location = yield* findLocation(target);
+                const newSession = yield* isNewObservation(
+                  target.sessionId,
+                  location,
+                  allowCreate,
+                  configuration,
+                );
+                return (yield* acquireTarget(
+                  location,
+                  target.sessionId,
+                  newSession,
+                  newSession ? configuration : undefined,
+                )).lifecycle;
+              }),
+            ),
+            (message): ConversationLifecycleUpdate => ({
+              _tag: "ModelUnavailable",
+              sessionId: target.sessionId,
+              message,
             }),
           ),
     ),
@@ -728,76 +739,80 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
         ? Stream.fromEffect(
             inspect(target).pipe(Effect.map((preview) => projectPreviewSnapshot(preview))),
           ).pipe(Stream.map((snapshot) => ({ _tag: "Preview" as const, revision: 0, snapshot })))
-        : Stream.unwrap(
-            Effect.gen(function* () {
-              const location = yield* findLocation(target);
-              // Observation owns the lease before a command-only first turn can settle.
-              const newSession = yield* isNewObservation(
-                target.sessionId,
-                location,
-                allowCreate,
-                configuration,
-              );
-              const live = (
-                historyHandoff?: ReturnType<
-                  NonNullable<CakeSessionRuntimes["Service"]["createHistoryHandoff"]>
-                >,
-              ) =>
-                Stream.unwrap(
-                  acquireTarget(
-                    location,
-                    target.sessionId,
-                    newSession,
-                    newSession ? configuration : undefined,
-                    historyHandoff ? { historyHandoff } : undefined,
-                  ).pipe(
-                    // An already-pending acquisition can win; it never needs this handoff.
-                    Effect.ensuring(Effect.sync(() => historyHandoff?.clear())),
-                    Effect.map(observeConversationUpdates),
-                  ),
+        : openWhenModelAvailable(
+            target.sessionId,
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const location = yield* findLocation(target);
+                // Observation owns the lease before a command-only first turn can settle.
+                const newSession = yield* isNewObservation(
+                  target.sessionId,
+                  location,
+                  allowCreate,
+                  configuration,
                 );
-              const sessions = yield* CakeSessionRuntimes;
-              // New identities have no history. Already-live sessions must retain
-              // their current streaming/queue state rather than replaying disk history.
-              if (
-                newSession ||
-                (yield* sessions.hasCurrent({
-                  workingDirectory: location.workingDirectory,
-                  sessionDirectory: location.sessionDirectory,
-                  sessionId: target.sessionId,
-                }))
-              )
-                return live();
-              // History is optional. A named integration restores its authoritative
-              // snapshot at open; avoid a second fetch through a cold preview.
-              const bindings = yield* Effect.serviceOption(SessionBindingStorage);
-              if (
-                Option.isSome(bindings) &&
-                ((yield* bindings.value.resolve(target.sessionId).pipe(asError("observe")))
-                  .integration !== "pi" ||
-                  (yield* bindings.value.get(target.sessionId).pipe(asError("observe")))
-                    ?.handoffFrom)
-              )
-                return live();
-              const historyHandoff = sessions.createHistoryHandoff?.();
-              // The stream can be cancelled after Preview but before acquiring a runtime.
-              yield* Effect.addFinalizer(() => Effect.sync(() => historyHandoff?.clear()));
-              const preview = yield* sessions
-                .inspect(
-                  {
+                const live = (
+                  historyHandoff?: ReturnType<
+                    NonNullable<CakeSessionRuntimes["Service"]["createHistoryHandoff"]>
+                  >,
+                ) =>
+                  Stream.unwrap(
+                    acquireTarget(
+                      location,
+                      target.sessionId,
+                      newSession,
+                      newSession ? configuration : undefined,
+                      historyHandoff ? { historyHandoff } : undefined,
+                    ).pipe(
+                      // An already-pending acquisition can win; it never needs this handoff.
+                      Effect.ensuring(Effect.sync(() => historyHandoff?.clear())),
+                      Effect.map(observeConversationUpdates),
+                    ),
+                  );
+                const sessions = yield* CakeSessionRuntimes;
+                // New identities have no history. Already-live sessions must retain
+                // their current streaming/queue state rather than replaying disk history.
+                if (
+                  newSession ||
+                  (yield* sessions.hasCurrent({
                     workingDirectory: location.workingDirectory,
                     sessionDirectory: location.sessionDirectory,
                     sessionId: target.sessionId,
-                  },
-                  { historyHandoff },
+                  }))
                 )
-                .pipe(asError("observe"));
-              return Stream.succeed({
-                _tag: "Preview" as const,
-                revision: 0,
-                snapshot: projectPreviewSnapshot(preview),
-              }).pipe(Stream.concat(live(historyHandoff)));
-            }),
+                  return live();
+                // History is optional. A named integration restores its authoritative
+                // snapshot at open; avoid a second fetch through a cold preview.
+                const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+                if (
+                  Option.isSome(bindings) &&
+                  ((yield* bindings.value.resolve(target.sessionId).pipe(asError("observe")))
+                    .integration !== "pi" ||
+                    (yield* bindings.value.get(target.sessionId).pipe(asError("observe")))
+                      ?.handoffFrom)
+                )
+                  return live();
+                const historyHandoff = sessions.createHistoryHandoff?.();
+                // The stream can be cancelled after Preview but before acquiring a runtime.
+                yield* Effect.addFinalizer(() => Effect.sync(() => historyHandoff?.clear()));
+                const preview = yield* sessions
+                  .inspect(
+                    {
+                      workingDirectory: location.workingDirectory,
+                      sessionDirectory: location.sessionDirectory,
+                      sessionId: target.sessionId,
+                    },
+                    { historyHandoff },
+                  )
+                  .pipe(asError("observe"));
+                return Stream.succeed({
+                  _tag: "Preview" as const,
+                  revision: 0,
+                  snapshot: projectPreviewSnapshot(preview),
+                }).pipe(Stream.concat(live(historyHandoff)));
+              }),
+            ),
+            (message): ConversationUpdate => ({ _tag: "ModelUnavailable", revision: 0, message }),
           ),
     ),
     Stream.mapError((error) =>

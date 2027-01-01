@@ -204,7 +204,10 @@ describe("extension provider model resolution", () => {
       expect(preview?.currentModel).toEqual(saved);
       const opened = openRuntime(directory, {}, { newSession: false, sessionFile });
       if (removed)
-        await expect(opened).rejects.toThrow(/retired-provider\/retired-model is unavailable/);
+        await expect(opened).rejects.toMatchObject({
+          message: expect.stringMatching(/retired-provider\/retired-model is unavailable/),
+          modelUnavailable: true,
+        });
       else
         expect((await (await opened).snapshot()).model).toMatchObject({
           provider: saved.provider,

@@ -74,6 +74,8 @@ import type { ApplicationState } from "../../../src/services/storage/Application
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
+import * as TestClock from "effect/testing/TestClock";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { acquireOptions as acquireChatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
@@ -143,6 +145,7 @@ const makeLayer = (
     readonly inspectSession?: CakeSessionRuntime["inspectSession"];
     readonly investigator?: boolean;
     readonly persistedSidecar?: boolean;
+    readonly modelUnavailable?: () => boolean;
     readonly sidecarSessionId?: string;
     readonly queuedUser?: boolean;
     readonly cakeChat?: boolean;
@@ -400,10 +403,16 @@ const makeLayer = (
         inspections++;
         return undefined;
       }),
-    createRuntime: (options) =>
-      Effect.sync(() => {
-        runtimeOptions.push(options);
-        return runtime(options);
+    createRuntime: (runtimeOption) =>
+      Effect.suspend(() => {
+        runtimeOptions.push(runtimeOption);
+        return options.modelUnavailable?.()
+          ? Effect.fail(
+              piSdkError("createRuntime")(
+                Object.assign(new Error("The model is unavailable"), { modelUnavailable: true }),
+              ),
+            )
+          : Effect.succeed(runtime(runtimeOption));
       }),
     changelog: () => Effect.succeed("# Changelog"),
   };
@@ -1537,7 +1546,10 @@ describe("Cake Chat side chats", () => {
         );
         const unavailable = /from an older version of Cake/;
         assert.match(
-          (yield* discussionSessions.observe(target).pipe(Effect.flip)).message,
+          (yield* Stream.unwrap(discussionSessions.observe(target)).pipe(
+            Stream.runDrain,
+            Effect.flip,
+          )).message,
           unavailable,
         );
         assert.match(
@@ -1679,14 +1691,16 @@ describe("Discussion Sessions domain", () => {
           ),
         ).toEqual({ answer: true });
         expect(fixture.interviewRequests).toEqual([{ sessionId, record }]);
-        const _updates = yield* discussionSessions.observe(
-          {
-            parentSessionId: "parent-1",
-            workingDirectory: "/project",
-            threadId: "thread-1",
-          },
-          22,
-        );
+        yield* Stream.unwrap(
+          discussionSessions.observe(
+            {
+              parentSessionId: "parent-1",
+              workingDirectory: "/project",
+              threadId: "thread-1",
+            },
+            22,
+          ),
+        ).pipe(Stream.runHead);
         yield* sessionChats.bindRenderer(sessionId, 31);
         expect(
           fixture.rendererBindings.map(({ sessionId: id, connectionId }) => [id, connectionId]),
@@ -1936,6 +1950,42 @@ describe("Discussion Sessions domain", () => {
       assert.equal(fixture.options[0]?.directSessionDir, true);
       assert.equal(fixture.options[0]?.sessionDir, "/cake/reviews/thread-1");
       assert.equal(fixture.options[0]?.newSession, false);
+    }).pipe(Effect.provide(fixture.layer));
+  });
+
+  it.effect("waits for the model of a side chat instead of starting it again and again", () => {
+    let unavailable = true;
+    const fixture = makeLayer({ persistedSidecar: true, modelUnavailable: () => unavailable });
+    const target = {
+      parentSessionId: "parent-1",
+      workingDirectory: "/project",
+      threadId: "thread-1",
+    };
+    return Effect.gen(function* () {
+      const seen = yield* Queue.unbounded<string>();
+      const transcript = yield* discussionSessions.observe(target);
+      const activity = yield* discussionSessions.observeLifecycle(target);
+      yield* Stream.merge(
+        transcript.pipe(Stream.map((update): string => update._tag)),
+        activity.pipe(Stream.map((update): string => update._tag)),
+      ).pipe(
+        Stream.runForEach((tag) => Queue.offer(seen, tag)),
+        Effect.forkScoped,
+      );
+      assert.deepEqual(
+        [yield* Queue.take(seen), yield* Queue.take(seen)],
+        ["ModelUnavailable", "ModelUnavailable"],
+      );
+      const starts = fixture.options.length;
+      yield* TestClock.adjust("1 minute");
+      assert.equal(fixture.options.length, starts);
+
+      unavailable = false;
+      yield* (yield* CakeSessionRuntimes).refreshModels();
+      assert.deepEqual([yield* Queue.take(seen), yield* Queue.take(seen)].sort(), [
+        "Runtime",
+        "Snapshot",
+      ]);
     }).pipe(Effect.provide(fixture.layer));
   });
 

@@ -103,6 +103,10 @@ function guardSessionlessProviderRequests(
   };
 }
 
+class SelectedModelUnavailable extends Error {
+  readonly modelUnavailable = true;
+}
+
 /** Never let Pi persist a fallback for a selected provider that has not registered. */
 export function requireRegisteredModel(
   runtime: Pick<ModelRuntime, "getModel">,
@@ -110,7 +114,7 @@ export function requireRegisteredModel(
 ) {
   const model = runtime.getModel(selection.provider, selection.modelId);
   if (!model)
-    throw new Error(
+    throw new SelectedModelUnavailable(
       `Selected model ${selection.provider}/${selection.modelId} is unavailable. Cake will not substitute another model. Extension providers must register in every extension factory invocation, before model selection; process-wide first-instance registration or deferring registration to session_start is unsupported. Update the extension to register per runtime, or choose an available model in Settings.`,
     );
   return model;

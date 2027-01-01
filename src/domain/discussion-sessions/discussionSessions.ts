@@ -1,4 +1,6 @@
 import { cleanedInput } from "../../contracts/conversations/internal-input";
+import { keepModelUnavailable } from "../../contracts/conversations/model-unavailable";
+import { openWhenModelAvailable } from "../conversations/openWhenModelAvailable";
 import { reviewFeedbackMessage } from "../../contracts/reviews/review-feedback";
 import {
   reviewFlowInstructions,
@@ -50,6 +52,7 @@ import {
   acquire as acquireConversation,
   observe as observeConversation,
   TurnId,
+  type ConversationLifecycleUpdate,
 } from "../conversations/conversations";
 import {
   type CakeChatSideChatStartInput,
@@ -89,6 +92,7 @@ const asError = (operation: string) =>
             : error instanceof Error
               ? error.message
               : String(error),
+        ...keepModelUnavailable(error),
       }),
   );
 
@@ -642,62 +646,85 @@ export const observeCatalog = Effect.fn("DiscussionSessions.observeCatalog")(fun
   );
 });
 
-const prepareObservation = Effect.fn("DiscussionSessions.prepareObservation")(function* (
+/** Follows the sidecar of an existing thread. */
+const observeSidecar = Effect.fn("DiscussionSessions.observeSidecar")(function* <A, E, R>(
   target: DiscussionSessionTarget,
-  connectionId?: number,
+  connectionId: number | undefined,
+  follow: (prepared: Effect.Success<ReturnType<typeof prepare>>) => Stream.Stream<A, E, R>,
+  unavailable: (sessionId: string, message: string) => A,
 ) {
   const environment = yield* DiscussionSessionEnvironment;
-  const record = yield* environment
+  const stored = environment
     .get(target.workingDirectory, target.parentSessionId, target.threadId)
     .pipe(asError("observe"));
-  if (!record.sidecarSessionId)
+  const sessionId = (yield* stored).sidecarSessionId;
+  if (!sessionId)
     return yield* new DiscussionSessionError({
       operation: "observe",
       message: "The Discussion Session has no sidecar transcript yet",
     });
-  const prepared = yield* prepare(record);
-  yield* bindSidecarRenderer(prepared.sessionId, connectionId);
-  return prepared;
-});
-
-export const observeLifecycle = Effect.fn("DiscussionSessions.observeLifecycle")(function* (
-  target: DiscussionSessionTarget,
-  connectionId?: number,
-) {
-  return (yield* prepareObservation(target, connectionId)).handle.lifecycle.pipe(
-    Stream.mapError(
-      (cause) => new DiscussionSessionError({ operation: "observe", message: cause.message }),
+  const open = Effect.gen(function* () {
+    const prepared = yield* prepare(yield* stored);
+    yield* bindSidecarRenderer(prepared.sessionId, connectionId);
+    return follow(prepared);
+  });
+  return openWhenModelAvailable(
+    sessionId,
+    Stream.unwrap(open).pipe(
+      Stream.mapError((error) =>
+        error instanceof DiscussionSessionError
+          ? error
+          : new DiscussionSessionError({
+              operation: "observe",
+              message: error instanceof Error ? error.message : String(error),
+            }),
+      ),
     ),
+    (message) => unavailable(sessionId, message),
   );
 });
+
+export const observeLifecycle = (target: DiscussionSessionTarget, connectionId?: number) =>
+  observeSidecar(
+    target,
+    connectionId,
+    ({ handle }) => handle.lifecycle,
+    (sessionId, message): ConversationLifecycleUpdate => ({
+      _tag: "ModelUnavailable",
+      sessionId,
+      message,
+    }),
+  );
 
 /** Observes one sidecar conversation in the shared Cake Session update shape. */
-export const observe = Effect.fn("DiscussionSessions.observe")(function* (
-  target: DiscussionSessionTarget,
-  connectionId?: number,
-) {
-  const { handle, record, sessionId } = yield* prepareObservation(target, connectionId);
-  return observeConversation(handle).pipe(
-    Stream.map((update): DiscussionSessionUpdate => {
-      if (update._tag === "Event")
-        return { _tag: "Event", revision: update.revision, sessionId, event: update.event };
-      const snapshot: DiscussionSessionProjection = {
-        identity: {
-          _tag: "DiscussionSession",
-          sessionId: update.snapshot.sessionId,
-          parentSessionId: record.parentSessionId,
-        },
-        conversation: update.snapshot,
-      };
-      return { _tag: "Snapshot", revision: update.revision, snapshot };
+export const observe = (target: DiscussionSessionTarget, connectionId?: number) =>
+  observeSidecar(
+    target,
+    connectionId,
+    ({ handle, record, sessionId }) =>
+      observeConversation(handle).pipe(
+        Stream.map((update): DiscussionSessionUpdate => {
+          if (update._tag === "Event")
+            return { _tag: "Event", revision: update.revision, sessionId, event: update.event };
+          if (update._tag === "ModelUnavailable") return { ...update, sessionId };
+          const snapshot: DiscussionSessionProjection = {
+            identity: {
+              _tag: "DiscussionSession",
+              sessionId: update.snapshot.sessionId,
+              parentSessionId: record.parentSessionId,
+            },
+            conversation: update.snapshot,
+          };
+          return { _tag: "Snapshot", revision: update.revision, snapshot };
+        }),
+      ),
+    (sessionId, message): DiscussionSessionUpdate => ({
+      _tag: "ModelUnavailable",
+      revision: 0,
+      sessionId,
+      message,
     }),
-    Stream.mapError((error) =>
-      error instanceof DiscussionSessionError
-        ? error
-        : new DiscussionSessionError({ operation: "observe", message: String(error) }),
-    ),
   );
-});
 
 type FirstPrompt = Pick<
   DiscussionSessionStartInput,

@@ -112,6 +112,36 @@ describe("observeStream", () => {
     stop();
   });
 
+  it("keeps backing off while a source sends only saved data before it fails, then recovers", async () => {
+    vi.useFakeTimers();
+    const consume = vi.fn();
+    const attemptTimes: number[] = [];
+    let broken = true;
+    const stop = observeStream(
+      execute,
+      () => {
+        attemptTimes.push(Date.now());
+        return Stream.concat(
+          Stream.make("saved"),
+          broken
+            ? Stream.fail(new Error("starting failed"))
+            : Stream.concat(Stream.make("live"), Stream.never),
+        );
+      },
+      consume,
+      { recovered: (value) => value !== "saved", reportFailure: () => undefined },
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    const gaps = attemptTimes.slice(1).map((time, index) => time - attemptTimes[index]!);
+    expect(gaps.slice(0, 3)).toEqual([250, 500, 1_000]);
+    expect(Math.min(...gaps.slice(2))).toBeGreaterThanOrEqual(1_000);
+
+    broken = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(consume).toHaveBeenCalledWith("live");
+    stop();
+  });
+
   it("reports consumer defects as stopped and does not automatically replay them", async () => {
     vi.useFakeTimers();
     const failure = new Error("Invalid projection");

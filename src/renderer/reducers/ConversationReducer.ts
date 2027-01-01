@@ -3,6 +3,7 @@ import { applySnapshot, batch, untracked, type Snapshot } from "r-state-tree";
 import type {
   ConversationEvent,
   ConversationLifecycle,
+  ConversationLifecycleUpdate,
   ConversationSnapshot,
   ConversationUpdate,
 } from "../../contracts/conversations/conversation-data";
@@ -34,6 +35,10 @@ export function applyConversationUpdate(model: Conversation, update: Conversatio
       model.transcriptCurrent = true;
       model.historyOnly = true;
     });
+    return;
+  }
+  if (update._tag === "ModelUnavailable") {
+    model.observationError = update.message;
     return;
   }
   if (update.event._tag === "SnapshotUpdated")
@@ -123,6 +128,10 @@ export function applyDiscussionSessionUpdate(
   }
   if (update.sessionId !== sessionId)
     throw new Error(`Discussion Session event identity collision: ${sessionId}`);
+  if (update._tag === "ModelUnavailable") {
+    model.observationError = update.message;
+    return;
+  }
   if (update.event._tag === "SnapshotUpdated")
     assertConversationSnapshotIdentity(model, update.event.snapshot);
   applyConversationEvent(model, update.event);
@@ -201,7 +210,10 @@ export function applyConversationSnapshot(
 }
 
 /** Transcript and lifecycle are independently scoped; only lifecycle changes live status. */
-export function applyConversationLifecycle(model: Conversation, update: ConversationLifecycle) {
+export function applyConversationLifecycle(
+  model: Conversation,
+  update: ConversationLifecycleUpdate,
+) {
   if (update.sessionId !== model.sessionId)
     throw new Error(`Conversation lifecycle identity collision: ${model.sessionId}`);
   batch(() => {
@@ -211,6 +223,11 @@ export function applyConversationLifecycle(model: Conversation, update: Conversa
       model.runtimeReady = update.ready;
       model.streaming = update.streaming;
       model.activeTurnIds.splice(0, model.activeTurnIds.length, ...update.activeTurnIds);
+    } else if (update._tag === "ModelUnavailable") {
+      model.runtimeReady = false;
+      model.streaming = false;
+      model.activeTurnIds.splice(0);
+      model.lifecycleError = update.message;
     } else applyTurnLifecycle(model, update);
   });
 }
