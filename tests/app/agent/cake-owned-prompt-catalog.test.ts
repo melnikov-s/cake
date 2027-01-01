@@ -15,6 +15,8 @@ const roleTemplates = [
   "project.md",
   "read-only-subagent.md",
   "subagent.md",
+  "voice-attention.md",
+  "voice-chat.md",
   "worker-investigation-only.md",
   "worker-mutations.md",
   "worktree-landing-merge.md",

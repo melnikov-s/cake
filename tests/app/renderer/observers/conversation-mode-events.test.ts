@@ -50,11 +50,13 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     TurnId.make("10000000-0000-4000-8000-000000000001"),
   );
   const abort = vi.fn<Client["sessionChats"]["abort"]>(async () => {});
-  const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (_request, options) => {
-    Queue.offerUnsafe(recognitionStarted, options?.signal);
-    await Effect.runPromise(Deferred.await(recognitionDone));
-    return "Late recognized words";
-  });
+  const transcribeWords = vi.fn<Client["dictation"]["transcribeWords"]>(
+    async (_request, options) => {
+      Queue.offerUnsafe(recognitionStarted, options?.signal);
+      await Effect.runPromise(Deferred.await(recognitionDone));
+      return { text: "Late recognized words" };
+    },
+  );
   const synthesize = vi.fn<Client["speechOutput"]["synthesize"]>(
     async (_request, consume, options) => {
       lateAudio = consume;
@@ -76,7 +78,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
       dictation: {
         prepare: async () => {},
         release,
-        transcribe,
+        transcribeWords,
         detectSpeech: detectFixtureSpeech,
       },
       speechOutput: { synthesize },
@@ -148,7 +150,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     abort,
     stopCapture,
     release,
-    transcribe,
+    transcribeWords,
     synthesize,
     publish,
     recognitionStarted,
@@ -254,8 +256,8 @@ describe("conversation-mode native application events", () => {
             "Unsubmitted draft Late recognized words",
           );
           expect(f.root.conversationModeStore.transcript).toBe("");
-          expect(f.transcribe).toHaveBeenCalledTimes(2);
-          expect(f.transcribe.mock.calls[1]![0].final).toBe(true);
+          expect(f.transcribeWords).toHaveBeenCalledTimes(2);
+          expect(f.transcribeWords.mock.calls[1]![0].final).toBe(true);
           expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
           expect(f.prompt).not.toHaveBeenCalled();
           expect(f.abort).not.toHaveBeenCalled();

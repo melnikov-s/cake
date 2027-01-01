@@ -83,6 +83,7 @@ export const macosTests = [
   "tests/app/services/electron/AppUpdateChecks.test.ts",
   "tests/app/services/electron/CakeChatOverlayWindow.test.ts",
   "tests/app/services/electron/ScreenCaptureWindow.test.ts",
+  "tests/app/services/electron/linked-file-opening.test.ts",
   "tests/app/services/integrations/guarded-claude.test.ts",
   "tests/integration/browser-real-editor.test.ts",
   "tests/integration/selected-text-script.test.ts",
