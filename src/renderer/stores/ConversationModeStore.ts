@@ -2159,7 +2159,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       }
       if (firstSeen && fresh) {
         const reply = this.begin(part);
-        reply.trace.stage("firstAssistantText");
         this.replies.set(key, reply);
         if (part.voiceLine !== "display" || !this.latest?.queued) this.latest = reply;
       } else if (firstSeen && this.phase === "active") skip(part, index, "history");
@@ -2174,6 +2173,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       const reply = this.replies.get(key);
       if (!reply) continue;
       reply.characters = part.text.length;
+      // The row can come before its text, while only a part of a voice marker has arrived.
+      if (part.text.trim()) reply.trace.stage("firstAssistantText");
       this.answers.set(key, { reply, text: part.text });
       if (part.incompleteResponse || part.status === "error") {
         reply.trace.stage("incompleteReply");

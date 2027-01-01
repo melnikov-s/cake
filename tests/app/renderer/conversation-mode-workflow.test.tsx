@@ -16,6 +16,7 @@ import {
   createLiveMessageProjector,
   partsFromMessage,
 } from "../../../src/services/pi/runtime/message-projection";
+import { withVoiceLine } from "../../../src/services/integrations/voice-guidance";
 import { projectConversationDisplay } from "../../../src/services/pi/runtime/conversation-display-projection";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -2383,6 +2384,45 @@ describe("every answer is spoken or has a reason", () => {
     await act(async () => {});
     expect(f.spoken()).toEqual(["Yes, it works."]);
     expect(f.replies()).toEqual([["spoken", undefined]]);
+  });
+  /** A live row as Claude's session reports it: everything that has arrived of the message. */
+  const arrived = (text: string, status: "streaming" | "complete" = "streaming") =>
+    withVoiceLine(row(text, "piece", { status }));
+  it("asks for the first sentence once it is complete, while the rest of the answer still arrives", async () => {
+    using f = fixture({ streaming: true });
+    await f.enter();
+    const pieces = ["[", "[cake:answer]] Version 3.", "5 reads index.", "ts first..", "."];
+    let text = "";
+    for (const piece of pieces) {
+      text += piece;
+      f.publish([consumed(), arrived(text)]);
+      await act(async () => {});
+      expect(f.spoken(), text).toEqual([]);
+    }
+    const first = "Version 3.5 reads index.ts first...";
+    text += " Shall";
+    f.publish([consumed(), arrived(text)]);
+    await waitFor(() => expect(f.spoken()).toEqual([first]));
+    text += " I change it?\nOnly in the chat. ";
+    f.publish([consumed(), arrived(text)]);
+    await waitFor(() => expect(f.spoken()).toEqual([first, "Shall I change it?"]));
+    f.publish([consumed(), arrived(text + "More.", "complete")]);
+    await waitFor(() => expect(f.replies()).toEqual([["spoken", undefined]]));
+    expect(f.spoken()).toEqual([first, "Shall I change it?"]);
+  });
+  it.each([
+    ["only a part of its marker", ["[", "[cake:answer]]"], undefined],
+    ["text", ["[", "[cake:answer]] Yes"], expect.any(Number)],
+  ])("logs when the first text of an answer arrived, if %s did", async (_, pieces, expected) => {
+    using f = fixture({ streaming: true });
+    await f.enter();
+    await f.say();
+    let text = "";
+    for (const piece of pieces) f.publish([consumed(), arrived((text += piece))]);
+    await act(async () => f.root.conversationModeStore.exit());
+    const turn = f.traced().find((event) => event.step === "turn");
+    expect(turn).toMatchObject({ shownMs: expect.any(Number) });
+    expect(turn?.firstTextMs).toEqual(expected);
   });
   it("still treats older integration rows as history when they are paged in", async () => {
     using f = fixture();

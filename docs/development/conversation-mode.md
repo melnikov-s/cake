@@ -254,6 +254,12 @@ A sentence is spoken as soon as it is known to be complete: when more text follo
 call or thinking begins after it. So a line before a tool call plays while the agent still writes the
 call's arguments. The tool does not wait for the voice.
 
+A full stop at the end of what has arrived is not enough: `3.` can become `3.5`, `index.` can become
+`index.ts`, and `..` can become an ellipsis. Waiting for the next piece costs little. Claude's answers
+arrive in bursts: first often a lone `[` of the voice marker, then, 0.25 to 0.55 s later in four
+measured answers, a burst with the first sentence and what follows it. A short answer is then
+complete. Speech was requested 3 to 19 ms after the sentence reached the window in scripted answers.
+
 Code, tables and links are not read aloud. If nothing else is left in the last message of a
 turn, Cake says "The details are in the chat." A backtick that never closes is a plain character,
 and a `|` skips a line only in a real table.
@@ -511,6 +517,10 @@ estimate too: the end of the first buffer minus its length. The steps overlap. R
 inside the pause, `shownMs` can come before `acceptedMs`, and the voice starts while the agent
 still writes, so the differences don't add up to a total. The time to the first token of the model
 is part of `acceptedMs` to `firstTextMs`, and Cake can't separate it from transport.
+
+`firstTextMs` counts from the first text after the voice marker. Older logs, such as those
+of build `523e1963b`, count from the first piece of the marker for every agent except Pi. There,
+`firstTextMs` to `synthesisMs` includes up to about 0.6 s in which no words had arrived.
 
 Use **Settings → Voice & Dictation → Copy voice diagnostics** after an attempt. Window-local
 metadata is also logged under `[cake.voice]`; it records capture/playback transitions,
