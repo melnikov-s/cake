@@ -94,6 +94,37 @@ describe("streaming speech playback", () => {
     expect(contexts[0]!.nodes[1]!.startAt).toBe(3 / 24000);
     playback.stop();
   });
+  it("tells a late piece of sound from a device that stood still", async () => {
+    vi.useFakeTimers();
+    const contexts = webAudio(),
+      playback = createSpeechPlayback({ leadSeconds: 0.15 }),
+      signal = new AbortController().signal,
+      ended = vi.fn();
+    await playback.start(signal);
+    const context = contexts[0]!;
+    const play = async (seconds: number, heldMs = 0) => {
+      vi.advanceTimersByTime(seconds * 1000 + heldMs);
+      context.currentTime += seconds;
+    };
+    const piece = audio(Array.from({ length: 2400 }, () => 1));
+    await playback.enqueue(piece, signal, ended);
+    await playback.enqueue(piece, signal, ended);
+    await play(0.25);
+    context.nodes[0]!.end();
+    await play(0.1);
+    context.nodes[1]!.end();
+    // The next one comes 50 ms too late, and waits for the usual lead.
+    await play(0.05);
+    await playback.enqueue(piece, signal, ended);
+    await play(0.25, 400);
+    context.nodes[2]!.end();
+    expect(ended.mock.calls.map((call) => call.map(Math.round))).toEqual([
+      [100, 0, 0],
+      [100, 0, 0],
+      [100, 200, 400],
+    ]);
+    playback.stop();
+  });
   it("lets one voice finish before another one with its own sample rate", async () => {
     const contexts = webAudio(),
       playback = createSpeechPlayback(),
@@ -123,7 +154,7 @@ describe("streaming speech playback", () => {
     expect(first).not.toHaveBeenCalled();
     const ctx = contexts[0]!;
     ctx.nodes[0]!.end();
-    expect(ended).toHaveBeenCalledWith(10, 0);
+    expect(ended).toHaveBeenCalledWith(10, 0, expect.any(Number));
     expect(first).toHaveBeenCalledOnce();
     ctx.currentTime = 0.03;
     await playback.enqueue(audio([1]), signal, ended);

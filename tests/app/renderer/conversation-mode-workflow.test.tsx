@@ -2421,6 +2421,47 @@ describe("every answer is spoken or has a reason", () => {
     for (const event of f.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
     expect(JSON.stringify(f.traced())).not.toMatch(/Secret|project|New request/);
   });
+  it("records the largest gaps inside and between the sentences of a reply", async () => {
+    const buffers: ((duration: number, gap: number, held?: number) => void)[] = [];
+    const marks: (() => void)[] = [];
+    const sound = { encoding: "pcm_s16le" as const, sampleRate: 24_000, pcm: "AAA=" };
+    using f = fixture({
+      drain: untilAborted,
+      mark: (callback) => marks.push(callback),
+      synthesize: async (_request, consume) => {
+        for (let i = 0; i < 3; i++) await consume(sound);
+      },
+      enqueue: async (_audio, _signal, ended) => {
+        if (ended) buffers.push(ended);
+      },
+    });
+    await f.enter();
+    f.publish([consumed(), assistant("Secret one. Secret two.", "complete")]);
+    await waitFor(() => expect(marks).toHaveLength(2));
+    // The wait before the first sound of a reply, and for the device to start, is no gap in it.
+    for (const [index, [gap, held]] of [
+      [900, 440],
+      [170.4, 2],
+      [0, 60.2],
+      [320, 0],
+      [0, 0],
+      [41, 0],
+    ].entries())
+      buffers[index]!(80, gap!, held);
+    for (const mark of marks) mark();
+    const lines = () => f.traced().filter(({ step }) => step === "reply");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    const [reply] = lines();
+    expect(reply).toMatchObject({
+      outcome: "spoken",
+      played: 2,
+      gapInsideMs: 170,
+      gapBetweenMs: 320,
+      heldMs: 60,
+    });
+    expect(Schema.decodeUnknownSync(VoiceTraceEvent)(reply)).toEqual(reply);
+    expect(JSON.stringify(reply)).not.toContain("Secret");
+  });
   it("records what became of the speech it picked up, without the words", async () => {
     let words = "Secret words";
     using f = fixture({ transcribe: async () => words });

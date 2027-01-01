@@ -766,6 +766,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   /** Records the one outcome of a reply. */
   private finish(reply: VoiceReplyProgress, reason?: VoiceSilenceReason) {
     if (reply.finished) return;
+    const { inside, between, held } = reply.gaps;
     reply.finished = true;
     reply.reason ??= reason;
     this.open.delete(reply);
@@ -782,6 +783,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       characters: reply.characters,
       phrases: reply.queued,
       played: reply.completed,
+      ...(inside === undefined ? null : { gapInsideMs: Math.round(inside) }),
+      ...(between === undefined ? null : { gapBetweenMs: Math.round(between) }),
+      ...(held === undefined ? null : { heldMs: Math.round(held) }),
       elapsedMs: Math.round(performance.now() - reply.startedAt),
     }));
   }
@@ -2304,12 +2308,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         const enqueue = async (audio: SpeechOutputAudio) => {
           failure = "playback";
           expect("playback");
-          const queued = this.props.playback.enqueue(audio, signal, (duration, gap) => {
+          const queued = this.props.playback.enqueue(audio, signal, (duration, gap, held) => {
             if (signal.aborted || revision !== this.outputRevision) return;
             if (waitingForPlayback) expect("playback");
             this.played = reply;
             this.noteHeard(phrase);
-            reply.rendered = Math.max(reply.rendered, number);
+            reply.heard(number, gap, held);
             reply.trace.rendered(reply.kind, duration, gap);
             this.traceTurn(reply.trace);
           });

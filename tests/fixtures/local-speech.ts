@@ -74,9 +74,9 @@ require('node:readline').createInterface({ input: process.stdin })
     helper,
     received,
     phrases: async () => (await received()).map(({ text }) => text),
-    /** Speaks 0.1 seconds of a tone, and with `finish` ends the phrase. */
+    /** Speaks 0.3 seconds of a tone, which is enough to begin with, and with `finish` ends the phrase. */
     speak(finish = false) {
-      const pcm = Buffer.alloc(4800);
+      const pcm = Buffer.alloc(14_400);
       for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.sin(i / 20) * 8000, i * 2);
       return reply({ pcm: pcm.toString("base64") }, ...(finish ? [{ done: true }] : []));
     },

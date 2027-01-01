@@ -9,7 +9,9 @@ export interface SpeechPlayback {
   enqueue(
     audio: SpeechOutputAudio,
     signal: AbortSignal,
-    ended?: (durationMs: number, gapMs: number) => void,
+    /** `gapMs`: nothing was left to play before this. `heldMs`: the device stood still with sound in
+     * it, as its clock shows. Cake itself never holds the voice back for a possible interruption. */
+    ended?: (durationMs: number, gapMs: number, heldMs?: number) => void,
   ): Promise<void>;
   /** A rendered-buffer boundary, not a synthesis or scheduling receipt. */
   mark?(callback: () => void): void;
@@ -56,6 +58,12 @@ export function createSpeechPlayback({
   let paused = false;
   let last: AudioBufferSourceNode | undefined;
   const nodes = new Set<AudioBufferSourceNode>();
+  /** Both clocks at the last time when sound was known to play. */
+  let played = { wall: 0, audio: 0 };
+  const now = (audio: AudioContext) => ({
+    wall: performance.now(),
+    audio: audio.currentTime * 1000,
+  });
   const marks = new Map<AudioBufferSourceNode, Array<() => void>>();
   const waiters = new Set<() => void>();
   let detach: (() => void) | undefined;
@@ -271,13 +279,17 @@ export function createSpeechPlayback({
       const node = ctx.createBufferSource();
       node.buffer = buffer;
       node.connect(ctx.destination);
+      if (!nodes.size) played = now(ctx);
       nodes.add(node);
       // After a pause, sound that is still on its way must not leave a gap in the first words.
       const start = tail > ctx.currentTime ? tail : ctx.currentTime + leadSeconds;
       const gap = tail ? start - tail : 0;
       node.onended = () => {
         if (revision !== generation || signal.aborted || !nodes.delete(node)) return;
-        ended?.(duration * 1000, gap * 1000);
+        const at = now(ctx);
+        const held = Math.max(0, at.wall - played.wall - (at.audio - played.audio));
+        played = at;
+        ended?.(duration * 1000, gap * 1000, held);
         node.disconnect();
         const callbacks = marks.get(node);
         marks.delete(node);

@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { framePackets, unframePackets } from "../../../src/contracts/dictation/opus-packets";
 import type { SpeechOutputAudio } from "../../../src/contracts/speech/speech-output-data";
@@ -384,6 +384,43 @@ it.effect("continues a phrase after a lost connection, and makes it only once", 
     expect(after.map(({ pcm }) => pcm)).toEqual(["CCCC", "DDDD"]);
     expect(made).toBe(1);
   }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("sends all sound that is ready in few messages, because each waits for the page", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const pieces = Array.from({ length: 40 }, (_, index) => `AA${String(index).padStart(2, "0")}`);
+    const made = yield* Deferred.make<void>();
+    const confirmed = yield* Queue.unbounded<void>();
+    const messages: string[][] = [];
+    const speaking = yield* voice
+      .speak(
+        { id: FIRST, from: 0 },
+        Stream.concat(
+          Stream.fromArray(pieces.slice(0, 4).map(chunk)),
+          Stream.fromIterable(pieces.slice(4).map(chunk)).pipe(Stream.rechunk(1)),
+        ).pipe(Stream.ensuring(Deferred.succeed(made, undefined))),
+      )
+      .pipe(
+        Stream.runForEachArray((audio) => {
+          messages.push(audio.map(({ pcm }) => pcm));
+          return Queue.take(confirmed);
+        }),
+        Effect.forkScoped,
+      );
+    yield* Deferred.await(made);
+    yield* Queue.offerAll(
+      confirmed,
+      pieces.map(() => undefined),
+    );
+    yield* Fiber.join(speaking);
+    // What the engine gave at once to begin with stays together.
+    expect(messages[0]!.slice(0, 4)).toEqual(pieces.slice(0, 4));
+    expect(messages.flat()).toEqual(pieces);
+    // One piece in each would take 37.
+    expect(messages.length).toBeLessThanOrEqual(6);
+  }).pipe(Effect.scoped, Effect.provide(layer(engine)));
 });
 
 it.effect("stops making a phrase that nobody listens to any more", () => {

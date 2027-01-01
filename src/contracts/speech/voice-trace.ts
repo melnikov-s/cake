@@ -181,6 +181,11 @@ export const VoiceTraceEvent = Schema.Union([
     characters: Count,
     phrases: Count,
     played: Count,
+    /** The longest time that the voice ran out of sound inside a sentence and between two. */
+    gapInsideMs: Schema.optionalKey(Count),
+    gapBetweenMs: Schema.optionalKey(Count),
+    /** The longest time that the device stood still with sound left to play. */
+    heldMs: Schema.optionalKey(Count),
     elapsedMs: Count,
   }),
 ]);

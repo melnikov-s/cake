@@ -134,6 +134,9 @@ it.effect("keeps what each voice mode reply line says about a reply, but no spok
       characters: 412,
       phrases: 6,
       played: 2,
+      gapInsideMs: 170,
+      gapBetweenMs: 320,
+      heldMs: 12,
       elapsedMs: 8_300,
     });
     const spoken = "Your password is hunter2";

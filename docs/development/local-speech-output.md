@@ -46,6 +46,19 @@ Cake does not offer them.
 
 Cake shipped a voice of ZONOS3-Mini for a short time. A saved choice of it means Cake's own voice.
 
+## Pauses between sentences
+
+Cake asks for one sentence at a time, and Phonon puts about 0.1 s of silence before each and 0.5 to
+0.75 s after it. `phrase-sound.ts` shortens this to 0.05 s and 0.18 s, divided by the speed, for
+voice mode, read-aloud widgets and the voice samples in Settings. Pauses inside a sentence stay. It
+counts as silence only what is far softer than the end of a word; a voice whose own noise is louder
+than that keeps its silence. Voices from integrations are not changed.
+
+The engine makes speech about ten times faster than it plays. Each phrase starts with 0.3 s of sound at
+once, and the web app gets up to ten pieces of 80 ms in each message. Its next message waits until the
+page has confirmed the last one, so single pieces would arrive slower than they play on a slow network
+and cut words.
+
 ## Installation and privacy
 
 In **Settings → Voice & Dictation → Speech output**, download the model. Agents use `settings.speech.get` and `settings.speech.update`. There is no

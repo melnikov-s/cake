@@ -2,12 +2,20 @@ import type { VoicePlayback } from "../../contracts/conversations/response-mode-
 import type { VoiceSilenceReason } from "../../contracts/speech/voice-trace";
 import type { VoiceTrace } from "./diagnostics";
 
+/** The largest pauses in the sound of a reply that the voice did not make, in milliseconds. */
+interface PlaybackGaps {
+  inside?: number;
+  between?: number;
+  held?: number;
+}
+
 /** One assistant response, retained only by the voice window while live. The
  * renderer may be synthesizing several phrases ahead of the playback cursor. */
 export class VoiceReplyProgress {
   queued = 0;
   completed = 0;
   rendered = 0;
+  readonly gaps: PlaybackGaps = {};
   interrupted = false;
   settled = false;
   readonly id = crypto.randomUUID();
@@ -46,6 +54,17 @@ export class VoiceReplyProgress {
     this.trace.output(this.kind, "firstPhrase");
     this.line ??= text;
     return { text, reply: this, number: ++this.queued };
+  }
+
+  /** A piece of phrase `number` was played. */
+  heard(number: number, gapMs: number, heldMs = 0) {
+    // The wait before its first sound belongs to the turn.
+    if (this.rendered) {
+      const gap = number === this.rendered ? "inside" : "between";
+      this.gaps[gap] = Math.max(this.gaps[gap] ?? 0, gapMs);
+      this.gaps.held = Math.max(this.gaps.held ?? 0, heldMs);
+    }
+    this.rendered = Math.max(this.rendered, number);
   }
 
   observation(busy: boolean): VoicePlayback {

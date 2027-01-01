@@ -330,6 +330,21 @@ that a model was asked about: its verdict, or the reason for the normal pause, a
 last sound to the question, the answer and the send. A classifier's line also has its three scores in
 percent: `finished`, `unsure` and `unfinished`.
 
+If a reply had pauses or cut words, its `reply` line says where they came from. Each field is the
+longest case in that reply, in milliseconds:
+
+| Field          | What it shows                                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `gapInsideMs`  | The sound ran out inside a sentence, which cuts words. 0 is normal. Missing if no sentence played beyond its first piece.         |
+| `gapBetweenMs` | The sound ran out between two sentences. It includes waiting for the agent to write the next one. Missing with only one sentence. |
+| `heldMs`       | The device stood still although sound was left, for example for a call. Nearly 0 is normal.                                       |
+
+Cake does not pause or lower the voice while it decides whether speech is an interruption. A
+confirmed one ends the reply, with the reason `interrupted`. If all three fields are small, a pause is
+in the sound that the voice made, or the device lowered the sound, for example for its echo
+cancellation, which Cake cannot see. The [silence around a sentence](local-speech-output.md#pauses-between-sentences)
+is part of the sound, so it does not count as a gap.
+
 A `turn` line shows where the time of one spoken turn went, from the last sound until its answer can
 be heard. It is written at the first playback, or when the next turn or the end of voice mode shows
 that there was none. `turn` is the message's ID, which `Session turn accepted` has too.

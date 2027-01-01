@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import {
   LocalSpeechState,
@@ -58,6 +59,9 @@ const fixture = vi.hoisted(() => {
     requests: [] as string[],
     speeds: [] as number[],
     blocked: false,
+    /** Ends what is blocked. */
+    finish: undefined as (() => void) | undefined,
+    pcm: ["AAA="],
     /** Runs while an engine starts; a rejection means that it could not. */
     start: undefined as ((engine: string) => Promise<void>) | undefined,
     started: undefined as (() => void) | undefined,
@@ -90,12 +94,15 @@ vi.mock("../../../src/services/speech/local-speech-worker", () => ({
       fixture.speeds.push(speed);
       fixture.started?.();
       if (fixture.blocked) {
-        await new Promise<void>((_resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
+          fixture.finish = resolve;
           this.reject = reject;
           signal.addEventListener("abort", () => this.close(), { once: true });
         });
       }
-      audio({ encoding: "pcm_s16le", sampleRate: 24_000, pcm: "AAA=" });
+      for (const pcm of fixture.pcm) audio({ encoding: "pcm_s16le", sampleRate: 24_000, pcm });
+      // The engine says that it is done in a message of its own, after the sound.
+      await setImmediate();
     }
     close() {
       if (this.closed) return;
@@ -115,6 +122,7 @@ beforeEach(async () => {
   fixture.requests = [];
   fixture.speeds = [];
   fixture.blocked = false;
+  fixture.pcm = ["AAA="];
   fixture.started = undefined;
   root = await mkdtemp(join(tmpdir(), "cake-local-speech-"));
   const bin = join(root, "bin");
@@ -302,6 +310,61 @@ describe("native local speech Service", () => {
           "phonon/en_us_Everly: Fresh phrase.",
         ]);
       }).pipe(Effect.provide(layer())),
+  );
+
+  it.effect("keeps the engine when a sentence ends or a waiting one is cancelled", () =>
+    Effect.gen(function* () {
+      const local = yield* LocalSpeech;
+      yield* local.install();
+      fixture.constructed = [];
+      fixture.closed = [];
+      for (const text of ["One.", "Two.", "Three."])
+        yield* local.synthesize({ text }).pipe(Stream.runDrain);
+      expect(fixture.constructed).toEqual(["phonon"]);
+      expect(fixture.closed).toEqual([]);
+      fixture.blocked = true;
+      const started = yield* Queue.unbounded<void>();
+      fixture.started = () => {
+        Queue.offerUnsafe(started, undefined);
+      };
+      const speak = (text: string) =>
+        local
+          .synthesize({ text })
+          .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+      const speaking = yield* speak("Speaking.");
+      yield* Queue.take(started);
+      const waiting = yield* speak("Waiting.");
+      const cancelled = yield* Fiber.interrupt(waiting).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      fixture.finish?.();
+      yield* Fiber.join(speaking);
+      yield* Fiber.join(cancelled);
+      expect(fixture.closed).toEqual([]);
+      const interrupted = yield* speak("Interrupted.");
+      yield* Queue.take(started);
+      yield* Fiber.interrupt(interrupted);
+      expect(fixture.closed).toEqual(["phonon"]);
+    }).pipe(Effect.provide(layer())),
+  );
+
+  it.effect("shortens the silence around a sentence, more so at a higher speed", () =>
+    Effect.gen(function* () {
+      const local = yield* LocalSpeech;
+      yield* local.install();
+      const samples = new Int16Array(24_000);
+      samples.fill(1_000, 6_000, 12_000);
+      fixture.pcm = [Buffer.from(samples.buffer).toString("base64")];
+      const spokenSamples = local.synthesize({ text: "Hello." }).pipe(
+        Stream.runCollect,
+        Effect.map((parts) =>
+          parts.reduce((total, { pcm }) => total + Buffer.byteLength(pcm, "base64") / 2, 0),
+        ),
+      );
+      expect(yield* spokenSamples).toBe(1_200 + 6_000 + 4_320);
+      yield* local.setSpeed(2);
+      expect(yield* spokenSamples).toBe(600 + 6_000 + 2_160);
+    }).pipe(Effect.provide(layer())),
   );
 
   it.effect(

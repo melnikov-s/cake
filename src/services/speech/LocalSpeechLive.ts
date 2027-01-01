@@ -25,6 +25,7 @@ import {
 } from "./local-speech-model";
 import phononVoices from "./phonon-voices.json";
 import { LocalSpeechWorker } from "./local-speech-worker";
+import { phraseSound } from "./phrase-sound";
 
 // Older files also hold `selected`: whether this voice or a cloud voice spoke. It is ignored now.
 // The oldest ones have no speed and load at 1×.
@@ -306,28 +307,33 @@ export const makeLocalSpeechLive = (
               const voice =
                 request.voice ?? current.voice ?? localSpeechEngines[engine].defaultVoice;
               yield* fetchVoice(voice);
-              if (!worker) {
-                const next = new LocalSpeechWorker(
-                  helperPath,
-                  engine,
-                  localSpeechModelDirectory(root, engine),
+              const sound = phraseSound({ speed: current.speed, sampleRate: 24_000 });
+              yield* Effect.gen(function* () {
+                if (!worker) {
+                  const next = new LocalSpeechWorker(
+                    helperPath,
+                    engine,
+                    localSpeechModelDirectory(root, engine),
+                  );
+                  worker = next;
+                  yield* native((signal) => ready(next, signal));
+                }
+                const active = worker;
+                yield* native((signal) =>
+                  active.synthesize(
+                    { text: request.text, voice, speed: current.speed },
+                    signal,
+                    (audio) => Queue.offerAllUnsafe(queue, sound.push(audio)),
+                  ),
                 );
-                worker = next;
-                yield* native((signal) => ready(next, signal));
-              }
-              const active = worker;
-              yield* native((signal) =>
-                active.synthesize(
-                  { text: request.text, voice, speed: current.speed },
-                  signal,
-                  (audio) => Queue.offerUnsafe(queue, audio),
-                ),
-              );
+                // Only this part: the end of the stream interrupts this fiber too, and so does a
+                // request that gives up while another one is speaking.
+              }).pipe(Effect.onInterrupt(() => Effect.sync(stop)));
+              Queue.offerAllUnsafe(queue, sound.finish());
               Queue.endUnsafe(queue);
             },
             (effect, queue) =>
               effect.pipe(
-                Effect.onInterrupt(() => Effect.sync(stop)),
                 Effect.catch((error) =>
                   Effect.gen(function* () {
                     stop();

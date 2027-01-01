@@ -46,6 +46,9 @@ const BYTES_PER_SAMPLE = 4;
 const FORGET_SOUND_MS = 2 * 60_000;
 /** Longer than a page takes to connect again. After that nobody waits for the rest of a phrase. */
 const ABANDON_PHRASE = "15 seconds";
+/** The next message goes out when the page has the last one. With one piece in each, a slow network
+ * would be slower than the speech. This many stay below the size that connections keep in memory. */
+const PIECES_AT_ONCE = 10;
 
 /** The microphone that is open, and closed ones whose last words are still missing. */
 const MAX_SOUNDS = 4;
@@ -320,7 +323,7 @@ export const VoiceModeLive = Layer.effect(
               phrase = { audio, scope: yield* Scope.fork(scope), listeners: 0 };
               phrases.set(id, phrase);
               yield* synthesize.pipe(
-                Stream.runForEach((chunk) => PubSub.publish(audio, [chunk])),
+                Stream.runForEachArray((chunks) => PubSub.publish(audio, chunks)),
                 Effect.exit,
                 Effect.flatMap((exit) => PubSub.publish(audio, exit)),
                 Effect.forkIn(phrase.scope),
@@ -342,7 +345,10 @@ export const VoiceModeLive = Layer.effect(
                   );
                 }),
             );
-            return Stream.fromPubSubTake(current.audio).pipe(Stream.drop(from));
+            return Stream.fromPubSubTake(current.audio).pipe(
+              Stream.drop(from),
+              Stream.buffer({ capacity: PIECES_AT_ONCE }),
+            );
           }),
         ),
     });
