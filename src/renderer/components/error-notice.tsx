@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { useEffect, useState } from "react";
 import { IconButton } from "@/components/ui/icon-button";
@@ -9,12 +10,14 @@ export function ErrorNotice({
   message,
   details = message,
   onDismiss,
+  onRetry,
 }: {
   title: string;
   message: string;
   details?: string;
   /** Owner-held dismissal that outlives remounts; local state only lasts while mounted. */
   onDismiss?: () => void;
+  onRetry?: () => void;
 }) {
   const signature = `${title}\u0000${message}\u0000${details}`;
   const [dismissedSignature, setDismissedSignature] = useState<string>();
@@ -45,6 +48,11 @@ export function ErrorNotice({
         </details>
       )}
       <CopyErrorDetailsButton details={details} />
+      {onRetry && (
+        <Button size="sm" variant="outline" className="w-fit" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
     </Callout>
   );
 }

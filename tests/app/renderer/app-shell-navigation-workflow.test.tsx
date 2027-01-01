@@ -724,6 +724,7 @@ describe("App shell navigation workflow", () => {
         sessionId: localId,
       }),
     );
+    await fixture.publishCakeChatProjection(localId, [], "Snapshot");
     expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
     expect(screen.queryByTestId("resolved-session-notice")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toBe(

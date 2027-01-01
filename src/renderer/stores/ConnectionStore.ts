@@ -21,7 +21,7 @@ export interface ConnectionNotice {
  * The one place that knows whether this window reaches Cake, and says so. Views and the composer
  * read it instead of reporting a lost connection themselves.
  */
-export class ConnectionStore extends Store {
+export class ConnectionStore extends Store<{ tryNow?(): void }> {
   connected = false;
   everConnected = false;
   online = true;
@@ -89,6 +89,11 @@ export class ConnectionStore extends Store {
   /** The page was in the background, where nobody waited. */
   resumed() {
     if (!this.connected) this.waitQuietly();
+  }
+
+  /** Tries again without the usual wait. Absent where the user cannot hurry it. */
+  get reconnect(): (() => void) | undefined {
+    return this.signedOut ? undefined : this.props.tryNow;
   }
 
   /** Settles on the next connection, or rejects when the caller stops waiting. */

@@ -30,6 +30,7 @@ import { SettingsDictationSection } from "../../../src/renderer/components/setti
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { snapshot as conversationSnapshot } from "./conversation-window-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { speechCleanupFixture } from "../helpers/speechCleanup";
 import { chosen, speechEndFixture } from "../helpers/speechEnd";
@@ -2664,6 +2665,11 @@ describe("every answer is spoken or has a reason", () => {
     await act(async () => {
       f.root.navigationStore.selectProjectSession("two");
       f.root.projectWorkbenchStore.showLoadedSession("two");
+      applyConversationUpdate(opened.model, {
+        _tag: "Snapshot",
+        revision: 1,
+        snapshot: conversationSnapshot("two", []),
+      });
     });
     render(
       <StoreProvider store={f.root.dictationStore}>

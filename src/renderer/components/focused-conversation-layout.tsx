@@ -1,9 +1,8 @@
 import { useContext, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
-import { LoadingState } from "@/components/ui/loading-state";
+import { ChatLoading } from "./chat-loading";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 import { ChatActionsContext, WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
-import { cn } from "@/lib/utils";
 import { ConversationErrorBoundary } from "./conversation-error-boundary";
 import { ConversationViewError } from "./conversation-view-error";
 import type { SessionLayoutStore } from "../stores/SessionLayoutStore";
@@ -20,7 +19,6 @@ interface FocusedConversationLayoutProps<T extends PrimarySessionStore> {
   title(sessionId: string): string;
   titleLeading?(sessionId: string): ReactNode;
   renderTitle?(sessionId: string): ReactNode;
-  loadingLabel: string;
   /** The frameless drop-down retains its existing one-row destination/title chrome. */
   compactHeader?: boolean;
   renderHeader(session: T): ReactNode;
@@ -61,7 +59,6 @@ const FocusedConversationView = observer(function FocusedConversationView<
   title,
   titleLeading,
   renderTitle,
-  loadingLabel,
   compactHeader = false,
   renderHeader,
   wrapPane,
@@ -78,10 +75,8 @@ const FocusedConversationView = observer(function FocusedConversationView<
       data-slot="session-pane"
       data-session-id={sessionId}
       data-focused="true"
-      className={cn(
-        "group/pane @container/session-pane relative grid h-full min-h-0 min-w-0 overflow-hidden bg-background",
-        showPaneHeader ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)]",
-      )}
+      // A column, because the header can be elsewhere: in the title bar, or in the chat itself.
+      className="group/pane @container/session-pane relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background"
       onWheelCapture={() => onInteract?.(sessionId, true)}
       onKeyDownCapture={() => onInteract?.(sessionId, true)}
       onPointerDownCapture={() => onInteract?.(sessionId, false)}
@@ -103,7 +98,7 @@ const FocusedConversationView = observer(function FocusedConversationView<
           {actions}
         </WorkspaceHeader>
       )}
-      <div className="h-full min-h-0 min-w-0 overflow-hidden">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {session ? (
           <ChatActionsContext value={showPaneHeader ? undefined : actions}>
             <FocusedConversationPane
@@ -114,7 +109,7 @@ const FocusedConversationView = observer(function FocusedConversationView<
             />
           </ChatActionsContext>
         ) : (
-          <LoadingState label={loadingLabel} />
+          <ChatLoading />
         )}
       </div>
     </section>

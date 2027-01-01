@@ -7997,7 +7997,7 @@ async function startActivityFixtureSession(page: Page, title: string) {
     "data-session-id",
     sessionId!,
   );
-  await expect(page.getByText("Opening session", { exact: true })).not.toBeVisible();
+  await expect(page.getByText("Loading messages", { exact: true })).not.toBeVisible();
   await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Model configuration", exact: true }).click();
   const changeModel = page.getByRole("button", { name: "Change model", exact: true });

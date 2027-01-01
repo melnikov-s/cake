@@ -63,7 +63,7 @@ for (const kind of ["widget", "html"] as const) {
         // Launch starts in global Cake Chat (40566199); open the seeded artifact Session.
         await openSession(page, "Explain how Cake");
         await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
-        await expect(page.getByText("Opening session", { exact: true })).not.toBeVisible();
+        await expect(page.getByText("Loading messages", { exact: true })).not.toBeVisible();
         const transcript = page
           .locator('.transcript:not([data-slot="content-transition-outgoing"] *)')
           .first();

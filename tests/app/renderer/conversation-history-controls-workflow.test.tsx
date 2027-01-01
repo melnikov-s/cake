@@ -28,7 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function expectSession(sessionId: string, draft?: string) {
+async function expectPane(sessionId: string) {
   await waitFor(() =>
     expect(
       document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id"),
@@ -37,6 +37,9 @@ async function expectSession(sessionId: string, draft?: string) {
   expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toContain(
     `${sessionId} conversation`,
   );
+}
+async function expectSession(sessionId: string, draft?: string) {
+  await expectPane(sessionId);
   const composer = await screen.findByPlaceholderText(`Ask Cake to work in ${sessionId}…`);
   if (draft !== undefined) expect(composer).toHaveProperty("value", draft);
 }
@@ -116,7 +119,7 @@ it("does not let a deferred history visit hijack a newer selection or corrupt it
   );
   await fixture.pressHistory("back");
   await waitFor(() => expect(open).toHaveBeenCalled());
-  await expectSession("gamma");
+  await expectPane("gamma");
   expect(fixture.root.navigationStore.canGoForward).toBe(false);
   await fixture.selectSession("alpha");
   await act(async () => pending.resolve());

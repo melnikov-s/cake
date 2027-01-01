@@ -238,6 +238,13 @@ async function openChat(
   );
   const user = userEvent.setup();
   if (kind === "worker chat") {
+    act(() =>
+      applyConversationUpdate(models.projectConversation(ownerId, "/project"), {
+        _tag: "Snapshot",
+        revision: 1,
+        snapshot: snapshot(ownerId, []),
+      }),
+    );
     await user.click(screen.getByRole("button", { name: "1 working" }));
     await user.click(screen.getByRole("button", { name: /^Inspect subagent:/ }));
   }

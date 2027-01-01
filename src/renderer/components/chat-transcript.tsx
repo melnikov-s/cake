@@ -1317,6 +1317,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
                   message={error.message}
                   details={error.details}
                   onDismiss={error.onDismiss}
+                  onRetry={store.openingFailed ? () => store.retryOpening() : undefined}
                 />
               )}
             </Conversation>

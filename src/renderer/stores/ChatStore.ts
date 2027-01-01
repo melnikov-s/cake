@@ -214,6 +214,12 @@ export interface ChatStoreProps {
   modelPickerVisible?(): boolean;
   hideThinking?(): boolean;
   error?(): { message?: string; details?: string; title?: string };
+  /** Until the first messages arrive. Absent where they are there from the start. */
+  opening?: {
+    readonly messagesLoading: boolean;
+    readonly openingFailed: boolean;
+    retryOpening(): void;
+  };
   workLogPresentation?: WorkLogPresentationCapabilities;
   /** Project-only capability. Shared Chat renders controls; this Store does not own voice state. */
   conversationMode?: {
@@ -868,6 +874,20 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   get canRemoveQueuedPrompt() {
     return this.configuration?.supportsQueue !== false && Boolean(this.props.removeQueuedPrompt);
+  }
+  /** Nothing of this conversation has arrived yet, and nothing failed. */
+  get messagesLoading() {
+    return this.props.opening?.messagesLoading ?? false;
+  }
+  /** Nothing of this conversation arrived, and `error` says why. */
+  get openingFailed() {
+    return this.props.opening?.openingFailed ?? false;
+  }
+  get canRetryOpening() {
+    return this.props.opening !== undefined;
+  }
+  retryOpening() {
+    this.props.opening?.retryOpening();
   }
   get composerVisible() {
     return this.props.composerVisible?.() ?? true;

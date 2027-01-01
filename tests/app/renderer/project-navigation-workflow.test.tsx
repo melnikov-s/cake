@@ -549,13 +549,15 @@ describe("Project navigation workflow", () => {
       { sessionId: "beta", workingDirectory: "/beta" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(screen.getByPlaceholderText("Ask Cake to work in alpha…")).toBeDefined();
-    const status = () => screen.queryByRole("status", { name: "Opening session in progress" });
-    expect(status()).toBeNull();
+    const pane = () =>
+      document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id");
+    const status = () => screen.queryByRole("status", { name: "Loading messages in progress" });
+    expect(pane()).toBe("alpha");
+    expect(status()).not.toBeNull();
     await act(async () => opening.resolve());
     // Only a visible pane streams its transcript, so the validated session takes over first.
-    expect(screen.getByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
-    expect(screen.queryByPlaceholderText("Ask Cake to work in alpha…")).toBeNull();
+    expect(pane()).toBe("beta");
+    expect(screen.queryByPlaceholderText(/^Ask Cake to work in/)).toBeNull();
     expect(status()).not.toBeNull();
     await fixture.hydrate("beta");
     expect(status()).toBeNull();

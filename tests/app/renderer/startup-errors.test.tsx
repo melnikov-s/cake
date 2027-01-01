@@ -58,13 +58,13 @@ function restoredSession(client: TestClientOverrides = {}) {
 
 it("replaces restored-session loading with the observation failure, then recovers on a snapshot", async () => {
   using fixture = restoredSession();
-  expect(screen.getByText("Opening session")).toBeDefined();
+  expect(screen.getByText("Loading messages")).toBeDefined();
   const conversation = fixture.models.projectConversation("restored", "/cake");
   await act(async () => {
     conversation.observationError = "Pi failed to initialize the session";
   });
   expect(screen.getByRole("alert").textContent).toContain("Pi failed to initialize the session");
-  expect(screen.queryByText("Opening session")).toBeNull();
+  expect(screen.queryByText("Loading messages")).toBeNull();
   await act(async () =>
     applyConversationUpdate(conversation, {
       _tag: "Snapshot",
@@ -101,7 +101,7 @@ it("late application initialization does not re-inspect an explicitly selected p
   });
   expect(inspect).not.toHaveBeenCalled();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText("Opening session")).toBeDefined();
+  expect(screen.getByText("Loading messages")).toBeDefined();
 });
 
 it("shows bootstrap failure details and a reload action before the Store tree is available", () => {

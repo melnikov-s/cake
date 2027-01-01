@@ -63,6 +63,7 @@ export interface CakeChatSessionStoreProps {
   ): Conversation;
   target(): CakeChatTarget;
   pendingSessions: CakeChatPendingSessionsStore;
+  reopen?(): void;
   operations: SessionOperationCoordinatorStore;
   modelPresets(): readonly ModelPreset[];
   openModelPresetSettings(): void;
@@ -569,6 +570,11 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         contextUsage: true,
         history: this.history,
         projectChatScrollNavigator: this.projectChatScrollNavigator,
+        messagesArrived: () =>
+          this.model.transcriptCurrent ||
+          this.model.sessionFile !== "" ||
+          this.props.pendingSessions.isPending(this.sessionId),
+        reopen: () => this.props.reopen?.(),
         commands: () => this.model.commands,
         openSubject: () => this.todos.openSubject,
         canReplyToTodo: this.isProjectChat

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -24,9 +24,14 @@ describe("cold Project Session history", () => {
       [originalUserPart],
       "Unobserved",
     );
-    const input = screen.getByRole("combobox", { name: "Message" });
-    await fixture.user.type(input, "Wait for the runtime");
-    await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+    const composer = () => screen.queryByRole("combobox", { name: "Message" });
+    expect(composer()).toBeNull();
+    act(() => {
+      fixture.composer.draftStore.setText("Wait for the runtime");
+      void fixture.composer.submit();
+    });
+    // Once something of the user's own waits here, the chat is more than a loading message.
+    expect(composer()).not.toBeNull();
     expect(prompt).not.toHaveBeenCalled();
     fixture.publish({ streaming: false });
     await waitFor(() =>
@@ -35,7 +40,7 @@ describe("cold Project Session history", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
-    await waitFor(() => expect(input).toHaveProperty("value", ""));
+    await waitFor(() => expect(composer()).toHaveProperty("value", ""));
   });
 
   it("displays saved messages and holds a send until the live agent snapshot arrives", async () => {

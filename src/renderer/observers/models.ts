@@ -141,6 +141,8 @@ interface ModelObservation {
    * which each update stands by itself and a later snapshot corrects whatever was missed.
    */
   readonly rejected?: (error: unknown) => void;
+  /** A new number replaces the subscription, because the user asked again. */
+  readonly request?: number;
   /** An expected, final answer that the conversation itself shows: no retry, log or toast. */
   readonly refused?: (error: unknown) => boolean;
 }
@@ -252,8 +254,10 @@ export const createModelObserver = (
     options: ModelObservationOptions<Update>,
   ) => {
     const current = observations.get(key);
-    if (current?.model === model) return;
-    if (current) stop(key);
+    if (current?.model === model) {
+      if (current.request === options.request) return;
+      stop(key, false);
+    } else if (current) stop(key);
     let stopped = false;
     const stopObservation = () => {
       stopped = true;
@@ -411,6 +415,7 @@ export const createModelObserver = (
       model: Conversation,
       permanent = false,
     ): ModelObservationOptions => ({
+      request: model.transcriptRequest,
       clear: () => {
         if (!permanent) untracked(() => idleTranscripts.add(model));
         // Keep the reader's last transcript, paged history and scroll anchor. A new

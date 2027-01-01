@@ -44,6 +44,8 @@ export class Conversation extends Model {
   @transient lifecycleError: string | undefined;
   @transient lifecycleObserved = false;
   @transient transcriptReaders = 0;
+  /** Counts the user's requests to read the transcript again. Each starts a new subscription. */
+  @transient transcriptRequest = 0;
 
   retainTranscript() {
     ++this.transcriptReaders;

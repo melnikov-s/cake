@@ -321,6 +321,7 @@ describe("startup without a saved workspace choice", () => {
     // A tool mode would replace this panel with a companion that belongs to the tool.
     expect(fixture.root.workspaceNavigatorStore.inCompanion).toBe(false);
     expect(screen.getByRole("button", { name: "Main" }).getAttribute("aria-pressed")).toBe("true");
+    await fixture.publishCakeChatProjection(projectChatId, [], "Snapshot");
     expect(screen.getByRole("combobox", { name: /^Message / })).toBeDefined();
   });
 

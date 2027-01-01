@@ -17,6 +17,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { WindowStatePersistence } from "../../../src/renderer/persistence/WindowStatePersistence";
 import { searchSettings } from "../../../src/renderer/lib/settings-search";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
+import { snapshot as conversationSnapshot } from "./conversation-window-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { applyAutomationCatalogUpdate } from "../../../src/renderer/reducers/AutomationReducer";
 import { automationSession, automationSummary } from "./fixtures/automation-fixtures";
@@ -158,6 +159,13 @@ describe("Agent session navigation workflow", () => {
         opened: { sessionId: session.identity.sessionId },
       });
     });
+    await act(async () =>
+      applyConversationUpdate(fixture.models.automationConversation(session.identity.sessionId), {
+        _tag: "Snapshot",
+        revision: 1,
+        snapshot: conversationSnapshot(session.identity.sessionId, []),
+      }),
+    );
     expect(await screen.findByRole("combobox", { name: "Message automation run" })).toBeTruthy();
     expect(lookup).not.toHaveBeenCalled();
     await fixture.user.click(await openSettings(fixture));

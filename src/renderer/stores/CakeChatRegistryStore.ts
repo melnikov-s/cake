@@ -23,6 +23,7 @@ export interface CakeChatRegistryStoreProps {
   ): Conversation;
   pendingSessions(): CakeChatPendingSessionsStore;
   operations: SessionOperationCoordinatorStore;
+  reopen?(sessionId: string): void;
   isVisible(sessionId: string): boolean;
   isRunning?(sessionId: string): boolean;
   modelPresets?(): readonly ModelPreset[];
@@ -54,6 +55,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
         discussionSessionModel: this.props.discussionSessionModel,
         target: () => this.target(sessionId),
         pendingSessions: this.props.pendingSessions(),
+        reopen: () => this.props.reopen?.(sessionId),
         operations: this.props.operations,
         modelPresets: () => this.props.modelPresets?.() ?? [],
         openModelPresetSettings: () => this.props.openModelPresetSettings?.(),

@@ -277,6 +277,7 @@ describe("Stepping through Recents", () => {
     await f.press("ArrowDown");
     expect(f.highlighted()).toEqual(["Open Project Chat for gamma"]);
     await waitFor(() => expect(f.open()).toBe(chatId));
+    await f.publishCakeChatProjection(chatId, [], "Snapshot");
     await waitFor(() => expect(document.activeElement).toBe(f.composer()));
     await f.stepTo("ArrowDown", "beta");
     expect(f.order()).toEqual(order);

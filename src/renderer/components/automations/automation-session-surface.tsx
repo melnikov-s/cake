@@ -94,13 +94,6 @@ export const AutomationSessionSurface = observer(function AutomationSessionSurfa
                     inlineArtifactPreviews: root.inlineArtifactPreviewStore,
                   }
             }
-            empty={
-              session.model.observedSnapshotRevision === 0 ? (
-                <div className="p-8">
-                  <LoadingState label="Opening automation run" />
-                </div>
-              ) : undefined
-            }
           />
         </div>
       </div>

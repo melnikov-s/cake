@@ -4,8 +4,8 @@ import { ChatHeader } from "./chat-header";
 import { useChatTitle } from "./conversation-title";
 import { ConversationBreadcrumb } from "./conversation-breadcrumb";
 import { IntegrationUnavailablePane } from "./integration-unavailable-pane";
+import { ChatLoading } from "@/components/chat-loading";
 import { ErrorNotice } from "@/components/error-notice";
-import { LoadingState } from "@/components/ui/loading-state";
 import { FocusedConversationLayout } from "@/components/focused-conversation-layout";
 import { BackgroundJobRows } from "@/components/background-job-rows";
 import { BlockingInterviews } from "@/components/blocking-interviews";
@@ -39,6 +39,10 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         ? { message: projectOpen.error, details: projectOpen.errorDetails }
         : undefined);
     const unreadable = paneSession.model.observationError !== undefined;
+    // This chat's messages fade out while another session opens in its place.
+    const opensAnother =
+      store.openingSession !== undefined &&
+      store.openingSession.sessionId !== paneSession.sessionId;
     const errorMessage =
       paneError?.message ??
       paneSession.conversationSessionStore.composerStore.error ??
@@ -62,6 +66,12 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
             : undefined,
         ready: paneSession.hydrated || temporary || Boolean(paneError) || unreadable,
       },
+      messagesLoading:
+        opensAnother ||
+        (paneSession.conversationSessionStore.messagesLoading &&
+          !paneSession.replacesForkPreview &&
+          !paneError &&
+          !store.integrationUnavailable(paneSession.sessionId)),
       transcriptBehavior: projectTranscriptBehaviorFor(root, paneSession),
       empty: paneSession.hydrated ? (
         <div className="grid min-h-[calc(100vh-360px)] place-items-center content-center p-8 text-center">
@@ -78,10 +88,11 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           title="Could not open session"
           message={paneError.message}
           details={paneError.details}
+          onRetry={() => void root.navigationStore.openSession(paneSession.sessionId)}
         />
-      ) : root.props.browserHost || unreadable ? null : (
-        <LoadingState label="Opening session" />
-      ),
+      ) : paneSession.replacesForkPreview && !unreadable ? (
+        <ChatLoading onRetry={() => paneSession.conversationSessionStore.retryOpening()} />
+      ) : null,
       error:
         errorMessage && (paneSession.hydrated || !paneError)
           ? { message: errorMessage, details: errorDetails }
@@ -153,7 +164,6 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         "New chat"
       }
       renderTitle={(sessionId) => <ConversationBreadcrumb sessionId={sessionId} />}
-      loadingLabel="Opening session"
       renderHeader={(session) =>
         session instanceof CakeChatSessionStore ? (
           <CakeChatPaneHeader session={session} />

@@ -250,7 +250,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     this.commandErrorDetails = described.details;
   }
 
-  private clearError() {
+  clearError() {
     this.commandError = undefined;
     this.commandErrorDetails = undefined;
     this.deliveryStore.clearError();

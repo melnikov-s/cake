@@ -1052,7 +1052,7 @@ it("does not load artifacts for unhydrated session identities restored from wind
     />,
   );
   try {
-    expect(screen.getByText("Opening session")).toBeDefined();
+    expect(screen.getByText("Loading messages")).toBeDefined();
     expect(effective).not.toHaveBeenCalled();
     await act(async () =>
       applyConversationUpdate(fixture.models.projectConversation(ids[0]!, "/project"), {

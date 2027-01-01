@@ -1,7 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { Button } from "@/components/ui/button";
 import { ChatIcon, FolderIcon } from "@/components/ui/icons";
-import { LoadingState } from "@/components/ui/loading-state";
+import { ChatLoading } from "@/components/chat-loading";
 import { ErrorNotice } from "@/components/error-notice";
 import { RootStore } from "../stores/RootStore";
 
@@ -42,15 +42,16 @@ export const WorkbenchLanding = observer(function WorkbenchLanding() {
             ? extensionUi.errorDetails
             : interviewError?.errorDetails;
   return selectedProjectSessionId ? (
-    <div className="grid h-full min-h-0 min-w-0 place-items-center content-center overflow-y-auto p-10 text-center">
+    <div className="relative grid h-full min-h-0 min-w-0 place-items-center content-center overflow-y-auto p-10 text-center">
       {chatError ? (
         <ErrorNotice
           title="Could not open session"
           message={chatError}
           details={chatErrorDetails}
+          onRetry={() => void root.navigationStore.openSession(selectedProjectSessionId)}
         />
-      ) : root.props.browserHost ? null : (
-        <LoadingState label="Opening session" />
+      ) : (
+        <ChatLoading />
       )}
     </div>
   ) : (

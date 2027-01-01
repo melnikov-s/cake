@@ -589,6 +589,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
         draft.submissionAttachments,
       );
       session.transcriptContinuityKey = previewId;
+      session.replacesForkPreview = true;
       session.conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition(
         preview.conversationSessionStore.chatStore.transcriptInteraction.transcriptScrollPosition,
       );

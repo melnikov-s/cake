@@ -247,7 +247,7 @@ test("cold launch opens global To-dos instead of restoring Sessions, then opens 
     await expect(composer).toBeVisible({ timeout: 20_000 });
     await expect(composer).toHaveValue("");
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toHaveCount(0);
-    await expect(page.getByText("Opening session", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Loading messages", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("alert").filter({ hasText: "Could not open session" })).toHaveCount(
       0,
     );

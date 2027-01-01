@@ -77,6 +77,15 @@ const sendText = async (
   expect(input.value).toBe("");
 };
 
+/** A chat whose messages are still loading shows no composer. Others in the app can send to it. */
+const sendWhileLoading = (fixture: ReturnType<typeof renderConversationSession>, text: string) => {
+  expect(screen.queryByRole("combobox", { name: fixture.inputLabel })).toBeNull();
+  act(() => {
+    fixture.composer.draftStore.setText(text);
+    void fixture.composer.submit();
+  });
+};
+
 it("sends the text as written when the page closes while a prompt is cleaned up", async () => {
   const page = openPage();
   using fixture = renderConversationSession(
@@ -114,7 +123,7 @@ it("sends a message when its chat is closed while a prompt is cleaned up", async
 it("sends a message when the page closes while its session is loading", async () => {
   const page = openPage();
   using fixture = renderConversationSession("project", page.client, [], "Unobserved");
-  await sendText(fixture, "early words");
+  sendWhileLoading(fixture, "early words");
   expect(page.sent).toEqual([]);
   const { sent } = page.reload();
   await waitFor(() => expect(sent.map(({ input }) => input.text)).toEqual(["early words"]));
@@ -137,7 +146,7 @@ it("sends an edit when the page closes while its session is loading", async () =
 it("does not send a message later that was cancelled while its session was loading", async () => {
   const page = openPage();
   using fixture = renderConversationSession("project", page.client, [], "Unobserved");
-  await sendText(fixture, "cancelled words");
+  sendWhileLoading(fixture, "cancelled words");
   const { deliveryStore, draftStore } = fixture.composer;
   await act(() => deliveryStore.takeBack(deliveryStore.activeOperations[0]!));
   expect(draftStore.text).toBe("cancelled words");

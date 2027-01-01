@@ -13,8 +13,10 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { AppNotifications } from "../../../src/renderer/components/app-notifications";
 import { Chat } from "../../../src/renderer/components/chat";
 import { cakeChatPropsFor } from "../../../src/renderer/lib/cake-chat-props";
+import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
 import { StoreProvider } from "r-state-tree/react";
+import { snapshot as conversationSnapshot } from "./conversation-window-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 afterEach(cleanup);
@@ -55,6 +57,11 @@ function overlayFixture(startScreenCapture?: Client["electron"]["startScreenCapt
     sessions: [{ sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" }],
   });
   fixture.root.cakeChatCollectionStore.pendingSessions.markMaterialized(CAKE_CHAT_SESSION_ID);
+  applyConversationUpdate(fixture.models.cakeChatConversation(CAKE_CHAT_SESSION_ID), {
+    _tag: "Snapshot",
+    revision: 1,
+    snapshot: conversationSnapshot(CAKE_CHAT_SESSION_ID, []),
+  });
   const draft = () =>
     fixture.root.cakeChatCollectionStore.registry.find(CAKE_CHAT_SESSION_ID)!
       .conversationSessionStore.composerStore.draftStore;

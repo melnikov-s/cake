@@ -253,7 +253,9 @@ describe("Session continuation workflow", () => {
     expect((screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
       "Continue from here",
     );
+    expect(screen.getByText("Loading messages")).toBeDefined();
     await fixture.hydrateFork("/project");
+    expect(screen.queryByText("Loading messages")).toBeNull();
     expect(visibleSessionId()).toBe("forked");
     expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toContain(
       "Forked conversation",

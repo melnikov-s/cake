@@ -88,6 +88,10 @@ interface ConversationChatCapabilities {
   /** Hidden for a conversation whose model is fixed by its kind. */
   modelPickerVisible?(): boolean;
   fallbackError?(): { message?: string; details?: string };
+  /** Kind-specific answer to whether the messages are there, such as for an unsent chat. */
+  messagesArrived?(): boolean;
+  /** Repeats what the kind does to open a conversation, besides reading its messages. */
+  reopen?(): void;
 }
 
 export interface ConversationSessionStoreProps {
@@ -523,7 +527,40 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       modelPickerVisible: capabilities.modelPickerVisible,
       hideThinking: () => Boolean(this.model.piSettings?.hideThinkingBlock),
       error: () => this.error,
+      opening: this,
     });
+  }
+
+  /** Nothing to show: no messages from Cake, and none of the user's own that wait to be sent. */
+  private get messagesMissing() {
+    const { model } = this;
+    const arrived =
+      this.props.chat.messagesArrived?.() ?? (model.transcriptCurrent || model.sessionFile !== "");
+    return (
+      !arrived && this.chatStore.parts.length === 0 && this.chatStore.queuedPrompts.length === 0
+    );
+  }
+
+  private get openingError() {
+    return this.composerStore.error ?? this.model.observationError;
+  }
+
+  get messagesLoading() {
+    return this.openingError === undefined && this.messagesMissing;
+  }
+
+  get openingFailed() {
+    return this.openingError !== undefined && this.messagesMissing;
+  }
+
+  /** The user asks again for messages that did not come. */
+  retryOpening() {
+    batch(() => {
+      this.composerStore.clearError();
+      this.model.observationError = undefined;
+      this.model.transcriptRequest += 1;
+    });
+    this.props.chat.reopen?.();
   }
 
   get error() {

@@ -97,6 +97,9 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
       discussionSessionModel: this.props.discussionSessionModel,
       pendingSessions: () => this.pendingSessions,
       operations: this.operations,
+      reopen: (sessionId) => {
+        if (sessionId === this.sessionId) void this.restart();
+      },
       isVisible: (sessionId) => this.layoutFor(sessionId).focusedSessionId === sessionId,
       isRunning: (sessionId) => this.props.catalog.find(sessionId)?.running === true,
       modelPresets: this.props.modelPresets,
@@ -241,6 +244,13 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
   initialize() {
     this.initialization ??= this.performInitialization();
     return this.initialization;
+  }
+
+  /** The selected chat did not load, and the user asks again. */
+  private restart() {
+    this.hydrated = false;
+    this.initialization = undefined;
+    return this.initialize();
   }
 
   private async performInitialization() {

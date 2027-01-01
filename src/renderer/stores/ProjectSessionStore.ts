@@ -76,6 +76,8 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
   @snapshot presentationMode: ProjectSessionPresentationMode = "normal";
   /** Stable visual key while an optimistic fork becomes its Pi identity. */
   transcriptContinuityKey: string | undefined;
+  /** The user may be writing in the composer that the preview showed, so it stays. */
+  replacesForkPreview = false;
   @snapshot workspaceChatSidebarVisible = true;
   // Once an inherited owner is confirmed missing, changing window defaults
   // must not authorize this draft to send on another integration.
@@ -122,6 +124,12 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       if (next) untracked(() => void this.creation.checkDefault());
     });
     // Only the still-visible request may consume late catalog/sidecar delivery.
+    this.reaction(
+      () => this.replacesForkPreview && this.hydrated,
+      (arrived) => {
+        if (arrived) this.replacesForkPreview = false;
+      },
+    );
     this.reaction(
       () => {
         const threadId = this.pendingSideChatThreadId;
@@ -680,6 +688,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
           messages: () => this.props.scheduledMessageCatalog.messages,
           cancel: (id) => this.client.scheduledMessages.cancel(id, { signal: this.signal }),
         },
+        messagesArrived: () => this.hydrated,
         fallbackError: () => ({
           message: this.stagedCommandStore.error,
           details: this.stagedCommandStore.errorDetails,

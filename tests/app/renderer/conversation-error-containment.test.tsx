@@ -1,22 +1,14 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { Effect, Queue, Schema, Stream } from "effect";
-import { applySnapshot } from "r-state-tree";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import {
-  ConversationUpdate,
-  TurnId,
-  type ConversationSnapshot,
-} from "../../../src/contracts/conversations/conversation-data";
-import { RendererRoot } from "../../../src/renderer/components/renderer-root";
 import { problemReports } from "../../../src/renderer/diagnostics/problem-reports";
-import { observeModels } from "../../../src/renderer/observers";
-import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
-import { observerClient, observerRuntime } from "./observers/observer-test-runtime";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
-import type { Client } from "../../../src/renderer/client/Client";
+import {
+  message,
+  openConversationWindow,
+  projectChatId,
+  snapshot,
+} from "./conversation-window-fixture";
 
 // The fault for a part that is valid and still throws while it renders.
 const faults = vi.hoisted(() => ({ skill: "", transcript: false }));
@@ -42,40 +34,11 @@ vi.mock("../../../src/renderer/components/chat-transcript", async (original) => 
   };
 });
 
-const projectChatId = `project-chat:${"a".repeat(64)}`;
 const kinds = [
   ["Project Chat", projectChatId],
   ["Cake Chat", CAKE_CHAT_SESSION_ID],
   ["Project Session", "task"],
 ] as const;
-
-const message = (id: string, text: string, role = "assistant") => ({
-  id,
-  entryId: id,
-  kind: "text",
-  role,
-  text,
-  status: "complete",
-});
-const snapshot = (
-  sessionId: string,
-  parts: ConversationSnapshot["parts"],
-  changed: Partial<ConversationSnapshot> = {},
-): ConversationSnapshot => ({
-  sessionId,
-  sessionFile: `/sessions/${sessionId}.jsonl`,
-  parts,
-  models: [],
-  thinkingLevel: "off",
-  availableThinkingLevels: ["off"],
-  streaming: false,
-  diagnostics: [],
-  commands: [],
-  compatibility: { resources: [], diagnostics: [] },
-  extensionUi: { statuses: [] },
-  tree: [],
-  ...changed,
-});
 
 let logged: MockInstance<typeof console.error>;
 let reported: MockInstance<typeof problemReports.report>;
@@ -102,133 +65,6 @@ const problems = () =>
       : [],
   );
 
-/** The whole window over its real Stores and observers. Only the backend is made up. */
-async function open(sessionId: string) {
-  const queues = new Map<string, Queue.Queue<ConversationUpdate>>();
-  const updates = (id: string) => {
-    const queue = queues.get(id) ?? Effect.runSync(Queue.unbounded<ConversationUpdate>());
-    queues.set(id, queue);
-    return queue;
-  };
-  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
-    TurnId.make("00000000-0000-4000-8000-000000000001"),
-  );
-  const fixture = createRendererStoreFixture({
-    projects: [projectRecord({ path: "/project", name: "Project" })],
-    sessions: ["task", "other"].map((id) =>
-      sessionSummary({ sessionId: id, projectPath: "/project", title: `Session ${id}` }),
-    ),
-    client: {
-      projectSessions: { open: async () => {} },
-      sessionChats: { prompt },
-      workspaces: { loadStagedSlashCommands: async () => [] },
-      cakeChats: { open: async () => undefined, setUnread: async () => undefined },
-    },
-  });
-  const { root, models } = fixture;
-  applySnapshot(models.cakeChatCatalog, {
-    loaded: true,
-    sessions: [
-      { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
-      { sessionId: projectChatId, title: "Project Chat", projectPath: "/project" },
-    ],
-  });
-  const observe = vi.fn(({ sessionId: id }: { sessionId: string }) =>
-    Stream.fromQueue(updates(id)),
-  );
-  const runtime = observerRuntime(
-    observerClient({
-      projects: { observeCatalog: () => Stream.never },
-      automations: { observe: () => Stream.never },
-      projectSessions: { observeCatalog: () => Stream.never, observeSignals: () => Stream.never },
-      cakeChats: {
-        observeCatalog: () => Stream.never,
-        observeEphemeralInstructions: () => Stream.never,
-        observeControls: () => Stream.never,
-        observeSideChats: () => Stream.never,
-        observeSideChatMetadata: () => Stream.never,
-      },
-      managedWorktrees: {
-        observeCatalog: () => Stream.never,
-        observeOperations: () => Stream.never,
-      },
-      conversations: {
-        observe,
-        observeLifecycle: ({ sessionId: id }) =>
-          Stream.make({
-            _tag: "Runtime" as const,
-            sessionId: id,
-            ready: true,
-            streaming: false,
-            activeTurnIds: [],
-          }).pipe(Stream.concat(Stream.never)),
-      },
-      discussionSessions: {
-        observeCatalog: () => Stream.never,
-        observeMetadata: () => Stream.never,
-      },
-      subagents: { observeMetadata: () => Stream.never },
-      scheduledMessages: { observe: () => Stream.never },
-    }),
-  );
-  await root.cakeChatCollectionStore.initialize();
-  root.sessionRegistry.load("task", "/project");
-  const show = async (id: string) => {
-    if (id === "task") {
-      root.navigationStore.selectProjectSession(id);
-      root.projectWorkbenchStore.showLoadedSession(id);
-    } else await root.navigationStore.openCakeChat(id);
-  };
-  await show(sessionId);
-  const stop = observeModels(runtime, models, root);
-  const user = userEvent.setup();
-  const nothing = () => undefined;
-  const view = render(
-    <RendererRoot
-      rootStore={root}
-      openExternalUrl={nothing}
-      openSession={nothing}
-      openSubagent={nothing}
-      openTodo={nothing}
-    />,
-  );
-  let revision = 0;
-  type Published =
-    | { snapshot: ConversationSnapshot }
-    | { event: Extract<ConversationUpdate, { _tag: "Event" }>["event"] };
-  return {
-    root,
-    models,
-    user,
-    observe,
-    show: (id: string) => act(() => show(id)),
-    /** Everything passes the transport's own schema, as it does between processes. */
-    async publish(published: Published, id = sessionId) {
-      const update = Schema.decodeUnknownSync(ConversationUpdate)(
-        "snapshot" in published
-          ? { _tag: "Snapshot", revision: ++revision, snapshot: published.snapshot }
-          : { _tag: "Event", revision: ++revision, event: published.event },
-      );
-      await act(async () => {
-        Queue.offerUnsafe(updates(id), update);
-        await Effect.runPromise(Queue.take(runtime.consumed));
-      });
-    },
-    async sendsMessages() {
-      const input = screen.getByRole("combobox", { name: /^Message/ });
-      const text = `Message ${prompt.mock.calls.length + 1}`;
-      await user.type(input, text);
-      await user.click(screen.getByRole("button", { name: "Send" }));
-      await waitFor(() => expect(prompt.mock.lastCall?.[0]).toMatchObject({ sessionId, text }));
-    },
-    [Symbol.dispose]() {
-      view.unmount();
-      stop();
-      fixture[Symbol.dispose]();
-    },
-  };
-}
-
 /** The list mounts rows in any DOM order; the index is their place in the transcript. */
 const rowIndex = (element: Element) =>
   Number(
@@ -241,7 +77,7 @@ const errorRows = () =>
 
 describe.each(kinds)("%s", (_kind, sessionId) => {
   it("shows an error in place of a repeated or unreadable item and keeps the rest", async () => {
-    using chat = await open(sessionId);
+    using chat = await openConversationWindow(sessionId);
     const saved = snapshot(sessionId, [
       message("one", "The first question", "user"),
       message("two", "The first answer"),
@@ -291,7 +127,7 @@ describe.each(kinds)("%s", (_kind, sessionId) => {
 
   it("contains an item that throws while it renders and shows its next version", async () => {
     faults.skill = "broken";
-    using chat = await open(sessionId);
+    using chat = await openConversationWindow(sessionId);
     const skill = (content: string) => ({
       id: "skill",
       entryId: "skill",
@@ -325,7 +161,7 @@ describe.each(kinds)("%s", (_kind, sessionId) => {
   });
 
   it("keeps the last good chat when a snapshot fails and recovers with the next one", async () => {
-    using chat = await open(sessionId);
+    using chat = await openConversationWindow(sessionId);
     const good = [message("one", "The last good answer")];
     const broken = snapshot(sessionId, [...good, message("two", "Never applied")], {
       thinkingLevel: "impossible",
@@ -364,7 +200,7 @@ describe.each(kinds)("%s", (_kind, sessionId) => {
   });
 
   it("opens with the first snapshot that applies after one that failed", async () => {
-    using chat = await open(sessionId);
+    using chat = await openConversationWindow(sessionId);
     await chat.publish({ snapshot: snapshot(sessionId, [], { thinkingLevel: "impossible" }) });
     expect(await screen.findByText("Could not open chat")).toBeDefined();
     await chat.sendsMessages();
@@ -380,7 +216,7 @@ describe.each(kinds)("%s", (_kind, sessionId) => {
 });
 
 it("keeps the composer when the whole transcript throws, and other chats work", async () => {
-  using chat = await open(projectChatId);
+  using chat = await openConversationWindow(projectChatId);
   await chat.publish({ snapshot: snapshot(projectChatId, [message("one", "Project answer")]) });
   faults.transcript = true;
   await chat.show(CAKE_CHAT_SESSION_ID);
@@ -401,7 +237,7 @@ it("keeps the composer when the whole transcript throws, and other chats work", 
 
 it("retries a transcript that threw when the user asks for it", async () => {
   faults.transcript = true;
-  using chat = await open(projectChatId);
+  using chat = await openConversationWindow(projectChatId);
   const notice = (await screen.findByText("The messages could not be shown")).closest<HTMLElement>(
     '[role="alert"]',
   )!;

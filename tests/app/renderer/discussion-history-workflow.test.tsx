@@ -19,6 +19,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/DiscussionReducer";
 import type { CakeChatSessionStore } from "../../../src/renderer/stores/CakeChatSessionStore";
 import { projectRecord } from "./fixtures/catalog-fixtures";
+import { snapshot as conversationSnapshot } from "./conversation-window-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { installHistoryEdges } from "./history-edges";
 import { inMessage } from "./message-queries";
@@ -152,6 +153,11 @@ function renderHistory(
       }),
     );
   publish(initialParts);
+  applyConversationUpdate(chat.model, {
+    _tag: "Snapshot",
+    revision: 1,
+    snapshot: conversationSnapshot(parentSessionId, []),
+  });
   chat.conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition({
     kind: "top",
   });

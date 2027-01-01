@@ -20,6 +20,7 @@ import { ChatComposerInput, type ComposerMenuHandle } from "@/components/chat-co
 import type { ComposerFocusHandle, ComposerSubmitOrigin } from "./slash-command-combobox";
 import { useComposerEnterContinuation } from "../hooks/use-composer-enter-continuation";
 import { ChatHeader } from "./chat-header";
+import { ChatLoading } from "./chat-loading";
 import { ConversationErrorBoundary } from "./conversation-error-boundary";
 import { ConversationViewError } from "./conversation-view-error";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
@@ -216,6 +217,9 @@ const DictationSubmission = observer(function DictationSubmission({ store }: { s
   );
 });
 
+const focusIsFree = () =>
+  document.activeElement === null || document.activeElement === document.body;
+
 export function Chat(props: ComponentProps<typeof ChatView>) {
   const { store } = props;
   return (
@@ -254,6 +258,7 @@ const ChatView = observer(function ChatView({
   parkComposerFocusWhileDictating = true,
   showContextUsage = true,
   transcriptTransition,
+  messagesLoading = store.messagesLoading,
 }: {
   store: ChatStore;
   /** Names a main chat on its section-heading row. Other chats are named by their panel. */
@@ -275,6 +280,8 @@ const ChatView = observer(function ChatView({
   parkComposerFocusWhileDictating?: boolean;
   showContextUsage?: boolean;
   transcriptTransition?: { contentKey?: string; requestedKey?: string; ready: boolean };
+  /** Shows nothing but that the messages are loading. */
+  messagesLoading?: boolean;
 }) {
   const root = useOptionalStore(RootStore);
   const project = root?.sessionRegistry.peekSession(store.id);
@@ -287,8 +294,30 @@ const ChatView = observer(function ChatView({
   const composerMenuRef = useRef<ComposerMenuHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
   const handoff = root?.sessionCatalogStore.handoffTarget(store.id);
-  const composerVisible = store.composerVisible && !handoff;
-  const dockVisible = composerVisible || Boolean(handoff);
+  // The list draws arrived messages only once it has placed them. Until then the indicator stays,
+  // and the composer is measured but not drawn, so both appear together and nothing moves.
+  const placing = store.transcriptInteraction.placingMessages;
+  const [waited, setWaited] = useState(messagesLoading);
+  useLayoutEffect(() => {
+    if (messagesLoading) setWaited(true);
+    // The list may have started in this commit, after this render read it.
+    else if (!store.transcriptInteraction.placingMessages) setWaited(false);
+  }, [messagesLoading, placing, store]);
+  const settling = waited && !messagesLoading;
+  // Keys such as those that step through Recents need focus in the pane, and the composer that
+  // usually has it is not there yet. It takes the focus over, unless the user has moved it.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    const opens = !opened.current;
+    opened.current = true;
+    if (!messagesLoading || !composerFocusEnabled) return;
+    if (opens ? root?.navigationStore.focusMovedWhileOpening(store.id) : !focusIsFree()) return;
+    layoutRef.current?.focus({ preventScroll: true });
+  }, [messagesLoading, composerFocusEnabled, root, store]);
+  const focusMovedWhileLoading = () =>
+    waited && !focusIsFree() && document.activeElement !== layoutRef.current;
+  const composerVisible = store.composerVisible && !handoff && !messagesLoading;
+  const dockVisible = composerVisible || (Boolean(handoff) && !messagesLoading);
   useLayoutEffect(
     () => (composerVisible ? store.retainComposer() : undefined),
     [composerVisible, store],
@@ -419,6 +448,7 @@ const ChatView = observer(function ChatView({
       data-slot="composer-dock"
       className={cn(
         "@container/composer-dock",
+        settling && "opacity-0",
         embedded
           ? "min-w-0"
           : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full min-w-0 pointer-events-none bg-gradient-to-b from-transparent to-background/28 px-6 pb-4 pt-5 max-[620px]:px-2.5 phone:px-2 phone:pb-[max(0.5rem,var(--safe-bar))]",
@@ -455,6 +485,7 @@ const ChatView = observer(function ChatView({
                 focusRef={composerFocusRef}
                 menuRef={composerMenuRef}
                 focusEnabled={composerFocusEnabled}
+                leaveFocus={focusMovedWhileLoading}
                 parkFocusWhileDictating={parkComposerFocusWhileDictating}
                 onSubmit={submitMessage}
               />
@@ -659,6 +690,7 @@ const ChatView = observer(function ChatView({
           ref={layoutRef}
           data-slot="chat"
           data-avatar-bounds
+          tabIndex={messagesLoading || settling ? -1 : undefined}
           data-composer-focus-enabled={composerVisible && composerFocusEnabled}
           onKeyDownCapture={handleMessageSelectionKey}
           // Promoting re-renders the composer, so let the field take the typed text first.
@@ -666,7 +698,7 @@ const ChatView = observer(function ChatView({
           onPaste={promoteConversation}
           onPointerDownCapture={promoteConversation}
           className={cn(
-            "relative grid h-full w-full max-w-full min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden",
+            "relative grid h-full w-full max-w-full min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden outline-none",
             compact && "chat-layout-compact",
             className,
           )}
@@ -677,6 +709,8 @@ const ChatView = observer(function ChatView({
             requestedKey={transcriptTransition?.requestedKey}
             ready={transcriptTransition?.ready}
             enabled={Boolean(transcriptTransition)}
+            // Mounted, because the transcript is what asks for the messages.
+            className={cn(messagesLoading && !transcriptTransition?.requestedKey && "invisible")}
           >
             <ConversationErrorBoundary
               sessionId={store.id}
@@ -714,11 +748,19 @@ const ChatView = observer(function ChatView({
               />
             </ConversationErrorBoundary>
           </ContentTransition>
-          {!composerVisible && store.scheduledMessageInteraction.messages.length > 0 && (
-            <div className="relative border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
-              <ActivityButton chat={store} />
-            </div>
+          {(messagesLoading || settling) && (
+            <ChatLoading
+              settling={settling}
+              onRetry={store.canRetryOpening ? () => store.retryOpening() : undefined}
+            />
           )}
+          {!composerVisible &&
+            !messagesLoading &&
+            store.scheduledMessageInteraction.messages.length > 0 && (
+              <div className="relative border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
+                <ActivityButton chat={store} />
+              </div>
+            )}
           {composer}
         </div>
         {widgets?.right}

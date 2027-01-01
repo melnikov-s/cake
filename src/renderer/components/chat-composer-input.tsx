@@ -45,6 +45,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   focusRef,
   menuRef,
   focusEnabled,
+  leaveFocus,
   parkFocusWhileDictating,
   onSubmit,
 }: {
@@ -54,6 +55,8 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   /** Opens the composer's context menu from a control outside the input. */
   menuRef: RefObject<ComposerMenuHandle | null>;
   focusEnabled: boolean;
+  /** Asked once, when the input mounts: true keeps focus where the user has moved it. */
+  leaveFocus?(): boolean;
   parkFocusWhileDictating: boolean;
   onSubmit(value: string, origin?: ComposerSubmitOrigin | "voice"): Promise<void>;
 }) {
@@ -325,7 +328,9 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         }
         provisionalText={voiceOwnsInput ? conversation.workflow.provisionalInput : undefined}
         autoFocus={focusEnabled}
-        leaveFocus={() => root?.navigationStore.focusMovedWhileOpening(store.id) ?? false}
+        leaveFocus={() =>
+          leaveFocus?.() || (root?.navigationStore.focusMovedWhileOpening(store.id) ?? false)
+        }
         focusEnabled={focusEnabled}
         parkFocusWhileDictating={parkFocusWhileDictating}
         parkFocusOnDraft={

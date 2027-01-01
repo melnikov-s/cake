@@ -305,9 +305,12 @@ it("distinguishes a restored Project Chat's missing snapshot from a genuinely em
     f.root.cakeChatCollectionStore.registry.load(projectId);
     f.root.navigationStore.selectCakeChat(projectId);
   });
-  expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
+  expect(screen.getByText("Loading messages")).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Message Project Chat" })).toBeNull();
   expect(screen.queryByText("Let’s talk about this project")).toBeNull();
   f.publish(projectId, [], false);
+  expect(screen.queryByText("Loading messages")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Let’s talk about this project" })).toBeTruthy();
 });
 
@@ -960,15 +963,20 @@ it("shows a destination history error in the selected chat without blocking navi
   expect(f.root.appShellStore.activeConversation?.sessionId).toBe(otherId);
 });
 
-it("keeps the destination selected and accepts a draft while its authority has not responded", async () => {
+it("keeps the destination selected while its messages load, and a draft across a visit to a loading chat", async () => {
   using f = await fixture(undefined, undefined, undefined, false);
   fireEvent.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));
   expect(f.root.appShellStore.activeConversation?.sessionId).toBe(projectId);
-  await f.user.type(screen.getByRole("combobox", { name: "Message Project Chat" }), "Keep writing");
+  const composer = () => screen.queryByRole("combobox", { name: "Message Project Chat" });
+  expect(composer()).toBeNull();
+  f.publish(projectId, [], false);
+  await f.user.type(composer()!, "Keep writing");
   fireEvent.click(screen.getByRole("button", { name: "Open Project Chat for finance" }));
   expect(f.root.appShellStore.activeConversation?.sessionId).toBe(otherId);
+  expect(composer()).toBeNull();
   f.publish(projectId, [], false);
   expect(f.root.appShellStore.activeConversation?.sessionId).toBe(otherId);
+  expect(composer()).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));
   expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toHaveProperty(
     "value",

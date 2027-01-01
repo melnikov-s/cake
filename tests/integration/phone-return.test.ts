@@ -61,13 +61,19 @@ const sessionAnchor = {
   diff: "",
 };
 
-/** Notes in every frame what a person sees in the middle of the page. */
+interface ComposerPlace {
+  readonly what: string;
+  readonly top: number;
+  readonly toPaneBottom: number;
+}
+/** Notes in every frame what a person sees in the middle of the page, and where the composer is. */
 const watch = (page: Page) =>
   page.addInitScript(() => {
     const seen: { at: number; what: string; frames: number }[] = [];
     const sent: [number, string][] = [];
     const got: [number, number][] = [];
-    Object.assign(window, { seen, sent, got });
+    const composers: ComposerPlace[] = [];
+    Object.assign(window, { seen, sent, got, composers });
     const NativeSocket = window.WebSocket;
     window.WebSocket = class extends NativeSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
@@ -101,12 +107,26 @@ const watch = (page: Page) =>
       const last = seen.at(-1);
       if (last?.what === what) last.frames++;
       else seen.push({ at: Math.round(performance.now()), what, frames: 1 });
+      const input = document.querySelector('[data-slot="composer-dock"] textarea');
+      const pane = input?.closest('[data-slot="session-pane"]');
+      if (input && pane && visible(input)) {
+        const place = {
+          what,
+          top: Math.round(input.getBoundingClientRect().top),
+          toPaneBottom: Math.round(
+            pane.getBoundingClientRect().bottom - input.getBoundingClientRect().bottom,
+          ),
+        };
+        if (JSON.stringify(composers.at(-1)) !== JSON.stringify(place)) composers.push(place);
+      }
       requestAnimationFrame(look);
     };
     look();
   });
 const seenOn = (page: Page) =>
   page.evaluate((): { at: number; what: string; frames: number }[] => Reflect.get(window, "seen"));
+const composerPlaces = (page: Page) =>
+  page.evaluate((): ComposerPlace[] => Reflect.get(window, "composers"));
 const timeline = (page: Page) =>
   page.evaluate(() => ({
     seen: Reflect.get(window, "seen"),
@@ -148,7 +168,7 @@ const stopLoadingTime = (page: Page) =>
     const hold = () => {
       for (const animation of document.getAnimations()) {
         const target = animation.effect instanceof KeyframeEffect && animation.effect.target;
-        if (!target || !target.closest('[data-slot="page-loading"], [data-slot="place-loading"]'))
+        if (!target || !target.closest('[data-slot="page-loading"], [data-slot="chat-loading"]'))
           continue;
         if (!startedAt.has(animation)) {
           animation.pause();
@@ -199,7 +219,7 @@ const openWithoutAnswer = async (setup: Setup) => {
   await browserExpect(page.locator('[data-slot="page-loading"]')).toBeAttached();
   await passTime(page, quietMs - 1);
   code.resolve();
-  await browserExpect(page.locator('[data-slot="place-loading"]')).toBeAttached();
+  await browserExpect(page.locator('[data-slot="chat-loading"]')).toBeAttached();
   await passTime(page, quietMs - 1);
   expect((await seenOn(page)).map(({ what }) => what)).toEqual(["blank page", "blank chat"]);
   return page;
@@ -540,6 +560,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
 
   it.each([
     { name: "phone", device: phone },
+    { name: "iPad", device: devices["iPad Pro 11"] },
     { name: "desktop", device: { viewport: { width: 1280, height: 800 } } },
   ])(
     "says that it is loading from the first paint until the messages at $name width",
@@ -566,7 +587,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         await shot(next, `${name}-connecting`);
         network.conditions.delayMs = 600;
         network.conditions.offline = false;
-        await browserExpect(label("Opening session")).toBeVisible();
+        await browserExpect(label("Loading messages")).toBeVisible();
         await shot(next, `${name}-loading`);
         await browserExpect(answer(next)).toBeVisible();
         // Playwright can see a mounted row while the list still draws it at zero opacity.
@@ -578,6 +599,10 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
           ({ frames }, index, all) => index === 0 || index === all.length - 1 || frames > 2,
         );
         expect(states.map(({ what }) => what)).toEqual(["blank page", "loading", "messages"]);
+        // The composer comes with the messages, at the bottom of the pane, and stays there.
+        const places = await composerPlaces(next);
+        expect(places).toEqual([{ ...places[0], what: "messages" }]);
+        expect(places[0]!.toPaneBottom).toBeLessThan(100);
         network.conditions.offline = true;
         network.cut();
         await browserExpect(next.getByText("Reconnecting…")).toBeVisible();
@@ -596,7 +621,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
           if (!document.querySelector('.transcript [data-slot="message"]')) return;
           placing.disconnect();
           Object.assign(window, {
-            dueWhilePlacing: document.querySelector('[data-slot="place-loading"]') !== null,
+            dueWhilePlacing: document.querySelector('[data-slot="chat-loading"]') !== null,
           });
           Reflect.get(window, "passTime")(time);
         });
@@ -604,7 +629,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       }, quietMs * 2);
       setup.network.conditions.silentDown = false;
       await browserExpect(answer(page)).toBeVisible();
-      await browserExpect(page.locator('[data-slot="place-loading"]')).not.toBeAttached();
+      await browserExpect(page.locator('[data-slot="chat-loading"]')).not.toBeAttached();
       expect(await page.evaluate(() => Reflect.get(window, "dueWhilePlacing"))).toBe(true);
       await passTime(page, quietMs * 10);
       expect((await seenOn(page)).map(({ what }) => what)).toEqual([
@@ -624,7 +649,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       expect((await seenOn(page)).at(-1)?.what).toBe("loading");
       setup.network.conditions.silentDown = false;
       await browserExpect(answer(page)).toBeVisible();
-      await browserExpect(page.locator('[data-slot="place-loading"]')).not.toBeAttached();
+      await browserExpect(page.locator('[data-slot="chat-loading"]')).not.toBeAttached();
       await passTime(page, quietMs * 10);
       expect((await seenOn(page)).map(({ what }) => what)).toEqual([
         "blank page",
