@@ -186,15 +186,21 @@ function hotkeySettings({ hotkeys }: SettingsStore): WindowSetting[] {
 
 function speechInputSettings({ speechInput }: SettingsStore): WindowSetting[] {
   const shared = { page: "voice", macOnly: true } as const;
+  // The other interruption settings are hidden while speech can't interrupt.
+  const interruptionTarget = (targetId: string) =>
+    speechInput.values.interruptions ? targetId : "setting-voice-interruptions";
   return [
     ...speechInputControls.map(
-      ({ key, label, description, scope, min, max, step, unit }): WindowSetting => ({
+      ({ key, group, label, description, scope, min, max, step, unit }): WindowSetting => ({
         ...shared,
         key: `speechInput.${key}`,
         label,
         about: `${description} ${scope}.`,
         type: `number ${min}–${max} in steps of ${step}${unit === "percent" ? ", 1 is 100%" : `, ${unit}`}`,
-        targetId: `setting-voice-${key}`,
+        targetId:
+          group === "Interruptions"
+            ? interruptionTarget(`setting-voice-${key}`)
+            : `setting-voice-${key}`,
         read: () => speechInput.values[key],
         write: (value) => {
           const next = decode(Schema.Finite, value);
@@ -206,11 +212,22 @@ function speechInputSettings({ speechInput }: SettingsStore): WindowSetting[] {
     ),
     {
       ...shared,
+      key: "speechInput.interruptions",
+      label: "Let speech interrupt answers",
+      about:
+        "When off, Cake ignores everything it hears while it speaks, so noise can't stop an answer. Voice mode only.",
+      type: "boolean",
+      targetId: "setting-voice-interruptions",
+      read: () => speechInput.values.interruptions,
+      write: (value) => speechInput.setInterruptions(decode(Schema.Boolean, value)),
+    },
+    {
+      ...shared,
       key: "speechInput.shortCommands",
       label: "Allow short interruption commands",
       about: "“Stop” and “wait” interrupt a spoken reply at once. Voice mode only.",
       type: "boolean",
-      targetId: "setting-voice-short-commands",
+      targetId: interruptionTarget("setting-voice-short-commands"),
       read: () => speechInput.values.shortCommands,
       write: (value) => speechInput.setShortCommands(decode(Schema.Boolean, value)),
     },

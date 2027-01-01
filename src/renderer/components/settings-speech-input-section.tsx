@@ -13,6 +13,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
 const isAdvanced = (targetId: string | undefined) =>
+  targetId === "setting-voice-interruptions" ||
   targetId === "setting-voice-short-commands" ||
   speechInputControls.slice(1).some(({ key }) => targetId === `setting-voice-${key}`);
 
@@ -96,8 +97,22 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
                   </span>
                 </h4>
                 <div className="divide-y divide-border/60">
+                  {group === "Interruptions" && (
+                    <SettingsToggle
+                      id="setting-voice-interruptions"
+                      label="Let speech interrupt answers"
+                      description="When off, Cake ignores everything it hears while it speaks. To stop an answer, press Stop answer."
+                      checked={values.interruptions}
+                      onChange={(enabled) => store.setInterruptions(enabled)}
+                    />
+                  )}
                   {speechInputControls
-                    .filter((control) => control.group === group && control.key !== sensitivity.key)
+                    .filter(
+                      (control) =>
+                        control.group === group &&
+                        control.key !== sensitivity.key &&
+                        (group !== "Interruptions" || values.interruptions),
+                    )
                     .map((control) => {
                       const max =
                         control.key === "speechContinueThreshold"
@@ -121,7 +136,7 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
                         />
                       );
                     })}
-                  {group === "Interruptions" && (
+                  {group === "Interruptions" && values.interruptions && (
                     <SettingsRow
                       id="setting-voice-short-commands"
                       controlId="voice-short-commands"

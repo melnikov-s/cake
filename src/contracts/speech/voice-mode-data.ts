@@ -20,6 +20,7 @@ export const VoiceModeSettings = Schema.Struct({
   enabled: Schema.Boolean,
   /** Pauses, thresholds and the like. Never phrases, filters or voices of people. */
   tuning: Schema.Record(Schema.String.check(Schema.isMaxLength(60)), Schema.Finite),
+  interruptions: Schema.Boolean,
   shortCommands: Schema.Boolean,
   textProcessingMode: TextProcessingMode,
 });

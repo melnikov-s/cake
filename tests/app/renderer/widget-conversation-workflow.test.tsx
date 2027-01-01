@@ -167,17 +167,19 @@ async function setup({
     },
   });
   const { root } = fixture;
-  if (browserHost)
+  const applyVoiceState = (interruptions: boolean) =>
     root.remoteVoiceStore!.applyState({
       speech: speechOutputSettings(),
       // What the user set in the desktop app.
       settings: {
         enabled: speechEnabled,
         tuning: {},
+        interruptions,
         shortCommands: true,
         textProcessingMode: "raw",
       },
     });
+  if (browserHost) applyVoiceState(true);
   else root.speechSettingsStore.applySettings(speechOutputSettings());
   if (speechEnd) root.settingsStore.applyApplicationState(1, speechEnd.state);
   const chatId = cakeChat ? CAKE_CHAT_SESSION_ID : "planning";
@@ -267,6 +269,12 @@ async function setup({
     root,
     user,
     hold,
+    /** Changes the setting, which the browser app gets from the desktop app. */
+    letSpeechInterrupt: (enabled: boolean) =>
+      act(async () => {
+        if (browserHost) applyVoiceState(enabled);
+        else root.speechInputSettingsStore.setInterruptions(enabled);
+      }),
     /** Voice mode starts on another device. */
     takeOver: (by: VoiceDevice) => act(async () => taken?.(by)),
     /** The network between the browser and the Mac. */
@@ -603,6 +611,87 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
     await test.done(2);
     await test.user.wait(1_000);
     expect(test.seen()).toBe("on listening 2 2");
+  });
+
+  it("hears nothing during an answer that speech can't interrupt, and everything around it", async () => {
+    using test = await setup(host);
+    await test.letSpeechInterrupt(false);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    // The answer begins while the user still talks.
+    await test.user.say("and move that");
+    await test.answer("That is the public API.", 1);
+    test.stopPlayback.mockClear();
+    await test.user.say("stop");
+    await test.user.say("no I mean something else entirely");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.status()).toBe("Answering");
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.prompt).toHaveBeenCalledOnce();
+
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.say("over there");
+    expect(test.prompt).toHaveBeenCalledOnce();
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent().slice(1)).toEqual(["and move that over there"]);
+  });
+
+  it("sends what was said before such an answer after it, also if the user says no more", async () => {
+    using test = await setup(host);
+    await test.letSpeechInterrupt(false);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.user.say("and move that");
+    await test.answer("That is the public API.", 1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).toHaveBeenCalledOnce();
+    await test.finishSpeaking();
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent().slice(1)).toEqual(["and move that"]);
+  });
+
+  it("stops such an answer with a tap and then listens", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public API.", 1);
+    expect(test.ui.queryByRole("button", { name: "Stop answer" })).toBeNull();
+    await test.letSpeechInterrupt(false);
+    test.stopPlayback.mockClear();
+    await act(async () => test.ui.getByRole("button", { name: "Stop answer" }).click());
+    expect(test.stopPlayback).toHaveBeenCalled();
+    expect(test.status()).not.toBe("Answering");
+    expect(test.ui.queryByRole("button", { name: "Stop answer" })).toBeNull();
+    await test.done(1);
+    await test.user.say("show me the other one");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent().slice(1)).toEqual(["show me the other one"]);
+  });
+
+  it("follows the setting while an answer plays", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public API.", 1);
+    test.stopPlayback.mockClear();
+    // Not enough words yet, and the rest comes after the change.
+    await test.user.say("no I");
+    await test.letSpeechInterrupt(false);
+    await test.user.say("mean the other box");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.prompt).toHaveBeenCalledOnce();
+
+    await test.letSpeechInterrupt(true);
+    await test.user.say("go back to the first one");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.stopPlayback).toHaveBeenCalled();
+    expect(test.sent().slice(1)).toEqual(["go back to the first one"]);
   });
 
   it("says nothing of background work that the chat keeps minimized, and shown results once", async () => {

@@ -60,7 +60,11 @@ export class RemoteVoiceStore extends Store<{
   @computed get values() {
     const settings = this.state?.settings;
     return normalizeSpeechInputPreferences(
-      settings && { ...settings.tuning, shortCommands: settings.shortCommands },
+      settings && {
+        ...settings.tuning,
+        interruptions: settings.interruptions,
+        shortCommands: settings.shortCommands,
+      },
     );
   }
 }

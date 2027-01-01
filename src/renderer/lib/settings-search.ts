@@ -345,6 +345,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords:
               "countdown automatic send pause duration interruption barge-in lookback continuation",
           },
+          {
+            label: "Let speech interrupt answers",
+            targetId: "setting-voice-interruptions",
+            keywords: "voice mode interruption barge-in background noise stop talking over",
+          },
         ],
       },
       {

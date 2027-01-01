@@ -9648,7 +9648,7 @@ const dictationSettingsScenario: VisualCaptureScenario = {
 const speechInputSettingsScenario: VisualCaptureScenario = {
   name: "speech-input-settings",
   description: "Speech input sensitivity and cohesive advanced controls at resizable pane widths",
-  states: ["default", "collapsed", "lower"],
+  states: ["default", "collapsed", "lower", "interruptions-off"],
   seed: assistantMarkdownCode.seed,
   async prepare(page, state) {
     await dictationSettingsScenario.prepare(page, "default");
@@ -9660,6 +9660,14 @@ const speechInputSettingsScenario: VisualCaptureScenario = {
     if (state === "lower") {
       await page
         .getByRole("switch", { name: "Allow short interruption commands" })
+        .scrollIntoViewIfNeeded();
+    }
+    if (state === "interruptions-off") {
+      const interruptions = page.getByRole("switch", { name: "Let speech interrupt answers" });
+      await interruptions.click();
+      await expect(interruptions).not.toBeChecked();
+      await page
+        .getByRole("button", { name: "Reset speech input settings" })
         .scrollIntoViewIfNeeded();
     }
     await page.mouse.move(1, 1);

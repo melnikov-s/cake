@@ -370,7 +370,8 @@ submission, not editable text or an inherited preference. The
 
 Use **Speech input** settings to tune detection sensitivity and advanced send/interruption
 controls. Settings label which controls apply to both dictation and voice mode. Changes
-apply to the next capture: refocus a writing field or exit/re-enter voice mode.
+apply to the next capture: refocus a writing field or exit/re-enter voice mode. **Let speech interrupt
+answers** is the exception and applies at once.
 
 Stricter detection can reject more noise but also miss quiet speech. It is not needed against
 [words that nobody said](#words-that-nobody-said). Use a closer/directional
@@ -381,6 +382,19 @@ capture. Browser echo cancellation is not a guarantee of full-duplex audio quali
 [processing privacy and setup](dictation.md#text-processing).
 Gray spoken text is provisional; typed text remains ordinary composer content.
 Review important dictated instructions before sending.
+
+### Answers that speech can't interrupt
+
+**Let speech interrupt answers** is on by default. While it is off, `ConversationModeStore.audio` drops
+the sound that was made while an answer played, so noise or a talk with somebody else can't stop the
+answer or get into a message. The other interruption settings are hidden, because they have no effect.
+
+- Verdicts come late, above all in the browser app. Cake therefore compares when the sound was made,
+  not when its verdict arrives, with the time from the first sound of the answer to its end.
+- What the user said before the answer stays in the composer or with the widget. Its pause stands still
+  during the answer and goes on after it, so the words go out with what the user says next, or alone.
+- **Stop answer** in the chat and in a widget's toolbar silences the answer. It shows only while an
+  answer plays that speech can't interrupt. The agent goes on, and voice mode stays on.
 
 ## Privacy and billing
 
@@ -415,7 +429,8 @@ each thing it heard, and for each reply. If it did not react to speech, look bet
   microphone closed first. Repeated `empty` and `ignored` lines are collapsed to one a minute.
 - `confidence` and `speech` in a `heard` line are the two numbers of that decision, in percent. Every
   utterance of at most three words has them, also one that was sent.
-- No `heard` line means that nothing was taken for speech. `ended` has the total, `speechMs`, and the
+- No `heard` line means that nothing was taken for speech, or that it came during an answer that
+  [speech can't interrupt](#answers-that-speech-cant-interrupt). `ended` has the total, `speechMs`, and the
   loudest sample, `peak`, from 0 to 1. A peak of 0 is a silent microphone.
 - No `started` line means that dictation was listening, or nothing was. Dictation has
   [lines of its own](dictation.md#when-dictation-did-not-hear-you).

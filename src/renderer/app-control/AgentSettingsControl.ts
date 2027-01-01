@@ -277,6 +277,9 @@ async function executeAgentSettings(
         case "speech-input-number":
           settings.speechInput.setNumber(input.key, input.value);
           return dictationView();
+        case "interruptions":
+          settings.speechInput.setInterruptions(input.enabled);
+          return dictationView();
         case "short-commands":
           settings.speechInput.setShortCommands(input.enabled);
           return dictationView();

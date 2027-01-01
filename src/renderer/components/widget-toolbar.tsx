@@ -14,6 +14,7 @@ import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { WAITING_QUESTION, type ConversationActivity } from "../stores/ConversationModeStore";
 import type { WidgetViewStore } from "../stores/WidgetViewStore";
+import { StopAnswerButton } from "./chat-conversation-controls";
 import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
@@ -271,6 +272,7 @@ const ConversationStatus = observer(function ConversationStatus({
           Send now
         </Button>
       )}
+      <StopAnswerButton conversation={voice} />
       <Button
         size="sm"
         variant={muted ? "default" : "outline"}

@@ -32,6 +32,7 @@ import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { speechCleanupFixture } from "../helpers/speechCleanup";
 import { chosen, speechEndFixture } from "../helpers/speechEnd";
+import { liveMicrophone } from "./fixtures/live-microphone";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -666,6 +667,32 @@ describe("Project Session voice mode", () => {
     await act(async () => vi.advanceTimersByTimeAsync(600));
     expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
+  });
+  it("hides the other interruption settings while speech can't interrupt, and keeps their values", async () => {
+    using f = fixture();
+    render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
+    await f.user.click(screen.getByRole("button", { name: "Advanced speech input" }));
+    fireEvent.change(screen.getByRole("slider", { name: "Words required to interrupt" }), {
+      target: { value: "6" },
+    });
+    const toggle = screen.getByRole("switch", { name: "Let speech interrupt answers" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await f.user.click(toggle);
+    expect(screen.queryByRole("slider", { name: "Words required to interrupt" })).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Interruption recognition window" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Allow short interruption commands" })).toBeNull();
+    const saved = toSnapshot(f.root);
+    cleanup();
+    f[Symbol.dispose]();
+    using restored = fixture({ snapshot: saved });
+    expect(restored.root.speechInputSettingsStore.values.interruptions).toBe(false);
+    render(<SettingsSpeechInputSection store={restored.root.speechInputSettingsStore} />);
+    await restored.user.click(screen.getByRole("button", { name: "Advanced speech input" }));
+    await restored.user.click(screen.getByRole("switch", { name: "Let speech interrupt answers" }));
+    expect(
+      (screen.getByRole("slider", { name: "Words required to interrupt" }) as HTMLInputElement)
+        .value,
+    ).toBe("6");
   });
   it("advanced settings persist, constrain coupled dials and reset without persisting live audio state", async () => {
     using f = fixture();
@@ -2251,6 +2278,83 @@ describe("Project Session voice mode", () => {
     await waitFor(() => expect(f.setSpeed).toHaveBeenCalledWith(1.15, expect.any(Object)));
     expect((slider as HTMLInputElement).value).toBe("1.15");
     expect(f.synthesize).not.toHaveBeenCalled();
+  });
+});
+
+describe("an answer that speech can't interrupt", () => {
+  /** In the chat, with one answer that plays until `finish`. The user had said `before` by then. */
+  async function answering(before: string) {
+    const mic = liveMicrophone();
+    const output = deferred<void>();
+    const f = fixture({
+      openMicrophone: mic.microphone.open,
+      // A hiss sounds like speech to the detector, but it has no words.
+      transcribe: async (audio) => (await mic.dictation.transcribe!(audio)).replace("hiss", ""),
+      drain: async (signal) => Promise.race([output.promise, untilAborted(signal)]),
+    });
+    f.root.speechInputSettingsStore.setInterruptions(false);
+    await f.enter();
+    await settleTranscriptFrames();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    await mic.wait(300);
+    if (before) await mic.say(before);
+    f.publish([consumed(), assistant("First answer. ", "complete")]);
+    await mic.wait(100);
+    const stops = vi.mocked(f.playback.stop).mock.calls.length;
+    return {
+      ...f,
+      mic,
+      stopped: () => vi.mocked(f.playback.stop).mock.calls.length > stops,
+      finish: () => act(async () => output.resolve()),
+      draft: () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" }).value,
+      sent: () => f.prompt.mock.calls.map(([{ text }]) => text),
+      [Symbol.dispose]: () => f[Symbol.dispose](),
+    };
+  }
+
+  it("keeps what was said before it, and adds only what is said after it", async () => {
+    using f = await answering("please check the tests");
+    await f.mic.say("stop");
+    await f.mic.say("I was talking to somebody else");
+    await f.mic.wait(5_000);
+    expect(f.stopped()).toBe(false);
+    expect(f.draft()).toBe("please check the tests");
+    expect(f.sent()).toEqual([]);
+    await f.finish();
+    await f.mic.say("and the docs");
+    await f.mic.wait(3_500);
+    expect(f.sent()).toEqual(["please check the tests and the docs"]);
+  });
+
+  it("sends what was said before it also when only noise follows", async () => {
+    using f = await answering("please check the tests");
+    await f.finish();
+    await f.mic.say("hiss");
+    await f.mic.wait(3_500);
+    expect(f.sent()).toEqual(["please check the tests"]);
+  });
+
+  it("sends nothing of what was said only during it", async () => {
+    using f = await answering("");
+    await f.mic.say("wait I was talking to somebody else");
+    await f.finish();
+    await f.mic.wait(5_000);
+    expect(f.stopped()).toBe(false);
+    expect(f.draft()).toBe("");
+    expect(f.sent()).toEqual([]);
+  });
+
+  it("stops with a tap in the chat", async () => {
+    using f = await answering("");
+    fireEvent.click(screen.getByRole("button", { name: "Stop answer" }));
+    await f.mic.wait(100);
+    expect(f.stopped()).toBe(true);
+    expect(f.abort).not.toHaveBeenCalled();
+    expect(f.root.conversationModeStore.phase).toBe("active");
+    expect(screen.queryByRole("button", { name: "Stop answer" })).toBeNull();
+    await f.mic.say("try the other one");
+    await f.mic.wait(3_500);
+    expect(f.sent()).toEqual(["try the other one"]);
   });
 });
 

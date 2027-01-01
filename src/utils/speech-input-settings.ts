@@ -126,6 +126,8 @@ export const speechInputControls = [
 
 export type SpeechInputNumericSetting = (typeof speechInputControls)[number]["key"];
 export type SpeechInputPreferences = Record<SpeechInputNumericSetting, number> & {
+  /** Whether speech can stop a spoken answer at all. */
+  interruptions: boolean;
   shortCommands: boolean;
   dictationVoiceIds: readonly string[] | null;
   dictationVoiceSend: boolean;
@@ -142,6 +144,7 @@ export const defaultSpeechInputPreferences: SpeechInputPreferences = {
   maximumUtteranceSeconds: 30,
   interruptionWords: 4,
   interruptionWindowMs: 3000,
+  interruptions: true,
   shortCommands: true,
   dictationVoiceIds: null,
   dictationVoiceSend: false,
@@ -160,6 +163,10 @@ export function normalizeSpeechInputPreferences(
     const rounded = Math.round(value / control.step) * control.step;
     result[control.key] = Math.max(control.min, Math.min(control.max, Number(rounded.toFixed(3))));
   }
+  result.interruptions = Option.getOrElse(
+    readBoolean(input?.interruptions),
+    () => result.interruptions,
+  );
   result.shortCommands = Option.getOrElse(
     readBoolean(input?.shortCommands),
     () => result.shortCommands,

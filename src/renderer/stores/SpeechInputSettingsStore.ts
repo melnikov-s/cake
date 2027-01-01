@@ -8,7 +8,8 @@ import {
 
 /** Window-owned shared speech-input and voice-only policy preferences.
  * Persisted through the Store snapshot; last local edit wins. Recognition tuning freezes
- * on capture entry; DictationStore handles live changes to dictation-only policies. */
+ * on capture entry; DictationStore handles live changes to dictation-only policies, and
+ * ConversationModeStore those to `interruptions`. */
 export class SpeechInputSettingsStore extends Store {
   @snapshot preferences = normalizeSpeechInputPreferences();
   get values() {
@@ -16,6 +17,9 @@ export class SpeechInputSettingsStore extends Store {
   }
   setNumber(key: SpeechInputNumericSetting, value: number): void {
     this.preferences = normalizeSpeechInputPreferences({ ...this.values, [key]: value });
+  }
+  setInterruptions(enabled: boolean): void {
+    this.preferences = { ...this.values, interruptions: enabled };
   }
   setShortCommands(enabled: boolean): void {
     this.preferences = { ...this.values, shortCommands: enabled };

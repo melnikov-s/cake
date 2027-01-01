@@ -361,6 +361,11 @@ interface Utterance {
   muted: boolean;
   /** It began while the voice could be heard. */
   readonly overVoice: boolean;
+  /** An answer that speech can't interrupt began meanwhile. It gets no more sound, and its pause
+   * goes on after the answer. */
+  sealed: boolean;
+  /** The sealed one before it. Its words go out with these, or alone if these turn out to be none. */
+  readonly follows?: Utterance;
   /** Grows with each result that sounds like an interruption but has an echo in it. */
   doubts: number;
   /** Everything the engine heard of it so far, and whether that is all. */
@@ -498,6 +503,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   /** What the voice said last, and until when it could be heard. */
   private said: readonly string[] = [];
   private audibleUntil = Number.NEGATIVE_INFINITY;
+  /** When the last answer began to play, and when it ended. */
+  private answerTime: { readonly from: number; readonly until: number } | undefined;
   private readonly finalizing: Utterance[] = observable([]);
   private readonly preroll: HeardSound[] = observable([]);
   private onset = 0;
@@ -518,6 +525,16 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       () => this.enabled,
       (enabled) => {
         if (!enabled) void this.exit("speech-disabled");
+      },
+    );
+    this.reaction(
+      () => this.interruptible,
+      (interruptible) => {
+        if (interruptible) return;
+        for (const run of [...this.finalizing, ...(this.utterance ? [this.utterance] : [])])
+          this.rejectInterruption(run);
+        if (this.utterance?.interruption?.state === "rejected") this.close(this.utterance);
+        this.pumpRecognition();
       },
     );
     this.effect(() => {
@@ -612,6 +629,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   get enabled(): boolean {
     return this.props.enabled();
+  }
+  /** Whether speech may stop the answer. Unlike the other preferences it also changes while on. */
+  get interruptible(): boolean {
+    return this.props.preferences.values.interruptions;
   }
   /** Voice mode can bind only to the window's focused conversation. */
   isActiveSession(sessionId: string): boolean {
@@ -932,6 +953,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         preferences: {
           ...Object.fromEntries(speechInputControls.map(({ key }) => [key, this.preferences[key]])),
           shortCommands: this.preferences.shortCommands,
+          interruptions: this.interruptible,
         },
       });
       if (!settings) throw new Error("Speech settings are still loading. Try again.");
@@ -1255,7 +1277,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.silence();
   }
   private silence() {
-    if (this.speaking) this.audibleUntil = performance.now();
+    const now = performance.now();
+    if (this.speaking) this.audibleUntil = now;
+    if (this.answerTime?.until === Number.POSITIVE_INFINITY)
+      this.answerTime = { from: this.answerTime.from, until: now };
     this.speaking = false;
   }
   async setMuted(muted: boolean): Promise<void> {
@@ -1357,6 +1382,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.outputEligible = true;
     if (this.target) this.consumeParts(this.target.parts());
   }
+  /** Silences the rest of the answer. The agent goes on, and voice mode stays on. */
   interrupt(bargeIn = false): void {
     recordVoiceDiagnostic("interrupt", { state: this.speaking ? "speaking" : "idle" });
     this.latest = this.played ?? this.latest;
@@ -1491,10 +1517,40 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   private audio(samples: HeardSound, speech: boolean) {
     this.capturedSamples += samples.length;
+    const during = this.interruptible ? "outside" : this.placeInAnswer(samples);
+    if (during === "inside") {
+      this.ignoreSound();
+      return;
+    }
     // A noise too short for an utterance does not start the pause again.
     this.quietSamples += samples.length;
-    this.hear(samples, speech);
+    // What began under the answer starts nothing, but the first word can begin in the same piece.
+    this.hear(samples, speech && during !== "end");
     this.sendDueTurn();
+  }
+  /** Verdicts come late, so this asks when the sound was made and not whether the voice speaks now. */
+  private placeInAnswer({ length }: HeardSound): "inside" | "end" | "outside" {
+    if (!this.answerTime) return "outside";
+    const { from, until } = this.answerTime;
+    const ended = this.clock.timeAt(this.capturedSamples / 16);
+    const began = ended - length / 16;
+    if ((began + ended) / 2 < from || began >= until) return "outside";
+    return ended > until ? "end" : "inside";
+  }
+  /** An answer that speech can't interrupt plays. What was said before it stays, and waits. */
+  private ignoreSound() {
+    this.preroll.splice(0);
+    this.onset = 0;
+    const run = this.utterance;
+    if (!run || run.sealed) return;
+    run.sealed = true;
+    this.pumpRecognition();
+  }
+  /** Nothing more is added to this stretch of speech. */
+  private close(run: Utterance) {
+    run.finishing = true;
+    this.finalizing.push(run);
+    this.utterance = undefined;
   }
   /**
    * The one place that says when the user has finished talking: how long ago, in samples of sound.
@@ -1663,7 +1719,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private hear(samples: HeardSound, speech: boolean) {
     if (speech && this.utterance) this.speaksAfterVoice(this.utterance, samples);
     let run = this.utterance;
-    if (!run) {
+    const sealed = run?.sealed ? run : undefined;
+    if (!run || sealed) {
       this.preroll.push(samples);
       while (
         this.preroll.reduce((sum, chunk) => sum + chunk.length, 0) >
@@ -1676,11 +1733,15 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.preroll.shift();
       this.onset = speech ? this.onset + samples.length : 0;
       // Recognition now decides barge-in; a short spoken "stop" must reach it too.
-      if (this.onset < this.preferences.minimumSpeechMs * 16) return;
+      if (this.onset < this.preferences.minimumSpeechMs * 16) {
+        if (sealed && !this.onset) this.extendPause(sealed, samples);
+        return;
+      }
+      if (sealed) this.close(sealed);
       // Quiet input is not an interruption. Cancelling here would suppress an
       // upcoming reply (or its next sentence) even if recognition returns empty.
       // Only the transcript-confirmed barge-in path below suppresses output.
-      const tentative = this.speaking;
+      const tentative = this.speaking && this.interruptible;
       const prerollSamples = this.preroll.reduce((sum, chunk) => sum + chunk.length, 0);
       run = {
         trace: new VoiceTrace(),
@@ -1695,9 +1756,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         spokenMs: 0,
         muted: false,
         overVoice:
-          tentative ||
+          this.speaking ||
           this.clock.timeAt((this.capturedSamples - this.onset) / 16) <
             this.audibleUntil + ECHO_TAIL_MS,
+        sealed: false,
+        follows: sealed,
         doubts: 0,
         duration: 0,
         quiet: 0,
@@ -1737,14 +1800,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       run.spokenMs = (this.capturedSamples - samples.length) / 16;
       if (run.quiet > 0 && !run.draftInvalid) run.autoSend = true;
       run.quiet = 0;
+      this.quietSamples = 0;
       this.endPause("resumed");
-    } else {
-      const before = run.quiet;
-      run.quiet += samples.length;
-      if (before < PAUSE_SAMPLES && run.quiet >= PAUSE_SAMPLES) this.beginPause(run);
+      this.updateSendProgress(run);
     }
-    this.quietSamples = run.quiet;
-    this.updateSendProgress(run);
     const backlog = run.samples + this.finalizing.reduce((sum, item) => sum + item.samples, 0);
     if (backlog > this.props.hearing.backlogSamples) {
       this.fail(
@@ -1753,6 +1812,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       );
       return;
     }
+    if (speech) {
+      this.endUtterance(run);
+      this.pumpRecognition();
+    } else this.extendPause(run, samples);
+  }
+  private extendPause(run: Utterance, { length }: HeardSound) {
+    const before = run.quiet;
+    run.quiet += length;
+    if (before < PAUSE_SAMPLES && run.quiet >= PAUSE_SAMPLES) this.beginPause(run);
+    this.quietSamples = run.quiet;
+    this.updateSendProgress(run);
     this.endUtterance(run);
     this.pumpRecognition();
   }
@@ -1809,7 +1879,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !run.finishing && this.pause?.needsWords && this.pause.utterance === run.id
         ? this.pause
         : undefined;
-    if (!run.finishing && !paused && run.samples < RECOGNITION_BATCH_SAMPLES) return;
+    // The user sees all the words that wait for the end of an answer.
+    const flush = Boolean(paused) || (run.sealed && !run.finishing);
+    if (!run.finishing && !paused && run.samples < (run.sealed ? 1 : RECOGNITION_BATCH_SAMPLES))
+      return;
     if (paused) paused.needsWords = false;
     const revision = this.revision;
     const signal = AbortSignal.any([this.controller.signal, this.recognizing.signal, this.signal]);
@@ -1824,7 +1897,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     try {
       const { clock } = run;
       const previous = run.heard;
-      const heard = await this.hearWords(run, final, Boolean(paused));
+      const heard = await this.hearWords(run, final, flush);
       let { text } = heard;
       run.words = heard.words?.map((word) => ({
         text: word.text,
@@ -1916,25 +1989,25 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           this.waitForMore();
           if (!run.muted && this.waitingForMore && this.quietAround) this.props.playback.cue?.();
         }
+        const words = !rejected && !run.draftInvalid && Boolean(text.trim());
         if (run.turns) {
           this.turnTrace = run.trace;
           this.heard(run, rejected ? "ignored" : text.trim() ? "to-widget" : "empty");
           this.sendDueTurn();
           if (!run.turns.unsent && !this.utterance && !this.finalizing.length) this.releaseHold();
         } else if (
-          !rejected &&
-          !run.draftInvalid &&
+          (words || this.followsUnsent(run)) &&
           run.autoSend &&
           !this.muted &&
           !this.waiting &&
-          text.trim() &&
           this.target &&
           !this.utterance &&
           !this.finalizing.length
         ) {
           run.trace.stage("turnEnded");
           run.trace.note(judgedAt(this.endPause("sent")));
-          await this.submitDraft(run);
+          if (!words) this.heard(run, rejected ? "ignored" : "empty");
+          await this.submitDraft(words ? run : undefined);
         } else {
           if (rejected) this.heard(run, "ignored");
           else if (run.muted) this.heard(run, "stopped");
@@ -1953,6 +2026,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.recognitionRunning = false;
       if (this.phase === "active") this.pumpRecognition();
     }
+  }
+  /** What was said before the answer still waits in the composer, as it was said. */
+  private followsUnsent({ follows }: Utterance): boolean {
+    if (!follows) return false;
+    if (!follows.draftText.trim()) return this.followsUnsent(follows);
+    const draft = this.target?.draft() ?? "";
+    return follows.autoSend && !follows.draftInvalid && draft.endsWith(follows.draftText);
   }
   private keptReason(run: Utterance): VoiceKeptReason {
     if (run.draftInvalid) return "edited";
@@ -2352,6 +2432,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         const enqueue = async (audio: SpeechOutputAudio) => {
           failure = "playback";
           expect("playback");
+          if (this.answerTime?.until !== Number.POSITIVE_INFINITY)
+            this.answerTime = { from: performance.now(), until: Number.POSITIVE_INFINITY };
           const queued = this.props.playback.enqueue(audio, signal, (duration, gap, held) => {
             if (signal.aborted || revision !== this.outputRevision) return;
             if (waitingForPlayback) expect("playback");

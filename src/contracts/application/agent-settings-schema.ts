@@ -67,6 +67,7 @@ export const SpeechInputPreferencesView = Schema.Struct({
   maximumUtteranceSeconds: Schema.Finite,
   interruptionWords: Schema.Finite,
   interruptionWindowMs: Schema.Finite,
+  interruptions: Schema.Boolean,
   shortCommands: Schema.Boolean,
   dictationVoiceIds: Schema.NullOr(DictationVoiceIds),
   dictationVoiceSend: Schema.Boolean,
@@ -648,6 +649,7 @@ export const agentSettingsOperations = [
         key: Schema.Literals(speechInputControls.map((control) => control.key)),
         value: Schema.Finite,
       }),
+      Schema.Struct({ action: Schema.Literal("interruptions"), enabled: Schema.Boolean }),
       Schema.Struct({ action: Schema.Literal("short-commands"), enabled: Schema.Boolean }),
       Schema.Struct({
         action: Schema.Literal("discard-filter-add"),
@@ -686,7 +688,7 @@ export const agentSettingsOperations = [
     dictationView,
     [
       "voices sets voiceIds: null for Everyone (default), ['me'] for Only my voice (any personal sample), or an array of enrolledVoiceIds from settings.dictation.get for Selected voices. An empty list blocks dictation. Selection applies to dictation and its submit command, not voice mode. Changing it restarts listening without removing the visible draft. Recording, identifying, renaming and deleting voice samples are user-only in Settings → Voice & Dictation → Allowed voices.",
-      "voice-submit changes Submit message by voice and optionally its exact configured phrase. Case, surrounding whitespace and edge punctuation are ignored; extra words are not: send it now does not match send it. Requires a whole finalized utterance, separated from other speech by 1.5 seconds of detected quiet, never punctuation alone. Capture start or a draft edit starts a fresh utterance without an extra leading wait. Speech resuming before the quiet endpoint cancels that countdown; partial ASR results never submit. Applies to active capture by sealing speech and restarting with the latest policy. Raw and utility modes use recognized words, never cleanup output. speech-input-number uses the same bounds, step rounding and coupled limits as UI sliders; get returns effective values. short-commands affects voice-mode interruptions only. reset-speech-input restores speech input defaults without changing Allowed voices.",
+      "voice-submit changes Submit message by voice and optionally its exact configured phrase. Case, surrounding whitespace and edge punctuation are ignored; extra words are not: send it now does not match send it. Requires a whole finalized utterance, separated from other speech by 1.5 seconds of detected quiet, never punctuation alone. Capture start or a draft edit starts a fresh utterance without an extra leading wait. Speech resuming before the quiet endpoint cancels that countdown; partial ASR results never submit. Applies to active capture by sealing speech and restarting with the latest policy. Raw and utility modes use recognized words, never cleanup output. speech-input-number uses the same bounds, step rounding and coupled limits as UI sliders; get returns effective values. interruptions decides whether speech can interrupt a spoken answer in voice mode. It applies live, also in the browser app. While it is off, what is heard during an answer is ignored, and short-commands, interruptionWords and interruptionWindowMs have no effect. short-commands affects voice-mode interruptions only. reset-speech-input restores speech input defaults without changing Allowed voices.",
       "discard-filter-add takes filter:{text,matchCase}; edit takes its zero-based index and filter; remove takes index. Read speechInput.dictationDiscardFilters via get. Stored spelling is preserved (1–256 characters). Matches ignore outer whitespace and edge punctuation, not internal whitespace/punctuation or extra words. Match case preserves case; otherwise comparison ignores case. Only finalized raw utterances are filtered before cleanup, never interim results, sentence mentions, typed drafts or cleanup output. Voice submit wins when the same utterance matches both. Rules apply live; no defaults are added.",
       "Desktop only. Enabling dictation can request microphone permission and record into the focused writing surface. Installing downloads the existing native model; install-vocabulary explicitly downloads a separate 103 MB local CTC encoder. cancel-install cancels either download. remove deletes Cake model data (including CTC) but preserves vocabulary. Empty vocabulary adds no inference. Active vocabulary adds a local CTC pass to each live revision; changes apply to the next utterance. model-path uses existing native manifest/path validation.",
     ],

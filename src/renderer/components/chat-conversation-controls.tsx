@@ -17,19 +17,42 @@ export const ChatConversationControls = observer(function ChatConversationContro
   if (!conversation.enabled) return null;
   const selected = conversation.sessionId === target.sessionId;
   return (
-    <VoiceConversationControls
-      active={selected && conversation.phase === "active"}
-      preparing={selected && conversation.phase === "preparing"}
-      reconnecting={selected && conversation.reconnecting}
-      loadingVoice={selected && conversation.loadingVoice}
-      muted={conversation.muted}
-      sendProgress={selected ? conversation.sendProgress : undefined}
-      onCancelSend={() => conversation.cancelPendingSend()}
-      disabled={!target.canEnter()}
-      onEnter={() => void conversation.enter(target)}
-      onMute={(muted) => void conversation.setMuted(muted)}
-      onExit={() => void conversation.exit()}
-    />
+    <>
+      <VoiceConversationControls
+        active={selected && conversation.phase === "active"}
+        preparing={selected && conversation.phase === "preparing"}
+        reconnecting={selected && conversation.reconnecting}
+        loadingVoice={selected && conversation.loadingVoice}
+        muted={conversation.muted}
+        sendProgress={selected ? conversation.sendProgress : undefined}
+        onCancelSend={() => conversation.cancelPendingSend()}
+        disabled={!target.canEnter()}
+        onEnter={() => void conversation.enter(target)}
+        onMute={(muted) => void conversation.setMuted(muted)}
+        onExit={() => void conversation.exit()}
+      />
+      {selected && <StopAnswerButton conversation={conversation} />}
+    </>
+  );
+});
+
+/** The only way to silence an answer that speech can't interrupt, without ending voice mode. */
+export const StopAnswerButton = observer(function StopAnswerButton({
+  conversation,
+}: {
+  conversation: ConversationModeStore;
+}) {
+  if (conversation.interruptible || !conversation.speaking) return null;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="shrink-0"
+      onClick={() => conversation.interrupt()}
+    >
+      Stop answer
+    </Button>
   );
 });
 

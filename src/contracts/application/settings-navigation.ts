@@ -39,6 +39,7 @@ export const settingsDestinations = {
   "dictation.discardFilters": { page: "voice", targetId: "setting-dictation-discard-filters" },
   "dictation.vocabulary": { page: "voice", targetId: "setting-dictation-vocabulary" },
   "speechInput.detection": { page: "voice", targetId: "voice-speechStartThreshold" },
+  "speechInput.interruptions": { page: "voice", targetId: "setting-voice-interruptions" },
   "speechInput.advanced": { page: "voice", targetId: "advanced-voice-title" },
   "resources.alerts": { page: "resources", targetId: "setting-resource-alerts" },
   "resources.memory": { page: "resources", targetId: "memory-use-title" },

@@ -24,6 +24,7 @@ export const shareVoiceSettings = (client: Pick<Client, "voiceMode">, root: Root
       .share({
         enabled: root.speechSettingsStore.enabled,
         tuning: Object.fromEntries(speechInputControls.map(({ key }) => [key, values[key]])),
+        interruptions: values.interruptions,
         shortCommands: values.shortCommands,
         textProcessingMode: root.dictationStore.textProcessingMode,
       })

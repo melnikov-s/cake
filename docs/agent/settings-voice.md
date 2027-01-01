@@ -6,8 +6,9 @@ Use the calling desktop's settings.dictation.get/update; these are window-owned 
 
 get returns installation/capture state, processing mode and speechInput preferences, including dictationVoiceSend and dictationSendPhrase.
 At the user's request, update with {action:"voice-submit",enabled:true,phrase:"send it"}; omit phrase to preserve it.
-speech-input-number uses key/value (for example minimumSpeechMs:250) with the UI's bounds, rounding and coupled limits; read effective values. short-commands uses enabled; reset-speech-input restores defaults; processing uses mode:raw|utility.
+speech-input-number uses key/value (for example minimumSpeechMs:250) with the UI's bounds, rounding and coupled limits; read effective values. short-commands and interruptions use enabled; reset-speech-input restores defaults; processing uses mode:raw|utility.
 These use the UI authority and durable window snapshot. Voice-submit changes seal pending speech/restart capture; recognition tuning affects subsequent generations. Filters apply live.
+interruptions (on by default) decides whether speech can interrupt a spoken answer in voice mode, on the Mac and in the browser app. It applies live, also while an answer plays. While it is off, Cake ignores what it hears during an answer, short-commands, interruptionWords and interruptionWindowMs have no effect, and the user stops an answer with Stop answer.
 
 The model that judges whether the user has finished talking in voice mode is a backend setting, models.speechEnd (null is off). An unfinished sentence is never sent by itself; Cake waits until the user goes on or presses Send now.
 
@@ -29,5 +30,5 @@ With matchCase true, Yeah., Yeah and “Yeah!” match Yeah.; yeah does not. Wit
 ## Navigate, do not toggle
 
 settings.open {page:"voice"} opens Voice & Dictation. {setting:"dictation.voiceSubmit"} scrolls/highlights without toggling or focusing an input.
-Other stable identities: dictation.submitPhrase, dictation.enabled, dictation.textProcessingMode, dictation.vocabulary, dictation.discardFilters, speechInput.detection, speechInput.advanced. Phrase highlights its parent even when submission is off.
+Other stable identities: dictation.submitPhrase, dictation.enabled, dictation.textProcessingMode, dictation.vocabulary, dictation.discardFilters, speechInput.detection, speechInput.interruptions, speechInput.advanced. Phrase highlights its parent even when submission is off.
 Use settings.open.help for choices; arbitrary selectors fail. Navigation targets the caller's window and requires user-owned Allow agent session navigation. Success means navigation requested, not verified pixels or changed settings. Explain missing/headless window; never edit files or bypass permission.
