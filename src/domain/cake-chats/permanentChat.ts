@@ -643,7 +643,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
                 ...(ephemeral.needsFreshContext(instructions, current.source.sessionId)
                   ? { closedInstructions: true as const }
                   : null),
-                ...(voice
+                ...(voice && hasVoice() !== (talk.since !== undefined)
                   ? { voice: { current: hasVoice(), wanted: talk.since !== undefined } }
                   : null),
               },

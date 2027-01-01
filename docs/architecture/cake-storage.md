@@ -310,13 +310,15 @@ the chat's ID, never the source's.
   transcript hides.
 - Compaction is a new session with a fresh baseline and the user's message as it is, without a model
   call. `sessionEnd` decides it when a message is about to run: another model or integration, an
-  expired prompt cache, or the Active context limit. Another reasoning level keeps the session.
+  expired prompt cache, the Active context limit, or [voice mode](../development/conversation-mode.md#project-chat-in-voice-mode)
+  that was turned on or off in Project Chat. Another reasoning level keeps the session.
   This is the only place where the configured limit counts. A reply that crosses it ends in its
   session, and the next turn starts a new one, whoever starts that turn.
-- The baseline ends with the latest messages of the chat, about 2,000 tokens at four characters each.
+- The baseline ends with the latest messages of the chat, about 2,000 tokens at four characters each,
+  or 6,000 in voice mode.
   `latestMessages.ts` takes whole messages from chat memory, newest first, and shortens the one that
   no longer fits: its start, its end and its ID for `memory.read`. The user's last message always
-  comes along, with up to 1,000 tokens more. Messages between agents, unmerged and merged side chats,
+  comes along, with up to half of that more. Messages between agents, unmerged and merged side chats,
   and turns that the new session is about to get are left out. A side chat gets only its own.
 - Memory saves a quoted reply as a reference to its attachment. The baseline reads the quote through
   the chat's own `attachments.read` and shortens it. `latest-messages-text.ts` indents what was said,
@@ -325,7 +327,7 @@ the chat's ID, never the source's.
   `sessionChats.applyConfiguration` and `setModel`, which only the user's own choice calls, return
   that and change nothing until they are repeated with `stopWork`. `switchModel`, for triggers and
   agents, never asks.
-- Only what the model holds ends a reply early. If that limit is reached between two steps, the source
+- Only what the model holds and the start of voice mode end a reply early. If one of them happens between two steps, the source
   stops there. A new session gets the same request with what the agent wrote and its latest tool calls
   and results, and finishes the same turn. On Claude the same happens when a request is refused as too
   long. A source never compacts by itself: Cake turns that off in Pi and in Claude Code.

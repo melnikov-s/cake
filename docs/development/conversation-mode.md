@@ -276,9 +276,55 @@ taken back takes it along.
 In Cake Chat and Project Chats, the agent offers new “Needs you” items by voice when a subject is
 settled, because the user may not see the bar above the message box. It names the item, gives the
 finding only if the user wants it, and clears the item once that was delivered or decided. This is
-guidance in `src/services/agent/runtime/prompts/cake-chat.md`, not a feature of the window: nothing is
-announced while the user is silent, and the agent learns of items that Cake flagged only by listing
-them. Project Sessions don't get it, because they cannot edit these to-dos.
+guidance in `src/services/agent/runtime/prompts/voice-attention.md`, and for Project Chat in
+`voice-chat.md`, not a feature of the window: nothing is announced while the user is silent, and the
+agent learns of items that Cake flagged only by listing them. Project Sessions don't get it, because
+they cannot edit these to-dos.
+
+## Project Chat in voice mode
+
+In Project Chat, also on its drawing boards, the user talks with an agent whose system prompt is
+written for a spoken conversation. It is the same chat with the same history, tools and permissions.
+Project Sessions, global Cake Chat and side chats keep their prompt and get only the
+[voice guidance](#runtimes).
+
+**The prompt** is `src/services/agent/runtime/prompts/voice-chat.md`. It begins with the live
+conversation, so on Claude it replaces Cake's general rules for Claude too
+(`OpenSessionRequest.ownRules`). Security rules, permissions, the project scope and the rule that only
+the user's words approve something are in it, in fewer words. After it come the instructions from the
+settings, the project's own instructions, the skills, the work that is running, what needs the user,
+and about 6,000 tokens of the latest messages instead of 2,000. If a rule changes in `cake-chat.md`,
+`project.md` or `claude/instructions.ts`, check whether it belongs here as well.
+
+**Entering and leaving compact the chat.** Each starts a [new session](../architecture/cake-storage.md),
+with the reason `voice-entered` or `voice-left`.
+
+- Voice mode that ends within a second changes nothing.
+- The new session starts as soon as voice mode is on, before the user has said anything. What they say
+  meanwhile waits for it and goes out first.
+- If a reply runs at that moment, it stops after its current step and goes on in the new session, which
+  gets what was written and done so far. Nothing runs twice.
+- After voice mode the session stays until the user types. Turning voice mode off and on again therefore
+  starts nothing new. Reports that arrive by themselves move on to the normal prompt after one minute.
+
+**The user's words never queue.** If a turn runs, they join it, whoever started it. Pi and Claude read
+them after the step that is running: one tool call, or the text they are writing. Nothing is stopped for
+it, so no result is lost and no tool call is repeated. If the turn ends first or cannot take them, they
+go out next, before everything that waits.
+
+**Everything else waits for silence.** Reports, messages from agents and schedules, and Cake's own
+updates stay in the chat's queue, also those sent as steering. They start a turn only after five seconds
+in which the user says nothing, has no message on its way and waits for no answer. The user's next
+message names what waits, without the results, so that the agent can offer them. The queue is saved, so
+a restart loses nothing. When voice mode ends, they go out at once.
+
+The window reports `talking`, `quiet` or `off` with `cakeChats.reportVoice`: on each change and every
+15 seconds. `ConversationModeStore.hasFloor` decides it and `ChatVoicePresence` keeps it in memory. A
+window that says nothing for 45 seconds counts as gone, so a crash holds nothing back for longer.
+The rules are in `src/domain/cake-chats/chatVoice.ts`.
+
+**Short assignments.** `<cake-voice>` gives the agent the ref of each message of the user. It passes that
+ref to a worker with `messageRefs`, instead of writing the details down again.
 
 ## Runtimes
 
@@ -306,9 +352,11 @@ submission, not editable text or an inherited preference. The
 - **Project Sessions (plain Pi)** read the previous mode from the active Pi branch. When
   compaction drops the voice guidance, Cake puts it back right after the summary, so a run that goes
   on and messages that waited have it too.
-- **Permanent chats** pass each message to their current session, which records its mode like
-  a Project Session does. They compact by starting a new session, which gets the guidance with its
-  first message, also if that is a report.
+- **Global Cake Chat and side chats** pass each message to their current session, which records its
+  mode like a Project Session does. They compact by starting a new session, which gets the guidance with
+  its first message, also if that is a report.
+- **Project Chat** gets no guidance reminder: its session for voice mode has
+  [a system prompt of its own](#project-chat-in-voice-mode). The playback observation stays.
 - **Claude, Antigravity and custom integrations** get the same guidance and playback
   observation from `src/services/integrations/voice-guidance.ts`. Cake cannot read the mode from
   their transcripts, so it stores the last mode that the agent read with the session binding. A
@@ -441,6 +489,10 @@ twice: with the microphone of a desktop window, and with that of the web app and
 what it was sent. It also covers words that nobody said, lost connections, a restart of Cake and a
 second device. `invented-words.test.ts` has the limit between noise and quiet answers.
 `voice-mode.test.ts` covers the Mac's side.
+
+The parts “talking on Pi” and “talking on Claude” of `permanent-chat-sessions.test.ts` cover
+[Project Chat](#project-chat-in-voice-mode) on the real backend: the prompt, the new sessions, messages
+during a turn, what waits for silence, and a restart. “look at this” covers an open drawing board.
 
 `voice-background-turns.test.ts` runs voice mode on a chat that the real backend streams, and checks what
 is spoken of a background turn. Only the microphone, the engine and the speaker are stand-ins.

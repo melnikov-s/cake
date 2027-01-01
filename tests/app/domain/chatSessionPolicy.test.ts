@@ -72,6 +72,19 @@ describe("when a permanent chat starts a new session", () => {
       "cache-expired",
     );
   });
+  it("starts one for voice mode and one after it, even if the model changes at the same time", () => {
+    const voice = (current: boolean, wanted: boolean) => end({ voice: { current, wanted } });
+    expect(voice(false, true)).toBe("voice-entered");
+    expect(voice(true, false)).toBe("voice-left");
+    expect(voice(true, true)).toBeUndefined();
+    expect(voice(false, false)).toBeUndefined();
+    expect(
+      end({
+        voice: { current: false, wanted: true },
+        wanted: { ...pi, modelId: "gpt-5.7" },
+      }),
+    ).toBe("model-changed");
+  });
   it("starts one at the limit, which never exceeds the model's window", () => {
     expect(end({ usage: { context: context(299_999) } })).toBeUndefined();
     expect(end({ usage: { context: context(300_000) } })).toBe("context-limit");

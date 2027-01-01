@@ -9,6 +9,8 @@ export const coordinatorSystemPrompt = (
   cakeDocsDirectory: string,
   coreOperations = "",
   global = false,
+  /** A Project Chat has instructions of its own for voice mode. */
+  offersByVoice = global,
 ) => {
   const common = renderPromptTemplate(commonPromptTemplate, {
     cakeLinkForms,
@@ -20,8 +22,7 @@ export const coordinatorSystemPrompt = (
     commonPrompt: common,
     cakeDocsDirectory,
     coreOperations,
-    // A Project Chat has instructions of its own for voice mode.
-    voiceAttention: global ? voiceAttentionPrompt.trim() : "",
+    voiceAttention: offersByVoice ? voiceAttentionPrompt.trim() : "",
     fileExecutionPolicy: global
       ? "Small, explicitly user-authorized non-project edits: use read, then edit/write with exact target paths; preserve unrelated content and verify changes. This includes ordinary external user configuration, not Cake/Pi managed settings or credentials. No project registration required. Files are on Cake's backend host, not necessarily the user's machine; clarify ambiguous remote/local-config requests before writing. Authorization is task/target-specific, never blanket permission. Longer non-project work: subagents.start {task:\"exact authorized task, absolute targets, limits and checks\", allowMutations:true}; omit projectPath for a fresh bounded worker. This authorized operational delegation needs no separate approval. Do not reuse a read-only research handle or fork for writes. Shell tools are not sandboxes. Standalone conversations are optional for separate resumable discussion, never a prerequisite. Ask before destructive, unclear or escalated actions."
       : "Project Chat stays read-only; use Global Cake Chat for non-project edits.",

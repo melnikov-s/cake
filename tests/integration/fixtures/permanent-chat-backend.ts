@@ -76,6 +76,7 @@ import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
+import { addArtifactPresentationReminder } from "../../../src/contracts/artifacts/artifact-presentation-context";
 import { ChatVoicePresence } from "../../../src/services/cake-chats/ChatVoicePresence";
 import { VOICE_QUIET_MS, VOICE_SETTLE_MS } from "../../../src/domain/cake-chats/chatVoice";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
@@ -4629,6 +4630,33 @@ const keepsVoiceMode = Effect.gen(function* () {
 });
 
 /** How a Project Chat talks: with instructions of its own, and with nothing ahead of the user. */
+/** As the composer sends it in voice mode, and as it sends typed text. */
+const says = (
+  chat: CakeSessionHandle,
+  text: string,
+  responseMode: "voice" | "text" = "voice",
+  { context = "", attachments = [] as Parameters<typeof chat.submit>[0]["attachments"] } = {},
+) => {
+  const turnId: string = crypto.randomUUID();
+  return chat
+    .submit({
+      turnId,
+      text: text + context,
+      delivery: "prompt",
+      attachments,
+      markdown: false,
+      responseMode,
+      human: true,
+      skipPausedQueue: true,
+      internal: {
+        _tag: "UserWithReminders",
+        text: text + context,
+        notices: [],
+        userText: text,
+      },
+    })
+    .pipe(Effect.as(turnId));
+};
 const talksInVoice = Effect.fn("Test.talksInVoice")(function* (configuration: typeof first) {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
@@ -4645,23 +4673,7 @@ const talksInVoice = Effect.fn("Test.talksInVoice")(function* (configuration: ty
       (value) => value === outcome,
       12,
     );
-  /** As the composer sends it in voice mode, and as it sends typed text. */
-  const speak = (text: string, responseMode: "voice" | "text" = "voice") => {
-    const turnId = crypto.randomUUID();
-    return chat
-      .submit({
-        turnId,
-        text,
-        delivery: "prompt",
-        attachments: [],
-        markdown: false,
-        responseMode,
-        human: true,
-        skipPausedQueue: true,
-        internal: { _tag: "UserWithReminders", text, notices: [], userText: text },
-      })
-      .pipe(Effect.as(turnId));
-  };
+  const speak = (text: string, responseMode?: "voice" | "text") => says(chat, text, responseMode);
   const report = (text: string, delivery: "prompt" | "steer" | "follow-up" = "prompt") => {
     const turnId = crypto.randomUUID();
     return chat
@@ -4749,6 +4761,7 @@ const talksInVoice = Effect.fn("Test.talksInVoice")(function* (configuration: ty
 
   // Turned on and off at once, nothing happens.
   yield* window("talking");
+  // test-time: process — The window's reports only matter for how far apart they are.
   yield* pause(200);
   yield* window("off");
   yield* pause(VOICE_SETTLE_MS + 300);
@@ -4806,6 +4819,7 @@ const talksInVoice = Effect.fn("Test.talksInVoice")(function* (configuration: ty
   yield* pause(VOICE_QUIET_MS / 5);
   assert.equal((yield* waiting).length, 2, "A short pause is no silence");
   yield* window("talking");
+  // test-time: process — The window's reports only matter for how far apart they are.
   yield* pause(100);
   yield* window("quiet");
   yield* settled(early);
@@ -5619,10 +5633,11 @@ const agentCalls = Effect.fn("Test.agentCalls")(function* (
   chat: CakeSessionHandle,
   name: "pi" | "claude",
   invocation: { readonly command: string; readonly input: JsonObject },
+  send: (words: string) => ReturnType<typeof says> = (words) => chat.prompt(words),
 ) {
   if (name === "pi") script.push({ reply: fixtureCakeCall(crypto.randomUUID(), invocation) });
   const words = `${name === "pi" ? "Use" : "Call"} ${JSON.stringify(invocation)}`;
-  yield* chat.prompt(words);
+  yield* send(words);
   const { parts } = yield* until(
     `${name}: the reply to ${words}`,
     chat.snapshot(),
@@ -5820,6 +5835,91 @@ const looksAtWidgets = Effect.gen(function* () {
 
       step(`${place} chat on ${name} sees what the user drew`);
     }
+  }
+});
+
+/** The user has a board open, enters voice mode and talks about what they just marked on it. */
+const marksInVoice = Effect.gen(function* () {
+  const storage = yield* ArtifactStorage;
+  const presence = yield* ChatVoicePresence;
+  const chat = yield* acquireAvailable(chatId);
+  const guide = "Strokes are in the order in which the user drew them.";
+  const owned = lineage("voice-board");
+  yield* chat.callCakeTool("widgets.instantiate", {
+    id: "plain-board",
+    title: "Board",
+    template: "project-board",
+    initialState: { strokes: [] },
+    fallback: { markdown: "Board" },
+  });
+  const plain = (yield* storage.read(yield* lineage("plain-board")))?.snapshot;
+  assert.ok(plain?.kind === "widget");
+  const board = yield* owned;
+  yield* artifactWorkflows.create({
+    sessionId: chatId,
+    lineageId: board,
+    workingDirectory: project,
+    snapshot: { ...plain, id: board, payload: { ...plain.payload, guide } },
+    stagedState: { expectedVersion: 0, value: { strokes: [] } },
+  });
+  const reference = `cake://artifact/${board}@r1`;
+  const onBoard = addArtifactPresentationReminder("", {
+    mode: "presentation",
+    sessionId: chatId,
+    artifactId: board,
+    revision: 1,
+    title: "Board",
+    type: "widget",
+    exactRef: reference,
+  });
+  const mark = {
+    kind: "image",
+    name: "mark-1.png",
+    mimeType: "image/png",
+    data: pictureOf({ mark: 1 }),
+  } as const;
+  for (const [name, configuration] of [
+    ["pi", vision],
+    ["claude", claude],
+  ] as const) {
+    yield* presence.report(chatId, "window", "off");
+    yield* chat.applyConfiguration(choose(configuration));
+    const look = (responseMode: "voice" | "text") =>
+      Effect.map(
+        agentCalls(
+          chat,
+          name,
+          { command: "artifacts.state.read", input: { lineageId: board } },
+          (words) => says(chat, words, responseMode, { context: onBoard }),
+        ),
+        (row) => JSON.stringify(row),
+      );
+    assert.ok((yield* look("text")).includes(guide));
+    assert.ok(!(yield* look("text")).includes(guide), "The guide comes once in a session");
+
+    yield* presence.report(chatId, "window", "talking");
+    const strokes = [`marked on ${name}`];
+    const { version } = (yield* storage.readState(board)) ?? { version: 0 };
+    yield* storage.replaceState({ lineageId: board, expectedVersion: version, value: { strokes } });
+    yield* says(chat, "What about this part?", "voice", {
+      context: onBoard,
+      attachments: [mark],
+    });
+    yield* until(
+      `${name}: the agent sees the mark`,
+      Effect.sync(() => (name === "pi" ? lastUser(request()) : latestInput(configuration))),
+      (input) => input.includes("What about this part?"),
+      12,
+    );
+    yield* idle;
+    assert.equal((yield* sources).at(-1)?.reason, "voice-entered");
+    const heard = name === "pi" ? JSON.stringify(request().messages) : latestInput(configuration);
+    assert.ok(heard.includes(reference), heard);
+    assert.ok(heard.includes(mark.data), heard);
+    const read = yield* look("voice");
+    assert.ok(read.includes(guide), read);
+    assert.ok(read.includes(strokes[0]!), read);
+    step(`an open board in voice mode on ${name}`);
   }
 });
 
@@ -6633,6 +6733,7 @@ type Needs = Effect.Services<
   | typeof presentsArtifacts
   | typeof usesTemplates
   | typeof looksAtWidgets
+  | typeof marksInVoice
   | typeof buildsWithChosenModels
   | typeof outlastsItsCall
   | typeof isInterrupted
@@ -6816,6 +6917,7 @@ try {
   } else if (process.env.CAKE_TEST_PART === "look at this") {
     await writeTemplates();
     await backend(looksAtWidgets, {}, captureLayer);
+    await backend(marksInVoice, {}, captureLayer);
   } else if (process.env.CAKE_TEST_PART === "chosen models") {
     await backend(buildsWithChosenModels, {}, captureLayer);
     const soon = Effect.provideService(WidgetCallWait, Duration.seconds(1));

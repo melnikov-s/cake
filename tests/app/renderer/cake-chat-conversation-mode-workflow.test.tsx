@@ -69,6 +69,7 @@ function cakeChatVoiceFixture(
     drain?: SpeechPlayback["drain"];
     enqueue?: SpeechPlayback["enqueue"];
     speechEnd?: ReturnType<typeof speechEndFixture>;
+    reportVoice?: Client["cakeChats"]["reportVoice"];
   } = {},
 ) {
   const sessionId = options.project ? projectChatSessionId("/project") : CAKE_CHAT_SESSION_ID;
@@ -111,7 +112,11 @@ function cakeChatVoiceFixture(
       voiceMode: { hold: () => () => {} },
       speechOutput: { synthesize },
       sessionChats: { prompt, abort: async () => {} },
-      cakeChats: { start, setComposing: async () => {} },
+      cakeChats: {
+        start,
+        setComposing: async () => {},
+        reportVoice: options.reportVoice ?? (async () => {}),
+      },
       ...(options.speechEnd ? { workspaces: options.speechEnd.workspaces } : null),
     },
   });
@@ -212,6 +217,61 @@ it("Cake Chat offers the same voice controls and submits speech as an ordinary v
   });
   expect(f.start).not.toHaveBeenCalled();
   expect(f.synthesize).not.toHaveBeenCalled();
+});
+
+it("tells the backend who has the floor in a Project Chat, until voice mode ends", async () => {
+  const reportVoice = vi.fn<Client["cakeChats"]["reportVoice"]>(async () => {});
+  using f = cakeChatVoiceFixture({ project: true, reportVoice });
+  const reports = () => reportVoice.mock.calls.map(([{ report }]) => report);
+  await f.enter();
+  // Before the microphone is open, so that the chat can get ready.
+  expect(reports()[0]).toBe("talking");
+  await waitFor(() => expect(reports().at(-1)).toBe("quiet"));
+  await f.audio(0.1, 2);
+  await waitFor(() => expect(reports().at(-1)).toBe("talking"));
+  await f.say();
+  await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+  const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
+  const question: UiPart = {
+    kind: "text",
+    id: "question",
+    entryId: "question",
+    role: "user",
+    turnId,
+    text: "What is running right now",
+    status: "complete",
+  };
+  // The answer is due.
+  f.publish([question], true);
+  await waitFor(() => expect(reports().at(-1)).toBe("talking"));
+  const answer: UiPart = {
+    kind: "text",
+    id: "answer",
+    entryId: "answer",
+    renderKey: "answer",
+    role: "assistant",
+    text: "Two sessions are running.",
+    status: "complete",
+  };
+  f.publish([question, answer]);
+  await waitFor(() => expect(f.playback.enqueue).toHaveBeenCalled());
+  await waitFor(() => expect(reports().at(-1)).toBe("quiet"));
+  // A turn that others start leaves the floor to nobody.
+  f.publish([question, answer, report("later")], true);
+  await act(async () => {});
+  expect(reports().at(-1)).toBe("quiet");
+  await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
+  await waitFor(() => expect(reports().at(-1)).toBe("off"));
+  expect(new Set(reportVoice.mock.calls.map(([{ voiceId }]) => voiceId)).size).toBe(1);
+});
+
+it("says nothing about voice mode in global Cake Chat, which keeps its own prompt", async () => {
+  const reportVoice = vi.fn<Client["cakeChats"]["reportVoice"]>(async () => {});
+  using f = cakeChatVoiceFixture({ reportVoice });
+  await f.enter();
+  await f.say();
+  await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+  expect(reportVoice).not.toHaveBeenCalled();
 });
 
 it("Cake Chat speaks only new assistant prose after spoken input, never its history", async () => {

@@ -11,7 +11,7 @@ export const ChatContextStatus = Schema.Struct({
       changesModel: Schema.Boolean,
       /** The user closed a skill or temporary instruction that is still in the context. */
       closedInstructions: Schema.optionalKey(Schema.Literal(true)),
-      /** A Project Chat: whether the session has the voice instructions, and the next message needs them. */
+      /** Only if the session has the voice instructions and the next message doesn't need them, or the reverse. */
       voice: Schema.optionalKey(Schema.Struct({ current: Schema.Boolean, wanted: Schema.Boolean })),
     }),
   ),

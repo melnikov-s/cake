@@ -7,7 +7,12 @@ import {
   PROJECT_TODO_LINK_GUIDANCE,
   ProjectTodoListInput,
 } from "../../../src/contracts/projects/project-todos";
-import { projectChatAutoMergePrompt } from "../../../src/domain/worktrees/autoMergeHandoff";
+import {
+  projectChatAutoMergePrompt,
+  voiceAutoMergePrompt,
+} from "../../../src/domain/worktrees/autoMergeHandoff";
+import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
+import { projectRecord } from "../renderer/fixtures/catalog-fixtures";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";
@@ -55,6 +60,20 @@ describe("compact Cake Chat guidance", () => {
     expect(`${guidance}${reports}`).not.toMatch(/reply or notification|or notification for/i);
   });
 
+  it("says in voice mode too when finished work merges by itself, and when it does not", () => {
+    const project = projectRecord({ path: "/project", name: "Project" });
+    const byPullRequest = projectRecord({
+      path: "/project",
+      name: "Project",
+      settings: { ...defaultProjectSettings(), worktreeLanding: "pull-request" },
+    });
+    for (const closed of [undefined, { ...project, autoMergeEnabled: false }, byPullRequest])
+      expect(voiceAutoMergePrompt(closed)).toMatch(/^Auto-merge unavailable: /);
+    expect(voiceAutoMergePrompt({ ...project, autoMergeEnabled: true })).toContain(
+      "Do not manually merge, resolve, or push; declare validated readiness for Cake",
+    );
+  });
+
   it("applies global execution policy only to Global Cake Chat", () => {
     expect(coordinatorSystemPrompt("", "/docs", "", true)).toContain(
       "authorized non-project edits",
@@ -85,10 +104,12 @@ describe("compact Cake Chat guidance", () => {
     expect(generated).not.toMatch(/explicit request|notification by default/);
   });
 
-  it.each([
-    ["Project Chat", prompt],
-    ["global Cake Chat", coordinatorSystemPrompt("", "/docs", "", true)],
-  ])("tells %s how to offer and hand over Needs you items by voice", (_, generated) => {
+  it("leaves the offers by voice out of Project Chat's prompt, which has another for voice mode", () => {
+    expect(prompt).not.toContain("## Needs you in voice mode");
+  });
+
+  it("tells global Cake Chat how to offer and hand over Needs you items by voice", () => {
+    const generated = coordinatorSystemPrompt("", "/docs", "", true);
     const [, section = ""] = /## Needs you in voice mode\n([\s\S]*?)\n## /.exec(generated) ?? [];
     expect(section).toContain("Only while the response mode is voice");
     // Switching subjects: an offer names the item and leaves it pending.
@@ -108,7 +129,7 @@ describe("compact Cake Chat guidance", () => {
       ),
     ).toEqual({ category: "attention" });
     // The rule against unrelated results must allow the offer.
-    expect(generated).toContain("In voice mode you may offer one, as below.");
+    expect(section).toContain("An offer is the one exception to answering only what they ask");
   });
 
   it("links the task guide and carries no summarizer rules", () => {

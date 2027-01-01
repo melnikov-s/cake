@@ -207,6 +207,7 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
       documentation,
       coreChatOperations(operations),
       address === CAKE_CHAT_SESSION_ID,
+      !runtime.voiceChatProject || sideChat !== undefined,
     ),
     runtime.additionalSystemPrompt,
     personal,
