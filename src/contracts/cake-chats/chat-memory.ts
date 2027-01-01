@@ -73,6 +73,8 @@ export const ChatSource = Schema.Struct({
     "cache-expired",
     "context-limit",
     "instructions-closed",
+    "voice-entered",
+    "voice-left",
     "fork",
     "import",
   ]),
@@ -86,6 +88,8 @@ export const ChatSourceSetup = Schema.Struct({
   /** The parts of it that can change while the session lives, by name. */
   guidance: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   configuration: Schema.optionalKey(SessionChatConfiguration),
+  /** It has the instructions for voice mode. */
+  voice: Schema.optionalKey(Schema.Literal(true)),
   /** Set when it finishes a reply. Its first message repeats that turn's request. */
   continues: Schema.optionalKey(identity),
 });

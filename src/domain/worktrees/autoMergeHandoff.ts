@@ -12,6 +12,24 @@ export function projectAutoMergeBlock(project: ProjectRecord | undefined): strin
   return undefined;
 }
 
+/** The same rules for a spoken conversation. The commands' help has the details of the queue. */
+export function voiceAutoMergePrompt(project: ProjectRecord | undefined): string {
+  const block = projectAutoMergeBlock(project);
+  if (block) return `Auto-merge unavailable: ${block}.`;
+  const queue = mergeCheckOf(project)
+    ? `finished work joins this project’s merge queue, which checks and merges it${
+        batchStartOf(project) === "automatic"
+          ? ""
+          : " once the user asks you to start a batch with worktrees.startMergeBatch"
+      }. If the queue stops, get the cause fixed and name the repairing session with worktrees.assignQueueRepair; worktrees.mergeQueue reads it${
+        batchStartOf(project) === "automatic"
+          ? ", and worktrees.restartMergeQueue {} goes on after the fix"
+          : ". Call worktrees.restartMergeQueue {} only when the user asks to go on"
+      }`
+    : "Cake merges and resolves finished work";
+  return `Auto-merge is on for work that you delegate with sessions.create in a managed worktree: when its session declares validated readiness, ${queue}. Ask for no approval for that. Say in such an assignment “Do not manually merge, resolve, or push; declare validated readiness for Cake”, or, if the user has to look at it first, “Hold automatic landing; do not declare readiness”.`;
+}
+
 export function projectChatAutoMergePrompt(project: ProjectRecord | undefined): string {
   const block = projectAutoMergeBlock(project);
   const status = block

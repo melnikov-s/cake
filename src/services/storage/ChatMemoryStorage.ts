@@ -380,6 +380,7 @@ export class ChatMemoryStorage extends Context.Service<
       turnIds: readonly string[],
       sideChatId?: string,
     ) => Result<readonly ChatMessage[]>;
+    /** By the ID from its session or, for a user message, by its turn, which it has from the start. */
     readonly message: (chatId: string, messageId: string) => Result<ChatMessage | undefined>;
     /** The user messages of these turns, oldest first. An automatic input is not one. */
     readonly userMessages: (
@@ -1693,9 +1694,12 @@ function makeOperations(db: DatabaseSync) {
       ).map((row) => decodeMessage(row)),
     message: (chatId: string, messageId: string) =>
       all(
-        `SELECT ${messageColumns} FROM messages m WHERE m.chat_id = ? AND m.message_id = ?
-         ORDER BY m.id DESC LIMIT 1`,
+        `SELECT ${messageColumns} FROM messages m WHERE m.chat_id = ?
+           AND (m.message_id = ? OR (m.turn_id = ? AND m.role = 'user'))
+         ORDER BY m.message_id IS ? DESC, m.id DESC LIMIT 1`,
         chatId,
+        messageId,
+        messageId,
         messageId,
       ).map((row) => decodeMessage(row))[0],
     userMessages: (scope: ChatScope, turnIds: readonly string[]) =>

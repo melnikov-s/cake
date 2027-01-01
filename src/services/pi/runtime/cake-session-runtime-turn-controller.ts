@@ -5,7 +5,10 @@ import type { InternalInput } from "../../../contracts/conversations/internal-in
 import { commandErrorNoticeId } from "../../../contracts/conversations/conversation-notice";
 import { splitContextReminders } from "./session-context-reminders";
 import { isAutomaticInput } from "./internal-input-projection";
-import type { ConversationResponseMode } from "../../../contracts/conversations/response-mode-reminders";
+import type {
+  ConversationResponseMode,
+  ResponseStyle,
+} from "../../../contracts/conversations/response-mode-reminders";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { Attachment, UiPart } from "../../../contracts/conversations/session-contract";
 import type { ProjectSessionPresentationMode } from "../../../contracts/project-sessions/project-session-presentation";
@@ -139,6 +142,8 @@ export function createCakeSessionRuntimeTurnController(input: {
   readonly allowInputCommands: boolean;
   /** Whether the agent has subagents, so that voice mode tells it to use them. */
   readonly delegates?: () => boolean;
+  /** How the session's instructions ask for replies, if not with text. */
+  readonly instructed?: ResponseStyle;
   readonly beforeIdleTurn: (signal: AbortSignal) => Promise<void>;
   readonly withResponseRetries: <T>(operation: () => Promise<T>) => Promise<T>;
   readonly cancelResponseRetries: () => void;
@@ -306,6 +311,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       responseMode,
       internal,
       delegates: input.delegates?.(),
+      ...(input.instructed ? { instructed: input.instructed } : null),
     });
 
   const promptOptions = {

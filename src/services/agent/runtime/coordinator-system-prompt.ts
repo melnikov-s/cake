@@ -1,5 +1,6 @@
 import cakeChatPromptTemplate from "./prompts/cake-chat.md?raw";
 import commonPromptTemplate from "./prompts/common.md?raw";
+import voiceAttentionPrompt from "./prompts/voice-attention.md?raw";
 import { cakeLinkForms } from "../../../contracts/conversations/cake-link";
 import { renderPromptTemplate } from "./prompt-template";
 
@@ -19,13 +20,11 @@ export const coordinatorSystemPrompt = (
     commonPrompt: common,
     cakeDocsDirectory,
     coreOperations,
+    // A Project Chat has instructions of its own for voice mode.
+    voiceAttention: global ? voiceAttentionPrompt.trim() : "",
     fileExecutionPolicy: global
       ? "Small, explicitly user-authorized non-project edits: use read, then edit/write with exact target paths; preserve unrelated content and verify changes. This includes ordinary external user configuration, not Cake/Pi managed settings or credentials. No project registration required. Files are on Cake's backend host, not necessarily the user's machine; clarify ambiguous remote/local-config requests before writing. Authorization is task/target-specific, never blanket permission. Longer non-project work: subagents.start {task:\"exact authorized task, absolute targets, limits and checks\", allowMutations:true}; omit projectPath for a fresh bounded worker. This authorized operational delegation needs no separate approval. Do not reuse a read-only research handle or fork for writes. Shell tools are not sandboxes. Standalone conversations are optional for separate resumable discussion, never a prerequisite. Ask before destructive, unclear or escalated actions."
       : "Project Chat stays read-only; use Global Cake Chat for non-project edits.",
   });
   return `${base}\n\n<cake-chat-instructions>\n${instructions}\n</cake-chat-instructions>`;
 };
-
-export const PROJECT_VOICE_INSTRUCTIONS = `Project Chat in voice mode only: name each task in the [[cake:ack]] line before you launch it. sessions.create/fork default to resultDelivery: reply on a human voice turn. Cutting off speech alone never stops work.
-To change or stop a job, target the matching worker: subagents.follow-up or subagents.abort by handleId; sessions.send (delivery: steer) or sessions.abort by sessionId. Clarify ambiguous targets.
-Speak a result's useful finding once with [[cake:result]]; leave evidence in chat. Don't announce FYIs, duplicate results or routine progress.`;

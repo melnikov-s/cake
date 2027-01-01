@@ -12,10 +12,9 @@ import { replyAttachment } from "../../utils/attachment-summary";
 
 /** What a new session gets of the conversation before it, in tokens. */
 const LATEST_MESSAGES_TOKENS = 2_000;
+/** A spoken conversation goes on in the middle of a thought, with no time to look things up. */
+export const VOICE_LATEST_MESSAGES_TOKENS = 6_000;
 const CHARS_PER_TOKEN = 4;
-const SPACE = LATEST_MESSAGES_TOKENS * CHARS_PER_TOKEN;
-/** What the user's last message can take beyond that. */
-const LAST_MESSAGE_SPACE = SPACE / 2;
 /** Less than this of a message says too little. */
 const SHORTEST = 400;
 /** More never fit. */
@@ -33,8 +32,12 @@ export const latestMessages = Effect.fn("ChatMemory.latestMessages")(function* (
   readonly exceptTurnIds: readonly string[];
   /** The text of something the user attached, if it is still there. */
   readonly readAttachment: (reference: string) => Effect.Effect<string | undefined>;
+  readonly tokens?: number;
 }) {
-  const { scope, clock, exceptTurnIds, readAttachment } = input;
+  const { scope, clock, exceptTurnIds, readAttachment, tokens = LATEST_MESSAGES_TOKENS } = input;
+  const space = tokens * CHARS_PER_TOKEN;
+  /** What the user's last message can take beyond that. */
+  const lastMessageSpace = space / 2;
   const memory = yield* ChatMemoryStorage;
   const wanted = { scope, exceptTurnIds };
   const newest = yield* memory.latestMessages({ ...wanted, limit: CANDIDATES });
@@ -71,11 +74,11 @@ export const latestMessages = Effect.fn("ChatMemory.latestMessages")(function* (
   });
 
   const shown: string[] = [];
-  let left = SPACE;
+  let left = space;
   let hasLastOfUser = lastOfUser === undefined;
   for (const message of newest) {
     const isLastOfUser = message.id === lastOfUser?.id;
-    const room = left + (isLastOfUser ? LAST_MESSAGE_SPACE : 0);
+    const room = left + (isLastOfUser ? lastMessageSpace : 0);
     const seen = yield* view(message);
     const whole = latestMessageText(seen);
     if (whole.length > room && room < SHORTEST) break;
@@ -87,7 +90,7 @@ export const latestMessages = Effect.fn("ChatMemory.latestMessages")(function* (
   if (lastOfUser && !hasLastOfUser)
     shown.push(
       "[Messages left out here]",
-      latestMessageText(yield* view(lastOfUser), Math.max(0, left) + LAST_MESSAGE_SPACE),
+      latestMessageText(yield* view(lastOfUser), Math.max(0, left) + lastMessageSpace),
     );
   const text = shown.toReversed().join("\n");
   yield* Effect.annotateCurrentSpan({ messages: shown.length, characters: text.length });

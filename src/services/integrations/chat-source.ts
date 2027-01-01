@@ -16,6 +16,8 @@ export interface ChatSourceRuntime {
    * Left out for a fork, which keeps the prompt it was copied with.
    */
   readonly instructions?: string;
+  /** The instructions say that the user talks with the agent, so no message has to, and they come first. */
+  readonly voice?: true;
   /** Whether the agent has the file editing tools. */
   readonly editsFiles: boolean;
   /** Why the agent may only read, or close to-dos and sessions, at the moment, or undefined. Asked before a tool runs. */

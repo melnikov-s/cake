@@ -21,6 +21,8 @@ const nextMessage = {
   "cache-expired": "Starts fresh: the prompt cache expired",
   "context-limit": "Starts fresh: the context limit is reached",
   "instructions-closed": "Starts fresh: a skill or instruction was closed",
+  "voice-entered": "Starts fresh: voice mode is on",
+  "voice-left": "Starts fresh: voice mode is off",
 } as const;
 
 /** What a model's context holds. For a permanent chat, also how full it is, what the next message
@@ -98,6 +100,7 @@ export class ContextInspectorStore extends Store<{
         wanted: model,
         configuredLimit: status.limitTokens,
         hasClosedInstructions: status.current.closedInstructions === true,
+        ...(status.current.voice ? { voice: status.current.voice } : null),
         now: this.now,
       }) ?? "continue"
     );

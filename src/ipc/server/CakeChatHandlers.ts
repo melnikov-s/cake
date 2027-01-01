@@ -8,6 +8,7 @@ import * as cakeChatSideChats from "../../domain/cake-chats/cakeChatSideChats";
 import * as ephemeralInstructions from "../../domain/cake-chats/ephemeralInstructions";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
+import { ChatVoicePresence } from "../../services/cake-chats/ChatVoicePresence";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
@@ -109,6 +110,14 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
         Effect.flatMap((presence) =>
           presence._tag === "Some"
             ? presence.value.setComposing(composing, sessionId)
+            : Effect.void,
+        ),
+      ),
+    "cakeChats.reportVoice": ({ sessionId, voiceId, report }) =>
+      Effect.serviceOption(ChatVoicePresence).pipe(
+        Effect.flatMap((presence) =>
+          presence._tag === "Some"
+            ? presence.value.report(sessionId, voiceId, report)
             : Effect.void,
         ),
       ),

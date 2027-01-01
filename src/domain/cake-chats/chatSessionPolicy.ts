@@ -83,6 +83,8 @@ const endings = {
   "cache-expired": "The prompt cache had expired.",
   "context-limit": "The conversation reached its context limit.",
   "instructions-closed": "A skill or temporary instruction was closed.",
+  "voice-entered": "You turned voice mode on.",
+  "voice-left": "You turned voice mode off.",
 } satisfies Record<SessionEnd, string>;
 /** Marks in the transcript where the agent stopped seeing what is above. */
 export const compactionNotice = ({ sessionId, reason }: ChatSource): UiPart | undefined =>

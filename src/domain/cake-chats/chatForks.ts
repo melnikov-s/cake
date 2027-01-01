@@ -128,6 +128,7 @@ const sessionSetup = Effect.fn("ChatForks.sessionSetup")(function* (sessionId: s
   return {
     instructions: setup?.instructions ?? binding?.fork?.instructions,
     model: setup?.configuration ?? binding?.configuration,
+    voice: setup?.voice === true,
   };
 });
 
@@ -151,7 +152,9 @@ export const forkChat = Effect.fn("ChatForks.forkChat")(function* (request: Chat
       return baseline(`${integration} cannot fork a session.`);
     if (readOnly && !capabilities.readOnly)
       return baseline(`${integration} cannot keep a fork read-only.`);
-    const { instructions, model } = yield* sessionSetup(source.sessionId);
+    const { instructions, model, voice } = yield* sessionSetup(source.sessionId);
+    // The fork would keep them, and nobody talks with it.
+    if (voice) return baseline("The chat's session has the instructions for voice mode.");
     // A subagent names no preset, and keeps the prompt of its parent's.
     if (!model || !sameModel(model, { preset: model.preset, ...configuration }))
       return baseline(`The chat ran on another model or preset than ${configuration.modelId}.`);

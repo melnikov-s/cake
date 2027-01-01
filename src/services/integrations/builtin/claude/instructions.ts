@@ -32,14 +32,20 @@ ${
  * The whole system prompt of a new conversation. One that resumes keeps the prompt it has. Cake's
  * instructions are a block of their own, so that the Context dialog can tell them apart. With
  * `minimalContext` they are all there is: the rules above are for a session that talks to the user.
+ * With `ownRules` they have their own version of them.
  */
 export const systemPrompt = (
-  { host: { tools = [] }, minimalContext }: Pick<OpenSessionRequest, "host" | "minimalContext">,
+  {
+    host: { tools = [] },
+    minimalContext,
+    ownRules,
+  }: Pick<OpenSessionRequest, "host" | "minimalContext" | "ownRules">,
   instructions: string,
 ) =>
-  [minimalContext ? "" : rules(tools.some(({ name }) => name === "cake")), instructions].filter(
-    Boolean,
-  );
+  [
+    minimalContext || ownRules ? "" : rules(tools.some(({ name }) => name === "cake")),
+    instructions,
+  ].filter(Boolean);
 
 /**
  * Cake's instructions for Claude. Cake includes the project's AGENTS.md for agents that cannot

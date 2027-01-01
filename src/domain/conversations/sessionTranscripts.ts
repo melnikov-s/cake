@@ -285,7 +285,7 @@ const findChatSession = Effect.fn("SessionTranscripts.findChatSession")(function
       return yield* fail(`Unknown session ${id}`);
     const shown = sent
       ? dialogue.find((item) => item.messageId && item.turnId === sent.turnId)?.messageId
-      : messageId;
+      : (saved?.messageId ?? messageId);
     return { source, dialogue, ...(shown ? { messageId: shown } : null) } satisfies ChatSession;
   }).pipe(Effect.provide(storage));
 });

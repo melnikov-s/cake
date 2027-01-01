@@ -259,7 +259,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       turns.size === 0,
   );
   /** How the agent was last told to answer, by a message that it has read. */
-  let toldMode = stored?.responseMode;
+  let toldMode = stored?.responseMode ?? (runtime.chatSource?.voice ? "voice" : undefined);
   /** What it was last told about open artifacts. Not saved, so a reopened session hears it again. */
   let toldViews = stored?.messageCount || stored?.fork ? unknownArtifactViews : toldNoArtifactViews;
   let queuedIds: readonly string[] = [];
@@ -704,6 +704,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               afterTool: runtime.chatSource.afterTool,
               limitShell: runtime.chatSource.limitShell,
               skillLoaded: runtime.chatSource.skillLoaded,
+              ...(runtime.chatSource.voice ? { ownRules: true } : null),
             }
           : null),
       });

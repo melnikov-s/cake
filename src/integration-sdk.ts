@@ -288,6 +288,12 @@ export interface OpenSessionRequest extends SessionBinding {
    */
   readonly minimalContext?: boolean;
   /**
+   * `host.resources()` begins with who the agent is and has every rule it needs, for example in
+   * voice mode. Put it first in the system prompt and leave out your own rules. The rest of a normal
+   * session stays. An agent that cannot change its system prompt ignores this.
+   */
+  readonly ownRules?: boolean;
+  /**
    * `host.tools` is everything the agent may use, and `host.resources()` all it may be told. Offer
    * no tool of your own, no MCP server, skill, hook, plugin or instruction file, and no web access.
    * A refusal when a tool runs is not enough. If you can't be sure, reject `open` or the first turn

@@ -20,6 +20,7 @@ import {
   responseModeFromReminder,
   stripResponseModeReminder,
   type ConversationResponseMode,
+  type ResponseStyle,
   type ToldResponseStyle,
 } from "../../../contracts/conversations/response-mode-reminders";
 import {
@@ -52,8 +53,11 @@ export type QueuedInputPayload = {
 const restoredResponseMode = "Cake · response mode";
 type SessionHistory = Pick<SessionManager, "getBranch" | "buildContextEntries">;
 
-/** What Pi's active branch last told the agent. */
-function toldResponseStyle(sessionManager: SessionHistory): ToldResponseStyle {
+/** What Pi's active branch last told the agent. Before that, its instructions say it. */
+function toldResponseStyle(
+  sessionManager: SessionHistory,
+  instructed: ResponseStyle = "text",
+): ToldResponseStyle {
   const carrier = sessionManager
     .getBranch()
     .flatMap((entry) => {
@@ -67,7 +71,7 @@ function toldResponseStyle(sessionManager: SessionHistory): ToldResponseStyle {
       return style ? [{ id: entry.id, style }] : [];
     })
     .at(-1);
-  if (!carrier) return "text";
+  if (!carrier) return instructed;
   return sessionManager.buildContextEntries().some(({ id }) => id === carrier.id)
     ? carrier.style
     : forgetResponseStyle(carrier.style);
@@ -108,6 +112,8 @@ export function turnInputContent(input: {
   readonly internal?: InternalInput;
   /** Whether the agent has subagents. */
   readonly delegates?: boolean;
+  /** How the session's instructions ask for replies. */
+  readonly instructed?: ResponseStyle;
 }) {
   const { session, text, attachments, delivery, presentationMode, internal } = input;
   // Reports and other sessions' messages name no mode, and keep the one that the user chose.
@@ -148,7 +154,7 @@ export function turnInputContent(input: {
       consume([content], () => origins.get(entry.id));
       if (!inContext.has(entry.id)) artifactViews = forgetArtifactViews(artifactViews);
     }
-    response = toldResponseStyle(session.sessionManager);
+    response = toldResponseStyle(session.sessionManager, input.instructed);
     if (delivery !== "prompt") {
       consume(session.getSteeringMessages(), (content) => input.internalInput(content));
       consume(

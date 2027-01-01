@@ -6,6 +6,7 @@ import {
   passiveNoticeContext,
   type StoredPassiveNotice,
 } from "../../contracts/conversations/passive-notice";
+import { responseStyle } from "../cake-chats/chatVoice";
 import { resumeAfterUserInput } from "../session-families/workboardDeliveries";
 import { takePassiveNotices } from "../session-families/passiveNotices";
 import * as messageReferences from "./messageReferences";
@@ -482,7 +483,11 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
     );
     return turnId;
   });
-  const exclusive = admission({ takesUpdates: true, locked: true });
+  // In a Project Chat's voice mode the reports wait until it is quiet, so that the answer comes first.
+  const takesUpdates = !(
+    isProjectChatSessionId(input.sessionId) && responseStyle(input.responseMode) === "voice"
+  );
+  const exclusive = admission({ takesUpdates, locked: true });
   if (!storage) return yield* exclusive.pipe(asError("deliver"));
   // Serialize preparation through durable admission, never a model answer. The lock is
   // per recipient, and an agent waits on this send, so a busy lock fails clearly.
@@ -504,10 +509,12 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         if (Option.isSome(locked)) return locked.value;
         // Most deliveries hold that lock without taking the waiting reports, so the message still
         // carries them. Only a batch that is taking them right now leaves it without.
-        const carrying = yield* storage.takePendingUpdates(
-          input.sessionId,
-          admission({ takesUpdates: true, locked: false }),
-        );
+        const carrying = takesUpdates
+          ? yield* storage.takePendingUpdates(
+              input.sessionId,
+              admission({ takesUpdates, locked: false }),
+            )
+          : Option.none();
         const turnId = Option.isSome(carrying)
           ? carrying.value
           : yield* admission({ takesUpdates: false, locked: false });

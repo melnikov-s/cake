@@ -9,7 +9,12 @@ import { promptCachePrediction } from "./prompt-cache-prediction";
 /** Why a chat goes on in a new session. This is its only kind of compaction. */
 export type SessionEnd = Extract<
   ChatSource["reason"],
-  "model-changed" | "cache-expired" | "context-limit" | "instructions-closed"
+  | "model-changed"
+  | "cache-expired"
+  | "context-limit"
+  | "instructions-closed"
+  | "voice-entered"
+  | "voice-left"
 >;
 
 /** What makes a chat change its session. */
@@ -52,10 +57,13 @@ export function sessionEnd(input: {
   readonly configuredLimit: number | undefined;
   /** Its context still has a skill or temporary instruction that was closed. */
   readonly hasClosedInstructions: boolean;
+  /** Whether it has the instructions for voice mode, and whether the message needs them. */
+  readonly voice?: { readonly current: boolean; readonly wanted: boolean };
   readonly now: number;
 }): SessionEnd | undefined {
-  const { snapshot, started, wanted, configuredLimit, hasClosedInstructions, now } = input;
+  const { snapshot, started, wanted, configuredLimit, hasClosedInstructions, voice, now } = input;
   if (started && wanted && !sameModel(started, wanted)) return "model-changed";
+  if (voice && voice.current !== voice.wanted) return voice.wanted ? "voice-entered" : "voice-left";
   const { context, cache } = snapshot.usage ?? {};
   if (promptCachePrediction(snapshot.parts, started ?? wanted, now, cache)?.state === "likely-cold")
     return "cache-expired";

@@ -668,6 +668,28 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !this.props.otherPlayback?.()
     );
   }
+  /** The user talks, has a message on its way, or an answer is due or plays. */
+  get hasFloor(): boolean {
+    return (
+      this.phase === "active" &&
+      Boolean(
+        this.onset ||
+        this.utterance ||
+        this.finalizing.length ||
+        this.recognitionRunning ||
+        this.waitingForMore ||
+        this.turns?.held ||
+        (!this.waiting && this.turns?.unsent) ||
+        this.sendingTurn ||
+        this.awaitsAnswer ||
+        this.target?.waiting?.() ||
+        this.phrases.length ||
+        this.reports.length ||
+        this.outputRunning ||
+        this.speaking,
+      )
+    );
+  }
   /** The explanation belongs to the chat it happened in and to the one the user is in now. */
   stopNotice(sessionId: string): string | undefined {
     return this.stopped && (this.stopped.sessionId === sessionId || this.isActiveSession(sessionId))

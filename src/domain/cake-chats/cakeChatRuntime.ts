@@ -38,7 +38,7 @@ import { projectChatSessionId } from "./cakeChatLocations";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { AgentControlError } from "../application/agentSettings";
 import { widgetHostError } from "../widgets/widgetHostError";
-import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
+import { projectChatAutoMergePrompt, voiceAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
 import * as projectTodos from "../projects/projectTodos";
@@ -839,6 +839,19 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 ),
       ...(owningProjectChat
         ? {
+            voiceChatProject: () => {
+              const current = application
+                .snapshot()
+                .projects.find((item) => item.path === owningProjectChat.path);
+              const instructions = current?.settings?.projectChatInstructions;
+              return {
+                name: owningProjectChat.name,
+                path: owningProjectChat.path,
+                address: sessionReference(target.sessionId),
+                autoMerge: voiceAutoMergePrompt(current),
+                ...(instructions ? { instructions } : null),
+              };
+            },
             recommendedTodo: (signal: AbortSignal) =>
               run(composerRecommendation(owningProjectChat.path), { signal }),
             onRecommendedTodoOpened: (todoId: string) =>

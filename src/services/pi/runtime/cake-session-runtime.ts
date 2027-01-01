@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Suggestion } from "../../../contracts/projects/todo-recommendations";
+import type { VoiceChatProject } from "../../agent/runtime/voice-chat-prompt";
 import type { ChatSourceRuntime } from "../../integrations/chat-source";
 import {
   isRetiredModel,
@@ -216,6 +217,8 @@ export interface CakeSessionRuntimeOptions {
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
   /** `fixed` leaves out what changes during a session, which is the to-do list. */
   cakeChatSystemPrompt?(scope?: "side-chat", options?: { readonly fixed: true }): string;
+  /** What a Project Chat's agent has to know about its project in voice mode. */
+  voiceChatProject?(): VoiceChatProject;
   /** What the composer of a Project Chat recommends right now. */
   recommendedTodo?(signal: AbortSignal): Promise<Suggestion | undefined>;
   /** The chat's agent has answered the user's opening of a recommended to-do. */
@@ -770,6 +773,7 @@ export async function createCakeSessionRuntime(
     isDisposed: () => disposed,
     allowInputCommands: !options.reportOnly,
     delegates: () => capabilities.operationRegistry.current?.offers("subagents.start") === true,
+    ...(chatSource?.voice ? { instructed: "voice" as const } : null),
     onTurnStarted: () => {
       stoppedParts = undefined;
       projection.resume();

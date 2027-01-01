@@ -611,21 +611,27 @@ export const chatSections = Effect.fn("ChatTranscript.sections")(function* (scop
   } satisfies ChatSectionIndex;
 });
 
-const originals = Effect.fn("ChatTranscript.originals")(function* ({ scope }: PermanentChat) {
+/** With `named`, the user message of that turn has the turn as its ID. */
+const originals = Effect.fn("ChatTranscript.originals")(function* (
+  { scope }: PermanentChat,
+  named?: string,
+) {
   const memory = yield* ChatMemoryStorage;
   const messages: IntegrationMessage[] = [];
   for (const { sessionId } of yield* memory.sources(scope))
     for (const { messageId, role, text, turnId, createdAt } of yield* memory.sourceMessages(
       sessionId,
-    ))
-      if (messageId)
+    )) {
+      const id = role === "user" && named !== undefined && turnId === named ? named : messageId;
+      if (id)
         messages.push({
-          id: messageId,
+          id,
           role,
           text,
           timestamp: createdAt,
           ...(turnId ? { turnId } : null),
         });
+    }
   return messages;
 });
 
@@ -634,26 +640,32 @@ const listChatMessages = Effect.fn("ChatTranscript.listMessages")(function* (
   chat: PermanentChat,
   query: MessageListInput & { readonly entryId?: string },
 ) {
-  return listMessages(chat.address, yield* originals(chat), query);
+  return listMessages(chat.address, yield* originals(chat, query.entryId), query);
 });
 
 const readChatMessage = Effect.fn("ChatTranscript.readMessage")(function* (
   chat: PermanentChat,
   query: Omit<MessageReadInput, "ref"> & { readonly entryId: string },
 ) {
-  const saved = yield* originals(chat);
+  const saved = yield* originals(chat, query.entryId);
   const memory = yield* ChatMemoryStorage;
-  const known = (yield* memory.message(chat.scope.chatId, query.entryId))?.sourceSessionId;
+  const message = yield* memory.message(chat.scope.chatId, query.entryId);
+  const known = message?.sourceSessionId;
+  const entryId = message?.messageId ?? query.entryId;
   // A worker's report is not saved dialogue, but a link to it works while its session exists.
   const sources = (yield* memory.sources(chat.scope)).filter(
     (source) => !imported(source) && (known === undefined || known === source.sessionId),
   );
   for (const { sessionId } of sources.toReversed()) {
-    const original = yield* Effect.option(readOriginal({ ...chat, sessionId }, query));
+    const original = yield* Effect.option(
+      readOriginal({ ...chat, sessionId }, { ...query, entryId }),
+    );
     if (Option.isNone(original)) continue;
     const ref = messageReference(chat.address, query.entryId);
-    const { message } = original.value;
-    return { ...original.value, message: { ...message, sessionId: chat.address, ref, link: ref } };
+    return {
+      ...original.value,
+      message: { ...original.value.message, sessionId: chat.address, ref, link: ref },
+    };
   }
   return yield* Effect.try({
     try: () => readMessage(chat.address, saved, query),

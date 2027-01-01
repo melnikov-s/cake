@@ -86,6 +86,7 @@ import { piSnapshot } from "../../services/pi/integration-projection";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
 import type { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ChatSourceRuntime } from "../../services/integrations/chat-source";
+import type { ChatVoice } from "../../services/cake-chats/ChatVoicePresence";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { rememberReceived } from "./chatAgentMessages";
@@ -121,6 +122,14 @@ import * as ephemeral from "./ephemeralInstructionItems";
 import { openedSkillFile } from "./openedSkillFile";
 import { makeLookupReminder } from "./lookupReminder";
 import { withWidgetPictures } from "./messagePictures";
+import {
+  messageVoice,
+  needsVoiceInstructions,
+  responseStyle,
+  VOICE_SETTLE_MS,
+  voiceHold,
+  voiceNote,
+} from "./chatVoice";
 import { attachmentSummary } from "../../utils/attachment-summary";
 import {
   activeContextLimit,
@@ -185,6 +194,7 @@ interface Continuation {
   readonly turnIds: readonly string[];
   /** Turns the old session has not settled yet. */
   readonly open: Set<string>;
+  readonly reason: "context-limit" | "voice-entered";
 }
 /** What the agent does with the reports in the reply that runs. */
 const newReply = () => ({
@@ -206,9 +216,16 @@ export interface PermanentChatOptions {
     configuration: ChatConfiguration,
     /** Turns whose messages the session is about to get, so they are not earlier ones. */
     unfinishedTurnIds: readonly string[],
+    /** The user talks with it in voice mode. */
+    voice: boolean,
   ) => Effect.Effect<string, Cause.UnknownError | ChatMemoryError>;
   /** The parts of that text that can change while the session lives. */
-  readonly guidance: Effect.Effect<ChatGuidance, Cause.UnknownError>;
+  readonly guidance: (voice: boolean) => Effect.Effect<ChatGuidance, Cause.UnknownError>;
+  /** What the windows report about voice mode. Only a Project Chat has its own instructions for it. */
+  readonly voice?: {
+    readonly state: () => Effect.Effect<ChatVoice>;
+    readonly changes: () => Stream.Stream<void>;
+  };
   /** The user's prompts and skills, which the chat offers before it has a session. */
   readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], PiAgentResourcesError>;
   /** The name and text of a SKILL.md, or undefined if it cannot be read. */
@@ -314,6 +331,12 @@ const isFromUser = (input: IntegrationInput) => {
   const internal = internalOf(input);
   return isOpenedSubject(internal) || isTopicHumanInput(input.text, internal);
 };
+const voiceOf = (input: IntegrationInput) =>
+  messageVoice({
+    text: input.text,
+    internal: internalOf(input),
+    responseMode: input.metadata?.responseMode,
+  });
 const skipsPause = (input: IntegrationInput) => input.metadata?.skipPausedQueue === true;
 /** The reminders sent with a message repeat its old text. What the user said first stays, and so
  * does the to-do or topic they said it about. */
@@ -391,6 +414,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   options,
   compose,
   guidance,
+  voice,
   promptCommands,
   readSkill,
   emit,
@@ -481,6 +505,17 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** The chat's skills and temporary instructions when it was last shown. */
   let instructions: readonly EphemeralInstruction[] = [];
   const liveKey = messageKeys();
+
+  /** Voice mode as it was last read, for what cannot wait for an Effect. */
+  let talk: ChatVoice = {};
+  const readVoice = Effect.suspend(() => (voice ? voice.state() : Effect.succeed(talk))).pipe(
+    Effect.tap((state) => Effect.sync(() => (talk = state))),
+  );
+  const hasVoice = () => current?.setup?.voice === true;
+  /** The running reply moves to a session with the voice instructions after its current step. */
+  let entersVoice = false;
+  /** When the voice mode began for which no session could be started ahead of the first message. */
+  let notPrepared: number | undefined;
 
   const configuredLimit = () => runtime.cakeChatPreferences?.().contextLimitTokens;
   const now = Clock.currentTimeMillis;
@@ -607,6 +642,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
                 changesModel: next !== undefined && changesModel(next),
                 ...(ephemeral.needsFreshContext(instructions, current.source.sessionId)
                   ? { closedInstructions: true as const }
+                  : null),
+                ...(voice
+                  ? { voice: { current: hasVoice(), wanted: talk.since !== undefined } }
                   : null),
               },
             }
@@ -849,7 +887,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   const continueElsewhere: ChatSourceRuntime["continueElsewhere"] = (used) => {
     if (running.size === 0) return false;
-    if (used !== "exceeded") {
+    const reason = entersVoice && !hasVoice() ? "voice-entered" : "context-limit";
+    if (used !== "exceeded" && reason === "context-limit") {
       // The first reply of a session has reported no window yet.
       contextWindow = used.contextWindow || contextWindow;
       // The configured limit waits for the next turn, so that it never cuts a reply in two.
@@ -858,7 +897,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // A steering message that was not read in time can still get a turn of its own there.
     if (continuing?.open.size) return true;
     const turnIds = [...running.keys()];
-    continuing = { turnIds, open: new Set(turnIds) };
+    continuing = { turnIds, open: new Set(turnIds), reason };
     return true;
   };
 
@@ -881,6 +920,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       chatSource: {
         address,
         ...(setup ? { instructions: setup.instructions } : null),
+        ...(setup?.voice ? { voice: true as const } : null),
         editsFiles: chatId === CAKE_CHAT_SESSION_ID,
         refusal: () => promise(refusal),
         continueElsewhere,
@@ -948,30 +988,39 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Compaction, and also the first session: a fresh baseline and nothing of the old context. */
   const start = Effect.fn("PermanentChat.start")(function* (
     reason: ChatSource["reason"],
+    forVoice: boolean,
     next?: string,
   ) {
     const configuration = configurationNow();
     if (!configuration) return yield* chatError("start", missingCakeDefaultModel);
-    const told = yield* guidance;
+    const told = yield* guidance(forVoice);
     const { carried, dropped } = ephemeral.forFreshContext(
       yield* memory.ephemeralInstructions(memoryScope),
     );
-    const composed = yield* compose(configuration, [
-      ...running.keys(),
-      ...queue.map(({ turnId }) => turnId),
-      ...(next === undefined ? [] : [next]),
-    ]);
+    const composed = yield* compose(
+      configuration,
+      [
+        ...running.keys(),
+        ...queue.map(({ turnId }) => turnId),
+        ...(next === undefined ? [] : [next]),
+      ],
+      forVoice,
+    );
     const setup = {
       instructions: [composed, ephemeral.ephemeralInstructionsPrompt(carried, dropped)]
         .filter(Boolean)
         .join("\n\n"),
       guidance: told,
       configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
+      ...(forVoice ? { voice: true as const } : null),
     };
     // A canceled message can stop the opening. A session that did open is kept for the next one.
     yield* Effect.uninterruptible(
       openSource(reason, configuration.integration ?? "pi", setup, { carried, dropped }),
     );
+    entersVoice = false;
+    // The new session never heard of voice mode.
+    if (voice && !forVoice) answering = undefined;
   });
   const openSource = Effect.fn("PermanentChat.openSource")(function* (
     reason: ChatSource["reason"],
@@ -1039,7 +1088,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     }
     const older = sources.at(-2);
     // A fork has its parent's prompt, and only learns what changes from now on.
-    const told = setup?.guidance ?? (yield* guidance);
+    const told = setup?.guidance ?? (yield* guidance(setup?.voice === true));
     if (setup && !setup.guidance) yield* memory.saveGuidance(source.sessionId, told);
     yield* attach({
       source,
@@ -1060,11 +1109,19 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   /** Makes sure the session that gets the next message is the right one for it. */
   const prepare = Effect.fn("PermanentChat.prepare")(function* (
-    turnId: string,
+    input: IntegrationInput,
     /** It waited for other work. That work finishes with what was active when it was queued. */
     waited: boolean,
   ) {
-    if (!current) return yield* start("first", turnId);
+    const forVoice =
+      voice !== undefined &&
+      needsVoiceInstructions({
+        voice: yield* readVoice,
+        message: voiceOf(input),
+        current: hasVoice(),
+        now: yield* now,
+      });
+    if (!current) return yield* start("first", forVoice, input.turnId);
     const before = yield* current.handle.snapshot();
     const started = current.setup?.configuration;
     const reason = sessionEnd({
@@ -1079,15 +1136,17 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           yield* memory.ephemeralInstructions(memoryScope),
           current.source.sessionId,
         ),
+      ...(voice ? { voice: { current: hasVoice(), wanted: forVoice } } : null),
       now: yield* now,
     });
-    if (reason) yield* start(reason, turnId);
+    if (reason) yield* start(reason, forVoice, input.turnId);
   });
 
   const notes = Effect.fn("PermanentChat.notes")(function* (
     previousId?: string,
     /** The subject that was open when the user sent the message. */
     openId?: string,
+    turnId?: string,
   ) {
     const subject = yield* memory.currentSubject(memoryScope);
     const [view] = subject ? yield* describeSubjects([subject]) : [];
@@ -1097,7 +1156,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
     const open = openId !== undefined && openId === view?.id;
     const wasOpen = yield* memory.toldOpen(memoryScope);
-    const latest = yield* guidance;
+    const latest = yield* guidance(hasVoice());
     const changed = current && changedGuidance(current.told, latest);
     // The agent can do without it, so it never keeps a message from being sent.
     const recommended = yield* Effect.tryPromise(
@@ -1120,7 +1179,20 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           recommended ? { ...recommended, title: recommended.item.title } : undefined,
           previousId,
           open ? "open" : wasOpen ? "left" : undefined,
+          hasVoice(),
         ),
+        ...(hasVoice() && turnId !== undefined
+          ? [
+              voiceNote({
+                address,
+                turnId,
+                held: yield* Effect.forEach(
+                  queue.filter((item) => !isFromUser(item)),
+                  originalInput,
+                ),
+              }),
+            ]
+          : []),
         ...(pending.length ? [chatNotesText(pending)] : []),
         ...(brokenLinks.size ? [brokenCakeLinksNote([...brokenLinks])] : []),
       ],
@@ -1176,11 +1248,21 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
   /** How the user last asked to be answered. A new session has to hear it from its first message. */
   let answering: ResponseStyle | undefined;
-  /** Reports and other sessions' messages name no mode, and must not end voice mode. */
-  const inCurrentMode = (input: RuntimeRecoveryInput): RuntimeRecoveryInput =>
-    input.responseMode === undefined && answering === "voice"
-      ? { ...input, responseMode: answering }
-      : input;
+  /**
+   * Reports and other sessions' messages name no mode, and must not end voice mode. What the user
+   * types or had typed while it is on, for example on another device, doesn't end it either.
+   */
+  const inCurrentMode = (input: RuntimeRecoveryInput): RuntimeRecoveryInput => {
+    const { responseMode } = input;
+    if (responseMode === undefined)
+      return answering === "voice" ? { ...input, responseMode: answering } : input;
+    if (!hasVoice() || talk.since === undefined || responseStyle(responseMode) === "voice")
+      return input;
+    return {
+      ...input,
+      responseMode: Predicate.isString(responseMode) ? "voice" : { ...responseMode, mode: "voice" },
+    };
+  };
   const isDialogue = (input: RuntimeRecoveryInput) => isTopicHumanInput(input.text, input.internal);
 
   /** What the session knows of an input. One that was taken back can be given again. */
@@ -1233,10 +1315,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const { handle, source } = session;
     const original = yield* originalInput(item);
     const human = isDialogue(original);
-    if (human && original.responseMode !== undefined)
-      answering = Predicate.isString(original.responseMode)
-        ? original.responseMode
-        : original.responseMode.mode;
+    if (human) answering = responseStyle(inCurrentMode(original).responseMode) ?? answering;
     const input = inCurrentMode(original);
     // After a restart the session may already have it. Then it only has to go on.
     const received = !steers && (yield* hasReceived(item.turnId));
@@ -1252,7 +1331,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         ? (yield* memory.discussionSubjects(chatId, [])).current
         : undefined;
     const openId = openSubjectOf(input) && picked?.id;
-    const read = human && !received ? notes(previous, openId) : Effect.succeed(noNotes);
+    const read =
+      human && !received ? notes(previous, openId, item.turnId) : Effect.succeed(noNotes);
     const earlier = picked ? undefined : yield* read;
     let before: ReadonlySet<string> | undefined;
     if (!steers) {
@@ -1359,7 +1439,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       item,
       waited,
       Effect.gen(function* () {
-        if (!(yield* hasReceived(item.turnId))) yield* prepare(item.turnId, waited);
+        if (!(yield* hasReceived(item.turnId))) yield* prepare(item, waited);
         yield* give(item, false);
       }),
     );
@@ -1379,19 +1459,89 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         )
       : Effect.void,
   );
+  /** In voice mode nobody sees a paused queue, and what others sent waits for silence anyway. */
+  const holdsAfterStop = () =>
+    queue.length > 0 && (talk.since === undefined || queue.some(isFromUser));
   /** A pause ends with the last message that it holds: an empty queue has nothing to resume. */
   const endEmptyPause = () => {
     if (!queue.length) paused = false;
   };
+  let wakeUps = 0;
+  /** Looks again after this time, unless something else did before. */
+  const nextAfter = (milliseconds: number) => {
+    const own = ++wakeUps;
+    spawn(
+      Effect.sleep(milliseconds).pipe(
+        Effect.andThen(Effect.suspend(() => (own === wakeUps ? next : Effect.void))),
+      ),
+    );
+  };
+  /** Whether voice mode is on for long enough to change the session for it. */
+  const entering = Effect.gen(function* () {
+    const { since } = talk;
+    if (since === undefined || hasVoice() || notPrepared === since) return false;
+    const left = since + VOICE_SETTLE_MS - (yield* now);
+    if (left > 0) nextAfter(left);
+    return left <= 0;
+  });
+  /** Starts the session with the voice instructions while the user says their first words. */
+  const enterVoice = Effect.gen(function* () {
+    if (!(yield* entering)) return;
+    yield* start(current ? "voice-entered" : "first", true).pipe(
+      Effect.andThen(publish),
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          // The first message tries again, and shows what is wrong.
+          notPrepared = talk.since;
+          yield* Effect.logWarning("Could not prepare a permanent chat for voice mode", cause);
+        }),
+      ),
+    );
+  });
+  /** What the user said while the reply was on its way to another session, and it can read now. */
+  const steerSpoken = Effect.gen(function* () {
+    if (talk.since === undefined) return;
+    for (const item of queue.filter((input) => voiceOf(input) === "spoken")) {
+      if (!current || continuing || !running.size) return;
+      queue = queue.filter((other) => other !== item);
+      yield* give({ ...item, delivery: "steer" }, true).pipe(
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // It goes out next.
+            if (!(yield* hasReceived(item.turnId))) queue.unshift(item);
+            yield* Effect.logWarning("A spoken message could not join the running reply", cause);
+          }).pipe(Effect.ignore),
+        ),
+      );
+    }
+    endEmptyPause();
+  });
+  /** The place in the queue of what goes out now. The user comes before everyone else. */
+  const nextUp = Effect.gen(function* () {
+    const talking = talk.since !== undefined;
+    const at = talking ? Math.max(0, queue.findIndex(isFromUser)) : 0;
+    const item = queue[at];
+    if (!item || (paused && !released.has(item.turnId))) return undefined;
+    const hold = isFromUser(item) ? 0 : voiceHold(talk, yield* now);
+    if (hold > 0) nextAfter(hold);
+    return hold > 0 ? undefined : at;
+  });
   const next: Effect.Effect<void, never, Services> = gate.withPermit(
     Effect.gen(function* () {
+      if (closed) return;
+      yield* readVoice;
       // The end of the turn that runs asks again. Waiting for it here would hold up a steer.
-      if (closed || running.size > 0) return;
+      if (running.size > 0) {
+        entersVoice = yield* entering;
+        return yield* steerSpoken;
+      }
+      // Each change in voice mode asks, and waiting here would hold up what the user says.
+      if ((yield* nextUp) === undefined && !(yield* entering)) return;
       yield* untilIdle;
       if (closed) return;
-      if (paused && !released.has(queue[0]?.turnId ?? "")) return;
-      const item = queue.shift();
-      if (!item) return;
+      const at = yield* nextUp;
+      const [item] = at === undefined ? [] : queue.splice(at, 1);
+      if (!item) return yield* enterVoice;
       endEmptyPause();
       yield* begin(item, true).pipe(
         Effect.catch((cause) =>
@@ -1426,13 +1576,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ? (turn.expansion ?? expandedCommand(own.slice(0, answer), visibleText(turn.input)))
       : undefined;
     running.set(turnId, { ...turn, work, ...(expansion ? { expansion } : null) });
-    yield* start("context-limit");
+    yield* start(
+      reply.reason,
+      reply.reason === "voice-entered" || (hasVoice() && (yield* readVoice).since !== undefined),
+    );
     const input = yield* withWidgetPictures(
       inCurrentMode(yield* originalInput(turn.input)),
       runtime,
     );
     const openId = openSubjectOf(input) && (yield* pickedSubject(input))?.id;
-    const added = isDialogue(input) ? yield* notes(undefined, openId) : noNotes;
+    const added = isDialogue(input) ? yield* notes(undefined, openId, turnId) : noNotes;
     // Stopped meanwhile.
     if (continuing !== reply || !current) return;
     for (const id of reply.turnIds) {
@@ -1469,6 +1622,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       .pipe(Effect.tapError(() => continues(undefined)));
     // Until here a stop ends the reply itself, because the new session may still be starting.
     if (continuing === reply) continuing = undefined;
+    // What the user said meanwhile joins the reply.
+    spawn(next);
     if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, turnId);
     yield* ephemeral.given(memoryScope, added.instructions, owner.source.sessionId);
     yield* toldPlace(added);
@@ -1674,7 +1829,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           Effect.logError("Could not take back what the agent had not read", cause),
         ),
       );
-      paused = queue.length > 0;
+      paused = holdsAfterStop();
       released = new Set();
     }
     const joined = [...running].flatMap(([id, item]) => (item.with === turnId ? [id] : []));
@@ -1784,14 +1939,27 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const command = refusedChatCommand(visibleText(input));
     if (command) return yield* chatError("submit", refusedChatCommandMessage(command));
     yield* takeBackAfterCrash();
+    const talking = (yield* readVoice).since !== undefined;
+    // In voice mode only the user can join a reply or start one. The others wait until it is quiet.
+    if (talking && !isFromUser(input)) {
+      queue.push({ ...input, delivery: "follow-up" });
+      if (running.size === 0) spawn(next);
+      return yield* publish;
+    }
     if (input.delivery === "steer" && running.size > 0 && current && !continuing)
       return yield* give(input, true);
-    const direct = paused && skipsPause(input);
+    const direct =
+      (paused && skipsPause(input)) ||
+      (voice !== undefined && voiceOf(input) === "spoken" && input.delivery !== "follow-up");
     if (direct && running.size > 0 && current && !continuing) {
       const steered = yield* give({ ...input, delivery: "steer" }, true).pipe(Effect.result);
       if (steered._tag === "Success") return;
       // It can't be steering, or the turn has just ended. Then it goes out next.
       if (yield* hasReceived(input.turnId)) return yield* steered.failure;
+      yield* Effect.logInfo("A message could not join the running reply and goes out next", {
+        address,
+        turnId: input.turnId,
+      });
     }
     // The agent stopped before it read these. They are older than what the user says now.
     const unread = queue.filter(({ delivery }) => delivery === "steer");
@@ -1853,6 +2021,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       paused = false;
       spawn(next);
     }
+    if (paused && !holdsAfterStop()) {
+      paused = false;
+      spawn(next);
+    }
     yield* publish;
   });
 
@@ -1886,6 +2058,19 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       Effect.logWarning("A permanent chat's last session cannot be opened", cause),
     ),
   );
+
+  if (voice)
+    yield* voice.changes().pipe(
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          if (closed) return;
+          const { since } = yield* readVoice;
+          if (since === undefined) entersVoice = false;
+          spawn(next);
+        }),
+      ),
+      Effect.forkIn(lifetime),
+    );
 
   // Filing, moving and renaming change headings that are already on screen.
   yield* memory.changes(chatId).pipe(

@@ -133,6 +133,7 @@ import * as localMcp from "../domain/mcp/localMcp";
 import { LocalMcpServer } from "../services/local-mcp/LocalMcpServer";
 import { makeLocalMcpSettingsLive } from "../services/storage/LocalMcpSettings";
 
+import { ChatVoicePresence } from "../services/cake-chats/ChatVoicePresence";
 import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { runMemoryRecovery } from "../domain/project-sessions/sessionMemoryRecovery";
 import { importDurableChats } from "../domain/cake-chats/importDurableChats";
@@ -298,6 +299,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     makeGeneratedImagesLive(paths.generatedImages),
     SessionCatalogChanges.layer,
     CakeChatComposerPresence.layer,
+    ChatVoicePresence.layer,
     SpeechEndHealth.layer,
   ).pipe(Layer.provide(BootstrapLive));
 

@@ -98,6 +98,7 @@ const deliveries = {
   "cakeChats.inspect": "read",
   "cakeChats.lookup": "read",
   "cakeChats.open": "routine",
+  "cakeChats.reportVoice": "routine",
   "cakeChats.respondControl": "routine",
   "cakeChats.setComposing": "routine",
   "cakeChats.setUnread": "routine",

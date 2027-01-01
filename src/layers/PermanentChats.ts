@@ -25,7 +25,7 @@ import {
 } from "../domain/cake-chats/chatTranscript";
 import { makeEphemeralInstructionControl } from "../domain/cake-chats/ephemeralInstructions";
 import { importDurableChat } from "../domain/cake-chats/importDurableChats";
-import { latestMessages } from "../domain/cake-chats/latestMessages";
+import { latestMessages, VOICE_LATEST_MESSAGES_TOKENS } from "../domain/cake-chats/latestMessages";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
 import { unseenResults, type HandledReply } from "../domain/cake-chats/unseenResults";
 import { promptCommands } from "../domain/projects/promptCommands";
@@ -55,11 +55,12 @@ import { PiAgentResources } from "../services/pi/PiAgentResources";
 import { PiModels } from "../services/pi/PiModels";
 import { temporaryAgents } from "./temporaryAgents";
 import { coreChatOperations } from "../services/agent/runtime/core-chat-operations";
-import {
-  coordinatorSystemPrompt,
-  PROJECT_VOICE_INSTRUCTIONS,
-} from "../services/agent/runtime/coordinator-system-prompt";
+import { coordinatorSystemPrompt } from "../services/agent/runtime/coordinator-system-prompt";
+import { voiceChatSystemPrompt } from "../services/agent/runtime/voice-chat-prompt";
+import { ChatVoicePresence } from "../services/cake-chats/ChatVoicePresence";
+import { voiceBriefing } from "../domain/cake-chats/chatVoice";
 import { SessionFamilyStorage } from "../services/storage/SessionFamilyStorage";
+import { SubagentStorage } from "../services/storage/SubagentStorage";
 import { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../services/storage/ChatMemoryStorage";
@@ -116,15 +117,18 @@ const loadSkills = (runtime: CakeSessionRuntimeAcquireOptions["runtime"]) =>
 const guidanceNow = Effect.fn("PermanentChats.guidanceNow")(function* (
   { scope }: PermanentChat,
   { runtime }: CakeSessionRuntimeAcquireOptions,
+  forVoice: boolean,
 ) {
+  const project = forVoice ? runtime.voiceChatProject?.() : undefined;
   const personal = yield* Effect.tryPromise(async () => runtime.personalInstructions?.());
   return {
     "Shared chat instructions": runtime.cakeChatPreferences?.().instructions ?? "",
     "Personal instructions": personal ?? "",
-    "Chat scope and project instructions":
-      runtime.cakeChatSystemPrompt?.(scope.sideChatId === undefined ? undefined : "side-chat", {
-        fixed: true,
-      }) ?? "",
+    "Chat scope and project instructions": project
+      ? [project.autoMerge, project.instructions].filter(Boolean).join("\n\n")
+      : (runtime.cakeChatSystemPrompt?.(scope.sideChatId === undefined ? undefined : "side-chat", {
+          fixed: true,
+        }) ?? ""),
   };
 });
 
@@ -156,6 +160,7 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
   operations: CakeOperationRegistry,
   configuration: ChatConfiguration,
   unfinishedTurnIds: readonly string[],
+  forVoice: boolean,
 ) {
   const sideChat = scope.sideChatId === undefined ? undefined : "side-chat";
   const [documentation, skills, preset, personal] = yield* Effect.all([
@@ -174,10 +179,31 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
     clock,
     exceptTurnIds: unfinishedTurnIds,
     readAttachment: readAttachedText(runtime),
+    ...(forVoice ? { tokens: VOICE_LATEST_MESSAGES_TOKENS } : null),
   });
+  const baseline = chatMemoryBaseline({
+    clock,
+    ...(yield* baselineSubjects(scope)),
+    ...(latest ? { latest } : null),
+  });
+  const preferences = runtime.cakeChatPreferences?.().instructions ?? "";
+  const project = forVoice ? runtime.voiceChatProject?.() : undefined;
+  if (project) {
+    const spoken = [
+      voiceChatSystemPrompt(project, documentation, operations),
+      preferences && `<cake-chat-instructions>\n${preferences}\n</cake-chat-instructions>`,
+      runtime.additionalSystemPrompt,
+      personal,
+      project.instructions,
+      skillLines(skills),
+      yield* voiceBriefing(address),
+      baseline,
+    ];
+    return composePresetPrompt(spoken.filter(Boolean).join("\n\n"), preset);
+  }
   const instructions = [
     coordinatorSystemPrompt(
-      runtime.cakeChatPreferences?.().instructions ?? "",
+      preferences,
       documentation,
       coreChatOperations(operations),
       address === CAKE_CHAT_SESSION_ID,
@@ -186,14 +212,9 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
     personal,
     runtime.cakeChatSystemPrompt?.(sideChat, { fixed: true }),
     skillLines(skills),
-    scope.chatId === CAKE_CHAT_SESSION_ID || sideChat ? "" : PROJECT_VOICE_INSTRUCTIONS,
     chatMemoryInstructions(scope.chatId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat"),
     ephemeralInstructionsGuidance,
-    chatMemoryBaseline({
-      clock,
-      ...(yield* baselineSubjects(scope)),
-      ...(latest ? { latest } : null),
-    }),
+    baseline,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -221,6 +242,8 @@ export const PermanentChatsLive = Layer.effect(
     const application = yield* ApplicationState;
     const families = yield* SessionFamilyStorage;
     const catalogs = yield* SessionCatalogChanges;
+    const workers = yield* SubagentStorage;
+    const voice = yield* ChatVoicePresence;
     const imports = yield* DurableChatImports;
     const models = yield* PiModels;
     const resources = yield* PiAgentResources;
@@ -238,6 +261,7 @@ export const PermanentChatsLive = Layer.effect(
         Effect.provideService(ChatMemoryStorage, memory),
         Effect.provideService(ApplicationState, application),
         Effect.provideService(SessionFamilyStorage, families),
+        Effect.provideService(SubagentStorage, workers),
         Effect.provideService(SessionCatalogChanges, catalogs),
       );
     /** Nothing may open or read a chat before its old dialogue is there. */
@@ -408,8 +432,11 @@ export const PermanentChatsLive = Layer.effect(
                   promptCommands: promptCommands(chat.workingDirectory).pipe(
                     Effect.provideService(PiAgentResources, resources),
                   ),
-                  guidance: guidanceNow(chat, options),
-                  compose: (configuration, unfinishedTurnIds) =>
+                  guidance: (forVoice) => guidanceNow(chat, options, forVoice),
+                  ...(runtime.voiceChatProject && scope.sideChatId === undefined
+                    ? { voice: { state: () => voice.state(address), changes: voice.changes } }
+                    : null),
+                  compose: (configuration, unfinishedTurnIds, forVoice) =>
                     provided(
                       composeInstructions(
                         chat,
@@ -417,6 +444,7 @@ export const PermanentChatsLive = Layer.effect(
                         registry(configuration.integration),
                         configuration,
                         unfinishedTurnIds,
+                        forVoice,
                       ),
                     ),
                 })

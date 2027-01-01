@@ -9,7 +9,7 @@ export interface ChatClock {
 }
 
 /** Titles come from users and agents. They are data and must not close a surrounding tag. */
-const quoted = (value: string) =>
+export const quotedTitle = (value: string) =>
   JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
 
 /** `Wed 2026-12-23 16:30`, in the user's time zone. */
@@ -34,7 +34,7 @@ function subjectLine(subject: ChatSubjectView, clock: ChatClock, showKind: boole
   return [
     `- ${shortId(id)}`,
     ...(showKind ? [kind === "todo" ? `${state ?? "open"} to-do` : "topic"] : []),
-    quoted(title),
+    quotedTitle(title),
     ...(needsAttention ? ["needs attention"] : []),
     `created ${chatDate(createdAt, clock)}`,
     ...(lastDiscussedAt === undefined ? [] : [`discussed ${chatDate(lastDiscussedAt, clock)}`]),
@@ -98,10 +98,13 @@ export function chatSubjectNote(
   previousId?: string,
   /** Whether the user sent it with the subject open, or is back in the full chat since. */
   place?: "open" | "left",
+  /** In voice mode the user hears the answer before anything is filed. */
+  spoken = false,
 ) {
+  const when = spoken ? "after your spoken answer" : "before anything else";
   const subject = !current
-    ? "There is no current subject. Call memory.set-subject before anything else."
-    : `Current subject: ${current.kind === "todo" ? "to-do" : "topic"} ${shortId(current.id)} ${quoted(current.title)}. If this message is about something else, call memory.set-subject before anything else.${
+    ? `There is no current subject. Call memory.set-subject ${when}.`
+    : `Current subject: ${current.kind === "todo" ? "to-do" : "topic"} ${shortId(current.id)} ${quotedTitle(current.title)}. If this message is about something else, call memory.set-subject ${when}.${
         current.kind === "topic" && current.title === UNTITLED_TOPIC_TITLE
           ? " Otherwise name the topic with memory.rename-topic."
           : ""
@@ -111,7 +114,7 @@ export function chatSubjectNote(
       ? ` The user switched from ${shortId(previousId)}. If the last exchanges left an actionable discussion unfinished, suggest resuming it with todos.recommend.`
       : "";
   const composer = recommended
-    ? ` The composer recommends ${recommended.from === "discussion" ? "resuming discussion" : "to-do"} ${shortId(recommended.id)} ${quoted(recommended.title)}: ${quoted(recommended.reason)}`
+    ? ` The composer recommends ${recommended.from === "discussion" ? "resuming discussion" : "to-do"} ${shortId(recommended.id)} ${quotedTitle(recommended.title)}: ${quotedTitle(recommended.reason)}`
     : "";
   const shown =
     place === "open"
