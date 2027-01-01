@@ -685,7 +685,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.target?.waiting?.() ||
         (this.lastInput === "user" && this.target?.busy?.()) ||
         this.phrases.length ||
-        this.reports.length ||
         this.outputRunning ||
         this.speaking,
       )
