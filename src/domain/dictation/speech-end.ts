@@ -4,6 +4,7 @@ import {
   type SpeechEndModel,
   type SpeechEndProblem,
   type SpeechEndQuestion,
+  type SpeechEndScores,
   type SpeechEndVerdict,
 } from "../../contracts/dictation/speech-end";
 import { SpeechEndHealth } from "../../services/dictation/SpeechEndHealth";
@@ -14,11 +15,16 @@ import { utilityModelSelection } from "../utility-work/utilityWork";
 /** Below this, a classifier's "finished" is only a guess, and a wrong one cuts the user off. */
 const FINISHED_PROBABILITY = 0.7;
 
+/**
+ * A complete statement is "unsure", not "finished": it is sent, but only after the usual pause,
+ * because people often say several in a row.
+ */
 const verdicts = {
-  finished: "A complete request, question or answer that can be acted on now.",
-  unfinished: "The words break off in the middle of a thought, or announce that more is coming.",
+  finished: "The last sentence is complete, and it is a request, a question or an answer.",
+  unfinished:
+    "The last sentence breaks off before it is complete, or they are still thinking, or they announce something, such as questions or points, that has not come yet.",
   unsure:
-    "It could end here, but more may well follow, such as background without a request, or a filler.",
+    "The last sentence is complete, but it only tells something, such as an observation, opinion or plan. Also a lone filler.",
 } satisfies Record<SpeechEndVerdict, string>;
 const situation = `Someone is speaking to a voice assistant and has just paused. "user" holds their words so far, "assistant" what the assistant said before. Have they finished what they want to say, so that the assistant should answer now? The words come from speech recognition: punctuation is unreliable, and fillers and restarts are normal. A short reply is finished when it answers the assistant's last message.`;
 const chatInstructions = `${situation}
@@ -33,6 +39,13 @@ export function classifiedVerdict({ choice, probabilities }: Classification): Sp
     ? "finished"
     : "unsure";
 }
+
+const percent = (probability = 0) => Math.round(Math.max(0, Math.min(1, probability)) * 100);
+const scoresOf = ({ probabilities }: Classification): SpeechEndScores => ({
+  finished: percent(probabilities.finished),
+  unsure: percent(probabilities.unsure),
+  unfinished: percent(probabilities.unfinished),
+});
 
 /** The first of the three words in a chat model's answer. */
 export function statedVerdict(answer: string): SpeechEndVerdict | undefined {
@@ -78,10 +91,7 @@ const ask = Effect.fnUntraced(function* (model: SpeechEndModel, question: Speech
       instructions: situation,
       choices: verdicts,
     });
-    return {
-      verdict: classifiedVerdict(answer),
-      probability: Math.round(Math.max(0, Math.min(1, answer.probabilities.finished ?? 0)) * 100),
-    };
+    return { verdict: classifiedVerdict(answer), scores: scoresOf(answer) };
   }
   const verdict = statedVerdict(
     yield* models.complete({
@@ -91,7 +101,7 @@ const ask = Effect.fnUntraced(function* (model: SpeechEndModel, question: Speech
       maximumOutputCharacters: 64,
     }),
   );
-  return verdict && { verdict, probability: null };
+  return verdict && { verdict, scores: null };
 });
 
 /**

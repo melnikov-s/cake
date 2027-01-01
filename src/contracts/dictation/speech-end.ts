@@ -56,11 +56,20 @@ export const SpeechEndStatus = Schema.Struct({
 });
 export interface SpeechEndStatus extends Schema.Schema.Type<typeof SpeechEndStatus> {}
 
+const Percent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+/** How likely a classifier thinks each verdict is. */
+export const SpeechEndScores = Schema.Struct({
+  finished: Percent,
+  unsure: Percent,
+  unfinished: Percent,
+});
+export interface SpeechEndScores extends Schema.Schema.Type<typeof SpeechEndScores> {}
+
 export const SpeechEndAnswer = Schema.Union([
   Schema.Struct({
     verdict: SpeechEndVerdict,
-    /** Percent that it is finished. Only classifiers give one. */
-    probability: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+    /** Only classifiers give them. */
+    scores: Schema.NullOr(SpeechEndScores),
   }),
   Schema.Struct({ problem: SpeechEndProblem, status: SpeechEndStatus }),
 ]);

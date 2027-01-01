@@ -74,8 +74,7 @@ export class SpeechPause {
     const unanswered = answeredMs === undefined ? "too-slow" : "failed";
     return {
       outcome,
-      ...(judged ? { verdict: judged.verdict } : null),
-      ...(judged && judged.probability !== null ? { probability: judged.probability } : null),
+      ...(judged ? { verdict: judged.verdict, ...judged.scores } : null),
       ...(judged || (outcome !== "sent" && !answer) ? null : { reason: problem ?? unanswered }),
       askedMs,
       ...(answeredMs === undefined ? null : { answeredMs }),

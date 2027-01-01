@@ -372,7 +372,7 @@ it.effect("write failures warn on the console without failing backend work or re
   }).pipe(Effect.provide(platform)),
 );
 
-it.effect("keeps the verdict, probability and times of every pause in voice mode", () =>
+it.effect("keeps the verdict, scores and times of every pause in voice mode", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -383,13 +383,15 @@ it.effect("keeps the verdict, probability and times of every pause in voice mode
       step: "speech-end",
       outcome: "sent",
       verdict: "finished",
-      probability: 92,
+      finished: 92,
+      unsure: 6,
+      unfinished: 2,
       askedMs: 340,
       answeredMs: 480,
       elapsedMs: 1_080,
     };
-    const { verdict: _verdict, probability: _probability, ...unjudged } = judged;
-    const failed = { ...unjudged, reason: "no-credit" };
+    const { run, step, outcome, elapsedMs } = judged;
+    const failed = { run, step, outcome, elapsedMs, reason: "no-credit" };
     yield* Effect.forEach([judged, judged, failed, failed], (event) =>
       Effect.logInfo("Voice mode", event),
     ).pipe(Effect.provide(makeBackendLoggingLive(directory, "desktop", { console: target })));

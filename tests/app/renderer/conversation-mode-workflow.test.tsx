@@ -2747,7 +2747,13 @@ describe("end-of-speech model", () => {
     await expectSentAfter(f, PAUSE.finished);
     const [event, ...others] = judged(f);
     expect(others).toEqual([]);
-    expect(event).toMatchObject({ outcome: "sent", verdict: "finished", probability: 92 });
+    expect(event).toMatchObject({
+      outcome: "sent",
+      verdict: "finished",
+      finished: 92,
+      unsure: 8,
+      unfinished: 0,
+    });
     expect(event).not.toHaveProperty("reason");
     expect(Schema.decodeUnknownSync(VoiceTraceEvent)(event)).toEqual(event);
     expect(JSON.stringify(f.traced())).not.toContain("kitchen");
@@ -2763,7 +2769,9 @@ describe("end-of-speech model", () => {
     await expectSentAfter(f, PAUSE.usual);
     expect(question()).toBeNull();
     expect(f.playback.cue).not.toHaveBeenCalled();
-    expect(judged(f)).toMatchObject([{ outcome: "sent", verdict: "unsure", probability: 60 }]);
+    expect(judged(f)).toMatchObject([
+      { outcome: "sent", verdict: "unsure", finished: 60, unsure: 40 },
+    ]);
   });
 
   it("still uses a verdict that comes late in the pause", async () => {
@@ -2859,7 +2867,9 @@ describe("end-of-speech model", () => {
     expect(question()).toBeTruthy();
     expect(f.playback.cue).toHaveBeenCalledTimes(1);
     expect(test.model.provider).toHaveBeenCalledTimes(1);
-    expect(judged(f)).toMatchObject([{ outcome: "not-sent", verdict: "unfinished" }]);
+    expect(judged(f)).toMatchObject([
+      { outcome: "not-sent", verdict: "unfinished", finished: 2, unsure: 0, unfinished: 98 },
+    ]);
   });
 
   it("does not ask before 3 seconds when the usual pause is shorter", async () => {

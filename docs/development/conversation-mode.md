@@ -57,12 +57,20 @@ also in an utterance that began over the voice.
 when a turn is sent. With a chat model or a classifier, Cake asks at each pause whether the user has
 finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three verdicts:
 
-| Verdict                                  | Sent after the last word                         |
-| ---------------------------------------- | ------------------------------------------------ |
-| Finished: for a classifier, at least 70% | 1 second, or the normal pause if that is shorter |
-| Unsure                                   | The normal pause                                 |
-| Unfinished                               | Never by itself                                  |
+| Verdict    | Meaning                                                                       | Sent after the last word                         |
+| ---------- | ----------------------------------------------------------------------------- | ------------------------------------------------ |
+| Finished   | A complete request, question or answer. For a classifier, at least 70%        | 1 second, or the normal pause if that is shorter |
+| Unsure     | A complete statement, such as an observation, or a lone filler                | The normal pause                                 |
+| Unfinished | The last sentence breaks off, or the user is still thinking or announces more | Never by itself                                  |
 
+- A complete statement waits for the normal pause because people often say several in a row. After
+  1 second, Cake would cut in between two of them.
+- A classifier's turn is held whenever "unfinished" has the highest score. Holding only from a
+  higher score, such as 80%, sends more broken-off sentences, far more with some models.
+- The model gets the user's words with the end of the reply that they heard last
+  (`heardReply`), as far as it was spoken. That can be a background report, but only once it was
+  spoken. Before anything was spoken, it is the last answer in the chat, without background work. An
+  unrelated reply makes complete sentences look unfinished.
 - The question goes out after the first quiet piece of 256 ms. Before that, `flush` makes the
   recognizer read everything heard so far, because its running text can lack the last word. On the web,
   `voiceMode.recognize` sends the same flag to the Mac. Only the last chunk of a catch-up request
@@ -263,7 +271,7 @@ input and follows the selected chat provider's policy. Utility cleanup may separ
 send the spoken insertion to the configured utility provider and incur costs.
 
 An end-of-speech model gets the last 1,000 characters of what was said and the last 300 of the
-previous reply, at every pause, also when the user goes on talking. Typed text is not sent.
+reply they heard last, at every pause, also when the user goes on talking. Typed text is not sent.
 
 Speech output runs on this Mac and is offline after installation. Remote-backend desktop sessions use the viewing desktop's speech services.
 The Mac buffers up to a minute per browser microphone in memory for retries. Every 30 seconds it drops
@@ -295,8 +303,9 @@ it was spoken. The reasons are in `src/contracts/speech/voice-trace.ts`. The sch
 fixed words, numbers, flags and random IDs, so text, audio, paths and device names cannot get in.
 When an answer was not spoken, look for its `reply` line first. Minimized background work has no such
 line; the copied diagnostics list it with the decision `minimized`. A `speech-end` line is one pause
-that a model was asked about: its verdict and probability, or the reason for the normal pause, and
-the times from the last sound to the question, the answer and the send.
+that a model was asked about: its verdict, or the reason for the normal pause, and the times from the
+last sound to the question, the answer and the send. A classifier's line also has its three scores in
+percent: `finished`, `unsure` and `unfinished`.
 
 A `turn` line shows where the time of one spoken turn went, from the last sound until its answer can
 be heard. It is written at the first playback, or when the next turn or the end of voice mode shows

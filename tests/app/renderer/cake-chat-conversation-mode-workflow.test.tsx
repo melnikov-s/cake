@@ -17,6 +17,7 @@ import { snapshot as runtimeSnapshot } from "../helpers/piRuntimeFixture";
 import { partsFromMessage } from "../../../src/services/pi/runtime/message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
+import { chosen, speechEndFixture } from "../helpers/speechEnd";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
 import { speechOutputSettings } from "../../helpers/speech-output";
 import { researchOrigin } from "../../fixtures/subagent-report";
@@ -56,6 +57,8 @@ function cakeChatVoiceFixture(
     streaming?: boolean;
     project?: boolean;
     drain?: SpeechPlayback["drain"];
+    enqueue?: SpeechPlayback["enqueue"];
+    speechEnd?: ReturnType<typeof speechEndFixture>;
   } = {},
 ) {
   const sessionId = options.project ? projectChatSessionId("/project") : CAKE_CHAT_SESSION_ID;
@@ -70,7 +73,7 @@ function cakeChatVoiceFixture(
   };
   const playback: SpeechPlayback = {
     start: vi.fn(async () => {}),
-    enqueue: vi.fn(async () => {}),
+    enqueue: vi.fn(options.enqueue ?? (async () => {})),
     drain: vi.fn(options.drain ?? (async () => {})),
     stop: vi.fn(),
   };
@@ -99,10 +102,12 @@ function cakeChatVoiceFixture(
       speechOutput: { synthesize },
       sessionChats: { prompt, abort: async () => {} },
       cakeChats: { start, setComposing: async () => {} },
+      ...(options.speechEnd ? { workspaces: options.speechEnd.workspaces } : null),
     },
   });
   const { root } = fixture;
   root.speechSettingsStore.applySettings(speechOutputSettings());
+  if (options.speechEnd) root.settingsStore.applyApplicationState(1, options.speechEnd.state);
   // The permanent Cake Chat is pending until its first message reaches the backend.
   if (options.materialized === false)
     root.cakeChatCollectionStore.pendingSessions.create(sessionId, "Cake Chat");
@@ -1195,8 +1200,11 @@ const readFile = (id: string): UiPart => ({
   input: "log",
   state: "success",
 });
-async function talking(project: boolean) {
-  const f = cakeChatVoiceFixture({ project });
+async function talking(
+  project: boolean,
+  options: Omit<NonNullable<Parameters<typeof cakeChatVoiceFixture>[0]>, "project"> = {},
+) {
+  const f = cakeChatVoiceFixture({ ...options, project });
   await f.enter();
   await f.say();
   await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
@@ -1365,6 +1373,81 @@ it("does not repeat a shown result that the user interrupted, and speaks the nex
   f.publish([...start, question("q2", "Why?"), ...says("a2", "It indexes.")]);
   await f.pass();
   expect(f.spoken()).toEqual(["Startup waits.", "It indexes."]);
+});
+
+/** Which reply the end-of-speech model gets with the user's words. */
+async function judging() {
+  let verdict = "finished";
+  const model = speechEndFixture(async () => chosen(verdict, verdict === "finished" ? 0.9 : 0.1));
+  const f = await talking(true, {
+    speechEnd: model,
+    // Every buffer is heard to its end at once.
+    enqueue: async (_audio, _signal, ended) => ended?.(80, 0),
+  });
+  verdict = "unfinished";
+  return Object.assign(f, {
+    /** The user says something and pauses. */
+    async replyJudged() {
+      const asked = model.provider.mock.calls.length;
+      await f.audio(0.1, 4);
+      await f.audio(0, 1);
+      await f.pass(100);
+      expect(model.provider).toHaveBeenCalledTimes(asked + 1);
+      return model.provider.mock.calls.at(-1)![0].state.assistant;
+    },
+  });
+}
+
+it("judges the user's words with the reply they heard, not with a newer report that waits to be spoken", async () => {
+  using f = await judging();
+  const answered = [
+    question("q1", "Is the map done?"),
+    ...says("a1", "[[cake:answer]] The map is done. Should I add a legend?\nDetails only to read."),
+  ];
+  f.publish(answered);
+  await f.pass();
+  expect(f.spoken()).toEqual(["The map is done.", "Should I add a legend?"]);
+  // The report arrives while the user talks, so it stays silent for now.
+  await f.audio(0.1, 1);
+  const reported = [
+    ...answered,
+    ...shown("storage", says("b1", "[[cake:result]] The storage check passed.")),
+  ];
+  f.publish(reported);
+  expect(await f.replyJudged()).toBe("The map is done. Should I add a legend?");
+  expect(f.spoken()).not.toContain("The storage check passed.");
+});
+
+it("judges the user's words with a report once it was spoken, and never with a minimized one", async () => {
+  using f = await judging();
+  const reported = [
+    question("q1", "Is the map done?"),
+    ...says("a1", "It is done."),
+    ...shown("storage", says("b1", "[[cake:result]] The storage check passed. Should I merge it?")),
+  ];
+  f.publish(reported);
+  await f.pass(5000);
+  expect(f.spoken().at(-1)).toContain("The storage check passed.");
+  f.publish([...reported, report("quiet"), ...says("c1", "Nothing to do here.")]);
+  await f.pass(5000);
+  expect(await f.replyJudged()).toBe("The storage check passed. Should I merge it?");
+});
+
+it("judges the user's words with the last answer in the chat before anything was spoken", async () => {
+  using f = await judging();
+  f.publish([
+    ...says("history", "Which color do you want?"),
+    ...shown("storage", says("b1", "Still checking the storage.", true)),
+  ]);
+  expect(await f.replyJudged()).toBe("Which color do you want?");
+});
+
+it("judges the user's words with an answer that the voice could only point to", async () => {
+  using f = await judging();
+  f.publish([question("q1", "Show me the command"), ...says("a1", "```sh\npnpm test\n```")]);
+  await f.pass(5000);
+  expect(f.spoken()).toEqual(["The details are in the chat."]);
+  expect(await f.replyJudged()).toContain("pnpm test");
 });
 
 it("leaving Cake Chat for a Project Session exits voice mode and releases capture", async () => {

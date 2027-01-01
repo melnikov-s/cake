@@ -67,9 +67,14 @@ export const speechEndLayer = (
     }),
   );
 
-export const chosen = (choice: string, probability: number): Classification => ({
+/** `finished` is its probability. The rest goes to the choice, or else to "unsure". */
+export const chosen = (choice: string, finished: number): Classification => ({
   choice,
-  probabilities: { finished: probability },
+  probabilities: {
+    finished,
+    unsure: choice === "unfinished" ? 0 : 1 - finished,
+    unfinished: choice === "unfinished" ? 1 - finished : 0,
+  },
 });
 
 /** `answer` is what the provider does with each question. A null `model` is off. */

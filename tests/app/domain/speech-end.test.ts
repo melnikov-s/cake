@@ -15,7 +15,7 @@ import {
   statedVerdict,
 } from "../../../src/domain/dictation/speech-end";
 import type { Classification, ClassificationInput } from "../../../src/services/pi/PiModels";
-import { fixtureChatModel, fixtureClassifier, speechEndLayer } from "../helpers/speechEnd";
+import { chosen, fixtureChatModel, fixtureClassifier, speechEndLayer } from "../helpers/speechEnd";
 
 const question = { reply: "Which room?", spoken: "The kitchen", timeoutMs: 1_500 };
 const finished: Classification = {
@@ -29,13 +29,24 @@ const noCredit = new PiModelCompletionError({
 
 describe("verdicts", () => {
   it("takes a classifier's finished only from 70 percent", () => {
-    const judged = (choice: string, probability: number) =>
-      classifiedVerdict({ choice, probabilities: { finished: probability } });
+    const judged = (choice: string, finished: number) =>
+      classifiedVerdict(chosen(choice, finished));
     expect(judged("finished", 0.7)).toBe("finished");
     expect(judged("finished", 0.69)).toBe("unsure");
     expect(judged("unsure", 0.4)).toBe("unsure");
-    expect(judged("unfinished", 0.1)).toBe("unfinished");
     expect(judged("something else", 0.9)).toBe("unsure");
+  });
+
+  it("holds a turn whenever unfinished is the likeliest, however close", () => {
+    const judged = (choice: string, [finished, unsure, unfinished]: number[]) =>
+      classifiedVerdict({
+        choice,
+        probabilities: { finished: finished!, unsure: unsure!, unfinished: unfinished! },
+      });
+    expect(judged("unfinished", [0.02, 0.03, 0.95])).toBe("unfinished");
+    expect(judged("unfinished", [0.3, 0.34, 0.36])).toBe("unfinished");
+    // A complete statement: sent after the usual pause.
+    expect(judged("unsure", [0.1, 0.5, 0.4])).toBe("unsure");
   });
 
   it("reads the word that a chat model answers", () => {
@@ -64,7 +75,10 @@ describe("judging a pause", () => {
   it.effect("asks a classifier with only the words and the reply", () => {
     const asked: ClassificationInput[] = [];
     return Effect.gen(function* () {
-      expect(yield* judgeSpeechEnd(question)).toEqual({ verdict: "finished", probability: 93 });
+      expect(yield* judgeSpeechEnd(question)).toEqual({
+        verdict: "finished",
+        scores: { finished: 93, unsure: 5, unfinished: 2 },
+      });
       expect(asked).toHaveLength(1);
       expect(asked[0]).toMatchObject({
         model: { provider: "fixture", modelId: "judge" },
@@ -85,7 +99,7 @@ describe("judging a pause", () => {
   it.effect("gets the same kind of verdict from a chat model", () => {
     const asked: BoundedCompletionInput[] = [];
     return Effect.gen(function* () {
-      expect(yield* judgeSpeechEnd(question)).toEqual({ verdict: "unfinished", probability: null });
+      expect(yield* judgeSpeechEnd(question)).toEqual({ verdict: "unfinished", scores: null });
       expect(asked[0]?.context).toBe('{"assistant":"Which room?","user":"The kitchen"}');
     }).pipe(
       Effect.provide(

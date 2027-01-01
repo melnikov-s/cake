@@ -117,8 +117,10 @@ export const VoiceTraceEvent = Schema.Union([
     step: Schema.Literal("speech-end"),
     outcome: Schema.Literals(["sent", "resumed", "not-sent"]),
     verdict: Schema.optionalKey(SpeechEndVerdict),
-    /** Percent that they had finished, from a classifier. */
-    probability: Schema.optionalKey(Count),
+    /** A classifier's scores in percent. Each has its own field, because the log drops nested ones. */
+    finished: Schema.optionalKey(Count),
+    unsure: Schema.optionalKey(Count),
+    unfinished: Schema.optionalKey(Count),
     /** Why the usual pause decided instead. */
     reason: Schema.optionalKey(SpeechEndProblem),
     askedMs: Schema.optionalKey(Count),

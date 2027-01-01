@@ -2,10 +2,11 @@ import { observable, Store, createContext, untracked } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { InputSource } from "../../utils/agent-activity";
 import type { SpokenWord, TextProcessingMode } from "../../contracts/dictation/dictation-data";
-import type {
-  SpeechEndAnswer,
-  SpeechEndProblem,
-  SpeechEndStatus,
+import {
+  SPEECH_END_REPLY_CHARACTERS,
+  type SpeechEndAnswer,
+  type SpeechEndProblem,
+  type SpeechEndStatus,
 } from "../../contracts/dictation/speech-end";
 import {
   chosenVoiceProblem,
@@ -429,6 +430,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private latest: VoiceReplyProgress | undefined;
   // Synthesis and projection can both run ahead of the audio clock.
   private played: VoiceReplyProgress | undefined;
+  /** The end of the reply that the user heard last, as far as it was spoken. */
+  private heardReply: { reply: VoiceReplyProgress; number: number; text: string } | undefined;
   private foregroundStreaming = false;
   private readonly replies = observable(new Map<string, VoiceReplyProgress>());
   // Raw prose cursor. `background`: a background turn has shown this part since entry.
@@ -841,6 +844,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.stopOutput();
     this.props.playback.close?.();
     this.said = [];
+    this.heardReply = undefined;
     this.reports.splice(0);
     this.closedReports.clear();
     this.silentReports.clear();
@@ -1368,18 +1372,36 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (entry) this.trace((context) => ({ ...context, step: "speech-end", ...entry }));
     return entry;
   }
+  private noteHeard({ reply, number, text }: VoicePhrase) {
+    const last = this.heardReply?.reply === reply ? this.heardReply : undefined;
+    if (last && last.number >= number) return;
+    // "The details are in the chat" says nothing about what the user answers.
+    const answer = reply.substituted
+      ? [...this.answers.values()].find((item) => item.reply === reply)?.text
+      : undefined;
+    const heard = answer ?? (last ? `${last.text} ${text}` : text);
+    this.heardReply = { reply, number, text: heard.slice(-SPEECH_END_REPLY_CHARACTERS) };
+  }
+  /** Until a reply was spoken, the user can only answer what the chat shows of their own conversation. */
+  private shownReply() {
+    const parts = this.target?.parts() ?? [];
+    const visibility = speechVisibility(parts, this.sessionId ?? "");
+    const reply = parts.findLast(
+      (part): part is TextPart =>
+        part.kind === "text" &&
+        part.role === "assistant" &&
+        Boolean(part.text.trim()) &&
+        !visibility.surfaced.has(part.id) &&
+        !this.isMinimized(part, visibility),
+    );
+    return reply?.text ?? "";
+  }
   /** Asks whether the user has finished. Without an answer the pause ends as it does without a model. */
   private async judgePause(pause: SpeechPause, run: Utterance, text: string) {
-    const reply = this.target
-      ?.parts()
-      .findLast(
-        (part): part is TextPart =>
-          part.kind === "text" && part.role === "assistant" && Boolean(part.text.trim()),
-      );
     // Not if the user has rewritten it by hand.
     const said = this.target?.draft().includes(this.spokenDraft) ? this.spokenDraft : "";
     const question = pause.question(
-      reply?.text ?? "",
+      this.heardReply?.text ?? this.shownReply(),
       run.turns?.unsent ?? `${said} ${text}`,
       this.preferences.sendPauseSeconds,
     );
@@ -2167,6 +2189,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             if (signal.aborted || revision !== this.outputRevision) return;
             if (waitingForPlayback) expect("playback");
             this.played = reply;
+            this.noteHeard(phrase);
             reply.rendered = Math.max(reply.rendered, number);
             reply.trace.rendered(reply.kind, duration, gap);
             this.traceTurn(reply.trace);
