@@ -421,7 +421,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
               .join(" ");
       response.setHeader(
         "Content-Security-Policy",
-        `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob: ${frameOrigin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+        `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob: ${frameOrigin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
       );
       sendAsset(request, response, asset);
     };

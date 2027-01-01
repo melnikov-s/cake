@@ -22,10 +22,11 @@ import {
   publishInlineWidget,
   revokeInlineWidget,
 } from "../../src/services/widgets/inline-widget-document-registry";
+import { expectFileArtifactLoads, fileArtifacts } from "../fixtures/file-artifacts";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 
-it("selects published widget and HTML artifacts through the real library projection in Chromium", async () => {
+it("selects published widget, HTML and file artifacts through the real library projection in Chromium", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(
@@ -106,6 +107,8 @@ it("selects published widget and HTML artifacts through the real library project
         fallback: { markdown: "HTML fallback" },
         interaction: { mode: "present" },
       });
+      const files = fileArtifacts(controlled.existingId);
+      for (const file of files) yield* publish(file.id, file);
       const listener = yield* openNetworkListener(
         { port: 0, browserAssetsDirectory: resolve("out/browser") },
         {
@@ -175,6 +178,10 @@ it("selects published widget and HTML artifacts through the real library project
               .locator("body")
               .evaluate((body) => [body.dataset.widgetEscape, body.dataset.htmlEscape]),
           ).toEqual([undefined, undefined]);
+          for (const { title, payload } of files) {
+            await page.getByRole("button", { name: new RegExp(title) }).click();
+            await expectFileArtifactLoads(page.locator("main").first(), payload.mimeType);
+          }
         } finally {
           await browser.close();
         }

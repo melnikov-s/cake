@@ -11,6 +11,7 @@ import { openArtifactLink } from "./main-harness";
 import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
 import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetBrowserOutputsLive";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { expectFileArtifactLoads, fileArtifacts } from "../fixtures/file-artifacts";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -181,3 +182,43 @@ export default function Links() {
     }
   });
 }
+
+// jsdom loads no media and enforces no content policy.
+test("image, sound and video file artifacts load under the desktop page's content policy", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cake-file-artifacts-"));
+  const paths = {
+    cakeHome: join(root, "cake-home"),
+    project: join(root, "project"),
+    userData: join(root, "user-data"),
+  };
+  const scenario = findVisualCaptureScenario("cake-chat")!;
+  await scenario.seed(paths, "dark");
+  const artifacts = fileArtifacts(CAKE_CHAT_SESSION_ID);
+  for (const artifact of artifacts) await seedArtifact(paths, artifact, new Date(0).toISOString());
+  const app = await electron.launch({
+    args: [repositoryRoot],
+    cwd: repositoryRoot,
+    env: {
+      ...process.env,
+      CAKE_ELECTRON_SMOKE: "1",
+      CAKE_ELECTRON_USER_DATA: paths.userData,
+      CAKE_HOME: paths.cakeHome,
+      PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
+      PI_CODING_AGENT_SESSION_DIR: "",
+    },
+  });
+  try {
+    const page = await app.firstWindow();
+    await scenario.prepare(page, "default");
+    for (const { id, title, payload } of artifacts) {
+      await openArtifactLink(app, id);
+      await expectFileArtifactLoads(
+        page.getByRole("complementary", { name: title, exact: true }),
+        payload.mimeType,
+      );
+    }
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
