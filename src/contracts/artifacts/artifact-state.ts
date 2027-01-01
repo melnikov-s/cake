@@ -60,13 +60,12 @@ export const ArtifactStateViewUpdate = Schema.Struct({
 });
 export type ArtifactStateViewUpdate = typeof ArtifactStateViewUpdate.Type;
 /** What leads from the state at `since` to the one at `version`, for a reader that has the former. */
-export const ArtifactStateEdits = Schema.Struct({
+const ArtifactStateEdits = Schema.Struct({
   lineageId: ArtifactLineageId,
   version: ArtifactStateVersion,
   since: ArtifactStateVersion,
   edits: Schema.Array(ArtifactStateEdit),
 });
-export type ArtifactStateEdits = typeof ArtifactStateEdits.Type;
 /** For a reader that says which version it has. */
 export const ArtifactStateSince = Schema.Union([ArtifactState, ArtifactStateEdits]);
 export type ArtifactStateSince = typeof ArtifactStateSince.Type;

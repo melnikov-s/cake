@@ -173,7 +173,8 @@ async function expectFinished({ cake, project, heard, worked }: Launch) {
   expect(checkouts).toHaveLength(2);
   expect(existsSync(join(checkouts[1]!, "set-up"))).toBe(true);
   expect(git(project, "branch", "--format=%(refname:short)").split("\n")).toHaveLength(2);
-  expect(savedLaunches(cake)).toEqual([]);
+  // Cake removes the saved launch only after it told Project Chat.
+  await eventually(() => expect(savedLaunches(cake)).toEqual([]));
 }
 
 const nth = (count: number, matches: (file: string, content: string) => boolean) => {
