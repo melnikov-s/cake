@@ -239,7 +239,7 @@ export const SessionListItem = observer(function SessionListItem({
     Boolean(wait || task) || isActiveSessionActivity(activity) || Boolean(activityTime.trim());
   const waitReason =
     wait?.for === "user"
-      ? (wait.reason ?? sessionActivityLabel(wait.activity))
+      ? activity && sessionActivityLabel(activity)
       : wait?.for === "merge-queue"
         ? wait.stopped
         : undefined;
@@ -570,7 +570,7 @@ export const SessionListItem = observer(function SessionListItem({
                         {queueWait ? (
                           <MergeQueueIndicator wait={queueWait} />
                         ) : (
-                          <SessionActivityIndicator activity={activity} reason={waitReason} />
+                          <SessionActivityIndicator activity={activity} />
                         )}
                       </span>
                     )}

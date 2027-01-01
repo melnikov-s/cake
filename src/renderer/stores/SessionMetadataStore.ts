@@ -3,7 +3,6 @@ import type { BackgroundJob } from "../../contracts/conversations/background-wor
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import type { MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
 import { sessionTitles } from "../../contracts/worktrees/merge-stop-text";
-import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
 import { agentRunLabels, mergeManagerProblem, mergeQueueProblem } from "../lib/merge-queue-status";
 import { isActiveSessionActivity, isBackgroundActivity } from "../lib/session-activity";
 import type { SessionLabel } from "../../contracts/application/application-data";
@@ -169,23 +168,6 @@ export class SessionMetadataStore extends Store<{
         ids.add(operation.sessionId);
     }
     return ids;
-  }
-
-  /** Why the user is needed, per session that an open to-do of a project links to. */
-  @computed
-  private get todoAttentionReasons() {
-    const reasons = new Map<string, string>();
-    for (const project of this.props.projects.projects)
-      for (const item of project.todos.items) {
-        if (projectTodoCategory(item) !== "attention" || !item.attentionReason) continue;
-        for (const sessionId of projectTodoSessionIds(item))
-          if (!reasons.has(sessionId)) reasons.set(sessionId, item.attentionReason);
-      }
-    return reasons;
-  }
-
-  todoAttentionReason(sessionId: string) {
-    return this.todoAttentionReasons.get(sessionId);
   }
 
   /** The sessions that a project's merge queue spawned or sent back, and what each of them does. */

@@ -181,19 +181,17 @@ export class SidebarSessionListStore extends Store<{
   }
 
   /**
-   * What the row says instead of its last activity time. A User Session's row says only that the
-   * session asked something or waits for another one; the user already follows the rest there.
+   * What the row says instead of its last activity time. Only its own activity makes a session wait
+   * for the user: a linked to-do that needs attention says so itself. A User Session's row says only
+   * that the session asked something or waits for another one; the user already follows the rest
+   * there.
    */
   sessionWait(sessionId: string): SessionWait | undefined {
     if (this.metadata.isResolved(sessionId)) return undefined;
     const activity = this.metadata.sessionActivity(sessionId);
-    if (activity === "waiting") return { for: "user", activity };
+    if (activity === "waiting") return { for: "user" };
     const delegated = this.sessionKindForDisplay(sessionId) === "delegated";
-    if (delegated) {
-      if (activity === "blocked") return { for: "user", activity };
-      const reason = this.metadata.todoAttentionReason(sessionId);
-      if (reason) return { for: "user", activity: "blocked", reason };
-    }
+    if (delegated && activity === "blocked") return { for: "user" };
     const title = this.metadata.mergeWaitTitle(sessionId);
     if (title !== undefined && activity !== "blocked") return { for: "session", title };
     if (!delegated) return undefined;
@@ -212,10 +210,7 @@ export class SidebarSessionListStore extends Store<{
       this.props.catalog
         .projectSessions(projectPath, false)
         .filter((session) => this.sessionKindForDisplay(session.sessionId) === kind)
-        .map(({ sessionId }) => {
-          const wait = this.sessionWait(sessionId);
-          return wait?.for === "user" ? wait.activity : this.metadata.sessionActivity(sessionId);
-        }),
+        .map(({ sessionId }) => this.metadata.sessionActivity(sessionId)),
     );
     return kind === "user" || activity === "waiting" || activity === "blocked"
       ? activity

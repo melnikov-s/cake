@@ -33,12 +33,7 @@ export const MergeQueueSession = observer(function MergeQueueSession({
 }) {
   const root = useStore(RootStore);
   const name = root.sessionMetadataStore.sessionTitle(sessionId) ?? title ?? "Session";
-  const wait = root.sidebarStore.sessionListStore.sessionWait(sessionId);
-  const activity = live
-    ? wait?.for === "user"
-      ? wait.activity
-      : root.sessionMetadataStore.sessionActivity(sessionId)
-    : undefined;
+  const activity = live ? root.sessionMetadataStore.sessionActivity(sessionId) : undefined;
   const status = live && ((activity && sessionActivityLabel(activity)) ?? "Not running");
   return (
     <li

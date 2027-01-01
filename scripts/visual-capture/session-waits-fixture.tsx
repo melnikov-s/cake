@@ -87,7 +87,12 @@ const fixture = createRendererStoreFixture({
             revision: 0,
             needsAttention: true,
             attentionReason: "Choose how often a failed request is retried",
-            associations: [{ kind: "session", sessionId: "decision", title: "Retry" }],
+            // Its attention stays on the to-do: of these, only the session that asks is yellow.
+            associations: ["decision", "queued", "checking", "idle"].map((sessionId) => ({
+              kind: "session",
+              sessionId,
+              title: sessionId,
+            })),
           },
         ],
       },
@@ -166,6 +171,23 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   ],
 });
 
+fixture.root.sessionRegistry.load("decision", "/worktrees/decision").receive({
+  type: "interview-requested",
+  operationId: "operation",
+  interviewRequestId: "request",
+  record: {
+    id: "call",
+    sessionId: "decision",
+    request: {
+      protocol: "cake.request/v1",
+      id: "question",
+      title: "How often is a failed request retried?",
+      responseSchema: { type: "object" },
+      view: { type: "form", fields: [{ id: "count", label: "Retries", type: "text" }] },
+      fallback: { markdown: "How often is a failed request retried?" },
+    },
+  },
+});
 if (!query.has("collapsed")) fixture.root.navigationStore.selectProjectSession("held");
 applyDocumentTheme(query.get("theme") === "dark" ? "dark" : "light");
 createRoot(document.getElementById("root")!).render(

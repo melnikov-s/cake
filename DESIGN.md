@@ -98,7 +98,8 @@ known line counts (including +0 −0) and worktree together. Shorten long text b
 the counts or worktree. The counts are one total of committed and uncommitted lines; a small gray
 dot after them means that some are uncommitted, and the tooltip gives both parts. A delegated session that needs
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
-its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
+its place in the merge queue. Only the session's own question or interruption makes it wait on you. A to-do that
+needs attention says so on the to-do, not on the sessions linked to it. That text always names the queue: "In merge queue" with the minutes
 left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, "Queue paused" while the target
 branch waits for a repair, or "Held in queue". Work held in the queue for a reason, and finished work whose merge Project Chat
 holds, says "On hold" with the reason on a third line, in muted gray and cut at the end of the line,

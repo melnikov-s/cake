@@ -75,10 +75,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
         : node.activity;
   const working = store.effectiveWorking(node, mine);
   const wait = session && root.sidebarStore.sessionListStore.sessionWait(session.sessionId);
-  const activity =
-    wait?.for === "user"
-      ? wait.activity
-      : sessionActivityWithInheritedWorking(ownActivity, working);
+  const activity = sessionActivityWithInheritedWorking(ownActivity, working);
   const hideRunningSubtitle =
     node.relationship === "home" &&
     rowProjectPath !== undefined &&
