@@ -31,6 +31,8 @@ export interface HearingEvents {
   ended(): void;
 }
 export interface OpenHearing extends MicrophoneCapture {
+  /** How much sound has arrived that `audio` did not get yet, in samples. */
+  readonly unheard: number;
   /** Closes the microphone. Returns the sound that arrived and that `audio` did not get. */
   takeUnheard(): readonly HeardSound[];
 }

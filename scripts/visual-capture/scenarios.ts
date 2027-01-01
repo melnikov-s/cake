@@ -54,6 +54,7 @@ import {
 import { createWidgetTemplateUpdateScenario } from "./widget-template-update";
 import { createWidgetRecordingScenario } from "./widget-recording";
 import { createWidgetRepairScenario } from "./widget-repair";
+import { createVoiceModeControlsScenario } from "./voice-mode-controls";
 import { createWidgetVoiceModeScenario } from "./widget-voice-mode";
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
@@ -11617,6 +11618,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createChatItemErrorsScenario(cakeChatScenario),
   createEphemeralInstructionsScenario(cakeChatScenario),
   createStopOptionsScenario(cakeChatScenario),
+  createVoiceModeControlsScenario(cakeChatScenario),
   createBackgroundWorkScenario(cakeChatScenario),
   backgroundTurnScenario,
   createOpenedTodosScenario(cakeChatScenario),

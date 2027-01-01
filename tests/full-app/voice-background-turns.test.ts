@@ -56,6 +56,7 @@ async function listenTo(model: Conversation) {
           stop: () => {},
           finish: async () => {},
           discardPending: async () => {},
+          unheard: 0,
           takeUnheard: () => [],
         }),
       },

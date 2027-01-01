@@ -5,7 +5,33 @@ import {
   type ConversationModeTarget,
 } from "../stores/ConversationModeStore";
 import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
+import { SpeakerOffIcon } from "./ui/icons";
 import { VoiceConversationControls } from "./ui/voice-conversation-controls";
+import { VoiceMessageControls } from "./ui/voice-message-controls";
+
+/** Shown while the user has said something that is not sent, in the chat and on a widget. */
+export const UnsentVoiceControls = observer(function UnsentVoiceControls({
+  conversation,
+  subtle,
+  className,
+}: {
+  conversation: ConversationModeStore;
+  subtle?: boolean;
+  className?: string;
+}) {
+  return (
+    <VoiceMessageControls
+      canClear={conversation.canClear}
+      canSend={conversation.canSend}
+      sending={conversation.sendPending}
+      onClear={() => conversation.clearUnsent()}
+      onSend={() => conversation.sendNow()}
+      subtle={subtle}
+      className={className}
+    />
+  );
+});
 
 export const ChatConversationControls = observer(function ChatConversationControls({
   conversation,
@@ -32,6 +58,10 @@ export const ChatConversationControls = observer(function ChatConversationContro
         onExit={() => void conversation.exit()}
       />
       {selected && <StopAnswerButton conversation={conversation} />}
+      {/* A widget that has joined holds the words, and has these controls itself. */}
+      {selected && !conversation.turns && (
+        <UnsentVoiceControls conversation={conversation} subtle />
+      )}
     </>
   );
 });
@@ -44,15 +74,13 @@ export const StopAnswerButton = observer(function StopAnswerButton({
 }) {
   if (conversation.interruptible || !conversation.speaking) return null;
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      className="shrink-0"
+    <IconButton
+      tooltip="Stop answer"
+      className="rounded-full bg-accent/10 text-accent hover:bg-accent/20 hover:text-accent active:bg-accent/25"
       onClick={() => conversation.interrupt()}
     >
-      Stop answer
-    </Button>
+      <SpeakerOffIcon />
+    </IconButton>
   );
 });
 
@@ -67,7 +95,7 @@ export const VoiceWaitingNotice = observer(function VoiceWaitingNotice({
   conversation: ConversationModeStore;
   target: ConversationModeTarget;
 }) {
-  // A widget that has joined holds the words, and asks in its own toolbar.
+  // A widget that has joined holds the words, and shows it in its own toolbar.
   const waiting =
     conversation.waitingForMore &&
     !conversation.turns &&
@@ -76,15 +104,6 @@ export const VoiceWaitingNotice = observer(function VoiceWaitingNotice({
   return (
     <div className={noticeClass} role="status">
       <span className="min-w-0">{WAITING_QUESTION}</span>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className={noticeButtonClass}
-        onClick={() => void conversation.sendNow()}
-      >
-        Send now
-      </Button>
     </div>
   );
 });

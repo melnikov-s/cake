@@ -1,6 +1,7 @@
 /**
  * A board that joins voice mode: strokes with their times, and one message for each turn. A stroke
  * that was begun after the last word goes with the turn as "[^3 later]", and again with the next one.
+ * Clear drops the strokes that are finished.
  */
 export const boardWidget = `
 <div id="board" style="width: 300px; height: 200px"></div><p id="shown"></p>
@@ -26,15 +27,16 @@ export const boardWidget = `
     const pictures = globalThis.widget.pictures?.({ id, earlierImages, marks: taken.length });
     return { markdown: [untimed, ...text, ...after.map(tag)].filter(Boolean).join(" "), ...pictures };
   };
+  const onClear = () => { strokes = []; };
   const show = () => {
     const { on, phase, turns, answered } = voiceMode.getSnapshot();
     document.querySelector("#shown").textContent = (on ? "on " : "off ") + phase + " " + turns + " " + answered;
     void actions.set(phase === "idle" ? [
-      { id: "voice", label: "Voice mode", onSelect: () => voiceMode.start({ onTurn }) },
+      { id: "voice", label: "Voice mode", onSelect: () => voiceMode.start({ onTurn, onClear }) },
       { id: "record", label: "Record", onSelect: dictation.start },
-    ] : []);
+    ] : [{ id: "undo", label: "Undo mark", icon: "undo", onSelect: () => { strokes.pop(); } }]);
   };
   voiceMode.subscribe(show);
   show();
-  globalThis.widget = { start: () => voiceMode.start({ onTurn }) };
+  globalThis.widget = { start: () => voiceMode.start({ onTurn, onClear }) };
 })()</script>`;

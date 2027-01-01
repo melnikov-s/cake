@@ -128,8 +128,8 @@ finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three ve
   its request is canceled. In a widget, `finishedTalking` uses the same verdict, and drawing can
   still put off the turn.
 - An unfinished sentence stays in the composer. After the normal pause, but not before 3 seconds,
-  Cake starts waiting: **Not finished yet?** with **Send now** shows above the composer, or in the
-  toolbar of a widget that has joined. A soft sound (`waiting-sound.ts`) plays once at that moment,
+  Cake starts waiting: **Not finished yet?** shows above the composer, or as the status in the toolbar
+  of a widget that has joined. A soft sound (`waiting-sound.ts`) plays once at that moment,
   unless the user is muted or the agent speaks. It has no setting.
 - The waiting ends with the next words, which join the same message, with **Send now**, and when the
   user sends or clears the message by hand. Noise without words does not end it. The next pause asks
@@ -138,6 +138,21 @@ finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three ve
 - Without an answer before the normal pause ends, that pause ends as if the model were off. After
   three failures in a row, `SpeechEndHealth` asks no more for a minute, and then one pause tries
   again. A notice says why, once for each stretch of failures, and Settings says it too.
+
+## Sending or clearing unsent words
+
+**Send now** and **Clear what you said** show while there are words that the user has said and not sent:
+beside the voice controls in the chat, and in the bottom right corner of a widget that has joined. They
+work while Cake listens, in a pause, while it waits for the rest of a sentence, and while muted.
+
+- `sendNow` notes how much sound has arrived. Once the detector has judged all of it, `closeForSend` ends
+  the stretch of speech, and the message goes out when its last words are recognized. What the user says
+  later is another message. The detector judges pieces of 256 ms, so a word begun right at the press
+  still goes with the first one.
+- `clearUnsent` also drops sound that is not judged or recognized yet, so nothing comes back later. Voice
+  mode stays on, and so does the mute. In the composer, typed text stays, and so does a spoken stretch
+  that the user has edited (`withoutSpoken`).
+- A widget gets `onClear` and drops the marks of those words. A turn that it is still writing is not sent.
 
 ## Voice mode with a widget
 
@@ -164,7 +179,9 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
   something new. Both go out as one turn, with the marks made meanwhile. Words recognized only after
   the mute don't interrupt the answer. In the chat, the words go to the composer, also those that are
   recognized after the mute, and go out with the next spoken message.
-- After **Unmute** the status says Starting until the microphone is open.
+- The toolbar shows the status as an icon, with its name for screen readers and as a tooltip: starting,
+  listening, muted, reconnecting, waiting for the rest of a sentence, sending, thinking or answering.
+- After **Unmute** the status is Starting until the microphone is open.
 - **End voice mode** in the widget's toolbar ends voice mode everywhere. If the widget closes or
   reloads, voice mode goes on in the chat. Words that no turn has taken go to the composer.
 - A picture that did not change since an earlier turn is not drawn, read or uploaded again. The widget
@@ -201,8 +218,8 @@ when it is back. A closed tab is noticed only after the 90 seconds.
 
 Set up the voice and recognizer on the Mac as above. On an iPad running iPadOS 26 or later, open
 Cake's HTTPS address in Safari and sign in. Tap **Voice** in an existing chat or **Voice mode** on a
-full-screen drawing board. Allow microphone access and wait for **Mic on** in the chat or **Listening**
-on the board. Keep the page in the foreground.
+full-screen drawing board. Allow microphone access and wait for **Mic on** in the chat or the red
+level meter on the board. Keep the page in the foreground.
 
 The iPad records and plays sound. The Mac detects speech, recognizes words and generates the voice.
 Both use `ConversationModeStore` for turn timing, interruptions and drawings. `RemoteVoiceStore`
@@ -426,6 +443,7 @@ answer or get into a message. The other interruption settings are hidden, becaus
   not when its verdict arrives, with the time from the first sound of the answer to its end.
 - What the user said before the answer stays in the composer or with the widget. Its pause stands still
   during the answer and goes on after it, so the words go out with what the user says next, or alone.
+  **Send now** and **Clear what you said** work on them during the answer too.
 - **Stop answer** in the chat and in a widget's toolbar silences the answer. It shows only while an
   answer plays that speech can't interrupt. The agent goes on, and voice mode stays on.
 
@@ -458,8 +476,8 @@ each thing it heard, and for each reply. If it did not react to speech, look bet
 - `heard` says what became of the speech: `sent`, `kept` in the message box with a reason,
   `to-widget` if a widget that joined sends it with its next turn, `ignored` because it did not
   interrupt an answer in time, `empty` because no words were recognized, `noise` because
-  [nobody said](#words-that-nobody-said) the recognized words, or `stopped` because the
-  microphone closed first. Repeated `empty` and `ignored` lines are collapsed to one a minute.
+  [nobody said](#words-that-nobody-said) the recognized words, `cleared` because the user threw it
+  away, or `stopped` because the microphone closed first. Repeated `empty` and `ignored` lines are collapsed to one a minute.
 - `confidence` and `speech` in a `heard` line are the two numbers of that decision, in percent. Every
   utterance of at most three words has them, also one that was sent.
 - No `heard` line means that nothing was taken for speech, or that it came during an answer that

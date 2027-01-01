@@ -2345,6 +2345,34 @@ describe("an answer that speech can't interrupt", () => {
     expect(f.sent()).toEqual([]);
   });
 
+  it("sends what was said before it with a tap, and nothing of it again", async () => {
+    using f = await answering("please check the tests");
+    await f.mic.say("I was talking to somebody else");
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await f.mic.wait(400);
+    expect(f.sent()).toEqual(["please check the tests"]);
+    expect(f.draft()).toBe("");
+    await f.finish();
+    await f.mic.say("and the docs");
+    await f.mic.wait(3_500);
+    expect(f.sent()).toEqual(["please check the tests", "and the docs"]);
+  });
+
+  it("clears what was said before it, and goes on speaking", async () => {
+    using f = await answering("please check the tests");
+    await f.mic.wait(500);
+    fireEvent.click(screen.getByRole("button", { name: "Clear what you said" }));
+    await f.mic.wait(500);
+    expect(f.draft()).toBe("");
+    expect(f.stopped()).toBe(false);
+    await f.finish();
+    await f.mic.wait(5_000);
+    expect(f.sent()).toEqual([]);
+    await f.mic.say("check the docs");
+    await f.mic.wait(3_500);
+    expect(f.sent()).toEqual(["check the docs"]);
+  });
+
   it("stops with a tap in the chat", async () => {
     using f = await answering("");
     fireEvent.click(screen.getByRole("button", { name: "Stop answer" }));
@@ -2356,6 +2384,132 @@ describe("an answer that speech can't interrupt", () => {
     await f.mic.say("try the other one");
     await f.mic.wait(3_500);
     expect(f.sent()).toEqual(["try the other one"]);
+  });
+});
+
+describe("Send and Clear for what was said", () => {
+  const PAUSE_MS = 3_000;
+  const composer = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+  const controls = () => screen.queryByRole("group", { name: "Unsent words" });
+  const click = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+  };
+  async function enter(options: Parameters<typeof fixture>[0] = {}) {
+    const mic = liveMicrophone();
+    const f = fixture({
+      openMicrophone: mic.microphone.open,
+      transcribe: mic.dictation.transcribe!,
+      ...options,
+    });
+    await f.enter();
+    await settleTranscriptFrames();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    await mic.wait(300);
+    return {
+      ...f,
+      mic,
+      sent: () => f.prompt.mock.calls.map(([{ text }]) => text),
+      [Symbol.dispose]: () => f[Symbol.dispose](),
+    };
+  }
+  const states = ["listening", "in a pause", "holding an unfinished turn", "muted"] as const;
+  /** Says "move this over there" and stops in one of the states. */
+  async function talk(state: (typeof states)[number]) {
+    const unfinished = state === "holding an unfinished turn";
+    const verdicts = [chosen("unfinished", 0.1)];
+    const f = await enter(
+      unfinished
+        ? { speechEnd: speechEndFixture(async () => verdicts.shift() ?? chosen("finished", 0.95)) }
+        : {},
+    );
+    expect(controls()).toBeNull();
+    await f.mic.say("move this over there");
+    if (state === "in a pause") await f.mic.wait(PAUSE_MS - 1_000);
+    if (unfinished) {
+      await f.mic.wait(PAUSE_MS + 500);
+      expect(screen.getByText("Not finished yet?")).toBeDefined();
+    }
+    if (state === "muted") await click("Mute input");
+    expect(controls()).not.toBeNull();
+    expect(f.sent()).toEqual([]);
+    return f;
+  }
+  async function goOn(f: Awaited<ReturnType<typeof enter>>, words: string) {
+    if (f.root.conversationModeStore.muted) await click("Unmute input");
+    await f.mic.say(words);
+    await f.mic.wait(PAUSE_MS + 500);
+  }
+
+  it.each(states)("sends every word once while %s", async (state) => {
+    using f = await talk(state);
+    await click("Send now");
+    await f.mic.wait(400);
+    expect(f.sent()).toEqual(["move this over there"]);
+    expect(controls()).toBeNull();
+    expect(composer().value).toBe("");
+    expect(f.root.conversationModeStore.muted).toBe(state === "muted");
+    await f.mic.wait(PAUSE_MS * 2);
+    expect(f.sent()).toHaveLength(1);
+    await goOn(f, "and rename it");
+    expect(f.sent().slice(1)).toEqual(["and rename it"]);
+  });
+
+  it.each(states)("clears every word but not typed text while %s", async (state) => {
+    using f = await talk(state);
+    fireEvent.change(composer(), { target: { value: `Please ${composer().value}` } });
+    await click("Clear what you said");
+    expect(controls()).toBeNull();
+    expect(composer().value).toBe("Please");
+    await f.mic.wait(PAUSE_MS * 2);
+    expect(f.sent()).toEqual([]);
+    expect(composer().value).toBe("Please");
+    expect(f.root.conversationModeStore.phase).toBe("active");
+    expect(f.root.conversationModeStore.muted).toBe(state === "muted");
+    await goOn(f, "draw a queue");
+    expect(f.sent()).toEqual(["Please draw a queue"]);
+  });
+
+  it("waits for the last words after Send, and sends them with the rest", async () => {
+    const last = deferred<void>();
+    const mic = liveMicrophone();
+    using f = await enter({
+      openMicrophone: mic.microphone.open,
+      transcribe: async (audio, settings) => {
+        const text = await mic.dictation.transcribe!(audio, settings);
+        if (audio.final) await last.promise;
+        return text;
+      },
+    });
+    await mic.say("move this over there");
+    await click("Send now");
+    await mic.wait(1_000);
+    expect(f.sent()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Send now" })).toHaveProperty("disabled", true);
+    await act(async () => last.resolve());
+    await mic.wait(300);
+    expect(f.sent()).toEqual(["move this over there"]);
+  });
+
+  it("drops words that are recognized only after Clear", async () => {
+    const last = deferred<void>();
+    const mic = liveMicrophone();
+    using f = await enter({
+      openMicrophone: mic.microphone.open,
+      transcribe: async (audio, settings) => {
+        const text = await mic.dictation.transcribe!(audio, settings);
+        if (audio.final) await last.promise;
+        return text;
+      },
+    });
+    await mic.say("move this over there");
+    await click("Mute input");
+    await click("Clear what you said");
+    await act(async () => last.resolve());
+    await mic.wait(PAUSE_MS);
+    expect(composer().value).toBe("");
+    expect(f.sent()).toEqual([]);
+    expect(f.root.conversationModeStore.muted).toBe(true);
   });
 });
 

@@ -9,18 +9,27 @@ import {
 import { observer, useStore } from "r-state-tree/react";
 import type { WidgetAction, WidgetActionIcon } from "../../contracts/widgets/widget-view";
 import { captureTime } from "../../contracts/desktop/capture-text";
+import { useTouchLayout } from "../lib/phone-layout";
 import { visibleActions } from "../lib/visible-actions";
 import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
-import { WAITING_QUESTION, type ConversationActivity } from "../stores/ConversationModeStore";
+import {
+  WAITING_QUESTION,
+  type ConversationActivity,
+  type ConversationModeStore,
+} from "../stores/ConversationModeStore";
 import type { WidgetViewStore } from "../stores/WidgetViewStore";
 import { StopAnswerButton } from "./chat-conversation-controls";
 import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
+import { TooltipBubble, useTooltip } from "./ui/tooltip";
 import { VoiceMeter } from "./ui/voice-meter";
 import {
   AudioLinesIcon,
+  AudioLinesOffIcon,
+  BotIcon,
   CheckIcon,
   CopyIcon,
   EarIcon,
@@ -114,6 +123,7 @@ function ActionButton({
 
 const WidgetActions = observer(function WidgetActions({ view }: { view: WidgetViewStore }) {
   const { actions } = view;
+  const touch = useTouchLayout();
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const sizes = useRef<HTMLDivElement>(null);
@@ -126,7 +136,7 @@ const WidgetActions = observer(function WidgetActions({ view }: { view: WidgetVi
       const widths = Array.from(row.children, (child) => child.getBoundingClientRect().width);
       // Text has fractions of a pixel, and `clientWidth` would round them away.
       const available = Math.ceil(outer.getBoundingClientRect().width);
-      const next = visibleActions(actions, widths, available);
+      const next = visibleActions(actions, widths, available, touch ? 48 : 32);
       setVisible((now) =>
         now?.size === next.size && [...next].every((id) => now.has(id)) ? now : next,
       );
@@ -137,7 +147,7 @@ const WidgetActions = observer(function WidgetActions({ view }: { view: WidgetVi
     observer.observe(outer);
     observer.observe(row);
     return () => observer.disconnect();
-  }, [actions]);
+  }, [actions, touch]);
   if (!actions.length) return null;
   const more = actions.filter(({ id }) => visible && !visible.has(id));
   const press = (action: WidgetAction) => (event: MouseEvent) =>
@@ -148,7 +158,7 @@ const WidgetActions = observer(function WidgetActions({ view }: { view: WidgetVi
       role="group"
       aria-label={`Actions of ${view.title}`}
       data-widget-actions
-      className="min-w-8 shrink overflow-hidden"
+      className="min-w-8 shrink overflow-hidden touch:min-w-11"
     >
       {/* Keeps the full width, so the bar knows when more buttons fit again. */}
       <div aria-hidden="true" inert className="invisible h-0 overflow-hidden">
@@ -227,6 +237,62 @@ const activityNames = {
   answering: "Answering",
 } satisfies Record<ConversationActivity, string>;
 
+const activityIcons = {
+  starting: () => (
+    <span aria-hidden="true">
+      <LoadingSpinner />
+    </span>
+  ),
+  listening: ({ level }) => (
+    <span className="text-destructive">
+      <VoiceMeter level={level} size="sm" />
+    </span>
+  ),
+  muted: () => (
+    <span className="text-muted-foreground">
+      <AudioLinesOffIcon />
+    </span>
+  ),
+  reconnecting: () => (
+    <span className="text-attention-ink motion-safe:animate-pulse">
+      <MicrophoneIcon />
+    </span>
+  ),
+  waiting: () => (
+    <span className="text-attention-ink">
+      <MoreIcon />
+    </span>
+  ),
+  sending: () => (
+    <span className="text-accent">
+      <SendIcon />
+    </span>
+  ),
+  thinking: () => (
+    <span className="motion-safe:animate-pulse">
+      <BotIcon />
+    </span>
+  ),
+  answering: () => (
+    <span className="text-accent">
+      <SpeakerIcon />
+    </span>
+  ),
+} satisfies Record<string, (props: { level: number }) => React.JSX.Element>;
+
+function activityOf(voice: ConversationModeStore) {
+  const { activity = "starting", muted } = voice;
+  if (voice.waitingForMore && activity !== "sending")
+    return { icon: "waiting", name: WAITING_QUESTION } as const;
+  if (activity !== "listening") {
+    const name = activityNames[activity];
+    return { icon: activity, name: muted ? `Muted, ${name.toLowerCase()}` : name } as const;
+  }
+  if (muted) return { icon: "muted", name: "Muted" } as const;
+  if (voice.reconnecting) return { icon: "reconnecting", name: "Reconnecting microphone" } as const;
+  return { icon: "listening", name: activityNames.listening } as const;
+}
+
 /** The user talks with the chat while this widget has joined. Cake's own sign, like a recording's. */
 const ConversationStatus = observer(function ConversationStatus({
   view,
@@ -234,64 +300,39 @@ const ConversationStatus = observer(function ConversationStatus({
   view: WidgetViewStore;
 }) {
   const voice = view.props.views.props.voice!.mode;
-  const activity = voice.activity ?? "starting";
-  const listening = activity === "listening";
   const { muted } = voice;
-  const silent = muted || voice.reconnecting;
-  const name =
-    listening && voice.reconnecting ? "Reconnecting microphone" : activityNames[activity];
-  const waiting = voice.waitingForMore && activity !== "sending";
+  const { icon, name } = activityOf(voice);
+  const Activity = activityIcons[icon];
+  const { anchor, show, hide } = useTooltip();
   return (
     <>
       <span
         role="status"
-        data-activity={activity}
-        className={cn(
-          "flex shrink-0 items-center gap-1.5 text-xs font-medium",
-          listening && !silent ? "text-destructive" : "text-foreground",
-        )}
+        data-activity={icon}
+        // The same width in every state, so that nothing beside it moves.
+        className="grid size-7 shrink-0 place-items-center text-foreground"
+        onMouseEnter={(event) => show(event.currentTarget)}
+        onMouseLeave={hide}
       >
-        {listening && !silent ? (
-          <VoiceMeter level={voice.level} size="sm" />
-        ) : activity === "answering" ? (
-          <SpeakerIcon />
-        ) : silent && listening ? null : (
-          <span aria-hidden="true">
-            <LoadingSpinner />
-          </span>
-        )}
-        {waiting ? WAITING_QUESTION : !muted ? name : listening ? "Muted" : `Muted · ${name}`}
+        <Activity level={voice.level} />
+        <span className="sr-only">{name}</span>
       </span>
-      {waiting && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => void voice.sendNow()}
-        >
-          Send now
-        </Button>
-      )}
+      {anchor && <TooltipBubble label={name} anchor={anchor} />}
       <StopAnswerButton conversation={voice} />
-      <Button
-        size="sm"
-        variant={muted ? "default" : "outline"}
-        className="shrink-0 gap-1"
+      <IconButton
+        tooltip={muted ? "Unmute" : "Mute"}
+        className={cn(
+          muted &&
+            "bg-primary text-primary-foreground shadow-2xs hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/85",
+        )}
         disabled={voice.phase !== "active"}
         onClick={() => void voice.setMuted(!muted)}
       >
         {muted ? <EarOffIcon /> : <EarIcon />}
-        {muted ? "Unmute" : "Mute"}
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        className="shrink-0 gap-1"
-        onClick={() => view.endConversation()}
-      >
+      </IconButton>
+      <IconButton tooltip="End voice mode" onClick={() => view.endConversation()}>
         <StopIcon />
-        End voice mode
-      </Button>
+      </IconButton>
     </>
   );
 });

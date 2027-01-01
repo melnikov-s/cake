@@ -5,6 +5,8 @@ const FRAME_SAMPLES = 4096;
 const MAX_PENDING_SAMPLES = 128_000;
 
 export interface SpeechCapture extends MicrophoneCapture {
+  /** How much sound has arrived that `onAudio` did not get yet, in samples. */
+  readonly unheard: number;
   /** The sound that arrived and that `onAudio` did not get yet. It won't get it anymore. */
   takeUnheard(): readonly Float32Array[];
 }
@@ -111,6 +113,9 @@ export async function openSpeechCapture(
     }
     return {
       stop,
+      get unheard() {
+        return queuedSamples + buffered.length;
+      },
       takeUnheard() {
         const unheard = [...(detecting ? [detecting] : []), ...queue, buffered];
         stop();

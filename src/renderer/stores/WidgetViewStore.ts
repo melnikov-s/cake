@@ -420,6 +420,7 @@ export class WidgetViewStore extends Store<{
       id,
       chat,
       ask: (turn) => this.post?.("voice-mode-turn", turn),
+      cleared: (turn) => this.post?.("voice-mode-clear", { turn }),
       deliver: (message, repeated) => views.sendTurn(this.source.origin, chat, message, repeated),
       pictures: (messageId) => views.agentPictures(chat, messageId),
       undelivered: (words) => {

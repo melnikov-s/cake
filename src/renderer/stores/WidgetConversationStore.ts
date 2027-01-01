@@ -33,6 +33,8 @@ export class WidgetConversationStore
     chat: WidgetViewChat;
     /** Asks the document in the frame for the message of one turn. */
     ask(turn: JsonValue): void;
+    /** The user threw away what was not sent. `turn` was being written and is not sent either. */
+    cleared(turn: string | null): void;
     /** Resolves with the ID that the message has in the chat. */
     deliver(message: WidgetChatMessage, repeated: readonly TaskInputReference[]): Promise<string>;
     /** The pictures that the agent got with this message, if the chat still shows it. */
@@ -52,6 +54,8 @@ export class WidgetConversationStore
   private releaseTimer: ReturnType<typeof setTimeout> | undefined;
   private asked: { readonly id: string; settle(answer: TurnAnswer): void } | undefined;
   private turn = 0;
+  /** The turn whose message is not on its way yet. */
+  private writing: string | undefined;
   private delivered: readonly { readonly turn: string; readonly messageId: string }[] = [];
 
   constructor(props: WidgetConversationStore["props"]) {
@@ -91,15 +95,25 @@ export class WidgetConversationStore
     this.stretches = speech.text ? [...others, { id, ...speech }] : others;
   }
 
-  async submit(capture?: AbortSignal) {
-    const taken = this.stretches;
+  clear() {
+    this.stretches = [];
+    this.props.cleared(this.writing ?? null);
+  }
+
+  async submit(cancel: AbortSignal, open: ReadonlySet<string>) {
+    const taken = this.stretches.filter((stretch) => !open.has(stretch.id));
+    if (!taken.length) return false;
     const { deliver, undelivered } = this.props;
     const id = `live-${this.props.id}-${++this.turn}`;
-    const { message, repeated } = await this.messageOf(id, taken);
+    this.writing = id;
+    const written = await this.messageOf(id, taken, cancel).finally(() => {
+      if (this.writing === id) this.writing = undefined;
+    });
     // The widget can leave while it writes. Then the words are the user's again.
     if (this.signal.aborted) throw new Error(left);
     // A mute cancels the automatic send even if the user unmuted before the widget replied.
-    if (capture?.aborted) return false;
+    if (!written || cancel.aborted) return false;
+    const { message, repeated } = written;
     // What the user says from here on belongs to the next turn.
     this.stretches = this.stretches.filter((stretch) => !taken.includes(stretch));
     try {
@@ -112,7 +126,8 @@ export class WidgetConversationStore
       throw error;
     }
   }
-  private async messageOf(id: string, stretches: typeof this.stretches) {
+  /** Undefined once it is cancelled. What the widget answers after that is ignored. */
+  private async messageOf(id: string, stretches: typeof this.stretches, cancel: AbortSignal) {
     const earlier = this.delivered.flatMap(({ turn, messageId }) =>
       this.props.pictures(messageId).map((reference) => ({ turn, reference })),
     );
@@ -121,14 +136,16 @@ export class WidgetConversationStore
       if (!found) throw new Error(`The chat has no picture ${name} of the turn ${turn}.`);
       return found.reference;
     };
-    const { promise, resolve } = Promise.withResolvers<TurnAnswer>();
+    const { promise, resolve } = Promise.withResolvers<TurnAnswer | undefined>();
     this.asked = { id, settle: resolve };
     const timer = setTimeout(
       () => resolve({ id, ok: false, error: "The widget did not answer in time." }),
       TURN_LIMIT_MS,
     );
     const ended = () => resolve({ id, ok: false, error: left });
+    const cancelled = () => resolve(undefined);
     this.signal.addEventListener("abort", ended, { once: true });
+    cancel.addEventListener("abort", cancelled, { once: true });
     this.props.ask({
       id,
       text: stretches.map(({ text }) => text).join(" "),
@@ -139,6 +156,7 @@ export class WidgetConversationStore
     });
     try {
       const answer = await promise;
+      if (!answer) return undefined;
       if (!answer.ok) throw new Error(answer.error || "The widget gave no reason.");
       const decoded = decodeWidgetChatMessage({ ...Object(answer.message), id });
       if (decoded._tag === "Failure")
@@ -148,6 +166,7 @@ export class WidgetConversationStore
     } finally {
       clearTimeout(timer);
       this.signal.removeEventListener("abort", ended);
+      cancel.removeEventListener("abort", cancelled);
     }
   }
   turnAnswered(answer: TurnAnswer) {

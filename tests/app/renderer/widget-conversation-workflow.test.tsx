@@ -1072,7 +1072,7 @@ describe.each(devices)("mute on the board in the $name", (host) => {
     await test.answer("That is the public API.", 1);
     test.stopPlayback.mockClear();
     await click(test, "Mute");
-    expect(test.status()).toBe("Muted · Answering");
+    expect(test.status()).toBe("Muted, answering");
     await test.stroke();
     await test.user.wait(1_000);
     await click(test, "Unmute");
@@ -1081,7 +1081,7 @@ describe.each(devices)("mute on the board in the $name", (host) => {
     await test.user.say("no I mean this");
     await click(test, "Mute");
     await test.user.wait(PAUSE_MS * 2);
-    expect(test.status()).toBe("Muted · Answering");
+    expect(test.status()).toBe("Muted, answering");
     expect(test.stopPlayback).not.toHaveBeenCalled();
     expect(test.prompt).toHaveBeenCalledOnce();
 
@@ -1120,6 +1120,150 @@ describe.each(devices)("mute on the board in the $name", (host) => {
     expect(ended?.step === "ended" && ended.speechMs).toBeGreaterThan(0);
     expect(test.prompt).not.toHaveBeenCalled();
     expect(test.status()).toBeUndefined();
+  });
+});
+
+describe.each(devices)("Send and Clear on the board in the $name", (host) => {
+  const controls = (test: Awaited<ReturnType<typeof setup>>) =>
+    test.ui.queryByRole("group", { name: "Unsent words" });
+  const click = async (test: Awaited<ReturnType<typeof setup>>, name: string) => {
+    await act(async () => test.ui.getByRole("button", { name }).click());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+  };
+  /** Says "move this over there" with a mark at "move", and stops in one of the states. */
+  const states = ["listening", "in a pause", "holding an unfinished turn", "muted"] as const;
+  const talk = async (state: (typeof states)[number]) => {
+    const unfinished = state === "holding an unfinished turn";
+    const verdicts = [chosen("unfinished", 0.1)];
+    const model = speechEndFixture(async () => verdicts.shift() ?? chosen("finished", 0.95));
+    const test = await setup({ ...host, ...(unfinished && { speechEnd: model }) });
+    await test.press("Voice mode");
+    await test.stroke();
+    expect(controls(test)).toBeNull();
+    // The end of the last word is not recognized yet.
+    await test.user.say("move this over there");
+    if (state === "in a pause") await test.user.wait(PAUSE_MS - 1_000);
+    if (unfinished) {
+      await test.user.wait(PAUSE_MS + 500);
+      expect(test.status()).toBe("Not finished yet?");
+    }
+    if (state === "muted") await click(test, "Mute");
+    expect(controls(test)).not.toBeNull();
+    expect(test.sent()).toEqual([]);
+    return test;
+  };
+  const goOn = async (test: Awaited<ReturnType<typeof setup>>, words: string) => {
+    if (test.root.conversationModeStore.muted) await click(test, "Unmute");
+    await test.user.say(words);
+    await test.user.wait(PAUSE_MS + 500);
+  };
+
+  it.each(states)("sends every word once while %s", async (state) => {
+    using test = await talk(state);
+    await click(test, "Send now");
+    await test.user.wait(400);
+    expect(test.sent()).toEqual(["move[^1] this over there"]);
+    expect(controls(test)).toBeNull();
+    expect(test.root.conversationModeStore.muted).toBe(state === "muted");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toHaveLength(1);
+    await goOn(test, "and rename it");
+    expect(test.sent().slice(1)).toEqual(["and rename it"]);
+    expect(test.composer.text).toBe("");
+  });
+
+  it.each(states)("clears every word and its marks while %s", async (state) => {
+    using test = await talk(state);
+    await click(test, "Clear what you said");
+    expect(controls(test)).toBeNull();
+    expect(test.status()).toBe(state === "muted" ? "Muted" : "Listening");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual([]);
+    expect(test.root.conversationModeStore.muted).toBe(state === "muted");
+    await goOn(test, "draw a queue");
+    expect(test.sent()).toEqual(["draw a queue"]);
+    expect(test.traced()).toContainEqual(
+      expect.objectContaining({
+        step: "heard",
+        outcome: state === "listening" || state === "in a pause" ? "cleared" : "to-widget",
+      }),
+    );
+  });
+
+  it("keeps what the user says after Send for the next turn", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("move this down");
+    await click(test, "Send now");
+    // The detector hears in pieces of 256 ms, and the press falls into one of them.
+    await test.user.wait(300);
+    await test.user.say("and then rename it");
+    expect(test.sent()).toEqual(["move this down"]);
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move this down", "and then rename it"]);
+  });
+
+  it("stops a turn that the widget still writes with Clear, but not one that the user sent with a mute", async () => {
+    using test = await setup(host);
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    await click(test, "Clear what you said");
+    expect(test.status()).toBe("Listening");
+    await test.user.say("draw a queue");
+    await click(test, "Send now");
+    await test.user.wait(400);
+    expect(test.status()).toBe("Sending");
+    await click(test, "Mute");
+    await act(async () => writing.resolve());
+    await test.user.wait(300);
+    expect(test.sent()).toEqual(["draw a queue"]);
+  });
+
+  it("sends or clears what waits for the end of an answer that speech can't interrupt", async () => {
+    using test = await setup(host);
+    await test.letSpeechInterrupt(false);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.stroke();
+    await test.user.say("move that");
+    await test.answer("That is the public API.", 1);
+    await test.user.wait(500);
+    test.stopPlayback.mockClear();
+    await click(test, "Clear what you said");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual(["what is this"]);
+
+    await test.user.say("draw a queue");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent().slice(1)).toEqual(["draw a queue"]);
+    await test.user.say("and name it");
+    await test.answer("Here is the queue.", 2);
+    await test.user.say("not for you");
+    expect(test.status()).toBe("Answering");
+    await click(test, "Send now");
+    await test.user.wait(400);
+    expect(test.sent().slice(2)).toEqual(["and name it"]);
+    await test.finishSpeaking();
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toHaveLength(3);
+  });
+
+  it("gives cleared words to nobody when voice mode ends before they are recognized", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("move this over there");
+    await click(test, "Clear what you said");
+    await click(test, "End voice mode");
+    await test.user.wait(1_000);
+    expect(test.composer.text).toBe("");
+    expect(test.sent()).toEqual([]);
   });
 });
 
@@ -1200,7 +1344,8 @@ describe.each(devices)("end of speech on a board in the $name", (host) => {
     expect(test.root.conversationModeStore.waitingForMore).toBe(true);
     await test.user.wait(PAUSE_MS * 2);
     expect(test.prompt).not.toHaveBeenCalled();
-    await act(() => test.root.conversationModeStore.sendNow());
+    await act(async () => test.root.conversationModeStore.sendNow());
+    await test.user.wait(300);
     expect(test.prompt).toHaveBeenCalledTimes(1);
   });
 });

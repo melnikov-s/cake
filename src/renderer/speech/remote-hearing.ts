@@ -331,6 +331,9 @@ export const remoteHearing = ({
       return {
         stop,
         finish: async () => stop(),
+        get unheard() {
+          return stream.unheard().length;
+        },
         takeUnheard() {
           const unheard = stream.unheard();
           stop();

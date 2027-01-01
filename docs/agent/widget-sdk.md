@@ -101,7 +101,7 @@ onSelect: async () => {
 - Icons: `check`, `copy`, `edit`, `erase`, `hand`, `info`, `link`, `microphone`, `move`, `pause`, `play`, `plus`, `refresh`, `remove`, `search`, `send`, `settings`, `star`, `undo`, `voice`, `zoom-in`, `zoom-out`.
 - What does not fit goes into a More menu. `prominent` actions stay visible longest, then the first ones.
 - If `onSelect` throws or rejects, Cake shows the user its message.
-- Fullscreen, Open in its own window, Update (when the widget's template has a newer version), the recording status with Stop and Discard, and the voice mode status with Mute and End voice mode are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording”, “End voice mode”, “Discard” and “Update” are refused; name what your button does, for example “Finish minutes”.
+- Fullscreen, Open in its own window, Update (when the widget's template has a newer version), the recording status with Stop and Discard, and the voice mode status with Mute and End voice mode, and the buttons for unsent words are Cake's. Don't imitate them. Labels such as “Stop”, “Stop recording”, “End voice mode”, “Discard” and “Update” are refused; name what your button does, for example “Finish minutes”.
 
 ### Dictation
 
@@ -130,7 +130,7 @@ const voice = useVoiceMode(async ({ words, untimed, spokenUntilMs }) => {
 // Pen down: voice.hold(true). Pen up: voice.hold(false).
 ```
 
-In HTML use `cake.voiceMode.start({onTurn})`, `hold`, `timeAt`, `getSnapshot()` and `subscribe(listener)`. An older Cake has no `cake.voiceMode`, so check for it.
+In HTML use `cake.voiceMode.start({onTurn,onClear})`, `hold`, `timeAt`, `getSnapshot()` and `subscribe(listener)`. An older Cake has no `cake.voiceMode`, so check for it.
 
 - `start()` joins voice mode, and turns it on if it is off. It needs a click like the start of dictation, and the view must belong to the chat that is open in this window.
 - `onTurn({id,text,words,untimed,spokenUntilMs,earlierImages})` returns `{text?,images?}` or `{markdown,images?,userImages?,repeatImages?}`, within 20 seconds. Cake sends it as the user. Return only what is new since the last turn. If it throws, or the chat doesn't take the message, voice mode ends and the user gets the words back in the message box.
@@ -138,6 +138,7 @@ In HTML use `cake.voiceMode.start({onTurn})`, `hold`, `timeAt`, `getSnapshot()` 
 - A turn is over when the user was quiet for the usual pause. `hold(true)` tells Cake that the user is in the middle of something, such as a stroke. That puts off the turn by 2 seconds at most. Without words there is no turn.
 - `spokenUntilMs` is when the last word ended, on the clock of `words` and `timeAt(event.timeStamp)`. Something that the user began later may explain what they just said or start the next thought. Send it with this turn, say so in the message, keep it in view and send it with the next turn again. Leave out what is not finished; it belongs to the next turn.
 - Snapshot: `on` (voice mode is on in this chat, also if the widget has not joined), `phase` (`idle` while the widget has not joined, else `starting`, `listening`, `sending`, `thinking`, `answering`), `text` and `words` since the last turn, `turns` (sent) and `answered`, and `unavailable` (why it can't start). Words may arrive only with the turn.
+- `onClear({turn})`, the second argument of `useVoiceMode`, is optional. Cake calls it when the user throws away what they said and did not send. Drop the marks that belong to those words, and leave saved work as it is. `turn` is the `id` of a turn that `onTurn` was asked for and that is not sent any more, else `null`. Cake shows the buttons for this and for sending at once in the bottom right corner of the view, so keep that corner free.
 - The user can talk and draw in every phase. What comes after `onTurn` was called belongs to the next turn.
 - If `on` is true, a button for dictation would end voice mode. Join instead.
 

@@ -70,6 +70,8 @@ export const VoiceHeardOutcome = Schema.Literals([
   "noise",
   // The microphone closed first.
   "stopped",
+  // The user threw the words away.
+  "cleared",
 ]);
 export type VoiceHeardOutcome = typeof VoiceHeardOutcome.Type;
 export const VoiceKeptReason = Schema.Literals([

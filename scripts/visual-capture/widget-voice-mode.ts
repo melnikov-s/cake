@@ -15,7 +15,7 @@ type Seed = VisualCaptureScenario["seed"];
 const title = "Board";
 /** Cake stores what a widget sends only for a real session ID. */
 export const boardSessionId = "00000000-0000-4000-8000-0000000000b0";
-const source = `<style>
+export const boardSource = `<style>
   #board { position: absolute; inset: 0; width: 100% !important; height: 100% !important }
   #shown { display: none }
   svg { display: block; margin: 40px auto; width: min(560px, 90%) }
@@ -60,10 +60,10 @@ export function createWidgetVoiceModeScenario(dependencies: {
           title,
           payload: {
             language: "html",
-            source,
+            source: boardSource,
             brief: "A drawing to talk about",
             generationSessionId: "visual-generation",
-            browser: await dependencies.retainBrowser(paths, "html", source),
+            browser: await dependencies.retainBrowser(paths, "html", boardSource),
           },
           fallback: { markdown: title },
           interaction: { mode: "present" },

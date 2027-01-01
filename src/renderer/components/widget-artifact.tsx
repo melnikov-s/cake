@@ -23,6 +23,7 @@ import { useWidgetView } from "../hooks/use-widget-view";
 import type { WidgetSurface } from "../../contracts/widgets/widget-view";
 import type { WidgetViewStore } from "../stores/WidgetViewStore";
 import { WidgetToolbar } from "./widget-toolbar";
+import { UnsentVoiceControls } from "./chat-conversation-controls";
 import {
   decodeWidgetComposerAttachInput,
   widgetComposerInputError,
@@ -135,8 +136,14 @@ const WidgetView = observer(function WidgetView({
               {controls}
             </div>
           )}
-      <div className={fill ? "min-h-0 flex-1" : undefined}>
+      <div className={cn("relative", fill && "min-h-0 flex-1")}>
         <WidgetFrame {...frame} artifact={artifact} view={view} />
+        {view?.conversation && (
+          <UnsentVoiceControls
+            conversation={view.props.views.props.voice!.mode}
+            className="absolute right-3 bottom-3 z-10 rounded-full border border-border/85 bg-popover/95 p-1 shadow-md backdrop-blur-xl"
+          />
+        )}
       </div>
     </div>
   );

@@ -76,7 +76,7 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
                     : "Mute input"
               }
               className={cn(
-                "w-auto grid-flow-col rounded-full pr-2.5 text-xs",
+                "w-auto grid-flow-col rounded-full pr-2.5 text-xs phone:pr-0",
                 !props.muted && "bg-accent/10",
               )}
               pressedAppearance="subtle"
@@ -93,7 +93,8 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
                   <CountdownRingIcon progress={props.sendProgress} />
                 )}
               </span>
-              {props.muted ? "Mic off" : "Mic on"}
+              {/* On a phone, the buttons for unsent words need the room. */}
+              <span className="phone:hidden">{props.muted ? "Mic off" : "Mic on"}</span>
             </IconButton>
           )}
           {props.loadingVoice && (
