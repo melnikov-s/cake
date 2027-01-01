@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { PhoneActionsButton } from "@/components/ui/phone-actions-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
+import { VoiceElsewhereNotice } from "./voice-elsewhere-notice";
 import {
   ChatConversationControls,
   VoiceStopNotice,
@@ -519,6 +520,9 @@ const ChatView = observer(function ChatView({
             }
           >
             <QueuedPrompts store={store} />
+            {root && (
+              <VoiceElsewhereNotice presence={root.voicePresenceStore} sessionId={store.id} />
+            )}
             {store.conversationMode && (
               <>
                 <VoiceStopNotice

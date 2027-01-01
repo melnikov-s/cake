@@ -46,6 +46,7 @@ import { makeWorkspaceFilesLive } from "../../../src/services/filesystem/Workspa
 import type { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
 import { makePageSpeechEngineLive } from "../../../src/services/dictation/PageSpeechEngine";
 import { RecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import { ChatVoicePresence } from "../../../src/services/cake-chats/ChatVoicePresence";
 import type { VoiceMode } from "../../../src/services/voice-mode/VoiceMode";
 import { VoiceModeLive } from "../../../src/services/voice-mode/VoiceModeLive";
 import { makeAttachmentUploadsLive } from "../../../src/services/filesystem/AttachmentUploadsLive";
@@ -344,6 +345,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     runtimes,
     SessionCatalogChanges.layer,
     SpeechEndHealth.layer,
+    ChatVoicePresence.layer,
     SubagentCoordinatorLive.pipe(
       Layer.provideMerge(
         makeSubagentStorageLive(join(tmpdir(), `cake-test-workers-${randomUUID()}`)).pipe(

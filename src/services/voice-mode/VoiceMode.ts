@@ -12,9 +12,7 @@ import type {
   ListenAnswer,
   ListenInput,
   RecognizeInput,
-  VoiceModeHold,
   VoiceModeSettings,
-  VoiceModeTaken,
 } from "../../contracts/speech/voice-mode-data";
 
 /**
@@ -29,11 +27,6 @@ export class VoiceMode extends Context.Service<
     /** What a desktop window last told, so that every device follows the same settings. */
     readonly observeSettings: () => Stream.Stream<VoiceModeSettings | undefined>;
     readonly setSettings: (settings: VoiceModeSettings) => Effect.Effect<void>;
-    /**
-     * Ends voice mode wherever it was on. Tells once when another device does the same to this
-     * one. A device that was away and holds on again learns that, instead of taking it back.
-     */
-    readonly hold: (input: VoiceModeHold) => Stream.Stream<VoiceModeTaken>;
     readonly listen: (input: ListenInput) => Effect.Effect<ListenAnswer, RecordedDictationError>;
     readonly recognize: (
       input: RecognizeInput,

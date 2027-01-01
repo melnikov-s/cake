@@ -42,10 +42,6 @@ import { CakeChatSideChatsStore } from "./CakeChatSideChatsStore";
 import { MessageCommentsStore } from "./MessageCommentsStore";
 import { ConversationModeContext, conversationModeTarget } from "./ConversationModeStore";
 
-/** The backend forgets a window that says nothing for three times this long. */
-const VOICE_REPORT_INTERVAL_MS = 15_000;
-type VoiceReport = "off" | "quiet" | "talking";
-
 export interface CakeChatSessionStoreProps {
   sharedFocusRevision?(scope: string): string;
   sessionId: string;
@@ -182,27 +178,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
           result.request.chat.transcriptInteraction.navigateToMessage(result.part.id);
       },
     );
-    // While the user talks with this Project Chat, nothing but their own words starts a turn.
-    let reported = false;
-    const voiceId = crypto.randomUUID();
-    const reportVoice = (report: VoiceReport) => {
-      const { client, sessionId } = this;
-      void Promise.resolve()
-        .then(() => client.cakeChats.reportVoice({ sessionId, voiceId, report }))
-        .catch(() => undefined);
-    };
-    this.effect(() => {
-      const { voiceReport } = this;
-      if (!reported && voiceReport === "off") return;
-      reported = voiceReport !== "off";
-      reportVoice(voiceReport);
-      if (!reported) return;
-      const timer = setInterval(() => reportVoice(voiceReport), VOICE_REPORT_INTERVAL_MS);
-      return () => clearInterval(timer);
-    });
-    this.effect(() => () => {
-      if (reported) reportVoice("off");
-    });
     // Unsent text holds interrupt-policy session results back until it is sent or cleared.
     this.reaction(
       () => this.conversationSessionStore.chatStore.draft.trim().length > 0,
@@ -219,15 +194,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     );
   }
 
-  @computed
-  private get voiceReport(): VoiceReport {
-    const voice = ConversationModeContext.consume(this);
-    if (!this.isProjectChat || voice?.sessionId !== this.sessionId) return "off";
-    // The chat gets ready while the microphone opens.
-    if (voice.phase === "preparing") return "talking";
-    if (voice.phase !== "active") return "off";
-    return voice.hasFloor ? "talking" : "quiet";
-  }
   get model() {
     return this.props.model;
   }

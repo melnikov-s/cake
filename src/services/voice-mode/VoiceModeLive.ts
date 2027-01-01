@@ -23,8 +23,6 @@ import {
   KEPT_SOUND_SAMPLES,
   STREAM_STEP_SAMPLES,
   type ListenInput,
-  type VoiceDevice,
-  type VoiceModeHold,
   type VoiceModeSettings,
 } from "../../contracts/speech/voice-mode-data";
 import type {
@@ -99,8 +97,6 @@ export const VoiceModeLive = Layer.effect(
     const engine = yield* PageSpeechEngine;
     const scope = yield* Scope.Scope;
     const settings = yield* SubscriptionRef.make<VoiceModeSettings | undefined>(undefined);
-    const holder = yield* SubscriptionRef.make<VoiceModeHold | undefined>(undefined);
-    const superseded = new Map<string, VoiceDevice>();
     const sounds = new Map<string, Sound>();
     const phrases = new Map<string, Phrase>();
 
@@ -266,26 +262,6 @@ export const VoiceModeLive = Layer.effect(
       observeAvailability: engine.observeAvailability,
       observeSettings: () => SubscriptionRef.changes(settings),
       setSettings: (next) => SubscriptionRef.set(settings, next),
-      hold: (input) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const current = yield* SubscriptionRef.get(holder);
-            if (current?.id !== input.id && !superseded.has(input.id)) {
-              if (current) superseded.set(current.id, input.device);
-              // Enough for every page that could still come back.
-              for (const id of superseded.keys()) {
-                if (superseded.size <= 100) break;
-                superseded.delete(id);
-              }
-              yield* SubscriptionRef.set(holder, input);
-            }
-            return SubscriptionRef.changes(holder).pipe(
-              Stream.filter((next) => next?.id !== input.id),
-              Stream.map((next) => ({ by: superseded.get(input.id) ?? next!.device })),
-              Stream.take(1),
-            );
-          }),
-        ),
       listen,
       recognize: Effect.fn("VoiceMode.recognize")(function* (input) {
         const current = sounds.get(input.id);

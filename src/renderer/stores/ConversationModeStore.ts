@@ -18,11 +18,9 @@ import {
   type SpeechOutputSettings,
 } from "../../contracts/speech/speech-output-data";
 import { localSpeechEngines } from "../../contracts/speech/local-speech-data";
-import type { VoiceDevice } from "../../contracts/speech/voice-mode-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
 import { AudioClock } from "../dictation/audio-clock";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
-import { voiceDeviceNames } from "../lib/voice-device";
 import { CLEAR_ECHO_WORDS, separateEcho } from "../speech/echo";
 import type { HeardSound, Hearing, OpenHearing } from "../speech/hearing";
 import type { SpeechPlayback } from "../speech/playback";
@@ -173,8 +171,8 @@ export interface ConversationModeStoreProps {
   canReleaseRecognition(): boolean;
   /** Tells other Cake windows to stop listening. */
   claimCapture?(): void;
-  /** Ends voice mode on every other device, and calls back when another one ends this. */
-  hold?(taken: (by: VoiceDevice) => void): () => void;
+  /** Ends voice mode on every other device, and calls back when this one is over as well. */
+  hold?(sessionId: string, over: (reason: VoiceExitReason, message: string) => void): () => void;
   /** Voice mode turned the microphone off by itself. */
   onMicrophoneOff?(message: string): void;
 }
@@ -913,12 +911,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.totals = new ListeningTotals();
     this.stopped = undefined;
     this.props.claimCapture?.();
-    this.releaseDevices = this.props.hold?.((by) => {
-      if (revision === this.revision)
-        void this.exit(
-          "other-device",
-          `Voice mode ended because it started ${voiceDeviceNames[by]}.`,
-        );
+    this.releaseDevices = this.props.hold?.(target.sessionId, (reason, message) => {
+      if (revision === this.revision) void this.exit(reason, message);
     });
     this.phase = "preparing";
     this.enteredAt = Date.now();

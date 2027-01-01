@@ -573,15 +573,13 @@ export function makeClient(
           }
         }
       },
-      hold: (device, taken) => {
-        const id = crypto.randomUUID();
-        return runtime.observe(
-          (client) => client.voiceMode.hold({ id, device }),
-          ({ by }) => taken(by),
+      hold: (hold, over) =>
+        runtime.observe(
+          (client) => client.voiceMode.hold(hold),
+          over,
           // It holds on again by itself.
           { reportFailure: () => undefined },
-        );
-      },
+        ),
     },
     desktopHost: commands("desktopHost"),
     backendConnection: commands("backendConnection"),

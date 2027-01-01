@@ -127,10 +127,10 @@ async function setup({
   const trace = vi.fn<Client["speechOutput"]["trace"]>(async () => {});
   const connection = browserHost ? mount(createStore(ConnectionStore, {})) : undefined;
   connection?.connectionChanged(true);
-  let taken: ((by: VoiceDevice) => void) | undefined;
-  const hold = vi.fn<Client["voiceMode"]["hold"]>((_device, onTaken) => {
-    taken = onTaken;
-    return () => (taken = undefined);
+  let over: Parameters<Client["voiceMode"]["hold"]>[1] | undefined;
+  const hold = vi.fn<Client["voiceMode"]["hold"]>((_hold, onOver) => {
+    over = onOver;
+    return () => (over = undefined);
   });
   const fixture = createRendererStoreFixture({
     browserHost,
@@ -276,7 +276,7 @@ async function setup({
         else root.speechInputSettingsStore.setInterruptions(enabled);
       }),
     /** Voice mode starts on another device. */
-    takeOver: (by: VoiceDevice) => act(async () => taken?.(by)),
+    takeOver: (by: VoiceDevice) => act(async () => over?.({ reason: "started", by })),
     /** The network between the browser and the Mac. */
     connect: (connected: boolean) =>
       act(async () => {

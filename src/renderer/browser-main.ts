@@ -44,7 +44,7 @@ import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
 import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
 import { observeRecordedDictation } from "./observers/recorded-dictation";
-import { observeVoiceMode } from "./observers/voice-mode";
+import { observeVoiceMode, observeVoicePresence } from "./observers/voice-mode";
 import { observeWindowOrientation } from "./observers/window-orientation";
 import { observeTerminalEvents } from "./observers/terminal-events";
 import "streamdown/styles.css";
@@ -257,6 +257,7 @@ const stopRecordedDictation = rootStore.recordedDictationStore
 const stopVoiceMode = rootStore.remoteVoiceStore
   ? observeVoiceMode(runtime, rootStore.remoteVoiceStore)
   : () => {};
+const stopVoicePresence = observeVoicePresence(runtime, rootStore.voicePresenceStore);
 async function initialize(rootStore: ReturnType<typeof mountRootStore>) {
   history.start();
   try {
@@ -332,6 +333,7 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopTerminalEvents();
     stopRecordedDictation();
     stopVoiceMode();
+    stopVoicePresence();
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     root.unmount();
     history[Symbol.dispose]();

@@ -12,6 +12,10 @@ export const VoiceExitReason = Schema.Literals([
   "other-window",
   // Voice mode started on another device, for example an iPad.
   "other-device",
+  // Ended from another device that shows the chat.
+  "ended-elsewhere",
+  // Cake heard nothing from this device for too long: locked, closed or without a connection.
+  "device-away",
   "chat-changed",
   "dictation-started",
   "speech-disabled",

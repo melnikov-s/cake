@@ -98,7 +98,6 @@ const deliveries = {
   "cakeChats.inspect": "read",
   "cakeChats.lookup": "read",
   "cakeChats.open": "routine",
-  "cakeChats.reportVoice": "routine",
   "cakeChats.respondControl": "routine",
   "cakeChats.setComposing": "routine",
   "cakeChats.setUnread": "routine",
@@ -323,6 +322,8 @@ const deliveries = {
   // Voice mode repeats these itself, with the sound that the Mac lacks by then.
   "voiceMode.listen": "routine",
   "voiceMode.recognize": "routine",
+  "voiceMode.report": "routine",
+  "voiceMode.end": "action",
   "voiceMode.share": "routine",
   "voiceMode.trace": "routine",
 } satisfies Record<BackendOperation, Delivery>;

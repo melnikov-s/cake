@@ -8,10 +8,13 @@ import {
   ListenInput,
   RecognizeInput,
   SpeakInput,
+  VoiceModeCurrent,
+  VoiceModeEnd,
   VoiceModeHold,
+  VoiceModeOver,
+  VoiceModeReport,
   VoiceModeSettings,
   VoiceModeState,
-  VoiceModeTaken,
 } from "../../contracts/speech/voice-mode-data";
 import { VoiceTraceEvent } from "../../contracts/speech/voice-trace";
 
@@ -23,7 +26,12 @@ export const VoiceModeRpc = RpcGroup.make(
   Rpc.make("voiceMode.observe", { success: VoiceModeState, stream: true }),
   /** A desktop window tells what its user set. Pages only follow it. */
   Rpc.make("voiceMode.share", { payload: VoiceModeSettings, success: Schema.Void }),
-  Rpc.make("voiceMode.hold", { payload: VoiceModeHold, success: VoiceModeTaken, stream: true }),
+  Rpc.make("voiceMode.hold", { payload: VoiceModeHold, success: VoiceModeOver, stream: true }),
+  /** Which chat is in voice mode, and on which device. */
+  Rpc.make("voiceMode.observeHold", { success: VoiceModeCurrent, stream: true }),
+  Rpc.make("voiceMode.report", { payload: VoiceModeReport, success: Schema.Void }),
+  /** Ends voice mode from any device, without an answer from the one that has it. */
+  Rpc.make("voiceMode.end", { payload: VoiceModeEnd, success: Schema.Void }),
   Rpc.make("voiceMode.listen", {
     payload: ListenInput,
     success: ListenAnswer,

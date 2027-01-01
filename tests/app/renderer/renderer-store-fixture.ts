@@ -85,6 +85,8 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
       ...options.client?.cakeChats,
     },
     application: { ...cakeAppearance.application, ...options.client?.application },
+    // Who else has voice mode matters only to workflows with two devices.
+    voiceMode: { hold: () => () => {}, report: async () => {}, ...options.client?.voiceMode },
     // Most UI workflows use a static to-do authority; reconciliation is exercised separately.
     projectTodos: { reconcile: async () => {}, ...options.client?.projectTodos },
     // Resource disposal is incidental in workflows that do not inspect publication lifetimes.

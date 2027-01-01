@@ -152,7 +152,6 @@ function fixture(
         transcribeWords: async (input, settings) => ({ text: await transcribe(input, settings) }),
         detectSpeech: options.detectSpeech ?? detectFixtureSpeech,
       },
-      voiceMode: { hold: () => () => {} },
       speechOutput: {
         synthesize,
         trace,

@@ -12,6 +12,7 @@ import { browserSettingsHelperScenario } from "./settings-helper.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { drawingWidgetScenario, prepareDrawingWidget } from "./drawing-widget.ts";
+import { browserVoiceElsewhereScenario, prepareVoiceElsewhere } from "./voice-elsewhere.ts";
 import { messageTriggersScenario, prepareMessageTriggers } from "./message-triggers.ts";
 import { browserPlanUsageScenario, preparePlanUsage } from "./plan-usage.ts";
 import { seedArtifact } from "./scenarios.ts";
@@ -77,6 +78,7 @@ export const browserVisualScenarios = [
   browserMergeQueueScenario,
   messageTriggersScenario,
   drawingWidgetScenario,
+  browserVoiceElsewhereScenario,
   browserIncomingMessagesScenario,
   browserBackgroundWorkScenario,
   browserOpenedTodosScenario,
@@ -297,6 +299,10 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (scenario === messageTriggersScenario.name) {
     await prepareMessageTriggers(page, state);
+    return;
+  }
+  if (scenario === browserVoiceElsewhereScenario.name) {
+    await prepareVoiceElsewhere(page, state);
     return;
   }
   if (scenario === drawingWidgetScenario.name) {

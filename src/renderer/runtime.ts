@@ -283,6 +283,10 @@ export const makeRemoteRuntime = (
           observeMetadata: (input) => ready(remote.subagents.observeMetadata(input)),
           observeWorker: (input) => ready(remote.subagents.observeWorker(input)),
         },
+        voiceMode: {
+          ...remote.voiceMode,
+          observeHold: () => ready(remote.voiceMode.observeHold()),
+        },
         scheduledMessages: {
           ...remote.scheduledMessages,
           observe: (input) => ready(remote.scheduledMessages.observe(input)),

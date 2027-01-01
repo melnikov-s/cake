@@ -27,7 +27,8 @@ of its own outside its window.
 
 ## When voice mode ends by itself
 
-Switching chats, starting dictation, starting voice mode on another device and unrecoverable errors
+Switching chats, starting dictation, starting voice mode on another device,
+[ending it from another device](#voice-mode-on-another-device) and unrecoverable errors
 end voice mode. On the Mac, locking the screen, sleep and closing the drop-down Cake Chat also end it. The chat then shows the
 reason above the composer until the user dismisses it, sends a message or enters voice mode
 again. What the user had said by then is still recognized and goes to the composer, unsent. Only a
@@ -171,6 +172,31 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
   the message carries its [task input](../architecture/task-inputs.md) reference.
 - A widget works the same in the web app and is not told where it runs.
 
+## Voice mode on another device
+
+While a chat is in voice mode on one device, every other window and device that shows this chat says
+so above the message box, for example **Voice mode is on · iPad**, with **End**. This covers Project
+Chats, Cake Chat and Project Sessions, between the Mac, the web app and a second Cake window.
+Without this line, the chat is not in voice mode on another device.
+
+Typing does not end voice mode. In a Project Chat the agent also answers typed messages as spoken
+ones while it is on, whatever device they come from. In Cake Chat and Project Sessions a message
+typed on another device gets a text answer, but the first device still listens and speaks.
+
+**End** works without the device that has voice mode. Cake forgets it at once, so the next typed
+message gets a text answer, and the agent's work goes on. The device closes its microphone and its
+voice, keeps the unsent words and says where voice mode was ended. If it cannot be reached, it does so
+when it is back.
+
+`ChatVoicePresence` is the one record of who has voice mode: chat, device, and whether the user
+talks. It is only in memory. Windows follow it with `voiceMode.observeHold`, and
+`VoicePresenceStore` shows it. A device keeps it with `voiceMode.hold` and reports every 15 seconds
+with `voiceMode.report`. Without a report for 90 seconds (`VOICE_LEASE_MS`), voice mode is over on
+both sides, for a device that is locked, closed, asleep or offline. The time is longer than a minute
+because browsers can run the timers of a hidden tab only once a minute. The device checks the time
+itself, so it stays off also if Cake restarted meanwhile. A page that reloads ends its own voice mode
+when it is back. A closed tab is noticed only after the 90 seconds.
+
 ## Voice mode in the web app
 
 Set up the voice and recognizer on the Mac as above. On an iPad running iPadOS 26 or later, open
@@ -198,7 +224,7 @@ sound without another tap only in a page that records.
 **One device at a time.** Turning voice mode on takes it from every other device of this Cake
 (`voiceMode.hold`), whatever chat it was in. The other one stops listening and speaking, keeps
 unsent words in its composer and says where voice mode started. A device that comes back later does
-not take it back by itself.
+not take it back by itself. Every other device [shows who has it](#voice-mode-on-another-device).
 
 **Settings** are those of the desktop app: its windows share pauses, thresholds, short commands and
 text processing in memory with `voiceMode.share`. Without a desktop window, defaults apply. Models and
@@ -209,8 +235,9 @@ voices can be changed only on the Mac, and the web app says so if one is missing
 | The connection drops for 15 seconds during startup  | Cancels startup and closes the microphone. Start voice mode again after reconnecting                |
 | The connection drops briefly while listening        | Keeps the microphone open and sends the turn after reconnecting and the usual pause                 |
 | The connection drops for 15 seconds while listening | Mutes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
+| Cake hears nothing from the iPad for 90 seconds     | Voice mode is over and does not resume. The words stay in the message box                           |
 | A call, Siri or another app takes the microphone    | Opens it again with the retries above. If that fails, voice mode ends and the words stay            |
-| The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again when the page is visible                            |
+| The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again if the page is visible within 90 seconds            |
 | The page is reloaded                                | Voice mode is over. What was not in the composer yet is lost                                        |
 
 ## Spoken answers and background work
@@ -320,9 +347,9 @@ in which the user says nothing, has no message on its way and waits for no answe
 message names what waits, without the results, so that the agent can offer them. The queue is saved, so
 a restart loses nothing. When voice mode ends, they go out at once.
 
-The window reports `talking`, `quiet` or `off` with `cakeChats.reportVoice`: on each change and every
-15 seconds. `ConversationModeStore.hasFloor` decides it and `ChatVoicePresence` keeps it in memory. A
-window that says nothing for 45 seconds counts as gone, so a crash holds nothing back for longer.
+The window reports `talking`, `quiet` or `off` with `voiceMode.report`: on each change and every
+15 seconds. `ConversationModeStore.hasFloor` decides it. A window that says nothing for 90 seconds
+[no longer has voice mode](#voice-mode-on-another-device), so a crash holds nothing back for longer.
 The rules are in `src/domain/cake-chats/chatVoice.ts`.
 
 **Short assignments.** `<cake-voice>` gives the agent the ref of each message of the user. It passes that

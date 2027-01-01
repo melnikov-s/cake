@@ -354,28 +354,6 @@ it.effect("shares the engine with recordings, and starts an utterance over after
   }).pipe(Effect.provide(layer(engine)));
 });
 
-it.effect("ends voice mode on the device that had it, and an old one never takes it back", () => {
-  const engine = fakeEngine();
-  return Effect.gen(function* () {
-    const voice = yield* VoiceMode;
-    const mac = { id: FIRST, device: "mac" as const };
-    const ipad = { id: SECOND, device: "ipad" as const };
-    const onMac = yield* voice.hold(mac).pipe(Stream.runCollect, Effect.forkChild);
-    yield* settle;
-    const onIpad = yield* voice.hold(ipad).pipe(Stream.runCollect, Effect.forkChild);
-    expect(yield* Fiber.join(onMac)).toEqual([{ by: "ipad" }]);
-    // The Mac was away and holds on again: it learns that it is over.
-    expect(yield* voice.hold(mac).pipe(Stream.runCollect)).toEqual([{ by: "ipad" }]);
-    // The iPad only reconnected.
-    yield* Fiber.interrupt(onIpad);
-    const reconnected = yield* voice.hold(ipad).pipe(Stream.runCollect, Effect.forkChild);
-    yield* settle;
-    expect(reconnected.pollUnsafe()).toBeUndefined();
-    yield* voice.hold({ id: SOUND, device: "mac" }).pipe(Stream.runDrain, Effect.forkChild);
-    expect(yield* Fiber.join(reconnected)).toEqual([{ by: "mac" }]);
-  }).pipe(Effect.provide(layer(engine)));
-});
-
 const chunk = (pcm: string): SpeechOutputAudio => ({
   encoding: "pcm_s16le",
   sampleRate: 24_000,

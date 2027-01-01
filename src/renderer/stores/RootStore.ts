@@ -20,6 +20,7 @@ import { opusRecorder, type OpusRecorder } from "../dictation/opus-recorder";
 import type { SpeechCaptureSource } from "../dictation/speech-capture-source";
 import { RecordedDictationStore } from "./RecordedDictationStore";
 import { RemoteVoiceStore } from "./RemoteVoiceStore";
+import { VoicePresenceStore } from "./VoicePresenceStore";
 import { desktopHearing } from "../speech/hearing";
 import { voiceDevice } from "../lib/voice-device";
 import { DictationStore } from "./DictationStore";
@@ -1410,8 +1411,7 @@ export class RootStore extends Store<{
               this.dictationStore.claimCapture();
             },
           }),
-      hold: (taken) =>
-        this.client.voiceMode.hold(voiceDevice(this.props.browserHost), (by) => taken(by)),
+      hold: (sessionId, over) => this.voicePresenceStore.hold(sessionId, over),
       onMicrophoneOff: (message) =>
         this.toastStore.show({
           tone: "warning",
@@ -1460,6 +1460,25 @@ export class RootStore extends Store<{
         }),
       // Voice mode follows the window's focused conversation: a Project Session or Cake Chat.
       activeSessionId: () => this.appShellStore.activeConversation?.sessionId,
+    });
+  }
+
+  /** Which chat is in voice mode on which device, this one included. */
+  @child
+  get voicePresenceStore(): VoicePresenceStore {
+    return createStore(VoicePresenceStore, {
+      client: this.client.voiceMode,
+      device: voiceDevice(this.props.browserHost),
+      // The chat gets ready while the microphone opens.
+      talking: () =>
+        this.conversationModeStore.phase !== "active" || this.conversationModeStore.hasFloor,
+      onError: (message) =>
+        this.toastStore.show({
+          tone: "error",
+          title: "Could not end voice mode",
+          message,
+          coalesceKey: "voice-mode-end",
+        }),
     });
   }
 

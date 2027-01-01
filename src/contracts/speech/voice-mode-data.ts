@@ -37,15 +37,37 @@ export interface VoiceModeState extends Schema.Schema.Type<typeof VoiceModeState
 
 export const VoiceDevice = Schema.Literals(["mac", "ipad", "iphone", "browser"]);
 export type VoiceDevice = typeof VoiceDevice.Type;
-/** One voice mode that was turned on, on one device. The latest one wins. */
+/** One voice mode that was turned on, in one chat on one device. The latest one wins. */
 export const VoiceModeHold = Schema.Struct({
   id: Id,
   device: VoiceDevice,
+  sessionId: Schema.String,
 });
 export interface VoiceModeHold extends Schema.Schema.Type<typeof VoiceModeHold> {}
-/** Voice mode was turned on somewhere else. */
-export const VoiceModeTaken = Schema.Struct({ by: VoiceDevice });
-export interface VoiceModeTaken extends Schema.Schema.Type<typeof VoiceModeTaken> {}
+/** The voice mode that is on, if any. */
+export const VoiceModeCurrent = Schema.Struct({ hold: Schema.optionalKey(VoiceModeHold) });
+export interface VoiceModeCurrent extends Schema.Schema.Type<typeof VoiceModeCurrent> {}
+/** Why voice mode ended without its own device: another one started or ended it, or it was away. */
+export const VoiceModeOver = Schema.Union([
+  Schema.Struct({ reason: Schema.Literals(["started", "ended"]), by: VoiceDevice }),
+  Schema.Struct({ reason: Schema.Literal("lost") }),
+]);
+export type VoiceModeOver = typeof VoiceModeOver.Type;
+/** `talking` also while an answer is due or plays. */
+export const VoiceModeReport = Schema.Struct({
+  id: Id,
+  report: Schema.Literals(["off", "quiet", "talking"]),
+});
+export interface VoiceModeReport extends Schema.Schema.Type<typeof VoiceModeReport> {}
+export const VoiceModeEnd = Schema.Struct({ id: Id, by: VoiceDevice });
+export interface VoiceModeEnd extends Schema.Schema.Type<typeof VoiceModeEnd> {}
+/** A device reports this often, because one that is gone says nothing. */
+export const VOICE_REPORT_INTERVAL_MS = 15_000;
+/**
+ * Without a report for this long, voice mode is over on both sides. Longer than a minute, because a
+ * browser may run the timers of a hidden tab only once a minute.
+ */
+export const VOICE_LEASE_MS = 90_000;
 
 /** The next sound of one open microphone. Repeating a request is safe. */
 export const ListenInput = Schema.Struct({

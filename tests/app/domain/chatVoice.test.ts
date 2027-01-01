@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import type { InternalInput } from "../../../src/contracts/conversations/internal-input";
@@ -11,10 +11,8 @@ import {
   voiceHold,
   voiceNote,
 } from "../../../src/domain/cake-chats/chatVoice";
-import {
-  CHAT_VOICE_REPORT_MS,
-  ChatVoicePresence,
-} from "../../../src/services/cake-chats/ChatVoicePresence";
+import { VOICE_LEASE_MS, type VoiceModeHold } from "../../../src/contracts/speech/voice-mode-data";
+import { ChatVoicePresence } from "../../../src/services/cake-chats/ChatVoicePresence";
 
 const update: InternalInput = {
   _tag: "AgentUpdate",
@@ -86,28 +84,87 @@ it("names what waits once for each sender, and never its text", () => {
   expect(note).not.toContain("All checks pass");
 });
 
-describe("what windows report", () => {
+describe("who has voice mode", () => {
   const chat = "project-chat:one";
-  it.effect("ends the hold of a window that no longer reports", () =>
-    Effect.gen(function* () {
-      const presence = yield* ChatVoicePresence;
-      yield* presence.report(chat, "window", "talking");
-      yield* TestClock.adjust(CHAT_VOICE_REPORT_MS - 1);
-      expect(yield* presence.state(chat)).toEqual({ since: 0 });
-      yield* TestClock.adjust(1);
-      expect(yield* presence.state(chat)).toEqual({ endedAt: CHAT_VOICE_REPORT_MS });
-    }).pipe(Effect.provide(ChatVoicePresence.layer)),
+  const mac = { id: "mac", device: "mac", sessionId: chat } as const;
+  const ipad = { id: "ipad", device: "ipad", sessionId: chat } as const;
+  const settle = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+  const holds = Effect.fnUntraced(function* (hold: VoiceModeHold) {
+    const presence = yield* ChatVoicePresence;
+    const over = yield* presence.hold(hold).pipe(Stream.runCollect, Effect.forkChild);
+    yield* settle;
+    return over;
+  });
+  const run = <E>(test: Effect.Effect<void, E, ChatVoicePresence>) =>
+    test.pipe(Effect.provide(Layer.fresh(ChatVoicePresence.layer)));
+
+  it.effect("ends when its device no longer reports, and tells it when it comes back", () =>
+    run(
+      Effect.gen(function* () {
+        const presence = yield* ChatVoicePresence;
+        const over = yield* holds(ipad);
+        yield* TestClock.adjust(VOICE_LEASE_MS - 1);
+        expect(yield* presence.state(chat)).toEqual({ since: 0 });
+        yield* presence.report("ipad", "quiet");
+        yield* Fiber.interrupt(over);
+        yield* TestClock.adjust(VOICE_LEASE_MS);
+        expect(yield* presence.state(chat)).toEqual({ endedAt: 2 * VOICE_LEASE_MS - 1 });
+        yield* presence.report("ipad", "talking");
+        expect(yield* presence.hold(ipad).pipe(Stream.runCollect)).toEqual([{ reason: "lost" }]);
+        expect((yield* presence.state(chat)).since).toBeUndefined();
+      }),
+    ),
   );
-  it.effect("keeps voice mode on when it moves to another window", () =>
-    Effect.gen(function* () {
-      const presence = yield* ChatVoicePresence;
-      yield* presence.report(chat, "mac", "quiet");
-      yield* TestClock.adjust(1_000);
-      yield* presence.report(chat, "ipad", "talking");
-      expect(yield* presence.state(chat)).toEqual({ since: 0 });
-      yield* presence.report(chat, "mac", "off");
-      expect(yield* presence.state(chat)).toEqual({ since: 1_000 });
-      expect(yield* presence.state("project-chat:other")).toEqual({});
-    }).pipe(Effect.provide(ChatVoicePresence.layer)),
+  it.effect("moves to the device that started last, and an old one never takes it back", () =>
+    run(
+      Effect.gen(function* () {
+        const presence = yield* ChatVoicePresence;
+        const onMac = yield* holds(mac);
+        yield* presence.report("mac", "quiet");
+        expect(yield* presence.state(chat)).toEqual({ since: 0, quietSince: 0 });
+        yield* TestClock.adjust(1_000);
+        const onIpad = yield* holds(ipad);
+        const taken = [{ reason: "started", by: "ipad" }];
+        expect(yield* Fiber.join(onMac)).toEqual(taken);
+        // The chat stays in voice mode.
+        expect(yield* presence.state(chat)).toEqual({ since: 0 });
+        yield* presence.report("mac", "off");
+        expect(yield* presence.hold(mac).pipe(Stream.runCollect)).toEqual(taken);
+        expect(yield* presence.state(chat)).toEqual({ since: 0 });
+        expect(yield* presence.state("project-chat:other")).toEqual({});
+        // The iPad only reconnected.
+        yield* Fiber.interrupt(onIpad);
+        const reconnected = yield* holds(ipad);
+        expect(reconnected.pollUnsafe()).toBeUndefined();
+        yield* holds({ ...mac, id: "mac-again", sessionId: "other" });
+        expect(yield* Fiber.join(reconnected)).toEqual([{ reason: "started", by: "mac" }]);
+        expect(yield* presence.state(chat)).toEqual({ endedAt: 1_000 });
+      }),
+    ),
+  );
+  it.effect("ends only the voice mode that the user saw", () =>
+    run(
+      Effect.gen(function* () {
+        const presence = yield* ChatVoicePresence;
+        yield* holds(mac);
+        const over = yield* holds(ipad);
+        yield* presence.end("mac", "iphone");
+        expect(yield* presence.state(chat)).toEqual({ since: 0 });
+        yield* presence.end("ipad", "mac");
+        expect(yield* Fiber.join(over)).toEqual([{ reason: "ended", by: "mac" }]);
+        yield* presence.report("ipad", "talking");
+        expect(yield* presence.state(chat)).toEqual({ endedAt: 0 });
+      }),
+    ),
+  );
+  it.effect("stays off when the end arrives before the start", () =>
+    run(
+      Effect.gen(function* () {
+        const presence = yield* ChatVoicePresence;
+        yield* presence.report("mac", "off");
+        expect(yield* presence.hold(mac).pipe(Stream.runCollect)).toEqual([]);
+        expect(yield* presence.state(chat)).toEqual({});
+      }),
+    ),
   );
 });

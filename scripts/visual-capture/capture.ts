@@ -20,6 +20,7 @@ import {
   preparePhoneDictation,
 } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
+import { browserVoiceElsewhereScenario, seedVoiceElsewhere } from "./voice-elsewhere.ts";
 import { drawingWidgetScenario, seedDrawingWidget } from "./drawing-widget.ts";
 import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserOpenedTodosScenario } from "./opened-todos.ts";
@@ -131,6 +132,8 @@ export async function captureVisual(
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
       if (browserScenario.name === browserPlanUsageScenario.name)
         await seedPlanUsage(paths, options.state);
+      if (browserScenario.name === browserVoiceElsewhereScenario.name)
+        await seedVoiceElsewhere(paths);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);
       await mkdir(dirname(outputPath), { recursive: true });
       await writeFile(outputPath, png);

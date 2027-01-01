@@ -419,7 +419,8 @@ that guarantee belongs to its engine or focused workflow contract.
 
 `src/services/pi` is the regular-Pi integration boundary. `CakeSessionRuntimes`,
 `PiModels`, and `PiAgentResources` expose focused Cake capabilities. `PermanentChatsLive`
-wraps `CakeSessionRuntimes` and runs permanent chats on its ordinary sessions. `ChatVoicePresence` tells
+wraps `CakeSessionRuntimes` and runs permanent chats on its ordinary sessions. `ChatVoicePresence` knows
+which chat is in voice mode [on which device](../development/conversation-mode.md#voice-mode-on-another-device), and tells
 it whether the user [talks with a Project Chat](../development/conversation-mode.md#project-chat-in-voice-mode). Each Cake Session Runtime wraps one Pi-owned
 runtime and returns a scoped Handle. Raw SDK objects and events stop at their
 adapter boundary.

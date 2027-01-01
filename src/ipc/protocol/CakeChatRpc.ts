@@ -111,16 +111,6 @@ export const CakeChatRpc = RpcGroup.make(
   Rpc.make("cakeChats.setComposing", {
     payload: { composing: Schema.Boolean, sessionId: Schema.optionalKey(Schema.String) },
   }),
-  /** Sent again while voice mode is on, because a window that is gone says nothing. */
-  Rpc.make("cakeChats.reportVoice", {
-    payload: {
-      sessionId: Schema.String,
-      /** One run of voice mode. */
-      voiceId: Schema.String.check(Schema.isMaxLength(64)),
-      /** `talking` also while an answer is due or plays. */
-      report: Schema.Literals(["off", "quiet", "talking"]),
-    },
-  }),
   Rpc.make("cakeChats.respondControl", {
     payload: {
       controlRequestId: Schema.String.check(Schema.isUUID(4)),

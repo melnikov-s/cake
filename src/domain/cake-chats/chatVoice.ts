@@ -5,7 +5,8 @@ import { messageReference, sessionLink } from "../../contracts/conversations/mes
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
 import { subagentLink } from "../../contracts/subagents/subagent-reference";
-import { CHAT_VOICE_REPORT_MS, type ChatVoice } from "../../services/cake-chats/ChatVoicePresence";
+import { VOICE_LEASE_MS } from "../../contracts/speech/voice-mode-data";
+import type { ChatVoice } from "../../services/cake-chats/ChatVoicePresence";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SubagentStorage } from "../../services/storage/SubagentStorage";
@@ -59,9 +60,7 @@ export function needsVoiceInstructions(input: {
 /** How long a message that nobody spoke or typed still has to wait. */
 export function voiceHold({ since, quietSince }: ChatVoice, now: number) {
   if (since === undefined) return 0;
-  return quietSince === undefined
-    ? CHAT_VOICE_REPORT_MS
-    : Math.max(0, quietSince + VOICE_QUIET_MS - now);
+  return quietSince === undefined ? VOICE_LEASE_MS : Math.max(0, quietSince + VOICE_QUIET_MS - now);
 }
 
 /** What a user message in voice mode needs besides its subject. */

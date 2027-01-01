@@ -57,6 +57,8 @@ const endedElsewhere: ReadonlySet<VoiceExitReason> = new Set([
   "dictation-started",
   "other-window",
   "other-device",
+  "ended-elsewhere",
+  "device-away",
   "screen-locked",
   "sleep",
 ]);

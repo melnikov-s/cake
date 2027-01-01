@@ -4657,12 +4657,34 @@ const says = (
     })
     .pipe(Effect.as(turnId));
 };
+/** A device that turns voice mode on and off in the chat, and what it reports meanwhile. */
+const voiceDevice = Effect.fnUntraced(function* () {
+  const presence = yield* ChatVoicePresence;
+  const scope = yield* Effect.scope;
+  const device = { id: "" };
+  const reports = Effect.fnUntraced(function* (report: "off" | "quiet" | "talking") {
+    if (report !== "off" && !device.id) {
+      const id = (device.id = crypto.randomUUID());
+      yield* presence
+        .hold({ id, device: "ipad", sessionId: chatId })
+        .pipe(Stream.runDrain, Effect.forkIn(scope));
+      yield* presence.observe().pipe(
+        Stream.filter(({ hold }) => hold?.id === id),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+    }
+    yield* presence.report(device.id, report);
+    if (report === "off") device.id = "";
+  });
+  return { device, reports };
+});
 const talksInVoice = Effect.fn("Test.talksInVoice")(function* (configuration: typeof first) {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
   const presence = yield* ChatVoicePresence;
   const onClaude = configuration === claude;
-  const window = (report: "off" | "quiet" | "talking") => presence.report(chatId, "window", report);
+  const { device, reports: window } = yield* voiceDevice();
   const voiceLine = "You are in a live spoken conversation with the user.";
   // test-time: process — The backend's own timers decide, and nothing observable marks their absence.
   const pause = (milliseconds: number) => Effect.sleep(milliseconds);
@@ -4877,6 +4899,27 @@ const talksInVoice = Effect.fn("Test.talksInVoice")(function* (configuration: ty
   assert.doesNotMatch(latestInput(configuration), /Cake response mode|cake-voice/);
   assert.equal(timesGiven("Third finding"), 1);
   step("leaving and entering quickly");
+
+  // Typing on another device ends nothing. Ending it there does, without the device that had it.
+  yield* window("talking");
+  yield* pause(VOICE_SETTLE_MS + 200);
+  yield* settled(yield* speak("Typed on the Mac", "text"));
+  assert.match(newestSystem(configuration), /live spoken conversation/);
+  ran = yield* commands;
+  const unharmed = yield* begins(speak(works));
+  yield* presence.end(device.id, "mac");
+  // The device does not know it yet.
+  yield* window("talking");
+  yield* endCommand;
+  yield* settled(unharmed);
+  assert.equal(yield* commands, ran + 1);
+  yield* settled(yield* speak("Typed after voice mode", "text"));
+  assert.equal((yield* sessionsStarted).at(-1), "voice-left");
+  assert.doesNotMatch(newestSystem(configuration), /live spoken conversation/);
+  assert.doesNotMatch(latestInput(configuration), /Cake response mode|cake-voice/);
+  assert.equal(timesGiven("Typed after voice mode"), 1);
+  yield* window("off");
+  step("another device ends voice mode");
 
   // A reply that runs when voice mode starts moves with its work.
   ran = yield* commands;
@@ -5841,7 +5884,7 @@ const looksAtWidgets = Effect.gen(function* () {
 /** The user has a board open, enters voice mode and talks about what they just marked on it. */
 const marksInVoice = Effect.gen(function* () {
   const storage = yield* ArtifactStorage;
-  const presence = yield* ChatVoicePresence;
+  const { reports: window } = yield* voiceDevice();
   const chat = yield* acquireAvailable(chatId);
   const guide = "Strokes are in the order in which the user drew them.";
   const owned = lineage("voice-board");
@@ -5882,7 +5925,7 @@ const marksInVoice = Effect.gen(function* () {
     ["pi", vision],
     ["claude", claude],
   ] as const) {
-    yield* presence.report(chatId, "window", "off");
+    yield* window("off");
     yield* chat.applyConfiguration(choose(configuration));
     const look = (responseMode: "voice" | "text") =>
       Effect.map(
@@ -5897,7 +5940,7 @@ const marksInVoice = Effect.gen(function* () {
     assert.ok((yield* look("text")).includes(guide));
     assert.ok(!(yield* look("text")).includes(guide), "The guide comes once in a session");
 
-    yield* presence.report(chatId, "window", "talking");
+    yield* window("talking");
     const strokes = [`marked on ${name}`];
     const { version } = (yield* storage.readState(board)) ?? { version: 0 };
     yield* storage.replaceState({ lineageId: board, expectedVersion: version, value: { strokes } });

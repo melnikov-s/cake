@@ -141,7 +141,7 @@ import type {
   SpeechOutputRequest,
 } from "../../contracts/speech/speech-output-data";
 
-import type { VoiceDevice } from "../../contracts/speech/voice-mode-data";
+import type { VoiceModeHold, VoiceModeOver } from "../../contracts/speech/voice-mode-data";
 import type { IntegrationCatalogInfo } from "../../contracts/models/catalog";
 
 export interface ClientCommandOptions {
@@ -165,8 +165,8 @@ type VoiceModeCommands = CommandGroup<CakeIpcClientService["voiceMode"]> & {
     consume: (audio: SpeechOutputAudio) => Promise<void>,
     options?: ClientCommandOptions,
   ): Promise<void>;
-  /** Ends voice mode on every other device, and calls back when another one ends this. */
-  hold(device: VoiceDevice, taken: (by: VoiceDevice) => void): () => void;
+  /** Ends voice mode on every other device, and calls back when this one is over as well. */
+  hold(hold: VoiceModeHold, over: (over: VoiceModeOver) => void): () => void;
 };
 
 export type EmbeddedEditorStatus = "missing" | "downloading" | "starting" | "ready" | "failed";

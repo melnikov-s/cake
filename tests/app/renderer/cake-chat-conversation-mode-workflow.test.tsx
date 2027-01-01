@@ -69,7 +69,7 @@ function cakeChatVoiceFixture(
     drain?: SpeechPlayback["drain"];
     enqueue?: SpeechPlayback["enqueue"];
     speechEnd?: ReturnType<typeof speechEndFixture>;
-    reportVoice?: Client["cakeChats"]["reportVoice"];
+    voiceMode?: Partial<Client["voiceMode"]>;
   } = {},
 ) {
   const sessionId = options.project ? projectChatSessionId("/project") : CAKE_CHAT_SESSION_ID;
@@ -109,13 +109,12 @@ function cakeChatVoiceFixture(
         transcribeWords: async () => ({ text: "What is running right now" }),
         detectSpeech: detectFixtureSpeech,
       },
-      voiceMode: { hold: () => () => {} },
+      ...(options.voiceMode ? { voiceMode: options.voiceMode } : null),
       speechOutput: { synthesize },
       sessionChats: { prompt, abort: async () => {} },
       cakeChats: {
         start,
         setComposing: async () => {},
-        reportVoice: options.reportVoice ?? (async () => {}),
       },
       ...(options.speechEnd ? { workspaces: options.speechEnd.workspaces } : null),
     },
@@ -220,9 +219,10 @@ it("Cake Chat offers the same voice controls and submits speech as an ordinary v
 });
 
 it("tells the backend who has the floor in a Project Chat, until voice mode ends", async () => {
-  const reportVoice = vi.fn<Client["cakeChats"]["reportVoice"]>(async () => {});
-  using f = cakeChatVoiceFixture({ project: true, reportVoice });
-  const reports = () => reportVoice.mock.calls.map(([{ report }]) => report);
+  const reportVoice = vi.fn<Client["voiceMode"]["report"]>(async () => {});
+  const hold = vi.fn<Client["voiceMode"]["hold"]>(() => () => {});
+  using f = cakeChatVoiceFixture({ project: true, voiceMode: { hold, report: reportVoice } });
+  const reports = () => reportVoice.mock.calls.map(([input]) => input.report);
   await f.enter();
   // Before the microphone is open, so that the chat can get ready.
   expect(reports()[0]).toBe("talking");
@@ -262,16 +262,10 @@ it("tells the backend who has the floor in a Project Chat, until voice mode ends
   expect(reports().at(-1)).toBe("quiet");
   await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
   await waitFor(() => expect(reports().at(-1)).toBe("off"));
-  expect(new Set(reportVoice.mock.calls.map(([{ voiceId }]) => voiceId)).size).toBe(1);
-});
-
-it("says nothing about voice mode in global Cake Chat, which keeps its own prompt", async () => {
-  const reportVoice = vi.fn<Client["cakeChats"]["reportVoice"]>(async () => {});
-  using f = cakeChatVoiceFixture({ reportVoice });
-  await f.enter();
-  await f.say();
-  await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
-  expect(reportVoice).not.toHaveBeenCalled();
+  expect(hold.mock.calls[0]?.[0]).toMatchObject({ device: "mac", sessionId: f.chat.sessionId });
+  expect(new Set(reportVoice.mock.calls.map(([{ id }]) => id))).toEqual(
+    new Set([hold.mock.calls[0]?.[0].id]),
+  );
 });
 
 it("Cake Chat speaks only new assistant prose after spoken input, never its history", async () => {

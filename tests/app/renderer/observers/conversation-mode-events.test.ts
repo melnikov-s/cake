@@ -74,7 +74,6 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     projects: [projectRecord({ path: "/project", name: "Project" })],
     sessions: [sessionSummary({ sessionId: "one", projectPath: "/project" })],
     client: {
-      voiceMode: { hold: () => () => {} },
       dictation: {
         prepare: async () => {},
         release,
