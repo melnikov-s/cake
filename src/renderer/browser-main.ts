@@ -7,6 +7,7 @@ import { Option } from "effect";
 import { makeNetworkRuntime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
 import { pageHasEditor } from "./client/browser-editor";
+import { browserSaveLimitMeta } from "../contracts/artifacts/large-state-saves";
 import { browserOutboxStorage } from "./persistence/outbox-storage";
 import { BrowserFiles } from "./client/BrowserFiles";
 import { makeWidgetDownloads } from "./client/widget-downloads";
@@ -60,6 +61,9 @@ const signInRequired = document.querySelector('meta[name="cake-sign-in"]') !== n
 const signedInAccount = () =>
   (signInRequired && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
 const account = signedInAccount();
+const saveLimit = Number(
+  document.querySelector<HTMLMetaElement>(`meta[name="${browserSaveLimitMeta}"]`)?.content,
+);
 const snapshotKey = "cake.browser.presentation.v1" + (account ? ":" + account : "");
 const tab = browserWindowState(
   () => sessionStorage.getItem(snapshotKey),
@@ -108,6 +112,7 @@ const client = makeClient(runtime, {
   phoneDrafts:
     isPhoneLayout() && (!signInRequired || account) ? phoneDraftStorage(account) : undefined,
   kind: "browser",
+  ...(saveLimit ? { saveLimit } : null),
   widgetDownloads: makeWidgetDownloads(),
   files,
   menus,

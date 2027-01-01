@@ -1078,6 +1078,19 @@ owns serialization, debounce, explicit-save controls, and error handling. Curren
 state updates notify other open instances without reloading their browser output.
 No save is promised for abrupt application termination before a pending debounce.
 
+#### Large saves from a browser
+
+A state can have 16 MiB. Every message from a browser can have 1 MiB, except a save of a signed-in
+browser: 16 MiB and 64 KiB, so the whole state fits with the rest of the message. This applies to
+`artifacts.stateReplace`, `artifacts.stateUpdate` and the Cake commands `artifacts.state.replace`
+and `artifacts.state.update`. `src/server/largeSaves.ts` checks which request it is. All large saves
+of a listener share twice that size from before they are parsed until they are answered. Without
+room, a connection waits and nothing more is read from it.
+
+The page knows its limit from a tag in its HTML and refuses a larger save before it is sent. If one
+arrives anyway, up to 1 MiB over the limit, the listener refuses only that request. Any other
+message over its limit still ends the connection.
+
 #### Partial saves
 
 `update(edits, expectedVersion, initialValue)` sends the edits of `artifacts.state.update`. Widgets

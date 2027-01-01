@@ -1,7 +1,9 @@
 import { createStore, mount } from "r-state-tree";
+import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserFiles } from "../../../src/renderer/client/BrowserFiles";
 import { BrowserMenuStore } from "../../../src/renderer/stores/BrowserMenuStore";
+import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { browserMenus } from "../../../src/renderer/client/BrowserMenus";
 import { makeClient } from "../../../src/renderer/client/ClientLive";
@@ -96,6 +98,44 @@ describe("Client transport and device integration", () => {
       tag: "workspaces.set-cake-chat-preferences",
       payload: { preferences },
     });
+  });
+
+  it("refuses only a widget save that is larger than the browser's connection accepts", async () => {
+    using devices = browserDevices();
+    const lineageId = Schema.decodeUnknownSync(ArtifactLineageId)("board");
+    await using transport = commandClientFinishTransport(() => ({
+      _tag: "Success",
+      value: { lineageId, version: 2, value: null },
+    }));
+    const { artifacts } = makeClient(transport.runtime, {
+      kind: "browser",
+      connection: hostConnection(),
+      saveLimit: 1_000_000,
+      openExternalUrl: async () => undefined,
+      ...devices,
+    });
+    // Counted in bytes: each of these characters has two.
+    const value = "é".repeat(500_000);
+    const save = { lineageId, expectedVersion: 1 };
+    const edits = [{ op: "set", path: "", value }] as const;
+    const command = (name: string) =>
+      artifacts.cakeCall({ lineageId, command: name, input: { ...save, edits } });
+    for (const refused of [
+      () => artifacts.stateReplace({ ...save, value }),
+      () => artifacts.stateUpdate({ ...save, edits }),
+      () => command("artifacts.state.update"),
+    ])
+      await expect(refused()).rejects.toMatchObject({
+        kind: "rejected",
+        message: expect.stringContaining("This save is too large for a browser: 1.0 MB"),
+      });
+    expect(transport.requests()).toEqual([]);
+    await artifacts.stateReplace({ ...save, value: value.slice(0, 400_000) });
+    await artifacts.stateUpdate({ ...save, edits: [{ op: "set", path: "", value: "small" }] });
+    expect(transport.requests().map(({ tag }) => tag)).toEqual([
+      "artifacts.stateReplace",
+      "artifacts.stateUpdate",
+    ]);
   });
 
   it("looks up a session by its exact ID on a remote backend", async () => {

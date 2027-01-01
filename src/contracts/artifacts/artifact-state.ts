@@ -8,10 +8,11 @@ const ArtifactStateVersion = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
   Schema.isLessThan(Number.MAX_SAFE_INTEGER),
 );
+export const MAX_ARTIFACT_STATE_BYTES = 16_777_216;
 const ArtifactStateValue = Schema.Json.check(
   Schema.makeFilter(
     (value) =>
-      new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16_777_216 ||
+      new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_ARTIFACT_STATE_BYTES ||
       "Artifact state exceeds 16 MiB",
   ),
 );

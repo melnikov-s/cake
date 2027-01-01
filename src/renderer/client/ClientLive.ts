@@ -20,6 +20,7 @@ import {
   type MessageFailure,
 } from "./message-senders";
 import type { MessageOperation, OutboxStorage } from "../persistence/outbox-storage";
+import { saveTooLarge, StateSaveCommand } from "../../contracts/artifacts/large-state-saves";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import {
   MessageOutboxStore,
@@ -61,6 +62,9 @@ const isolatedEditorUrl = (lease: EditorLease): string => {
     throw new Error("Invalid isolated editor lease endpoint");
   return `${browserEditorOrigin(new URL(window.location.href), lease)}${lease.endpoint}`;
 };
+
+/** More than the ID, trace and headers that a request has besides its input. */
+const MESSAGE_FRAME_BYTES = 4_096;
 
 const errorTag = (error: unknown): string | undefined => {
   if (!Predicate.isObject(error) || !("_tag" in error)) return undefined;
@@ -121,6 +125,8 @@ export function makeClient(
         outboxStorage?: OutboxStorage;
         phoneDrafts?: Client["phoneDrafts"];
         widgetDownloads?: WidgetDownloads;
+        /** The largest save in bytes. Cake ends the connection of a page that sends more. */
+        saveLimit?: number;
         openExternalUrl(url: string): Promise<void>;
         files: BrowserFiles;
         menus: BrowserMenuStore;
@@ -430,6 +436,28 @@ export function makeClient(
         ),
       );
     capabilities.vscode.updateBounds = async () => undefined;
+    const { artifacts } = capabilities;
+    const { stateReplace, stateUpdate, cakeCall } = artifacts;
+    type SaveInput = Parameters<typeof stateReplace | typeof stateUpdate | typeof cakeCall>[0];
+    const limitSave = (operation: CakeOperation, input: SaveInput) => {
+      if (host.saveLimit === undefined) return;
+      const size = new TextEncoder().encode(JSON.stringify(input)).byteLength + MESSAGE_FRAME_BYTES;
+      if (size <= host.saveLimit) return;
+      const message = saveTooLarge(size, host.saveLimit);
+      throw new ClientError("rejected", operation, message, message);
+    };
+    artifacts.stateReplace = async (input, options) => {
+      limitSave("artifacts.stateReplace", input);
+      return stateReplace(input, options);
+    };
+    artifacts.stateUpdate = async (input, options) => {
+      limitSave("artifacts.stateUpdate", input);
+      return stateUpdate(input, options);
+    };
+    artifacts.cakeCall = async (input, options) => {
+      if (Schema.is(StateSaveCommand)(input.command)) limitSave("artifacts.cakeCall", input);
+      return cakeCall(input, options);
+    };
     capabilities.electron.openExternalUrl = (url) => host.openExternalUrl(url);
     capabilities.electron.showNotification = (input) => host.showNotification(input);
     capabilities.filesystem.chooseAttachments = () => host.files.choose();

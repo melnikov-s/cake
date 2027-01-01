@@ -34,18 +34,24 @@ import {
 import { extensionCompanionModuleSource } from "../services/pi/runtime/extension-companion-module-registry";
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
 import { editorOriginMeta, editorPortMeta } from "../contracts/vscode/editor-page";
+import {
+  browserSaveLimitMeta,
+  MAX_BROWSER_MESSAGE_BYTES,
+  MAX_BROWSER_SAVE_BYTES,
+} from "../contracts/artifacts/large-state-saves";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
 import { linkedFilesPath } from "../contracts/filesystem/linked-file-address";
 import { serveLinkedFile } from "../services/filesystem/linked-files";
 import { httpsHosts, isPublicRequest, type ProxyExpectations } from "./publicRequests";
 import { connectionDeadlines, limitWaitingConnections } from "./waitingConnections";
+import { makeLargeSaves, MAX_SIGNED_IN_FRAME_BYTES } from "./largeSaves";
 import { editorProxyTarget, proxyEditorHttp, proxyEditorSocket } from "./editorProxy";
 import { EditorBrowserPort } from "../services/vscode/EditorBrowserPort";
 import type { VsCodeServer as VsCodeServerType } from "../services/vscode/VsCodeServer";
 import { previewProxyTarget, proxyPreviewHttp, proxyPreviewSocket } from "./previewProxy";
 import type { CakeChatRuntimeConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import { makeBackendRpcServerLive } from "../ipc/server/BackendRpcServer";
-import { StandaloneSocketProtocolLive } from "../ipc/transport/StandaloneSocketProtocol";
+import { standaloneSocketProtocol } from "../ipc/transport/StandaloneSocketProtocol";
 import { PIECES_PROTOCOL } from "../ipc/transport/socketPieces";
 import { pieceSplitter } from "../ipc/transport/pieceSplitter";
 import { parseRendererRpcMessage } from "../ipc/transport/ElectronRpcTransport";
@@ -206,6 +212,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
   );
   const bind = options.bind ?? "127.0.0.1";
   const path = options.path ?? "/rpc";
+  const maxMessageBytes = options.maxPayloadBytes ?? MAX_BROWSER_MESSAGE_BYTES;
   if (authentication && (bind !== "127.0.0.1" || options.editorPublicOrigin))
     return yield* new NetworkListenerError({
       message: "An address with sign-in requires loopback and does not expose editors.",
@@ -234,6 +241,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
     if (authentication) yield* Effect.addFinalizer(() => Effect.sync(() => authentication.close()));
     const editor = yield* VsCodeServer;
     const requests = yield* RendererRequestCoordinator;
+    const largeSaves = yield* makeLargeSaves;
     if (previews) yield* Effect.addFinalizer(() => previews.shutdown());
     const listenerAbort = new AbortController();
     yield* Effect.addFinalizer(() => Effect.sync(() => listenerAbort.abort()));
@@ -264,6 +272,9 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         ...entry,
         body: withPageFacts(entry.body, {
           "cake-sign-in": authentication && "required",
+          [browserSaveLimitMeta]: String(
+            authentication ? Math.max(maxMessageBytes, MAX_BROWSER_SAVE_BYTES) : maxMessageBytes,
+          ),
           [editorPortMeta]: editorPort?.toString(),
           [editorOriginMeta]: options.editorPublicOrigin,
         }),
@@ -477,7 +488,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           server: http,
           // The editor's extension-host initialization exceeds the RPC message cap.
           // RPC keeps its own stricter bound before decoding below.
-          maxPayload: 16 * 1024 * 1024,
+          maxPayload: authentication ? MAX_SIGNED_IN_FRAME_BYTES : 16 * 1024 * 1024,
           // Chats are long, repetitive text. Compressed they cost a phone a fraction of the data.
           perMessageDeflate: { threshold: 1024 },
           // ws validates Upgrade/method/version; these checks precede its upgrade acceptance.
@@ -555,6 +566,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
               return yield* proxyEditorSocket(target);
             }
             const activity = yield* recordConnection(request.value);
+            const admitSave = yield* largeSaves.connect(request.value.socket);
             const inPieces = request.value.headers["sec-websocket-protocol"]
               ?.split(",")
               .some((protocol) => protocol.trim() === PIECES_PROTOCOL);
@@ -578,16 +590,26 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
                 const pull: Socket.Reader["pull"] = Effect.gen(function* () {
                   const frames = yield* reader.pull;
                   activity.received(frames);
-                  const batch = frames.filter(
-                    (frame) => !(pieces && Predicate.isString(frame) && pieces.accept(frame)),
-                  );
-                  if (!Arr.isReadonlyArrayNonEmpty(batch)) return yield* pull;
-                  yield* Effect.forEach(
-                    batch,
+                  const batch = yield* Effect.filter(
+                    frames.filter(
+                      (frame) => !(pieces && Predicate.isString(frame) && pieces.accept(frame)),
+                    ),
                     Effect.fn("NetworkListener.checkFrame")(function* (data: string | Uint8Array) {
                       const size = Predicate.isString(data)
                         ? Buffer.byteLength(data)
                         : data.byteLength;
+                      if (
+                        size > maxMessageBytes &&
+                        authentication?.activeOn(request.value.socket) !== undefined
+                      ) {
+                        const save = yield* admitSave(data, size);
+                        if (save?.accepted) return true;
+                        if (save) {
+                          activity.sent(save.answer);
+                          yield* writer.write(save.answer);
+                          return false;
+                        }
+                      }
                       // Ordinary RPC retains its configured ceiling. Only a pending targeted
                       // widget PNG or browser screenshot can use the separate 12-MiB image cap.
                       const capturePayload = (() => {
@@ -653,10 +675,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
                               browserScreenshot.sessionId,
                             )
                           : Effect.succeed(false);
-                      if (
-                        size >
-                        (largeCapture ? 12 * 1024 * 1024 : (options.maxPayloadBytes ?? 1024 * 1024))
-                      ) {
+                      if (size > (largeCapture ? 12 * 1024 * 1024 : maxMessageBytes)) {
                         yield* writer.write(new Socket.CloseEvent(1009, "RPC message too large"));
                         return yield* new Socket.SocketError({
                           reason: new Socket.SocketCloseError({
@@ -665,8 +684,10 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
                           }),
                         });
                       }
+                      return true;
                     }),
                   );
+                  if (!Arr.isReadonlyArrayNonEmpty(batch)) return yield* pull;
                   return batch;
                 });
                 return { ...reader, pull };
@@ -680,7 +701,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
       signInOf: (socket) => authentication?.activeOn(socket),
       control: signedInBrowsers,
     });
-    const protocol = StandaloneSocketProtocolLive.pipe(
+    const protocol = standaloneSocketProtocol(largeSaves.answered).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(SocketServer.SocketServer, ownedSockets),
