@@ -440,6 +440,13 @@ that commit. The trial reports real failures in Actions but never decides a merg
   macOS 15+ and Homebrew's `code-server`. Inspect either selection without starting Electron with
   `pnpm test:merge e2e --all --list --base HEAD` and either `--macos` or `--shard 1/8`.
 
+**When a test fails,** download what it left with `gh run download <run ID>`. GitHub keeps it for 7
+days, and everyone can read it, so a spec must use only made-up data. Each failed test has the error,
+Playwright's trace, and a folder `cake-<n>` for each time it closed Cake: `window-<n>.yml` is the text
+on screen just before, and `logs` holds Cake's [own logs](diagnostics.md), which show whether a message
+was accepted and answered, and where a slow operation spent its time. To get the folders in a local run,
+set `CAKE_ELECTRON_FAILURE_DETAILS=1`; then also tests that pass keep them in `test-results`.
+
 The trial uses `CAKE_ELECTRON_OFFSCREEN=1` under Xvfb: hidden X11 windows otherwise stall on
 screenshots. For cross-process iframe input, use the
 [native hidden window](electron-testing.md#background-execution-and-native-focus) instead.

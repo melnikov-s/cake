@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test as base, type ElectronApplication, type Page } from "@playwright/test";
+import { closeWithDetails } from "../../../scripts/electron-failure-details.mjs";
 import { _electron as electron } from "../../../scripts/queued-electron.mjs";
 
 const repository = resolve(import.meta.dirname, "../../..");
@@ -30,11 +31,13 @@ export class SharedCake {
     | { application: ElectronApplication; quit: () => Promise<void>; args: string; opened: number }
     | undefined;
   private open = false;
+  private cakeHome: string | undefined;
 
   async launch(options: LaunchOptions): Promise<ElectronApplication> {
     if (this.open) throw new Error("Close the shared Cake before opening it again.");
     const args = JSON.stringify(options.args ?? []);
     if (this.running?.args !== args || this.running.opened >= profilesPerProcess) await this.quit();
+    this.cakeHome = options.env?.CAKE_HOME;
     if (this.running) {
       const environment = Object.fromEntries(
         Object.entries(options.env ?? {}).filter(
@@ -67,8 +70,10 @@ export class SharedCake {
     const { application } = this.running;
     try {
       await base.step("Close Cake in the shared process", () =>
-        application.evaluate(() =>
-          (globalThis as unknown as ProfileSmokeHooks).cakeSmokeCloseProfile(),
+        closeWithDetails(application, this.cakeHome, () =>
+          application.evaluate(() =>
+            (globalThis as unknown as ProfileSmokeHooks).cakeSmokeCloseProfile(),
+          ),
         ),
       );
     } catch (error) {

@@ -199,9 +199,21 @@ for (const timing of ["next-user", "timer"] as const)
         await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
         await input.press("Enter");
       };
+      /**
+       * Waits for each request to the model in turn, up to this many since the start. One reply takes
+       * several, which together outlast a single wait on a busy computer. A failure names the first
+       * one that is missing.
+       */
+      const modelAsked = async (total: number) => {
+        for (let count = requests.length + 1; count <= total; count++)
+          await expect
+            .poll(() => requests.length, { message: `model request ${count} of ${total}` })
+            .toBeGreaterThanOrEqual(count);
+      };
       const selected = () => page.locator('[data-slot="session-pane"]');
       await openCakeChat(page);
       await submit("Message Cake Chat", "Run passive fixture");
+      await modelAsked(timing === "next-user" ? 4 : 3);
       if (timing === "next-user")
         await expect
           .poll(() => receipts.filter((receipt) => receipt.command === "sessions.open").length)
@@ -284,6 +296,13 @@ for (const timing of ["next-user", "timer"] as const)
         expect(requests).toHaveLength(3);
         await submit("Message Project Chat", "Read retained handoff");
       }
+      // Sent, then received by the agent, then answered on screen: a failure tells a lost message
+      // from a slow one.
+      await expect(page.locator(".transcript")).toContainText("Read retained handoff");
+      const sent = timing === "next-user" ? 5 : 4;
+      await modelAsked(sent);
+      expect(requests).toHaveLength(sent);
+      expect(JSON.stringify(requests.at(-1))).toContain("Read retained handoff");
       await expect(page.getByText("Retained handoff processed.", { exact: true })).toBeVisible();
       await expect(selected().locator('[data-pending-incoming="true"]')).toHaveCount(0);
       const handoff = () =>
@@ -361,7 +380,9 @@ for (const timing of ["next-user", "timer"] as const)
       await expect(page.getByText("Immediate handoff processed.", { exact: true })).toBeVisible();
       await expect(page.locator(".transcript")).not.toContainText("PASSIVE_HANDOFF");
       await openCakeChat(page);
+      const beforeReopening = requests.length;
       await submit("Message Cake Chat", "Reopen passive fixture");
+      await modelAsked(beforeReopening + 1);
       await expect(selected()).toHaveAttribute("data-session-id", passiveId);
       await verifyHandoff();
       await expect(page.locator(".transcript")).not.toContainText("IMMEDIATE_HANDOFF");

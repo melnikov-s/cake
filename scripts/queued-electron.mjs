@@ -2,6 +2,7 @@ import { _electron as playwrightElectron } from "@playwright/test";
 import electronExecutable from "electron";
 import { fileURLToPath, URL } from "node:url";
 import process from "node:process";
+import { closeWithDetails } from "./electron-failure-details.mjs";
 import { recordedLaunch } from "./used-code/playwright.mjs";
 
 const executablePath = fileURLToPath(new URL("./electron-queue-executable.sh", import.meta.url));
@@ -41,7 +42,7 @@ export const _electron = {
     // A packaged app ignores `-r`; its own entry installs the same guard.
     const preload = foreground || options.executablePath ? [] : ["-r", background];
     const recording = recordedLaunch();
-    return playwrightElectron.launch({
+    const application = await playwrightElectron.launch({
       ...options,
       args: [...preload, ...recording.args, ...(options.args ?? []), "--disable-audio-output"],
       executablePath,
@@ -69,5 +70,8 @@ export const _electron = {
         CAKE_ELECTRON_QUEUE_WORKER: process.env.TEST_PARALLEL_INDEX ?? "",
       },
     });
+    const close = application.close.bind(application);
+    application.close = () => closeWithDetails(application, options.env?.CAKE_HOME, close);
+    return application;
   },
 };

@@ -30,6 +30,7 @@ jobs:
       - name: Tests
         env:
           CAKE_ELECTRON_OFFSCREEN: "1"
+          CAKE_ELECTRON_FAILURE_DETAILS: "1"
         run: |
           selection=${GITHUB_REF_NAME##*/}
           # Widget review creates an 820x1180 portrait window. X11 clamps it to the display.
@@ -48,3 +49,19 @@ jobs:
             done
             "${display[@]}" pnpm test:electron "${files[@]}"
           fi
+      # Anyone can download these. The job has no secrets, and the tests use only made-up data.
+      # Playwright writes error-context.md only for a test that failed.
+      - name: Collect failed tests
+        if: failure()
+        run: |
+          shopt -s nullglob
+          mkdir failed-tests
+          for report in test-results/*/error-context.md; do cp -R "${report%/*}" failed-tests/; done
+      - name: Upload traces and logs of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-electron-tests-${{ matrix.shard }}
+          path: failed-tests
+          retention-days: 7
+          if-no-files-found: ignore
