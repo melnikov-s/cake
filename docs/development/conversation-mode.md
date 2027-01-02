@@ -61,8 +61,9 @@ knocks and steps, and the remains of Cake's own voice after echo cancellation. A
 words are “Yeah.” Silence, hum and steady noise don't do it, because the speech detector stops them.
 It happens on the Mac and in the web app alike, and in dictation, which uses the same recognizer.
 
-`isInvented` (`src/renderer/speech/invented-words.ts`) decides for both devices from two numbers that
-the native helper measures for an utterance of at most three words (`evidence`):
+`withoutInvented` (`src/utils/invented-words.ts`) drops them where the Mac gets the words from the native
+helper (`ParakeetWorker.transcribe`), so for dictation, recordings and voice mode on every device. It
+decides from two numbers that the helper measures for an utterance of at most three words (`evidence`):
 
 - `confidence`: how sure the recognizer is of its least certain piece of a word.
 - `speech`: how much the sound is speech, by the sound classifier of macOS (`SoundClassifier.swift`).
@@ -74,8 +75,9 @@ There is no list of words.
 
 Voice mode then treats the sound like any noise without words: nothing is sent, no answer is interrupted, a wait for the rest of
 a sentence goes on, and the end-of-speech model is not asked. The noise itself still starts the pause
-again, like every sound that the detector takes for speech. Dictation does not ask for `evidence` and
-keeps such words. The check takes about 30 ms, and if macOS has no answer, the words count as said.
+again, like every sound that the detector takes for speech. Dictation in a text field is one long
+utterance, so a noise after the first three words of a field is not checked. The check takes about
+30 ms, and if macOS has no answer, the words count as said.
 
 Measured on public recordings (ESC-50 and Speech Commands v0.02), replayed like voice mode does. The
 rule was found on one part and did as well on the rest, and the limit was set on all of them. Answers are counted if they were recognized
@@ -193,6 +195,19 @@ recognizer hears as other words is kept. Both need echo cancellation to fail or 
 words over it are dropped, and a message goes out after the pause also while the agent works. The
 setting applies at once. It was on by default before, and saved settings contain every default. `interruptionsChosen`
 therefore marks a choice, and without it the saved value does not count.
+
+## Allowed voices in voice mode
+
+Voice mode uses [the same check as dictation](dictation.md#one-check-for-every-microphone), with the
+same limits and errors. Speech of other people counts as quiet: it adds no words, does not interrupt an
+answer and does not start the pause before sending again.
+
+- Time is counted in samples of sound, so the wait for a voice falls into the pause before sending.
+- **Send now** and **Clear what you said** show once there are words, so later than with **Everyone**.
+  Send waits for sound whose voice is not known yet. Clear drops it.
+- When the microphone closes, sound whose voice is not known yet goes to recognition, which checks it again.
+- An open microphone starts over when the setting changes. Sound that was not recognized by then is dropped.
+- The `ended` line of the log has `otherVoicesMs`, the speech that was ignored.
 
 ## Voice mode with a widget
 
@@ -606,7 +621,8 @@ require explicit live validation, not inference from deterministic tests.
 twice: with the microphone of a desktop window, and with that of the web app and a Mac that knows only
 what it was sent. It also covers words that nobody said, lost connections, a restart of Cake and a
 second device. `invented-words.test.ts` has the limit between noise and quiet answers.
-`voice-mode.test.ts` covers the Mac's side.
+`voice-mode.test.ts` covers the Mac's side. Both conversation and Mac tests cover
+[allowed voices](#allowed-voices-in-voice-mode), with a stand-in for the check.
 
 The parts “talking on Pi” and “talking on Claude” of `permanent-chat-sessions.test.ts` cover
 [Project Chat](#project-chat-in-voice-mode) on the real backend: the prompt, the new sessions, messages

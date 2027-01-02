@@ -57,6 +57,8 @@ export const dictationHandlers = DictationRpc.of({
       : Effect.logInfo("Dictation step", trace),
   "dictation.detectSpeech": (audio) =>
     Effect.flatMap(Dictation, (service) => service.detectSpeech(audio)),
+  "dictation.detectVoices": (audio) =>
+    Effect.flatMap(Dictation, (service) => service.detectVoices(audio)),
   "dictation.endRound": ({ speakerRoundId }) =>
     Effect.flatMap(Dictation, (service) => service.endRound(speakerRoundId)),
   "dictation.transcribe": Effect.fn("Rpc.dictation.transcribe")(function* (audio) {

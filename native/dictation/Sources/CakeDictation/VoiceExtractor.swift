@@ -90,8 +90,8 @@ actor VoiceExtractor {
     (audio.reduce(Float.zero) { $0 + $1 * $1 } / Float(audio.count)).squareRoot()
   }
 
-  private func embedding(_ audio: [Float], trim: Float = 0.04) throws -> [Float] {
-    let threshold = audio.reduce(Float.zero) { max($0, abs($1)) } * trim
+  private func embedding(_ audio: [Float]) throws -> [Float] {
+    let threshold = audio.reduce(Float.zero) { max($0, abs($1)) } * 0.04
     guard let start = audio.firstIndex(where: { abs($0) > threshold }),
       let end = audio.lastIndex(where: { abs($0) > threshold })
     else { throw ProtocolError.invalidRequest }
@@ -128,16 +128,6 @@ actor VoiceExtractor {
     return sources.map { source in source.map { $0 * gain } }
   }
 
-  /// Require quiet on both sides, including at window seams. Background speech,
-  /// cut-off syllables and continuously active sources use the normal gate.
-  private func isolatedWord(_ audio: [Float]) -> Bool {
-    let threshold = audio.reduce(Float.zero) { max($0, abs($1)) } * 0.04
-    guard let start = audio.firstIndex(where: { abs($0) > threshold }),
-      let end = audio.lastIndex(where: { abs($0) > threshold })
-    else { return false }
-    return start >= 1_600 && end < audio.count - 1_600 && (3_200...7_200).contains(end - start + 1)
-  }
-
   /// How well the voice that leads a recording fits the best matching allowed voice.
   func similarity(_ audio: [Float], references: VoiceReferences) throws -> Float {
     guard rms(audio) > 0.00001 else { return -1 }
@@ -159,14 +149,12 @@ actor VoiceExtractor {
     let sources = try separate(padded + [Float](repeating: 0, count: Self.size - padded.count))
     let levels = sources.map(rms)
     let floor = max(0.00001, 0.10 * max(levels[0], levels[1]))
-    let short = min(levels[0], levels[1]) < floor && isolatedWord(padded)
     let tracks = try sources.indices.map { i in
-      levels[i] >= floor ? try embedding(sources[i], trim: short ? 0.005 : 0.04) : nil
+      levels[i] >= floor ? try embedding(sources[i]) : nil
     }
-    let selected = try references.selected(tracks, isolatedWord: short)
+    let selected = try references.selected(tracks)
     guard let voice = selected.first else { return question.leads ? .original : .nobody }
     let block = Self.context..<(Self.context + question.block.count)
-    if short { return .word(Array(padded[block])) }
     let levelInBlock = sources.map { rms(Array($0[block])) }
     // Two allowed voices don't have to be separated from each other.
     if selected.count == sources.count || levelInBlock[1 - voice] < Self.rival * levelInBlock[voice] {

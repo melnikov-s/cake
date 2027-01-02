@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { isInvented } from "../../../src/renderer/speech/invented-words";
+import { isInvented } from "../../../src/utils/invented-words";
 
 // Measured with the real engine, for public recordings of noises and of people.
 it.each([

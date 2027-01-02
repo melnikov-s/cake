@@ -88,6 +88,10 @@ export const ListenAnswer = Schema.Struct({
   /** Where the first verdict begins, and one verdict for each frame from there. */
   from: Position,
   speech: Schema.Array(Schema.Boolean),
+  /** Frames of this sound so far in which only a voice was heard that the user did not allow. */
+  others: Schema.optionalKey(Schema.Int),
+  /** Speech has been heard, and the Mac does not know yet whose. Its verdict comes later. */
+  undecided: Schema.optionalKey(Schema.Boolean),
 });
 export interface ListenAnswer extends Schema.Schema.Type<typeof ListenAnswer> {}
 

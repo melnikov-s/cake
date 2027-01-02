@@ -29,18 +29,28 @@ public struct VoiceFollower: Sendable {
     case original
     /// Another voice is about as loud: only the allowed one, separated from it.
     case separated([Float])
-    /// A single short word of an allowed voice. Says nothing about the audio around it.
-    case word([Float])
     case nobody
   }
   private struct Block {
     let samples: [Float]
+    /// Silence, except for a short word that was allowed by itself.
+    var passed: [Float]
     /// How well the 1.6 seconds up to its end fit an allowed voice.
     let score: Float
     /// The part of it that contains speech.
     let speech: Float
     /// Separated from another voice, but the first match. One can be chance.
     var separated = false
+    /// It can hold the beginning of a short word.
+    var unfinished = false
+
+    init(samples: [Float], score: Float, speech: Float, separated: Bool = false) {
+      self.samples = samples
+      self.score = score
+      self.speech = speech
+      self.separated = separated
+      passed = [Float](repeating: 0, count: samples.count)
+    }
   }
 
   // Cosine similarities, chosen with 20 public voices in simulated rooms. A comparison with
@@ -61,6 +71,11 @@ public struct VoiceFollower: Sendable {
   /// An unclear block beside a confirmed one, and a single one between two.
   private static let edge: Float = 0.17
   private static let fill: Float = 0.10
+  /// A single short word, cut out and compared by itself. About one in forty of another person
+  /// reaches this, and three in four of an allowed voice.
+  private static let word: Float = 0.24
+  /// Kept on both sides of it, so that it has a beginning and an end (300 ms).
+  private static let wordMargin = 4_800
   /// Unsettled audio is recognized early while the voice talks.
   private static let show: Float = 0.25
 
@@ -178,8 +193,6 @@ public struct VoiceFollower: Sendable {
       doubtful = doubt
       trailing = true
       return output
-    case .word(let samples):
-      return release(before: .nobody) + samples
     case .separated(let samples):
       if !known, !held.contains(where: \.separated) {
         return hold(Block(samples: samples, score: 1, speech: block.speech, separated: true))
@@ -189,17 +202,43 @@ public struct VoiceFollower: Sendable {
       trailing = false
       return output + samples
     case .nobody:
-      let output = hold(Block(samples: block.samples, score: score, speech: block.speech))
+      var rejected = Block(samples: block.samples, score: score, speech: block.speech)
+      var found = ShortWord.Finding.none
+      if max(speechBefore, block.speech, next?.speech ?? 0) > 0 {
+        let end = recent.count - (next?.samples.count ?? 0)
+        found = ShortWord.find(
+          in: recent, around: (end - block.samples.count)..<end, ended: next == nil)
+      }
+      rejected.unfinished = found == .unfinished
+      var output = hold(rejected)
       following = false
       if known { absence += 1 }
+      if case .word(let range) = found, try await compare(Array(recent[range])) >= Self.word {
+        pass(range, before: next?.samples.count ?? 0)
+        // Nothing that comes later changes it, so nobody has to wait for that.
+        output += release(before: .nobody)
+      }
       return output
+    }
+  }
+
+  /// Marks a short word in the held blocks. `before` samples came after them.
+  private mutating func pass(_ range: Range<Int>, before later: Int) {
+    var end = recent.count - later
+    let wanted = (range.lowerBound - Self.wordMargin)..<(range.upperBound + Self.wordMargin)
+    for index in held.indices.reversed() {
+      let start = end - held[index].samples.count
+      for position in max(start, wanted.lowerBound)..<max(start, wanted.lowerBound, min(end, wanted.upperBound)) {
+        held[index].passed[position - start] = held[index].samples[position - start]
+      }
+      end = start
     }
   }
 
   private mutating func hold(_ block: Block) -> [Float] {
     var output: [Float] = []
     let hopeless = block.score < Self.edge || held.contains { $0.score < Self.edge }
-    if following || (hopeless && !held.contains(where: \.separated)) {
+    if following || (hopeless && !held.contains { $0.separated || $0.unfinished }) {
       output = release(before: .nobody)
       followedBeforeHeld = following
     } else if held.count == Self.patience {
@@ -232,6 +271,6 @@ public struct VoiceFollower: Sendable {
   }
 
   private static func silence(_ block: Block) -> [Float] {
-    [Float](repeating: 0, count: block.samples.count)
+    block.passed
   }
 }

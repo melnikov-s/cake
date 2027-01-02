@@ -187,7 +187,7 @@ describe("Capture dictation mute", () => {
     expect(overlay.open).not.toHaveBeenCalled();
     await overlay.emit(false);
     expect(overlay.store.awaitingMuteState).toBe(false);
-    expect(overlay.store.dictationStore.error).toMatch(/Select or record/);
+    expect(overlay.store.dictationStore.error).toMatch(/No voice is allowed yet/);
     expect(overlay.open).not.toHaveBeenCalled();
   });
 

@@ -20,6 +20,12 @@ private struct DetectionRequest: Decodable {
   let thresholds: SpeechThresholds?
 }
 
+/// One stream of sound in which only the allowed voices count.
+private struct FollowedStream {
+  var follower = VoiceFollower()
+  var detector = VadStreamState.initial()
+}
+
 @MainActor
 private final class Recognition {
   private let engine: AsrManager
@@ -31,8 +37,7 @@ private final class Recognition {
   private var references: VoiceReferences?
   private let speakerDirectory: URL
   private var speakerRoundId: String?
-  private var follower = VoiceFollower()
-  private var followerState = VadStreamState.initial()
+  private var followed = FollowedStream()
   private var decodedProvisional = false
   private var transcript = RollingTranscript()
   private var timeline = SpeechTimeline()
@@ -50,6 +55,9 @@ private final class Recognition {
   private var captureId: String?
   private var captureState = VadStreamState.initial()
   private var captureSpeech = false
+  /// The open microphone of voice mode, apart from the utterance that is cut from it.
+  private var captureFollowed = FollowedStream()
+  private var captureVerdicts = VoiceVerdicts()
   private let lookaheadSamples = 6_400
   /// Filtered speech without a word in it (800 ms) after which only that part is read again.
   private let unheardSamples = 12_800
@@ -71,12 +79,41 @@ private final class Recognition {
 
   func prepareVocabulary() async throws { try await boosting.prepare() }
 
+  /// Whether anybody speaks in this frame.
   func detect(_ line: String) async throws -> Bool {
+    try await detect(detectionRequest(line)).speech
+  }
+
+  /// Whether an allowed voice speaks, for every frame for which this is known by now.
+  func detectVoices(_ line: String) async throws -> [String: Any] {
+    guard let filter = speaker, let references else { throw ProtocolError.invalidRequest }
+    let request = try detectionRequest(line)
+    let (samples, speech) = try await detect(request)
+    captureVerdicts.append(count: samples.count, speech: speech)
+    let settled: [Float]
+    (settled, captureFollowed) = try await follow(
+      samples, in: captureFollowed, final: false,
+      continuation: (request.thresholds ?? .standard).continuation,
+      filter: filter, references: references)
+    captureVerdicts.settle(settled)
+    let before = captureVerdicts.others
+    let verdicts = captureVerdicts.take(provisional: captureFollowed.follower.provisional)
+    return [
+      "verdicts": verdicts, "others": captureVerdicts.others - before,
+      "undecided": captureVerdicts.undecided,
+    ]
+  }
+
+  private func detectionRequest(_ line: String) throws -> DetectionRequest {
     guard line.utf8.count <= 23_000 else { throw ProtocolError.invalidRequest }
     let request = try JSONDecoder().decode(DetectionRequest.self, from: Data(line.utf8))
     guard !request.captureId.isEmpty, request.captureId.utf8.count <= 400 else {
       throw ProtocolError.invalidRequest
     }
+    return request
+  }
+
+  private func detect(_ request: DetectionRequest) async throws -> (samples: [Float], speech: Bool) {
     let samples = try AudioRequest.decodeSamples(request.pcm)
     let thresholds = request.thresholds ?? .standard
     try thresholds.validate()
@@ -84,11 +121,13 @@ private final class Recognition {
       captureId = request.captureId
       captureState = .initial()
       captureSpeech = false
+      captureFollowed = FollowedStream()
+      captureVerdicts = VoiceVerdicts()
     }
     let result = try await detector.classify(samples, state: captureState)
     captureState = result.state
     captureSpeech = thresholds.isSpeech(result.probability, previouslySpeaking: captureSpeech)
-    return captureSpeech
+    return (samples, captureSpeech)
   }
 
   /// `keepsWords`: hearing nothing does not take back what was recognized before.
@@ -191,8 +230,7 @@ private final class Recognition {
     pendingSamples = []
     recognitionState = .initial()
     recognitionSpeech = false
-    follower = VoiceFollower()
-    followerState = .initial()
+    followed = FollowedStream()
     decodedProvisional = false
   }
 
@@ -233,33 +271,35 @@ private final class Recognition {
 
   /// Everything is measured on the original input, so silence costs no model but the detector.
   private func follow(
-    _ samples: [Float], final: Bool, filter: VoiceExtractor, references: VoiceReferences
-  ) async throws -> [Float] {
-    var follower = self.follower
+    _ samples: [Float], in stream: FollowedStream, final: Bool, continuation: Float,
+    filter: VoiceExtractor, references: VoiceReferences
+  ) async throws -> (settled: [Float], stream: FollowedStream) {
+    var (follower, detector) = (stream.follower, stream.detector)
     try follower.append(samples)
     let settled = try await follower.settle(
       final: final,
-      speech: { try await self.speech(in: $0) },
+      speech: { try await self.speech(in: $0, state: &detector, continuation: continuation) },
       compare: { try await filter.similarity($0, references: references) },
       separate: { try await filter.answer($0, references: references) })
-    self.follower = follower
-    return settled
+    return (settled, FollowedStream(follower: follower, detector: detector))
   }
 
-  private func speech(in block: [Float]) async throws -> Float {
+  private func speech(
+    in block: [Float], state: inout VadStreamState, continuation: Float
+  ) async throws -> Float {
     var speaking = 0
     for start in stride(from: 0, to: block.count, by: SpeechGate.frameSamples) {
       let frame = Array(block[start..<min(start + SpeechGate.frameSamples, block.count)])
-      let result = try await detector.classify(frame, state: followerState)
-      followerState = result.state
-      if result.probability >= settings.thresholds.continuation { speaking += frame.count }
+      let result = try await detector.classify(frame, state: state)
+      state = result.state
+      if result.probability >= continuation { speaking += frame.count }
     }
     return Float(speaking) / Float(block.count)
   }
 
   /// The speech in audio that isn't settled yet, without changing any stream state.
   private func provisionalSpeech() async throws -> [Float] {
-    guard let audio = follower.provisional else { return [] }
+    guard let audio = followed.follower.provisional else { return [] }
     var gate = self.gate
     var state = recognitionState
     var speaking = recognitionSpeech
@@ -324,7 +364,10 @@ private final class Recognition {
     var speakerPassedSpeech: Bool?
     if request.speakerRoundId != nil {
       guard let filter = speaker, let references else { throw ProtocolError.invalidRequest }
-      let settled = try await follow(samples, final: request.final, filter: filter, references: references)
+      let settled: [Float]
+      (settled, followed) = try await follow(
+        samples, in: followed, final: request.final, continuation: settings.thresholds.continuation,
+        filter: filter, references: references)
       speakerPassedSpeech = settled.contains { $0 != 0 }
       try await consumePCM(settled)
     } else {
@@ -412,6 +455,8 @@ struct CakeDictation {
           try reply(["pcm": try await recognition.decodeStream(StreamRequest.decode(line))])
         case "detectSpeech":
           try reply(["speech": try await recognition.detect(line)])
+        case "detectVoices":
+          try reply(await recognition.detectVoices(line))
         case "endRound":
           let request = try JSONDecoder().decode(EndRoundRequest.self, from: Data(line.utf8))
           try await recognition.endRound(request.speakerRoundId)

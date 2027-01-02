@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Client } from "../../../src/renderer/client/Client";
 import type { Microphone } from "../../../src/renderer/dictation/microphone";
-import { openSpeechCapture } from "../../../src/renderer/dictation/speech-capture";
+import {
+  openSpeechCapture,
+  speechDetector,
+  type SpeechCaptureEvents,
+} from "../../../src/renderer/dictation/speech-capture";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -24,6 +28,17 @@ function microphone() {
   return { device, stop, finish, push: (samples: Float32Array) => callback(samples) };
 }
 
+const thresholds = { start: 0.6, continuation: 0.4 };
+const everyone: Client["dictation"]["detectVoices"] = async () => {
+  throw new Error("Nobody asked for voices");
+};
+const listener = (detectSpeech: Client["dictation"]["detectSpeech"]) =>
+  speechDetector({ detectSpeech, detectVoices: everyone }, thresholds, null);
+const events = (
+  audio: SpeechCaptureEvents["audio"],
+  failed: (error: unknown) => void,
+): SpeechCaptureEvents => ({ audio, failed, others: () => {}, ended: () => {} });
+
 describe("native speech capture adapter", () => {
   it("serializes detector calls, preserves audio order and flushes a final partial frame", async () => {
     const mic = microphone();
@@ -37,12 +52,10 @@ describe("native speech capture adapter", () => {
     const error = vi.fn();
     const capture = await openSpeechCapture(
       mic.device,
-      detect,
-      audio,
-      error,
+      listener(detect),
+      events(audio, error),
       new AbortController().signal,
       "usb",
-      () => {},
     );
     mic.push(new Float32Array(4096).fill(0.1));
     mic.push(new Float32Array(4096).fill(0.2));
@@ -78,12 +91,10 @@ describe("native speech capture adapter", () => {
     const error = vi.fn();
     const capture = await openSpeechCapture(
       mic.device,
-      detect,
-      audio,
-      error,
+      listener(detect),
+      events(audio, error),
       new AbortController().signal,
       "",
-      () => {},
     );
     mic.push(new Float32Array(8192));
     await started.promise;
@@ -107,12 +118,10 @@ describe("native speech capture adapter", () => {
     const controller = new AbortController();
     const capture = await openSpeechCapture(
       mic.device,
-      detect,
-      audio,
-      error,
+      listener(detect),
+      events(audio, error),
       controller.signal,
       "",
-      () => {},
     );
     mic.push(new Float32Array(8192));
     controller.abort();
@@ -132,12 +141,10 @@ describe("native speech capture adapter", () => {
       error = vi.fn();
     const capture = await openSpeechCapture(
       mic.device,
-      detect,
-      audio,
-      error,
+      listener(detect),
+      events(audio, error),
       new AbortController().signal,
       "",
-      () => {},
     );
     mic.push(new Float32Array(33 * 4096));
     expect(error).toHaveBeenCalledExactlyOnceWith(
@@ -151,5 +158,46 @@ describe("native speech capture adapter", () => {
     await capture.finish();
     expect(audio).not.toHaveBeenCalled();
     expect(detect).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives frames in order once their voice is known, and the open ones when it finishes", async () => {
+    const mic = microphone();
+    const detectVoices = vi
+      .fn<Client["dictation"]["detectVoices"]>()
+      .mockResolvedValueOnce({ verdicts: [], others: 0, undecided: true })
+      .mockResolvedValueOnce({ verdicts: [true, false], others: 1, undecided: false })
+      .mockResolvedValueOnce({ verdicts: [], others: 0, undecided: true });
+    const detectSpeech = vi.fn<Client["dictation"]["detectSpeech"]>();
+    const heard: [number, boolean][] = [];
+    const others = vi.fn();
+    const capture = await openSpeechCapture(
+      mic.device,
+      speechDetector({ detectSpeech, detectVoices }, thresholds, ["me"]),
+      {
+        ...events((samples, speech) => void heard.push([samples[0]!, speech]), vi.fn()),
+        others,
+      },
+      new AbortController().signal,
+      "",
+    );
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    mic.push(new Float32Array(4096).fill(0.25));
+    await settle();
+    expect(heard).toEqual([]);
+    expect(capture).toMatchObject({ undecided: true, unheard: 4096 });
+    mic.push(new Float32Array(4096).fill(0.5));
+    await settle();
+    expect(heard).toEqual([
+      [0.25, true],
+      [0.5, false],
+    ]);
+    expect(others).toHaveBeenCalledExactlyOnceWith(4096);
+    expect(capture).toMatchObject({ undecided: false, unheard: 0 });
+    // Nothing comes any more that could tell whose voice it was. Recognition checks it again.
+    mic.push(new Float32Array(4096).fill(0.75));
+    await capture.finish();
+    expect(heard.at(-1)).toEqual([0.75, true]);
+    expect(detectSpeech).not.toHaveBeenCalled();
+    expect(detectVoices.mock.calls[0]![0]).toMatchObject({ thresholds, voiceIds: ["me"] });
   });
 });

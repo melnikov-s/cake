@@ -10,12 +10,19 @@ import {
   Semaphore,
   Stream,
 } from "effect";
-import type { DictationState } from "../../contracts/dictation/dictation-data";
+import type {
+  DictationState,
+  SpeechRecognitionSettings,
+} from "../../contracts/dictation/dictation-data";
 import {
   RecordedDictationError,
   type RecordedDictationAvailability,
 } from "../../contracts/dictation/recorded-dictation";
 import { Dictation, type SpeechEngine } from "./Dictation";
+import {
+  defaultSpeechInputPreferences,
+  speechRecognitionSettings,
+} from "../../utils/speech-input-settings";
 import { ParakeetWorker } from "./local-parakeet";
 
 /**
@@ -30,16 +37,25 @@ export type SpeechProcess = Pick<
   ParakeetWorker,
   | "prepare"
   | "prepareVocabulary"
-  | "transcribeOpus"
   | "decode"
   | "detectSpeech"
+  | "detectVoices"
+  | "prepareSpeaker"
   | "transcribe"
   | "close"
 >;
 
+/** The samples of the voices that the user allows, or null for everyone. */
+export type AllowedVoices = readonly (readonly number[])[] | null;
+
 interface OpenEngine {
   readonly process: SpeechProcess;
   readonly vocabulary: SpeechEngine["vocabulary"];
+  /**
+   * Prepares the process for the voices that the user allows now. Returns their samples, the same
+   * array until something changes, or null for everyone. Fails rather than listening to everyone.
+   */
+  readonly allowedVoices: () => Effect.Effect<AllowedVoices, RecordedDictationError>;
 }
 
 const unavailable = {
@@ -83,6 +99,9 @@ export class PageSpeechEngine extends Context.Service<
     /** Whoever watches may speak soon, so the model loads and stays loaded meanwhile. */
     readonly observeAvailability: () => Stream.Stream<RecordedDictationAvailability>;
     readonly ready: () => boolean;
+    /** How the desktop app is set to recognize speech. */
+    readonly recognition: () => SpeechRecognitionSettings;
+    readonly setRecognition: (settings: SpeechRecognitionSettings) => void;
     /** What the process recognizes now. It keeps one utterance; another one makes it forget. */
     readonly owner: () => FedSpeech | undefined;
     readonly setOwner: (owner: FedSpeech | undefined) => void;
@@ -106,10 +125,17 @@ export const makePageSpeechEngineLive = (
       const dictation = Option.getOrUndefined(yield* Effect.serviceOption(Dictation));
       const scope = yield* Scope.Scope;
       const lock = yield* Semaphore.make(1);
-      let worker: { readonly process: SpeechProcess; readonly modelPath: string } | undefined;
+      let worker:
+        | {
+            readonly process: SpeechProcess;
+            readonly modelPath: string;
+            voices?: readonly (readonly number[])[];
+          }
+        | undefined;
       let ready = false;
       let owner: FedSpeech | undefined;
       let usedAt = 0;
+      let recognition = speechRecognitionSettings(defaultSpeechInputPreferences);
       /** Pages that may start to listen. */
       let watching = 0;
       /** Loading ahead failed. The next use tries again and tells the person. */
@@ -131,6 +157,30 @@ export const makePageSpeechEngineLive = (
           });
         const engine = yield* dictation.engine().pipe(Effect.mapError(engineError));
         const { vocabulary } = engine;
+        const allowedVoices = Effect.fn("PageSpeechEngine.allowedVoices")(function* () {
+          const voices = yield* dictation.allowedVoices().pipe(
+            Effect.mapError(
+              ({ message }) =>
+                new RecordedDictationError({
+                  code: "unavailable",
+                  message: `Cake on your Mac can't check whose voice it hears. ${message}`,
+                }),
+            ),
+          );
+          const current = worker;
+          if (voices && current && current.voices !== voices) {
+            yield* Effect.tryPromise({
+              try: () => current.process.prepareSpeaker(voices),
+              catch: () =>
+                new RecordedDictationError({
+                  code: "engine",
+                  message: "Cake on your Mac could not prepare the check of allowed voices.",
+                }),
+            });
+            current.voices = voices;
+          }
+          return voices;
+        });
         if (worker && worker.modelPath !== engine.modelPath) close();
         if (worker) {
           // It may have died while it was idle.
@@ -140,7 +190,7 @@ export const makePageSpeechEngineLive = (
               () => false,
             ),
           );
-          if (alive) return { process: worker.process, vocabulary };
+          if (alive) return { process: worker.process, vocabulary, allowedVoices };
           close();
         }
         const startedAt = yield* Clock.currentTimeMillis;
@@ -169,7 +219,7 @@ export const makePageSpeechEngineLive = (
         yield* Effect.logInfo("Phone dictation engine ready", {
           loadMs: (yield* Clock.currentTimeMillis) - startedAt,
         });
-        return { process, vocabulary };
+        return { process, vocabulary, allowedVoices };
       });
 
       const touch = Effect.map(Clock.currentTimeMillis, (now) => void (usedAt = now));
@@ -231,6 +281,8 @@ export const makePageSpeechEngineLive = (
               )
             : Stream.succeed<RecordedDictationAvailability>({ problem: unavailable.noEngine }),
         ready: () => ready,
+        recognition: () => recognition,
+        setRecognition: (next) => void (recognition = next),
         owner: () => owner,
         setOwner: (next) => void (owner = next),
         use: (run) =>

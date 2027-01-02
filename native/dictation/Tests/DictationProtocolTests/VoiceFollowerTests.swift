@@ -152,3 +152,98 @@ func voiceFollowerTests() async throws {
   do { try follower.append([Float](repeating: 0, count: 160_001)) } catch { rejected = true }
   try check(rejected, "Input stays bounded")
 }
+
+/// A word of an allowed voice, too short for 1.6 seconds around it to prove whose it is.
+@MainActor
+func shortWordTests() async throws {
+  let block = VoiceFollower.block
+  /// Words of `length` samples from `start` on, over a quiet room.
+  func heard(
+    _ words: [(start: Int, length: Int)], of total: Int = 5 * 12_800, score: Float = 0.25,
+    room: Float = 0.001, chunk: Int = 12_800
+  ) async throws -> (kept: [Bool], waited: Int) {
+    let audio = (0..<total).map { at in
+      words.contains { ($0.start..<($0.start + $0.length)).contains(at) } ? Float(0.1) : room
+    }
+    var follower = VoiceFollower()
+    var output: [Float] = []
+    var waited = 0
+    for start in stride(from: 0, through: total, by: chunk) {
+      let end = min(start + chunk, total)
+      try follower.append(Array(audio[start..<end]))
+      output += try await follower.settle(
+        final: end == total && start + chunk >= total,
+        speech: { Float($0.count { $0 > 0.05 }) / Float($0.count) },
+        // Around the word is too much quiet. By itself it fits.
+        compare: { $0.count { $0 > 0.05 } * 10 > $0.count * 9 ? score : 0.1 },
+        separate: { _ in .nobody })
+      if waited == 0, output.contains(where: { $0 == 0.1 }) { waited = end }
+      if end == total { break }
+    }
+    try check(output.count == total, "Audio keeps its length and position")
+    return (words.map { output[$0.start..<($0.start + $0.length)].allSatisfy { $0 == 0.1 } }, waited)
+  }
+
+  let yes = try await heard([(block + 3_000, 5_600)])
+  try check(yes.kept == [true], "A short word that fits is kept")
+  try check(yes.waited <= 3 * block, "Nobody waits longer for it than for a sentence")
+  let across = try await heard([(2 * block - 2_500, 6_400)])
+  try check(across.kept == [true], "Also if it lies on a border between two comparisons")
+  let late = try await heard([(2 * block - 1_000, 9_600)])
+  try check(late.kept == [true], "Also if the quiet after it comes late")
+  let last = try await heard([(3 * block - 6_000, 6_000)], of: 3 * block)
+  try check(last.kept == [true], "Also if the microphone closes right after it")
+  let first = try await heard([(0, 5_600)])
+  try check(first.kept == [true], "Also as the first sound of a microphone")
+  let noisy = try await heard([(block + 3_000, 5_600)], room: 0.012)
+  try check(noisy.kept == [true], "Also in a room that is not silent")
+
+  let stranger = try await heard([(block + 3_000, 5_600)], score: 0.23)
+  try check(stranger.kept == [false], "Another voice stays out")
+  let loud = try await heard([(block + 3_000, 5_600)], room: 0.04)
+  try check(loud.kept == [false], "A word that other sound nearly covers gets no allowance")
+  let drawnOut = try await heard([(block + 3_000, 16_000)])
+  try check(drawnOut.kept == [true], "A word of a second is still a short word")
+  let long = try await heard([(block + 3_000, 22_400)])
+  try check(long.kept == [false], "A longer stretch has to fit as well as ever")
+  let sentence = try await heard([(block, 5_600), (block + 9_000, 5_600), (block + 18_000, 5_600)])
+  try check(sentence.kept == [false, false, false], "Words of a sentence are not short words")
+  let click = try await heard([(block + 3_000, 1_000)])
+  try check(click.kept == [false], "A click is no word")
+  let twice = try await heard([(block + 3_000, 5_600), (3 * block + 3_000, 5_600)])
+  try check(twice.kept == [true, true], "Two answers with a pause between them are kept")
+
+  for chunk in [1_600, 5_000, 32_000] {
+    let split = try await heard([(2 * block - 2_500, 6_400)], chunk: chunk)
+    try check(split.kept == [true], "Requests of \(chunk) samples keep the same word")
+  }
+}
+
+/// Whose voice it is stays open for a while, but silence and the order of the frames do not.
+func voiceVerdictTests() throws {
+  let frame = 4_096
+  let voice = [Float](repeating: 0.1, count: frame)
+  let nobody = [Float](repeating: 0, count: frame)
+  var verdicts = VoiceVerdicts()
+  func hear(_ speech: Bool, settled: [Float] = [], provisional: [Float]? = nil) -> [Bool] {
+    verdicts.append(count: frame, speech: speech)
+    verdicts.settle(settled)
+    return verdicts.take(provisional: provisional)
+  }
+
+  try check(hear(false) == [false], "Quiet waits for no voice")
+  try check(hear(true) == [] && verdicts.undecided, "Speech waits until its voice is known")
+  try check(hear(false) == [], "What follows speech waits with it")
+  try check(
+    hear(true, settled: nobody + voice + voice) == [true, false] && verdicts.undecided,
+    "An allowed voice is speech, and the quiet after it is quiet")
+  try check(hear(false, settled: nobody) == [false, false], "Somebody else counts as quiet")
+  try check(!verdicts.undecided && verdicts.others == 1, "Nothing is open any more")
+
+  try check(hear(true, settled: nobody) == [], "Speech waits again")
+  try check(hear(true, provisional: voice + voice) == [true, true], "A voice that fits now is enough")
+  try check(
+    hear(true, settled: nobody + nobody, provisional: nobody) == [],
+    "Unsettled audio of somebody else proves nothing yet")
+  try check(hear(false, settled: nobody + nobody) == [false, false], "Once settled, it does")
+}

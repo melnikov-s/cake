@@ -155,6 +155,11 @@ function fixture(
         release,
         transcribeWords: async (input, settings) => ({ text: await transcribe(input, settings) }),
         detectSpeech: options.detectSpeech ?? detectFixtureSpeech,
+        detectVoices: async (audio) => ({
+          verdicts: [await detectFixtureSpeech(audio)],
+          others: 0,
+          undecided: false,
+        }),
       },
       speechOutput: {
         synthesize,
@@ -1513,7 +1518,6 @@ describe("Project Session voice mode", () => {
       },
     });
     f.root.speechInputSettingsStore.setDictationSendPhrase("Private dictation command");
-    f.root.speechInputSettingsStore.setDictationVoiceIds(["00000000-0000-4000-8000-000000000777"]);
     await f.enter();
     await f.say();
     const timestamp = Date.now();
@@ -2132,16 +2136,20 @@ describe("Project Session voice mode", () => {
       screen.queryByText("Listening", { selector: '[data-slot="dictation-indicator"]' }),
     ).toBeNull();
     const opens = vi.mocked(f.microphone.open).mock.calls.length;
+    // Allowed voices apply to both, so voice mode starts to listen again.
     act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
+    await waitFor(() => expect(f.microphone.open).toHaveBeenCalledTimes(opens + 1));
     await f.frames(0.1, 8);
     expect((input as HTMLTextAreaElement).value).toBe("Recognized speech");
-    expect(f.transcribe.mock.lastCall?.[0]).not.toHaveProperty("speakerRoundId");
-    expect(f.microphone.open).toHaveBeenCalledTimes(opens);
+    expect(f.transcribe.mock.lastCall?.[0]).toMatchObject({
+      voiceIds: ["me"],
+      speakerRoundId: expect.any(String),
+    });
     await f.user.click(screen.getByRole("button", { name: "Exit voice mode" }));
     await f.user.click(input);
     await waitFor(() => expect(f.root.dictationStore.phase).toBe("listening"));
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(f.microphone.open).toHaveBeenCalledTimes(opens + 1);
+    expect(f.microphone.open).toHaveBeenCalledTimes(opens + 2);
     expect(f.prompt).not.toHaveBeenCalled();
     expect(f.release).not.toHaveBeenCalled();
     await f.user.click(toggle);

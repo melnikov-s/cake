@@ -58,6 +58,7 @@ async function listenTo(model: Conversation) {
           discardPending: async () => {},
           unheard: 0,
           takeUnheard: () => [],
+          undecided: false,
         }),
       },
       playback: {

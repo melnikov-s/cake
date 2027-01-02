@@ -16,11 +16,13 @@ import {
   type DictationAudio,
   type DictationState,
   type SpeechDetectionAudio,
+  type VoiceDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
 import { Dictation } from "./Dictation";
 import {
   voiceProfiles,
   publicVoices,
+  voiceSamples,
   type VoiceProfile,
   type VoiceProfileEncryption,
 } from "./voice-profiles";
@@ -56,7 +58,8 @@ const validRecording = (base64: string) => {
 const selectionError = () =>
   new DictationError({
     code: "speaker-preparation-failed",
-    message: "Record or select voices in Voice & Dictation settings, then retry dictation.",
+    message:
+      "Record or select voices in Settings → Voice & Dictation → Allowed voices, then retry.",
   });
 
 const missingModel = () =>
@@ -86,6 +89,8 @@ export const makeDictationLive = (
       const managedModelPath = join(root, "model");
       const profiles = voiceProfiles(root, encryption);
       let preparedIds: readonly string[] = [];
+      let voicesRevision = 0;
+      let allowed: { revision: number; samples: readonly (readonly number[])[] | null } | undefined;
       const matchesSelection = (ids: readonly string[]) =>
         ids.length > 0 &&
         ids.length === preparedIds.length &&
@@ -282,6 +287,8 @@ export const makeDictationLive = (
         personalChanged = false,
       ) {
         yield* native(() => profiles.save(voices, selection));
+        voicesRevision += 1;
+        yield* patch({ voicesRevision });
         // The helper retains the actual embeddings. Drop it on replacement or deletion.
         if (
           (changedId && preparedIds.includes(changedId)) ||
@@ -340,7 +347,39 @@ export const makeDictationLive = (
           }),
         );
       });
+      const detect = <Verdict>(
+        ask: (active: ParakeetWorker) => Promise<Verdict>,
+        voiceIds?: readonly string[],
+      ) =>
+        guarded(
+          Effect.gen(function* () {
+            const active = worker;
+            if (!active)
+              return yield* new DictationError({
+                code: "engine-not-ready",
+                message: "The speech detector is not ready. Enable dictation again to retry.",
+              });
+            if (voiceIds && !matchesSelection(voiceIds)) return yield* selectionError();
+            return yield* native((signal) => {
+              const cancel = () => active.close();
+              signal.addEventListener("abort", cancel, { once: true });
+              return ask(active).finally(() => signal.removeEventListener("abort", cancel));
+            });
+          }),
+        );
+      const allowedVoices = Effect.fn("Dictation.allowedVoices")(function* () {
+        if (allowed?.revision === voicesRevision) return allowed.samples;
+        const revision = voicesRevision;
+        const { voices, selection } = yield* native(profiles.load);
+        // An older library never said whom it allows. Recordings in it mean not everyone.
+        const ids = selection === undefined ? (voices.length ? [] : null) : selection;
+        const samples = ids && voiceSamples(voices, ids);
+        if (samples === undefined) return yield* selectionError();
+        allowed = { revision, samples };
+        return samples;
+      });
       return Dictation.of({
+        allowedVoices,
         listVocabulary: Effect.fn("Dictation.listVocabulary")(function* (input) {
           if (!vocabulary)
             return yield* new DictationError({
@@ -556,17 +595,8 @@ export const makeDictationLive = (
             Effect.gen(function* () {
               if (!voiceIds.length) return yield* selectionError();
               const { voices } = yield* native(profiles.load);
-              // "me" is a group, including after deletion of the original recording.
-              // Native VoiceReferences compares each embedding independently (OR).
-              const selected = new Set<VoiceProfile>();
-              for (const id of voiceIds) {
-                const matches = voices.filter((voice) =>
-                  id === "me" ? isPersonalVoice(voice) : voice.id === id,
-                );
-                if (!matches.length) return yield* selectionError();
-                for (const voice of matches) selected.add(voice);
-              }
-              const embeddings = Array.from(selected, (voice) => voice.embedding);
+              const embeddings = voiceSamples(voices, voiceIds);
+              if (!embeddings) return yield* selectionError();
               const active = worker;
               if (!active)
                 return yield* new DictationError({
@@ -599,23 +629,10 @@ export const makeDictationLive = (
           yield* lock.withPermits(1)(refresh());
         }),
         detectSpeech: Effect.fn("Dictation.detectSpeech")(function* (audio: SpeechDetectionAudio) {
-          return yield* guarded(
-            Effect.gen(function* () {
-              const active = worker;
-              if (!active)
-                return yield* new DictationError({
-                  code: "engine-not-ready",
-                  message: "The speech detector is not ready. Enable dictation again to retry.",
-                });
-              return yield* native((signal) => {
-                const cancel = () => active.close();
-                signal.addEventListener("abort", cancel, { once: true });
-                return active
-                  .detectSpeech(audio)
-                  .finally(() => signal.removeEventListener("abort", cancel));
-              });
-            }),
-          );
+          return yield* detect((active) => active.detectSpeech(audio));
+        }),
+        detectVoices: Effect.fn("Dictation.detectVoices")(function* (audio: VoiceDetectionAudio) {
+          return yield* detect((active) => active.detectVoices(audio), audio.voiceIds);
         }),
         endRound: Effect.fn("Dictation.endRound")(function* (id: string) {
           yield* guarded(

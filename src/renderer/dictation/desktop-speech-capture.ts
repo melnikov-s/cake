@@ -1,4 +1,4 @@
-import type { DictationStore } from "../stores/DictationStore";
+import { sameVoices, type DictationStore } from "../stores/DictationStore";
 import { encodePcm } from "./microphone";
 import type { CapturedTake, SpeechCapture, SpeechCaptureSource } from "./speech-capture-source";
 
@@ -58,6 +58,12 @@ export const desktopSpeechCapture = (
         let sent = 0;
         /** How much sound the words cover, so that reading it again never shows fewer of them. */
         let covered = 0;
+        const rewind = () => {
+          id = crypto.randomUUID();
+          sent = 0;
+          endRound();
+          recognition = undefined;
+        };
         return {
           async open(events, opened) {
             const session = await speech.microphone
@@ -88,6 +94,8 @@ export const desktopSpeechCapture = (
           due: (closed) => closed || samples - sent >= BATCH_SAMPLES,
           async read(closed) {
             if (!samples) return { final: true };
+            // Words of somebody who is not allowed any more must not stay, as in voice mode.
+            if (!sameVoices(recognition?.voiceIds ?? null, dictation().allowedVoices)) rewind();
             if (!recognition) return { final: false };
             const utteranceId = id;
             const pcm = cut(chunks, sent, Math.min(MAXIMUM_BATCH_SAMPLES, samples - sent));
@@ -103,12 +111,7 @@ export const desktopSpeechCapture = (
             covered = sent;
             return { transcript, final };
           },
-          rewind() {
-            id = crypto.randomUUID();
-            sent = 0;
-            endRound();
-            recognition = undefined;
-          },
+          rewind,
           release() {
             chunks.length = 0;
           },

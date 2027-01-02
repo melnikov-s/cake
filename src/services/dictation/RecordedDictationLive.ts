@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { Clock, Deferred, Effect, Layer, Option, Schedule, Scope } from "effect";
-import type { TimedTranscript } from "../../contracts/dictation/dictation-data";
+import type {
+  SpeechRecognitionSettings,
+  TimedTranscript,
+} from "../../contracts/dictation/dictation-data";
 import { framePackets, unframePackets } from "../../contracts/dictation/opus-packets";
 import {
   MAX_APPENDED_PACKETS,
@@ -10,7 +13,7 @@ import {
   type AppendRecording,
 } from "../../contracts/dictation/recorded-dictation";
 import type { SpeechEngine } from "./Dictation";
-import { engineError, PageSpeechEngine } from "./PageSpeechEngine";
+import { engineError, PageSpeechEngine, type AllowedVoices } from "./PageSpeechEngine";
 import { RecordedDictation } from "./RecordedDictation";
 
 /** A page that lost its connection keeps its audio, so forgetting a recording here loses nothing. */
@@ -38,6 +41,8 @@ interface Progress {
   readonly recording: Recording;
   readonly utteranceId: string;
   readonly vocabulary: SpeechEngine["vocabulary"];
+  readonly settings: SpeechRecognitionSettings;
+  readonly voices: AllowedVoices;
   fed: number;
 }
 
@@ -75,10 +80,19 @@ export const RecordedDictationLive = Layer.effect(
           // While somebody talks, a second recording waits instead of making both start over.
           if (!complete && engine.owner() && progressNow()?.recording !== recording)
             return { text: "" };
-          const { process, vocabulary } = yield* open();
+          const { process, vocabulary, allowedVoices } = yield* open();
+          const voices = yield* allowedVoices();
           let progress = progressNow();
-          if (progress?.recording !== recording) {
-            progress = { recording, utteranceId: randomUUID(), vocabulary, fed: 0 };
+          if (progress?.recording !== recording || progress.voices !== voices) {
+            const settings = engine.recognition();
+            progress = {
+              recording,
+              utteranceId: randomUUID(),
+              vocabulary,
+              settings,
+              voices,
+              fed: 0,
+            };
             setProgress(progress);
           }
           let heard: TimedTranscript = { text: "" };
@@ -90,14 +104,16 @@ export const RecordedDictationLive = Layer.effect(
             );
             final = complete && progress.fed + batch.length === recording.packets.length;
             if (!batch.length && !final) break;
-            const { utteranceId, vocabulary: words } = progress;
+            const { utteranceId, vocabulary: words, settings } = progress;
             heard = yield* Effect.tryPromise({
               try: () =>
-                process.transcribeOpus(
+                process.transcribe(
                   {
                     utteranceId,
                     opus: Buffer.from(framePackets(batch)).toString("base64"),
                     final,
+                    settings,
+                    ...(voices && { speakerRoundId: utteranceId }),
                   },
                   words,
                   // Every answer replaces the last one, so only the last one needs them.
@@ -110,7 +126,8 @@ export const RecordedDictationLive = Layer.effect(
           if (final || recordings.get(recording.id) !== recording) setProgress(undefined);
           // Forgotten on the way: part of the text must not pass for all of it.
           if (complete && !final) return yield* incomplete();
-          return heard;
+          const { text, words } = heard;
+          return { text, ...(words && { words }) };
         }),
       );
 

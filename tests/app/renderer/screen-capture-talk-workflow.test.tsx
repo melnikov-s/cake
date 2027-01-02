@@ -365,6 +365,34 @@ describe("Talking while drawing on a screenshot", () => {
     expect(sent(fixture)).toContain("This [1] must go.");
   });
 
+  it("drops the words of people who are no longer allowed while it records", async () => {
+    const talk = spokenCapture([
+      [...spoken("Peter is here.", 500), ...spoken("Move this.", 3_000)],
+    ]);
+    const { dictation } = talk.speech;
+    dictation.transcribeWords.mockImplementation(async (audio) => {
+      const heard = await talk.recognize(audio);
+      if (!audio.voiceIds) return heard;
+      const words = heard.words!.filter(({ startMs }) => startMs >= 3_000);
+      return { text: words.map(({ text }) => text).join(" "), words };
+    });
+    const prepareSpeaker = vi.fn(async () => ({ reused: false }));
+    using fixture = renderCapture(undefined, false, {
+      ...talk.speech,
+      dictation: { ...dictation, prepareSpeaker },
+    });
+    await open(fixture);
+    await record(fixture);
+    await talk.wait(2_500);
+    expect(prepareSpeaker).not.toHaveBeenCalled();
+    act(() => fixture.overlayStore.dictationStore.props.preferences.setDictationVoiceIds(["me"]));
+    await talk.wait(2_500);
+    await fixture.user.click(button("Stop"));
+    await reviewed();
+    expect(lines()).toEqual(["0:03Move this."]);
+    expect(prepareSpeaker).toHaveBeenCalledOnce();
+  });
+
   it("still sends the marks and the words when the engine gives no word times", async () => {
     const talk = spokenCapture([[]]);
     talk.transcribeWords.mockResolvedValue({ text: "Move this down." });

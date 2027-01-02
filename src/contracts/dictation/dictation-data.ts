@@ -27,6 +27,8 @@ export const DictationState = Schema.Struct({
   captureOwner: Schema.optional(Schema.String),
   /** Increments on every claim, so a window can ignore claims older than its own. */
   captureClaim: Schema.Int,
+  /** Increments when the voice library or the allowed voices change, in whatever window. */
+  voicesRevision: Schema.optionalKey(Schema.Int),
 });
 export interface DictationState extends Schema.Schema.Type<typeof DictationState> {}
 
@@ -107,8 +109,6 @@ export const DictationAudio = Schema.Struct({
   speakerRoundId: Schema.optionalKey(SpeakerRoundId),
   voiceIds: Schema.optionalKey(DictationVoiceIds),
   settings: Schema.optionalKey(SpeechRecognitionSettings),
-  /** Also return `evidence`. */
-  evidence: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (audio) => (audio.speakerRoundId === undefined) === (audio.voiceIds === undefined),
@@ -149,6 +149,23 @@ export const SpeechDetectionAudio = Schema.Struct({
   thresholds: Schema.optionalKey(SpeechDetectionThresholds),
 });
 export interface SpeechDetectionAudio extends Schema.Schema.Type<typeof SpeechDetectionAudio> {}
+
+/** The same frame, when only the speech of these voices counts. */
+export const VoiceDetectionAudio = Schema.Struct({
+  ...SpeechDetectionAudio.fields,
+  voiceIds: DictationVoiceIds,
+});
+export interface VoiceDetectionAudio extends Schema.Schema.Type<typeof VoiceDetectionAudio> {}
+/** Whose voice it is takes a moment, so a frame with speech gets its verdict with a later one. */
+export const VoiceDetection = Schema.Struct({
+  /** One verdict for each frame that is decided now, in the order in which they came. */
+  verdicts: Schema.Array(Schema.Boolean),
+  /** How many of them had only speech of somebody else. */
+  others: Schema.Int,
+  /** Speech has been heard, and nobody knows yet whose. */
+  undecided: Schema.Boolean,
+});
+export interface VoiceDetection extends Schema.Schema.Type<typeof VoiceDetection> {}
 
 /** Stable recovery categories, never inferred from native stderr or user-facing messages. */
 export const DictationErrorCode = Schema.Literals([
@@ -215,5 +232,7 @@ export const DictationTrace = Schema.Struct({
   speechMs: Schema.optionalKey(Schema.Finite),
   peak: Schema.optionalKey(Schema.Finite),
   recognized: Schema.optionalKey(Schema.Boolean),
+  /** Speech of people who are not allowed. */
+  otherVoicesMs: Schema.optionalKey(Schema.Finite),
 });
 export interface DictationTrace extends Schema.Schema.Type<typeof DictationTrace> {}

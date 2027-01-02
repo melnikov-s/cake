@@ -38,6 +38,7 @@ const native = vi.hoisted(() => ({
   ),
   endRound: vi.fn(async () => undefined),
   detectSpeech: vi.fn(async () => true),
+  detectVoices: vi.fn(async () => ({ verdicts: [true], others: 0, undecided: false })),
   constructed: vi.fn(),
   close: vi.fn(),
   install: vi.fn<
@@ -110,6 +111,7 @@ vi.mock("../../../src/services/dictation/local-parakeet", () => ({
     transcribe = native.transcribe;
     endRound = native.endRound;
     detectSpeech = native.detectSpeech;
+    detectVoices = native.detectVoices;
     close = native.close;
   },
 }));
@@ -172,6 +174,57 @@ it.effect("never falls back to Everyone on empty or missing selections", () =>
     const audio = { utteranceId: "a", pcm: "", final: false };
     expect(Schema.is(DictationAudio)({ ...audio, speakerRoundId: "r" })).toBe(false);
     expect(Schema.is(DictationAudio)({ ...audio, ...selection })).toBe(false);
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("tells voice mode whom to hear, and never everyone by mistake", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    const library = (selection?: readonly string[] | null) =>
+      JSON.stringify({ version: 2, voices: [me, other], selection });
+    const refused = Effect.map(Effect.flip(service.allowedVoices()), ({ code }) => code);
+    // Recordings of an older version, without a choice.
+    expect(yield* refused).toBe("speaker-preparation-failed");
+    for (const unusable of [library([]), library(["missing"]), "damaged"]) {
+      stored = unusable;
+      yield* refused;
+    }
+    stored = library(["me"]);
+    const allowed = yield* service.allowedVoices();
+    expect(allowed).toEqual([me.embedding]);
+    // The same list until it changes, so that nobody prepares it twice.
+    expect(yield* service.allowedVoices()).toBe(allowed);
+
+    const before = (yield* state(service)).voicesRevision ?? 0;
+    yield* dictationHandlers["dictation.selectVoices"]({ selection: [other.id] });
+    expect((yield* state(service)).voicesRevision).toBe(before + 1);
+    expect(yield* service.allowedVoices()).toEqual([other.embedding]);
+    yield* dictationHandlers["dictation.selectVoices"]({ selection: null });
+    expect(yield* service.allowedVoices()).toBeNull();
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("finds speech of the prepared voices only", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    const audio = { captureId: "capture", pcm: "AAAAAA==", ...selection };
+    yield* service.prepare();
+    expect((yield* Effect.flip(service.detectVoices(audio))).code).toBe(
+      "speaker-preparation-failed",
+    );
+    expect(native.detectVoices).not.toHaveBeenCalled();
+    yield* service.prepare();
+    yield* service.prepareSpeaker(["me"]);
+    expect(yield* service.detectVoices(audio)).toEqual({
+      verdicts: [true],
+      others: 0,
+      undecided: false,
+    });
+    // A new recording of this voice ends the permission.
+    yield* dictationHandlers["dictation.enrollVoice"](registration);
+    yield* service.prepare();
+    yield* Effect.flip(service.detectVoices(audio));
+    expect(native.detectVoices).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(live())),
 );
 
@@ -557,10 +610,12 @@ it.effect("concurrent prepare calls acquire one bundled worker and wait for warm
     expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello", words });
     expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, [], true);
     const evidence = { confidence: 0.2, speech: 0.01 };
-    const doubted = { ...configuredAudio, evidence: true };
     native.transcribe.mockResolvedValueOnce({ text: "hello", words, evidence });
-    expect(yield* service.transcribeWords(doubted)).toEqual({ text: "hello", words, evidence });
-    expect(native.transcribe).toHaveBeenLastCalledWith(doubted, [], true);
+    expect(yield* service.transcribeWords(configuredAudio)).toEqual({
+      text: "hello",
+      words,
+      evidence,
+    });
     // An engine that can't time words still gives the text.
     expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello" });
     yield* service.release();

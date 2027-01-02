@@ -1491,6 +1491,8 @@ export class RootStore extends Store<{
       recognition: this.client.dictation,
       microphone: this.props.microphone ?? microphone,
       deviceId: () => this.dictationStore.deviceId,
+      prepare: (signal) => this.dictationStore.prepareRecognition(signal),
+      allowedVoices: () => this.dictationStore.allowedVoices,
     });
   }
 

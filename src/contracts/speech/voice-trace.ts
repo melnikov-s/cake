@@ -107,6 +107,8 @@ export const VoiceTraceEvent = Schema.Union([
     /** How much was taken for speech, and the loudest sample. */
     speechMs: Schema.Finite,
     peak: Schema.Finite,
+    /** Speech that did not count, because the user did not allow the voice. */
+    otherVoicesMs: Schema.optionalKey(Schema.Finite),
   }),
   Schema.Struct({
     ...context,

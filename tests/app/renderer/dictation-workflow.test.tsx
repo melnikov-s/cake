@@ -243,6 +243,11 @@ function renderDictation(
         setMuted,
         transcribe,
         detectSpeech: detectFixtureSpeech,
+        detectVoices: async (audio) => ({
+          verdicts: [await detectFixtureSpeech(audio)],
+          others: 0,
+          undecided: false,
+        }),
         ...options.client?.dictation,
       },
       workspaces: { postProcessDictation: async (text) => text, ...options.client?.workspaces },
@@ -2417,7 +2422,7 @@ describe("Dictation writing-field workflow", () => {
       expect(f.root.speechInputSettingsStore.values.dictationVoiceIds).toEqual([]);
       expect(f.audio.getUserMedia).not.toHaveBeenCalled();
       expect(f.prepareSpeaker).not.toHaveBeenCalled();
-      expect(f.root.dictationStore.error).toMatch(/Select or record/);
+      expect(f.root.dictationStore.error).toMatch(/No voice is allowed yet/);
     });
 
     it("muting during a joined speaker warmup prevents capture even when it completes", async () => {
@@ -4089,7 +4094,9 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(message());
     expect(f.audio.getUserMedia).not.toHaveBeenCalled();
     await act(async () => loading.reject(new Error("Encrypted storage unavailable")));
-    expect(screen.getByText(/Dictation paused. Encrypted storage unavailable/)).toBeDefined();
+    expect(
+      screen.getByText(/Dictation and voice mode are paused. Encrypted storage unavailable/),
+    ).toBeDefined();
     expect(screen.queryByText("No saved voice samples.")).toBeNull();
     expect(f.audio.getUserMedia).not.toHaveBeenCalled();
     await f.user.click(
@@ -4302,6 +4309,112 @@ describe("Dictation writing-field workflow", () => {
       expect(audio.speakerRoundId).toBeTruthy();
       expect(audio.voiceIds).toEqual(voiceIds);
     }
+  });
+
+  /** The user speaks at 0.1 and somebody else at 0.5. Nobody knows a voice before two frames passed. */
+  const voicesFixture = (): Client["dictation"]["detectVoices"] => {
+    const waiting: number[] = [];
+    return async ({ pcm }) => {
+      const loudness = Buffer.from(pcm, "base64").readFloatLE(0);
+      waiting.push(loudness);
+      const verdicts: boolean[] = [];
+      let others = 0;
+      while (waiting.length && (!waiting[0] || waiting.length > 2)) {
+        const sound = waiting.shift()!;
+        if (sound > 0.3) others++;
+        verdicts.push(sound > 0 && sound <= 0.3);
+      }
+      return { verdicts, others, undecided: waiting.length > 0 };
+    };
+  };
+  const speak = (f: ReturnType<typeof renderDictation>, loudness: number, seconds: number) =>
+    f.audio.push(new Float32Array(seconds * 16_384).fill(loudness));
+
+  it("submits what the user said although somebody else goes on talking", async () => {
+    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) =>
+      input.final ? "send it" : "",
+    );
+    using f = renderDictation({
+      client: { dictation: { transcribe, detectVoices: voicesFixture() } },
+    });
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
+    await voiceSend(f);
+    await f.user.type(message(), "Typed draft");
+    await speak(f, 0.5, 3);
+    expect(transcribe.mock.calls.some(([audio]) => audio.final)).toBe(false);
+    await speak(f, 0.1, 1);
+    await speak(f, 0.5, 3);
+    await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+    expect(f.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Typed draft" }),
+      expect.any(Object),
+    );
+  });
+
+  it("sends a word whose voice is not known yet when the user presses Enter", async () => {
+    using f = renderDictation({ client: { dictation: { detectVoices: voicesFixture() } } });
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
+    await f.user.click(mode());
+    await f.user.click(message());
+    await speak(f, 0.1, 0.5);
+    expect(f.requests).toHaveLength(0);
+    fireEvent.keyDown(message(), { key: "Enter" });
+    await waitFor(() => expect(f.requests).toHaveLength(1));
+    expect(f.requests[0]!.audio).toMatchObject({ final: true, voiceIds: ["me"] });
+    await f.recognize(0, "Yes.");
+    expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Yes." }),
+      expect.any(Object),
+    );
+  });
+
+  it("stops and says why when it can't check the voice, and listens to nobody", async () => {
+    let failure: ClientError | undefined;
+    let locked = false;
+    const detect = voicesFixture();
+    using f = renderDictation({
+      client: {
+        dictation: {
+          detectVoices: async (audio) => {
+            if (failure) throw failure;
+            return detect(audio);
+          },
+          listVoices: async () => {
+            if (locked) throw new Error("The voices are locked.");
+            return { voices: [] };
+          },
+        },
+      },
+    });
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
+    await f.user.click(mode());
+    await f.user.click(message());
+    listening();
+    failure = new ClientError("rejected", "dictation.detectVoices", "The check stopped.", "test");
+    await speak(f, 0.1, 1);
+    expect(f.audio.tracks[0]!.stop).toHaveBeenCalled();
+    expect(f.root.dictationStore).toMatchObject({ phase: "error", error: "The check stopped." });
+    expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
+
+    // The list of voices can't be read after that.
+    failure = undefined;
+    await f.user.click(mode());
+    await f.user.click(mode());
+    await f.user.click(message());
+    listening();
+    locked = true;
+    await act(async () =>
+      f.root.dictationStore.applyState({
+        ...f.root.dictationStore.state!,
+        voicesRevision: 1,
+      }),
+    );
+    await waitFor(() =>
+      expect(f.root.dictationStore.error).toBe(
+        "Cake can't check whose voice it hears. The voices are locked.",
+      ),
+    );
+    expect(f.root.dictationStore.phase).toBe("error");
   });
 
   it("waits for speaker preparation before opening the mic or admitting frames", async () => {

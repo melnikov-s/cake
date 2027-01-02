@@ -14,8 +14,13 @@ import {
 import type { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
 import { speechRecognitionSettings } from "../../utils/speech-input-settings";
 import { ClientError, type Client } from "../client/Client";
-import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
-import { openSpeechCapture, SpeechCaptureBacklogError } from "../dictation/speech-capture";
+import { encodePcm, type Microphone } from "../dictation/microphone";
+import {
+  openSpeechCapture,
+  SpeechCaptureBacklogError,
+  speechDetector,
+  type SpeechCapture,
+} from "../dictation/speech-capture";
 import {
   HEALTHY_LISTENING_MS,
   RECOVERY_DELAYS_MS,
@@ -60,7 +65,7 @@ interface Utterance {
   roundSent: boolean;
   target: DictationTarget;
   controller: AbortController;
-  capture?: MicrophoneCapture;
+  capture?: SpeechCapture;
   chunks: Float32Array[];
   samples: number;
   meterEnergy: number;
@@ -96,7 +101,9 @@ type StartReason =
   | "speaker-filter";
 const attemptId = () => crypto.randomUUID().slice(0, 8);
 const DICTATION_BATCH_SAMPLES = 12_800;
-function sameVoices(a: readonly string[] | null, b: readonly string[] | null) {
+const cannotCheckVoices = (reason = "Retry in Settings → Voice & Dictation → Allowed voices.") =>
+  new Error(`Cake can't check whose voice it hears. ${reason}`);
+export function sameVoices(a: readonly string[] | null, b: readonly string[] | null) {
   return (
     a === b ||
     (a !== null && b !== null && a.length === b.length && a.every((id, i) => id === b[i]))
@@ -260,7 +267,7 @@ export class DictationStore extends Store<{
       },
       failed: (message) => {
         this.cancelSpeakerPreload();
-        if (this.utterance) this.reportError(new Error(message));
+        if (this.utterance) this.reportError(cannotCheckVoices(message));
       },
       beforeRecord: async () => {
         this.pauseCapture("enrollment");
@@ -371,7 +378,14 @@ export class DictationStore extends Store<{
     // Only the engine becoming ready while an attempt still waits explains a stall.
     if (state.status === "ready" && this.state?.status !== "ready" && run && !run.capture)
       this.trace("engine-ready", { attempt: run.attempt });
+    const voicesRevision = this.state?.voicesRevision;
     this.state = state;
+    // Another window may have changed who is allowed. What was never loaded is read when needed.
+    if (
+      state.voicesRevision !== voicesRevision &&
+      (this.voices.status !== "loading" || this.voices.busy)
+    )
+      void this.voices.sync();
     if (state.muted !== this.muted) this.applyMuted(state.muted, false);
     this.yieldCapture(state);
   }
@@ -808,6 +822,20 @@ export class DictationStore extends Store<{
       run.target.begin();
     } else if (this.state?.status === "ready") void this.start(this.target, "edit");
   }
+  /** Whom to listen to. Null is everyone. A list that can't be read allows nobody until it can. */
+  get allowedVoices(): readonly string[] | null {
+    return this.voices.status === "failed" ? [] : this.props.preferences.values.dictationVoiceIds;
+  }
+  /** Before dictation, a recording or voice mode listens. */
+  private async loadAllowedVoices() {
+    if (!(await this.voices.ensureLoaded())) throw cannotCheckVoices(this.voices.error);
+    const voiceIds = this.props.preferences.values.dictationVoiceIds;
+    if (voiceIds?.length === 0)
+      throw new Error(
+        "No voice is allowed yet. Choose one in Settings → Voice & Dictation → Allowed voices.",
+      );
+    return voiceIds;
+  }
   private async prepareSpeaker(voiceIds: readonly string[], owner: AbortSignal) {
     const deadline = new AbortController();
     const signal = AbortSignal.any([this.signal, owner, deadline.signal]);
@@ -837,15 +865,13 @@ export class DictationStore extends Store<{
       signal.removeEventListener("abort", abort);
     }
   }
-  /** Everything a recording outside a text field needs before it can be recognized: the model and
-   * the allowed voices. The user asked for it, so neither dictation being off nor mute matters. */
-  async prepareRecognition(signal: AbortSignal) {
-    if (!(await this.voices.ensureLoaded()))
-      throw new Error("Could not restore allowed voices. Retry in Voice & Dictation settings.");
-    const voiceIds = this.props.preferences.values.dictationVoiceIds;
-    if (voiceIds?.length === 0)
-      throw new Error("Select or record a voice in Voice & Dictation settings before recording.");
+  /** Everything that voice mode or a recording outside a text field needs before it can be recognized:
+   * the model and the allowed voices. The user asked for it, so neither dictation being off nor mute
+   * matters. */
+  async prepareRecognition(signal: AbortSignal = this.signal) {
+    const voiceIds = await this.loadAllowedVoices();
     await this.loadModel();
+    signal.throwIfAborted();
     if (voiceIds) await this.prepareSpeaker(voiceIds, signal);
     return {
       settings: speechRecognitionSettings(this.props.preferences.values),
@@ -910,22 +936,15 @@ export class DictationStore extends Store<{
     try {
       await this.props.beforeCapture?.();
       if (this.utterance !== run) return;
-      const restored = await this.voices.ensureLoaded();
-      if (this.utterance !== run) return;
-      if (!restored) {
-        this.reportError(
-          new Error("Could not restore allowed voices. Retry in Voice & Dictation settings."),
-        );
-        return;
-      }
-      if (!sameVoices(run.voiceIds, this.props.preferences.values.dictationVoiceIds)) {
-        void this.start(target, "speaker-filter");
-        return;
-      }
-      if (run.voiceIds?.length === 0) {
-        this.reportError(
-          new Error("Select or record a voice in Voice & Dictation settings before dictating."),
-        );
+      try {
+        const voiceIds = await this.loadAllowedVoices();
+        if (this.utterance !== run) return;
+        if (!sameVoices(run.voiceIds, voiceIds)) {
+          void this.start(target, "speaker-filter");
+          return;
+        }
+      } catch (error) {
+        if (this.utterance === run) this.reportError(error);
         return;
       }
       let speakerPreload = run.voiceIds ? this.speakerPreload : undefined;
@@ -971,77 +990,78 @@ export class DictationStore extends Store<{
       const capture = await openSpeechCapture(
         this.microphone,
         // Focus cancellation drops capture-local results, not the shared warm worker.
-        (audio) =>
-          this.props.client.detectSpeech(
-            { ...audio, thresholds: run.settings.thresholds },
-            { signal: this.signal },
-          ),
-        (samples, speech) => {
-          if (this.utterance !== run) return;
-          run.totals.classified(samples, speech);
-          if (run.bounded) return this.voiceAudio(run, samples, speech);
-          if (run.finishing) return;
-          if (speech) {
-            this.heardSpeech = true;
-            run.quietSamples = 0;
-            run.cleanupDue = false;
-          } else if (this.heardSpeech) {
-            const previous = run.quietSamples;
-            run.quietSamples += samples.length;
-            if (
-              !run.target.recognitionOnly &&
-              previous < CLEANUP_SILENCE_SAMPLES &&
-              run.quietSamples >= CLEANUP_SILENCE_SAMPLES
-            ) {
-              run.cleanupDue = true;
-              this.scheduleCleanup(run);
+        speechDetector(this.props.client, run.settings.thresholds, run.voiceIds, {
+          signal: this.signal,
+        }),
+        {
+          audio: (samples, speech) => {
+            if (this.utterance !== run) return;
+            run.totals.classified(samples, speech);
+            if (run.bounded) return this.voiceAudio(run, samples, speech);
+            if (run.finishing) return;
+            if (speech) {
+              this.heardSpeech = true;
+              run.quietSamples = 0;
+              run.cleanupDue = false;
+            } else if (this.heardSpeech) {
+              const previous = run.quietSamples;
+              run.quietSamples += samples.length;
+              if (
+                !run.target.recognitionOnly &&
+                previous < CLEANUP_SILENCE_SAMPLES &&
+                run.quietSamples >= CLEANUP_SILENCE_SAMPLES
+              ) {
+                run.cleanupDue = true;
+                this.scheduleCleanup(run);
+              }
             }
-          }
-        },
-        (error) => {
-          if (this.utterance === run) this.captureFailed(error, "detection");
+          },
+          others: (samples) => run.totals.others(samples),
+          failed: (error) => {
+            if (this.utterance === run) this.captureFailed(error, "detection");
+          },
+          ended: () => {
+            if (this.utterance === run)
+              this.captureFailed(
+                new Error("Microphone disconnected. Check the selected microphone."),
+                "microphone",
+                "microphone-ended",
+              );
+          },
+          delivered: (samples) => {
+            if (this.utterance !== run) return;
+            run.totals.delivered(samples);
+            if (!run.finishing) {
+              for (const sample of samples) {
+                const bounded = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
+                run.meterEnergy += bounded * bounded;
+              }
+              run.meterSamples += samples.length;
+              // PCM arrives every ~8ms; publish at ~20Hz rather than rendering each worklet block.
+              if (run.meterSamples >= 800) {
+                const level = Math.min(1, Math.sqrt(run.meterEnergy / run.meterSamples) * 8);
+                this.audioLevel = Math.max(level, this.audioLevel * 0.65);
+                run.meterEnergy = 0;
+                run.meterSamples = 0;
+              }
+            }
+            // Whole-utterance policies consume only ordered, classified frames, never raw packets.
+            if (run.bounded) return;
+            run.chunks.push(samples);
+            run.samples += samples.length;
+            if (run.samples > 128_000) {
+              this.captureFailed(
+                new SpeechCaptureBacklogError(run.samples / 16_000),
+                "transcription",
+              );
+              return;
+            }
+            if (run.samples >= DICTATION_BATCH_SAMPLES && !run.pending && !run.finishing)
+              this.pump(run);
+          },
         },
         run.controller.signal,
         this.deviceId,
-        () => {
-          if (this.utterance === run)
-            this.captureFailed(
-              new Error("Microphone disconnected. Check the selected microphone."),
-              "microphone",
-              "microphone-ended",
-            );
-        },
-        (samples) => {
-          if (this.utterance !== run) return;
-          run.totals.delivered(samples);
-          if (!run.finishing) {
-            for (const sample of samples) {
-              const bounded = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
-              run.meterEnergy += bounded * bounded;
-            }
-            run.meterSamples += samples.length;
-            // PCM arrives every ~8ms; publish at ~20Hz rather than rendering each worklet block.
-            if (run.meterSamples >= 800) {
-              const level = Math.min(1, Math.sqrt(run.meterEnergy / run.meterSamples) * 8);
-              this.audioLevel = Math.max(level, this.audioLevel * 0.65);
-              run.meterEnergy = 0;
-              run.meterSamples = 0;
-            }
-          }
-          // Whole-utterance policies consume only ordered, classified frames, never raw packets.
-          if (run.bounded) return;
-          run.chunks.push(samples);
-          run.samples += samples.length;
-          if (run.samples > 128_000) {
-            this.captureFailed(
-              new SpeechCaptureBacklogError(run.samples / 16_000),
-              "transcription",
-            );
-            return;
-          }
-          if (run.samples >= DICTATION_BATCH_SAMPLES && !run.pending && !run.finishing)
-            this.pump(run);
-        },
       );
       this.trace("mic-opened", { attempt: run.attempt, elapsedMs: since(opening) });
       if (this.utterance !== run) {
@@ -1262,7 +1282,11 @@ export class DictationStore extends Store<{
   /** Detected speech may still be waiting for its first transcription. Silence is not a draft. */
   hasSpeechToFinish(id: string): boolean {
     const run = this.utterance;
-    return !!run && run.target.id === id && (this.heardSpeech || !!run.rawText.trim());
+    return (
+      !!run &&
+      run.target.id === id &&
+      (this.heardSpeech || run.capture?.undecided === true || !!run.rawText.trim())
+    );
   }
   hasPendingSpeech(owner: string) {
     const target = this.target;

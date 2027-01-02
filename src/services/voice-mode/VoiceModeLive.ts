@@ -33,7 +33,12 @@ import {
   normalizeSpeechInputPreferences,
   speechRecognitionSettings,
 } from "../../utils/speech-input-settings";
-import { engineError, PageSpeechEngine } from "../dictation/PageSpeechEngine";
+import {
+  engineError,
+  PageSpeechEngine,
+  type AllowedVoices,
+  type SpeechProcess,
+} from "../dictation/PageSpeechEngine";
 import { VoiceMode } from "./VoiceMode";
 
 const PACKET_SAMPLES = 320;
@@ -51,11 +56,22 @@ const PIECES_AT_ONCE = 10;
 /** The microphone that is open, and closed ones whose last words are still missing. */
 const MAX_SOUNDS = 4;
 
+/** One run of the detector over a sound. It starts over for other voices or a new process. */
+interface Detector {
+  readonly id: string;
+  readonly voices: AllowedVoices;
+  readonly process: SpeechProcess;
+  /** Frames from `judgedFrom` on that it was given. Their verdicts can come later. */
+  given: number;
+  undecided: boolean;
+}
+
 interface Utterance {
   readonly id: string;
   /** The process forgets an utterance when it hears another one. Then this one starts over. */
   engineId: string;
   fed: number;
+  readonly voices: AllowedVoices;
 }
 
 /** One open microphone. */
@@ -68,6 +84,9 @@ interface Sound {
   /** One verdict for each detector frame from `judgedFrom` on. */
   readonly speech: boolean[];
   readonly judgedFrom: number;
+  detector?: Detector;
+  /** Frames with only the speech of somebody who is not allowed. */
+  others: number;
   touchedAt: number;
   utterance?: Utterance;
   /** The last request for words, for a page that did not get the answer. */
@@ -138,6 +157,7 @@ export const VoiceModeLive = Layer.effect(
           received: input.offset,
           speech: [],
           judgedFrom: input.offset,
+          others: 0,
           touchedAt: now,
         };
         sounds.set(input.id, current);
@@ -150,7 +170,7 @@ export const VoiceModeLive = Layer.effect(
             const { thresholds } = input;
             if (sounds.get(sound.id) !== sound || input.offset > sound.received) return;
             const fresh = packets.slice((sound.received - input.offset) / PACKET_SAMPLES);
-            const { process } = yield* open();
+            const { process, allowedVoices } = yield* open();
             const attempt = <Value>(run: () => Promise<Value>) =>
               Effect.tryPromise({ try: run, catch: engineError });
             if (fresh.length) {
@@ -168,19 +188,29 @@ export const VoiceModeLive = Layer.effect(
                 sound.pcmFrom += excess;
               }
             }
-            while (thresholds) {
-              const from = sound.judgedFrom + sound.speech.length * DETECTOR_FRAME_SAMPLES;
+            if (!thresholds) return;
+            const voices = yield* allowedVoices();
+            let { detector } = sound;
+            if (detector?.process !== process || detector.voices !== voices)
+              detector = sound.detector = {
+                id: randomUUID(),
+                voices,
+                process,
+                given: sound.speech.length,
+                undecided: false,
+              };
+            for (;;) {
+              const from = sound.judgedFrom + detector.given * DETECTOR_FRAME_SAMPLES;
               const to = from + DETECTOR_FRAME_SAMPLES;
               if (to > decodedTo(sound) || from < sound.pcmFrom) break;
-              sound.speech.push(
-                yield* attempt(() =>
-                  process.detectSpeech({
-                    captureId: sound.id,
-                    pcm: pcmOf(sound, from, to),
-                    thresholds,
-                  }),
-                ),
-              );
+              const frame = { captureId: detector.id, pcm: pcmOf(sound, from, to), thresholds };
+              if (voices) {
+                const heard = yield* attempt(() => process.detectVoices(frame));
+                sound.speech.push(...heard.verdicts);
+                sound.others += heard.others;
+                detector.undecided = heard.undecided;
+              } else sound.speech.push(yield* attempt(() => process.detectSpeech(frame)));
+              detector.given += 1;
             }
           }),
         )
@@ -193,6 +223,8 @@ export const VoiceModeLive = Layer.effect(
         received: sound.received,
         from,
         speech: sound.speech.slice((from - sound.judgedFrom) / DETECTOR_FRAME_SAMPLES),
+        ...(sound.others > 0 && { others: sound.others }),
+        ...(sound.detector?.undecided && { undecided: true }),
       };
     });
 
@@ -202,16 +234,19 @@ export const VoiceModeLive = Layer.effect(
     ): Effect.Effect<TimedTranscript, RecordedDictationError> =>
       engine.use(
         Effect.fnUntraced(function* (open) {
-          const { process, vocabulary } = yield* open();
+          const { process, vocabulary, allowedVoices } = yield* open();
+          const voices = yield* allowedVoices();
           let { utterance } = current;
-          if (utterance?.id !== input.utteranceId || engine.owner() !== utterance) {
-            utterance = { id: input.utteranceId, engineId: randomUUID(), fed: input.start };
+          if (
+            utterance?.id !== input.utteranceId ||
+            utterance.voices !== voices ||
+            engine.owner() !== utterance
+          ) {
+            utterance = { id: input.utteranceId, engineId: randomUUID(), fed: input.start, voices };
             current.utterance = utterance;
             engine.setOwner(utterance);
           }
-          const recognition = speechRecognitionSettings(
-            normalizeSpeechInputPreferences((yield* SubscriptionRef.get(settings))?.tuning ?? {}),
-          );
+          const recognition = engine.recognition();
           const to = Math.min(input.to, decodedTo(current));
           let heard: TimedTranscript = { text: "" };
           let final = false;
@@ -230,7 +265,8 @@ export const VoiceModeLive = Layer.effect(
                     final,
                     ...(input.flush && end >= to && !final ? { flush: true } : null),
                     settings: recognition,
-                    evidence: true,
+                    // Everybody else becomes silence, as in dictation.
+                    ...(voices && { speakerRoundId: engineId }),
                   },
                   vocabulary,
                   input.wordTimes && end >= to,
@@ -261,7 +297,13 @@ export const VoiceModeLive = Layer.effect(
     return VoiceMode.of({
       observeAvailability: engine.observeAvailability,
       observeSettings: () => SubscriptionRef.changes(settings),
-      setSettings: (next) => SubscriptionRef.set(settings, next),
+      setSettings: (next) =>
+        Effect.suspend(() => {
+          engine.setRecognition(
+            speechRecognitionSettings(normalizeSpeechInputPreferences(next.tuning)),
+          );
+          return SubscriptionRef.set(settings, next);
+        }),
       listen,
       recognize: Effect.fn("VoiceMode.recognize")(function* (input) {
         const current = sounds.get(input.id);

@@ -131,7 +131,7 @@ it("sends enrollment and preparation to the native engine and omits IDs from aud
   expect(helper.requests).toEqual([
     { operation: "enroll", samples },
     { operation: "prepareSpeaker", embeddings: [embedding] },
-    { operation: "transcribe", ...audio, vocabulary: [] },
+    { operation: "transcribe", ...audio, vocabulary: [], evidence: true },
     { operation: "endRound", speakerRoundId: "round" },
   ]);
   expect(native.processes).toHaveLength(1);
@@ -165,17 +165,26 @@ it("asks for word times only when wanted, and accepts an answer without them", a
   expect(JSON.parse(request.mock.lastCall![0].toString())).not.toHaveProperty("wordTimes");
 });
 
-it("passes on what the helper measured of a few words, and rejects impossible numbers", async () => {
+it("drops words that the helper doubts, says why, and rejects impossible numbers", async () => {
   const active = await readyWorker();
   const helper = native.processes[0]!;
   const request = vi.fn();
   helper.stdin.on("data", request);
-  const audio = { utteranceId: "field", pcm: "", final: true, evidence: true };
+  const audio = { utteranceId: "field", pcm: "", final: true };
   const evidence = { confidence: 0.2, speech: 0.01 };
   const doubted = active.transcribe(audio);
   helper.stdout.write(JSON.stringify({ text: "Yeah.", evidence }) + "\n");
-  await expect(doubted).resolves.toEqual({ text: "Yeah.", evidence });
+  await expect(doubted).resolves.toEqual({ text: "", evidence });
   expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({ evidence: true });
+  const recording = active.transcribe({ utteranceId: "page", opus: "AAAA", final: true }, [], true);
+  const words = [{ text: "Yes.", startMs: 0, endMs: 300 }];
+  const sure = { confidence: 0.6, speech: 0.6 };
+  helper.stdout.write(JSON.stringify({ text: "Yes.", words, evidence: sure }) + "\n");
+  await expect(recording).resolves.toEqual({ text: "Yes.", words, evidence: sure });
+  expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({
+    opus: "AAAA",
+    evidence: true,
+  });
   const broken = active.transcribe(audio);
   helper.stdout.write('{"text":"Yeah.","evidence":{"confidence":20,"speech":1}}\n');
   await expect(broken).rejects.toThrow("Invalid response");

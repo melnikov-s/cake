@@ -10,6 +10,8 @@ speech-input-number uses key/value (for example minimumSpeechMs:250) with the UI
 These use the UI authority and durable window snapshot. Voice-submit changes seal pending speech/restart capture; recognition tuning affects subsequent generations. Filters apply live.
 interruptions (off by default) decides whether speech can interrupt a spoken answer in voice mode, on the Mac and in the browser app. It applies live, also while an answer plays. While it is off, Cake keeps listening while the agent works or speaks, shows what the user says as not sent, and sends it once the agent is done and the user is quiet. The user sends it at once with Send, which also stops the voice, drops it with Clear, and only silences an answer with Stop answer. short-commands, interruptionWords and interruptionWindowMs then have no effect.
 
+voices with voiceIds sets Allowed voices for dictation, recordings and voice mode together, also on an iPad or in a browser. null is everyone. With a selection, other people's words are dropped, and so is about one in four of the user's own one-word answers; longer ones pass. If the user says that Cake ignores “yes” or “stop”, name this setting and suggest a few words per answer or more samples. If the check can't run, Cake stops listening with an error and never listens to everyone instead. The user records samples in Settings → Voice & Dictation → Allowed voices.
+
 The model that judges whether the user has finished talking in voice mode is a backend setting, models.speechEnd (null is off). An unfinished sentence is never sent by itself; Cake waits until the user goes on or presses Send now.
 
 ## Submission matching

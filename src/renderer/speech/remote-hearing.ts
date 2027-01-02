@@ -63,6 +63,9 @@ class SoundStream {
   private readonly waiting = new Set<() => void>();
   private listener: { events: HearingEvents; thresholds: SpeechDetectionThresholds } | undefined;
   private answered = false;
+  private others = 0;
+  /** The Mac has heard speech and does not know yet whose it is. */
+  undecided = false;
   private failure: { readonly error: unknown } | undefined;
   private readonly ending = Promise.withResolvers<void>();
   private ended = false;
@@ -205,6 +208,11 @@ class SoundStream {
     if (answer.received < offset) this.sendAgain();
     else this.received = Math.max(this.received, answer.received);
     this.answered = true;
+    this.undecided = answer.undecided === true;
+    const { others = 0 } = answer;
+    if (others > this.others)
+      this.listener?.events.others((others - this.others) * DETECTOR_FRAME_SAMPLES);
+    this.others = others;
     for (const [index, speech] of answer.speech.entries()) {
       const from = answer.from + index * DETECTOR_FRAME_SAMPLES;
       // The Mac judges again what it gets again.
@@ -416,6 +424,9 @@ export const remoteHearing = ({
         finish: async () => stop(),
         get unheard() {
           return sound.unheard().length;
+        },
+        get undecided() {
+          return sound.undecided;
         },
         takeUnheard(rest = false) {
           const unheard = sound.unheard();

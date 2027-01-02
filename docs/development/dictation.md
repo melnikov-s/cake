@@ -65,11 +65,12 @@ or locked storage blocks filtered recognition. The former first-speaker opt-in s
 blocked until you choose voices or explicitly select Everyone. Changing the selection
 starts a new listening round; visible text stays and old pending audio is dropped.
 Dictation commands, including spoken send, use the same filtered recognition.
-**Voice mode** remains a separate unfiltered path.
+The setting applies to dictation, recordings and voice mode, on the Mac and in the web app. One check
+does it for all of them, with the same limits: see [One check for every microphone](#one-check-for-every-microphone).
 
 This is not authentication. Similar voices, replayed recordings, TV speech and
 imperfect separation may still produce text or trigger commands. Review the draft
-and leave spoken send off when testing. Short words, whispers and overlapping
+and leave spoken send off when testing. About one in four short answers, whispers and overlapping
 speech may be missed. Test with TV on **after** recording your example.
 
 Recognition re-decodes a bounded recent-audio window with fresh decoder state.
@@ -102,6 +103,57 @@ composer without changing the Dictation preference.
 On macOS, microphone denial can be repaired in **System Settings → Privacy & Security
 → Microphone**, then by toggling dictation off/on. Restoring the enabled preference
 does not restore a recording: capture prepares only in an eligible focused field.
+
+### One check for every microphone
+
+Dictation, recordings and voice mode use the same check, in a desktop window and in the web app.
+
+- **Before listening**, `DictationStore.prepareRecognition` reads the encrypted list and prepares the
+  model for the voices. For the web app, `PageSpeechEngine.allowedVoices` does both on the Mac, from the
+  Mac's own list, whatever the page asks for.
+- **While listening**, `detectVoices` in the native helper reports speech only for an allowed voice. Quiet
+  is known at once. Speech waits until its voice is known, usually 0.8 to 1.6 seconds and up to 5.6 when
+  voices overlap. `openSpeechCapture` keeps these pieces in order for dictation and voice mode, and
+  `VoiceModeLive` does for the web app. Recordings have no live detector.
+- **Before reading words**, recognition with a `speakerRoundId` turns other voices into silence.
+
+`VoiceFollower` decides in both places. It compares 1.6 seconds at a time, of which a word such as
+“yes” fills a third. `ShortWord` therefore finds a single word with 400 ms of quiet on both sides, and
+compares it cut out, with a lower limit of its own.
+
+After a change in any window, `voicesRevision` in the dictation state makes the others read the list again.
+Dictation and voice mode then start over, and a recording is recognized again from its beginning. If the
+list can't be read, allows nobody, or the check fails, listening stops with an error that says so. It never
+goes on with everyone instead.
+
+Measured with public recordings (LibriSpeech and Speech Commands), one sample per person, and a pause of
+3 seconds as in voice mode. No real room or second microphone was part of it:
+
+| Case                                                | Everyone   | Only the speaker |
+| --------------------------------------------------- | ---------- | ---------------- |
+| One sentence, from its end until the turn is over   | 3.0 s      | 3.0 s            |
+| From the start of speech to its first words, median | 1.3 s      | 2.1 s            |
+| Slowest tenth of that                               | 1.6 s      | 3.4 s            |
+| Words of the speaker, alone                         | 599 of 616 | 591 of 616       |
+| Somebody else talks on afterwards: their words      | 855        | 33               |
+| The same: until the turn is over, median            | 11.1 s     | 6.9 s            |
+| Both equally loud: words of the speaker             | 316 of 616 | 478 of 616       |
+| Both equally loud: words of the other               | 160        | 7                |
+| Only somebody else talks: turns begun               | 40 of 40   | 0 of 40          |
+
+A single “yes”, “stop” or “no” of 144 people:
+
+| Who says it                                           | Dictation        | Voice mode       |
+| ----------------------------------------------------- | ---------------- | ---------------- |
+| The speaker: kept, of those that Everyone reads right | 173 of 220 (79%) | 169 of 232 (73%) |
+| Somebody else: let in, of all such words              | 9 of 303 (3%)    | 8 of 303 (3%)    |
+
+The check lets nearly the same words through in both. Voice mode cuts its utterances closer to the word,
+and the recognizer then reads a few of them differently. Before `ShortWord`, voice mode kept 53% and let
+in 1%. A short answer shows about 1.9 seconds after its end, instead of 0.5 with **Everyone**.
+
+A sample from another microphone makes short answers worse. When somebody else goes on right after the
+user, the check needs a few seconds to notice, and the end of the turn waits for that.
 
 ### When dictation did not hear you
 
@@ -153,7 +205,7 @@ IDs, personal sample membership, embeddings and the allowed selection together w
 Electron safeStorage in `<userData>/dictation/voices.enc` (mode 0600). Quit waits for
 pending changes. The encrypted selection takes precedence over window snapshots.
 An older library without a restrictive snapshot starts paused until the user chooses
-a policy. A failed read blocks dictation; retry in Allowed voices.
+a policy. A failed read blocks listening. The next start reads it again.
 No enrollment audio is saved to disk, uploaded or logged. Optional utility cleanup
 and submission are separate provider operations on accepted text.
 
@@ -309,8 +361,8 @@ microphone and turns sound into words.
   no microphone permission. The click reaches the widget and comes back as messages. WebKit passes a
   user's tap on [with a message](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/LocalDOMWindow.cpp)
   and asks for one only [after a refusal](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp).
-- As in the message box, **Allowed voices** and **Text processing** do not apply in the web app, and a
-  reload of the page loses the recording.
+- As in the message box, **Text processing** does not apply to recordings in the web app, and a reload of
+  the page loses the recording.
 
 ## Text processing
 
@@ -387,8 +439,10 @@ process takes about 50 MB of memory. It starts when a page of the web app opens,
 sometimes needs more than a minute to load a model that usually loads in a second. It closes 30
 minutes after the last page is gone.
 
-The custom vocabulary applies. **Allowed voices** does not. The speech-detection tuning and
-discard filters of a desktop window do not reach the phone.
+The custom vocabulary, **Allowed voices** and the speech-detection tuning of the desktop app apply. A
+change of the allowed voices during a recording starts its recognition again from the beginning, so that
+words of somebody who is no longer allowed don't stay. Discard filters and the spoken submit phrase
+belong to dictation in a desktop window and do not reach the phone.
 
 `RecordingTarget` is all the recorder knows about a field: an ID, how to insert text, how to send,
 and a signal for when the field is gone. A field other than a chat supplies its own.

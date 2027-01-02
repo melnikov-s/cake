@@ -3,7 +3,6 @@ import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { isInvented } from "../../src/renderer/speech/invented-words";
 import { waitingSound } from "../../src/renderer/speech/waiting-sound";
 import { voiceProfiles } from "../../src/services/dictation/voice-profiles";
 import vadManifest from "../../native/dictation/vad-manifest.json";
@@ -213,9 +212,9 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       await f.worker.ready;
       const hear = async (utteranceId: string, pcm: Buffer) => {
         await stream(f.worker, utteranceId, pcm);
-        return f.worker.transcribe({ utteranceId, pcm: "", final: true, evidence: true });
+        return f.worker.transcribe({ utteranceId, pcm: "", final: true });
       };
-      const invented: string[] = [];
+      let invented = 0;
       for (const seed of [1, 2, 3, 4])
         for (const [low, high] of [
           [500, 1_500],
@@ -224,15 +223,11 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
           for (const milliseconds of [150, 300, 500]) {
             const id = `noise-${seed}-${low}-${milliseconds}`;
             const { text, evidence } = await hear(id, throatNoise(seed, milliseconds, [low, high]));
-            if (!text) continue;
-            invented.push(text);
-            expect({ id, text, invented: isInvented(evidence) }).toEqual({
-              id,
-              text,
-              invented: true,
-            });
+            // Without evidence it made no words at all.
+            if (evidence) invented += 1;
+            expect({ id, text }).toEqual({ id, text: "" });
           }
-      expect(invented).toContain("Yeah.");
+      expect(invented).toBeGreaterThan(0);
 
       for (const answer of ["Yeah", "Yes", "No", "Okay", "Stop"]) {
         const speech = await syntheticSpeech(f.root, `answer-${answer}`, answer);
@@ -242,11 +237,8 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
               ? speech.readFloatLE(index * 4 - 96_000) * loudness
               : 0,
           );
-          const { text, evidence } = await hear(`${answer}-${loudness}`, pcm);
-          expect({ text: text.replace(".", ""), invented: isInvented(evidence) }).toEqual({
-            text: answer,
-            invented: false,
-          });
+          const { text } = await hear(`${answer}-${loudness}`, pcm);
+          expect(text.replace(".", "")).toBe(answer);
         }
       }
       const sentence = await syntheticSpeech(f.root, "sentence", "Please review the new design.");
@@ -262,7 +254,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       ]);
       const recognize = async (utteranceId: string, packets: readonly Uint8Array[]) => {
         const send = (batch: readonly Uint8Array[], final: boolean) =>
-          f.worker.transcribeOpus(
+          f.worker.transcribe(
             { utteranceId, opus: Buffer.from(framePackets(batch)).toString("base64"), final },
             [],
           );
@@ -437,6 +429,51 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         );
         // A rejected attempt must not poison a clean retry in the same helper.
         expect(await f.worker.enroll([a.toString("base64")])).toHaveLength(256);
+      },
+      90_000,
+    );
+
+    test.skipIf(!librispeech)(
+      "gives voice mode one verdict for each frame, and speech only for the allowed voice",
+      async () => {
+        if (!librispeech) throw new Error("CAKE_DICTATION_TEST_LIBRISPEECH is required");
+        await using f = await fixture();
+        await f.worker.ready;
+        const [user, other] = await Promise.all(
+          ["6930-75918-0000", "1320-122617-0022"].map((id) =>
+            recordedSpeech(f.root, librispeech, id),
+          ),
+        );
+        await f.worker.prepareSpeaker([await enroll(f.worker, f.root, normal)]);
+        const quiet = generatedPcm(3 * 16_000, () => 0);
+        const frame = 4_096 * 4;
+        const parts = [quiet, other!, quiet, user!, quiet];
+        const room = Buffer.concat(parts);
+        const starts = parts.map((_, index) =>
+          Math.ceil(Buffer.concat(parts.slice(0, index)).length / frame),
+        );
+        const verdicts: boolean[] = [];
+        let others = 0;
+        let asked = 0;
+        let undecided = false;
+        for (let offset = 0; offset + frame <= room.length; offset += frame) {
+          const heard = await f.worker.detectVoices({
+            captureId: "room",
+            pcm: room.subarray(offset, offset + frame).toString("base64"),
+          });
+          asked += 1;
+          verdicts.push(...heard.verdicts);
+          others += heard.others;
+          ({ undecided } = heard);
+          expect(undecided).toBe(verdicts.length < asked);
+        }
+        expect(undecided).toBe(false);
+        expect(verdicts).toHaveLength(asked);
+        expect(verdicts.slice(0, starts[3]).some(Boolean)).toBe(false);
+        expect(others).toBeGreaterThan(((other!.length / frame) * 2) / 3);
+        const own = verdicts.slice(starts[3], starts[4]);
+        expect(own.filter(Boolean).length).toBeGreaterThan((own.length * 2) / 3);
+        expect(verdicts.slice(starts[4]! + 2).some(Boolean)).toBe(false);
       },
       90_000,
     );

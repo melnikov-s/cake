@@ -56,7 +56,7 @@ import {
   type TurnFacts,
 } from "../speech/diagnostics";
 import { isSpeechInterruption } from "../speech/interruption";
-import { isInvented } from "../speech/invented-words";
+import { isInvented } from "../../utils/invented-words";
 import { SpeechPause } from "../speech/speech-pause";
 import type { HostConnection } from "./context/HostConnectionContext";
 import type { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
@@ -566,6 +566,15 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           run.interruption = undefined;
         }
         this.pumpRecognition();
+      },
+    );
+    this.reaction(
+      () => {
+        const voices = this.listening ? this.capture?.voices : undefined;
+        return voices !== undefined && voices !== this.props.hearing.voices?.();
+      },
+      (changed) => {
+        if (changed) this.voicesChanged();
       },
     );
     this.effect(() => {
@@ -1517,9 +1526,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
    * Returns what still needs its words.
    */
   private endSpeech(rest = false): readonly Utterance[] {
+    const undecided = this.capture?.undecided === true;
     const unheard = this.capture?.takeUnheard(rest) ?? [];
-    // Without a connection nobody has judged the sound yet, and it may be speech.
-    const missed = unheard.reduce((sum, { length }) => sum + length, 0) >= MISSED_SAMPLES;
+    // Without a connection nobody has judged the sound yet, and it may be speech. Recognition
+    // checks the voice again.
+    const missed =
+      undecided || unheard.reduce((sum, { length }) => sum + length, 0) >= MISSED_SAMPLES;
     const speech = missed || (this.utterance ? !this.utterance.quiet : this.onset > 0);
     if (this.utterance || speech) for (const sound of unheard) this.audio(sound, speech);
     this.finishUtterance();
@@ -1579,6 +1591,14 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         if (current()) this.captureFailed(error, recoveryCode(error));
       });
     }, delay);
+  }
+  /** Listens to other people from here on. What was not recognized yet is dropped, as in dictation. */
+  private voicesChanged() {
+    this.stopInput();
+    this.releaseHold();
+    void this.startCapture(this.revision).catch((error: unknown) => {
+      if (this.phase === "active") this.captureFailed(error, recoveryCode(error));
+    });
   }
   /** Nothing was sent after all, so the next answer may be spoken. */
   private releaseHold() {
@@ -1682,6 +1702,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           },
           delivered: (samples) => {
             if (current()) this.totals.delivered(samples);
+          },
+          others: (samples) => {
+            if (current()) this.totals.others(samples);
           },
           heard: (samples, arrival) => {
             clock.add(samples, arrival);
@@ -2103,10 +2126,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       },
       { signal: this.signal },
     );
-    const { evidence } = heard;
-    const invented = isInvented(evidence);
-    const { text, words } = invented ? { text: "", words: undefined } : heard;
-    run.heard = { text, final, invented, ...(evidence && { evidence }) };
+    const { text, words, evidence } = heard;
+    run.heard = { text, final, invented: isInvented(evidence), ...(evidence && { evidence }) };
     return { text, words };
   }
   private async recognizeNext() {

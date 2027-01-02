@@ -24,6 +24,7 @@ import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { boardWidget } from "../../fixtures/board-widget";
 import { researchOrigin } from "../../fixtures/subagent-report";
+import { installedDictationState } from "../../helpers/dictation";
 import { speechOutputSettings } from "../../helpers/speech-output";
 import { chosen, speechEndFixture } from "../helpers/speechEnd";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -68,6 +69,8 @@ const reference = (name: string, turn: number): TaskInputReference => ({
   byteLength: 4,
 });
 
+const onlyMyVoice = { voices: [{ id: "me", name: "My voice" }], selection: ["me"] };
+
 interface BoardApi {
   start(): Promise<unknown>;
   /** The message of a turn waits for this. */
@@ -92,24 +95,36 @@ const devices = [
   { name: "browser app", browserHost: true },
 ];
 
+/** The check knows a voice only this much later, and its words show only then. */
+const VOICE_KNOWN_MS = 800;
+/** Send, Clear and turns work the same with a check of voices, which knows each of them later. */
+const checkedDevices = devices.flatMap((device) => [
+  { ...device, check: "for everyone", onlyMe: false },
+  { ...device, check: "only for the user", onlyMe: true },
+]);
+
 async function setup({
   browserHost = false,
   activeSession = "planning",
   speechEnabled = true,
   speechEnd,
   cakeChat = false,
+  onlyMe = false,
   interruptions = true,
 }: {
   browserHost?: boolean;
   activeSession?: string;
   speechEnabled?: boolean;
   speechEnd?: ReturnType<typeof speechEndFixture>;
+  /** Allowed voices: Only my voice. */
+  onlyMe?: boolean;
   /** The board belongs to Cake Chat and not to a Project Session. */
   cakeChat?: boolean;
   /** Whether speech interrupts answers. It is off by default, and many of these tests turn it on. */
   interruptions?: boolean;
 } = {}) {
   const user = liveMicrophone();
+  if (onlyMe) user.voices.library = onlyMyVoice;
   const widgets = runningWidgets(boardWidget);
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
     TurnId.make(crypto.randomUUID()),
@@ -897,7 +912,8 @@ it.each([
   expect(test.user.listening).toBe(false);
 });
 
-describe.each(devices)("taking turns with the agent on a board in the $name", (host) => {
+describe.each(checkedDevices)("taking turns on a board in the $name, $check", (host) => {
+  const known = host.onlyMe ? VOICE_KNOWN_MS : 0;
   const click = async (test: Awaited<ReturnType<typeof setup>>, name: string) => {
     await act(async () => test.ui.getByRole("button", { name }).click());
     await act(async () => vi.advanceTimersByTimeAsync(0));
@@ -993,6 +1009,7 @@ describe.each(devices)("taking turns with the agent on a board in the $name", (h
     if (activity === "speaks") await test.answer("That is the public API.", 1);
     await test.stroke();
     await test.user.say("no the other box");
+    await test.user.wait(known);
     await click(test, "Send now");
     await test.user.wait(400);
     expect(test.stopPlayback).toHaveBeenCalledTimes(activity === "speaks" ? 1 : 0);
@@ -1013,6 +1030,7 @@ describe.each(devices)("taking turns with the agent on a board in the $name", (h
     if (activity === "speaks") await test.answer("That is the public API.", 1);
     await test.stroke();
     await test.user.say("move that");
+    await test.user.wait(known);
     await click(test, "Clear what you said");
     expect(test.held()).toBe(false);
     expect(test.stopPlayback).not.toHaveBeenCalled();
@@ -1334,7 +1352,8 @@ describe.each(devices)("mute on the board in the $name", (host) => {
   });
 });
 
-describe.each(devices)("Send and Clear on the board in the $name", (host) => {
+describe.each(checkedDevices)("Send and Clear on the board in the $name, $check", (host) => {
+  const known = host.onlyMe ? VOICE_KNOWN_MS : 0;
   const controls = (test: Awaited<ReturnType<typeof setup>>) =>
     test.ui.queryByRole("group", { name: "Unsent words" });
   const click = async (test: Awaited<ReturnType<typeof setup>>, name: string) => {
@@ -1353,6 +1372,7 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
     expect(controls(test)).toBeNull();
     // The end of the last word is not recognized yet.
     await test.user.say("move this over there");
+    await test.user.wait(known);
     if (state === "in a pause") await test.user.wait(PAUSE_MS - 1_000);
     if (unfinished) {
       await test.user.wait(PAUSE_MS + 500);
@@ -1426,6 +1446,7 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
     expect(pairs()).toEqual([]);
     await test.stroke();
     await test.user.say("move this over there");
+    await test.user.wait(known);
     expect(pairs()).toEqual([both]);
     // The chat covers the board, or the user has scrolled it away.
     await act(() => {
@@ -1444,6 +1465,7 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
     using test = await setup(host);
     await test.press("Voice mode");
     await test.user.say("move this down");
+    await test.user.wait(known);
     await click(test, "Send now");
     // The detector hears in pieces of 256 ms, and the press falls into one of them.
     await test.user.wait(300);
@@ -1464,6 +1486,7 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
     await click(test, "Clear what you said");
     expect(test.status()).toBe("Listening");
     await test.user.say("draw a queue");
+    await test.user.wait(known);
     await click(test, "Send now");
     await test.user.wait(400);
     expect(test.status()).toBe("Sending");
@@ -2033,6 +2056,197 @@ describe.each(devices)("words that nobody said, in the microphone of the $name",
     await test.user.wait(1_500);
     expect(test.sent()).toEqual(["move this to the left side"]);
     expect(model.asked()).toEqual(["move this to", "move this to the left side"]);
+  });
+});
+
+describe.each(devices)("people nearby, in the microphone of the $name", (host) => {
+  const enterChat = (test: Awaited<ReturnType<typeof setup>>) =>
+    act(() =>
+      test.root.conversationModeStore.enter(
+        test.root.sessionRegistry.findSession("planning")!.conversationTarget,
+      ),
+    );
+  const places = [
+    {
+      place: "on a board",
+      enter: (test: Awaited<ReturnType<typeof setup>>) => test.press("Voice mode"),
+    },
+    { place: "in the chat", enter: enterChat },
+  ];
+
+  it.each(places)(
+    "don't get into the message or keep it from being sent $place",
+    async ({ enter }) => {
+      using test = await setup({ ...host, onlyMe: true });
+      await enter(test);
+      await test.user.othersSay("did you see Peter");
+      await test.user.say("make this one red");
+      // They go on without a break, for longer than the pause before sending.
+      await test.user.othersSay("well Maria wants to go there now so we should");
+      await test.user.othersSay("figure out who picks up dinner");
+      expect(test.sent()).toEqual(["make this one red"]);
+      await test.user.wait(PAUSE_MS * 2);
+      await test.user.say("and this blue");
+      await test.user.wait(PAUSE_MS + 500);
+      expect(test.sent()).toEqual(["make this one red", "and this blue"]);
+      expect(test.composer.text).toBe("");
+
+      await act(() => test.root.conversationModeStore.exit());
+      const [ended] = test.traced().flatMap((event) => (event.step === "ended" ? [event] : []));
+      expect(ended!.otherVoicesMs).toBeGreaterThan(5_000);
+      for (const event of test.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
+    },
+  );
+
+  it.each(places)("don't interrupt an answer $place, and the user does", async ({ enter }) => {
+    using test = await setup({ ...host, onlyMe: true });
+    await enter(test);
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public interface of the message queue.", 1);
+    test.stopPlayback.mockClear();
+    await test.user.othersSay("stop it Peter that is not funny at all");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    await test.user.say("wait I mean this one here");
+    await test.user.wait(1_000);
+    expect(test.stopPlayback).toHaveBeenCalled();
+    await test.user.wait(PAUSE_MS);
+    expect(test.sent()).toEqual(["what is this", "wait I mean this one here"]);
+  });
+
+  it("are heard as before when everyone is allowed", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("make this one red");
+    await test.user.othersSay("and Peter too");
+    await test.user.wait(PAUSE_MS - 500);
+    expect(test.prompt).not.toHaveBeenCalled();
+    await test.user.wait(1_000);
+    expect(test.sent()).toEqual(["make this one red and Peter too"]);
+    expect(test.user.prepared).toBe(0);
+  });
+
+  it("keep the user's last words when the microphone closes before the voice is known", async () => {
+    using test = await setup({ ...host, onlyMe: true });
+    await enterChat(test);
+    await test.user.say("yes");
+    await act(() => test.root.conversationModeStore.setMuted(true));
+    await test.user.wait(PAUSE_MS);
+    expect(test.composer.text).toBe("yes");
+  });
+
+  it("are not in the words that the user sends or clears before the voice is known", async () => {
+    using test = await setup({ ...host, onlyMe: true });
+    const click = async (name: string) => {
+      await act(async () => test.ui.getByRole("button", { name }).click());
+      await test.user.wait(400);
+    };
+    await test.press("Voice mode");
+    await test.user.othersSay("Peter is here");
+    await test.user.say("yes please");
+    await test.user.wait(600);
+    // Of the last word nobody knows yet whose it is.
+    await test.user.say("now");
+    await click("Send now");
+    await test.user.wait(600);
+    expect(test.sent()).toEqual(["yes please now"]);
+    await test.user.say("no not this");
+    await test.user.wait(600);
+    await test.user.say("that");
+    await click("Clear what you said");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual(["yes please now"]);
+    await test.user.othersSay("well Maria wants to go");
+    await test.user.say("make this red");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["yes please now", "make this red"]);
+  });
+
+  it("are not kept with the user's words during an answer that speech can't interrupt", async () => {
+    using test = await setup({ ...host, onlyMe: true });
+    await test.letSpeechInterrupt(false);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.user.othersSay("did Peter call");
+    await test.user.say("and name it");
+    await test.answer("That is the public API.", 1);
+    await test.user.othersSay("well Maria is here");
+    await test.user.say("please");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual(["what is this", "and name it please"]);
+  });
+
+  it("are never let in by a check that cannot run", async () => {
+    using test = await setup({ ...host, onlyMe: true });
+    const { conversationModeStore: voice } = test.root;
+    const shown = () => document.body.textContent;
+    test.user.voices.failure = "The voices could not be checked.";
+    await enterChat(test);
+    expect(voice.phase).toBe("error");
+    expect(test.user.listening).toBe(false);
+    expect(shown()).toContain("The voices could not be checked.");
+
+    // It works again, and then fails while the user talks.
+    delete test.user.voices.failure;
+    await enterChat(test);
+    expect(voice.phase).toBe("active");
+    await test.user.say("make this");
+    test.user.voices.failure = "The check stopped.";
+    await test.user.othersSay("Maria wants to go");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(voice.phase).toBe("error");
+    expect(test.user.listening).toBe(false);
+    expect(shown()).toContain("The check stopped.");
+    expect(voice.stopNotice("planning")).toContain("The check stopped.");
+    expect(test.sent()).toEqual([]);
+    expect(test.composer.text).not.toMatch(/Maria|wants/);
+  });
+});
+
+describe("the setting Allowed voices, in voice mode of a desktop window", () => {
+  it("blocks voice mode while nobody is allowed, and says where to choose", async () => {
+    using test = await setup();
+    test.user.voices.library = { ...onlyMyVoice, selection: [] };
+    await test.press("Voice mode");
+    expect(test.root.conversationModeStore.phase).toBe("error");
+    expect(test.user.opened).toBe(0);
+    expect(document.body.textContent).toContain("No voice is allowed yet.");
+  });
+
+  it("applies at once, also when another window changes it", async () => {
+    using test = await setup();
+    const { dictationStore, conversationModeStore: voice } = test.root;
+    await test.press("Voice mode");
+    await test.user.othersSay("Peter is here");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["Peter is here"]);
+
+    test.user.voices.library = onlyMyVoice;
+    await act(async () =>
+      dictationStore.applyState({ ...installedDictationState, voicesRevision: 1 }),
+    );
+    await test.user.wait(500);
+    expect(voice).toMatchObject({ phase: "active", listening: true });
+    await test.user.othersSay("Maria wants to go");
+    await test.user.say("make this one red");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["Peter is here", "make this one red"]);
+
+    // A list that can't be read any more allows nobody.
+    test.user.voices.locked = "The voices are locked.";
+    await act(async () =>
+      dictationStore.applyState({ ...installedDictationState, voicesRevision: 2 }),
+    );
+    await test.user.othersSay("who is there");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(voice.phase).toBe("error");
+    expect(test.user.listening).toBe(false);
+    expect(document.body.textContent).toContain("The voices are locked.");
+    expect(test.sent()).toHaveLength(2);
   });
 });
 

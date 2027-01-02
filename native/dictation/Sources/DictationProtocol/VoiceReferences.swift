@@ -26,7 +26,7 @@ public struct VoiceReferences: Sendable {
 
   /// Compare separated tracks independently for each allowed identity. Two different
   /// enrolled speakers may both pass. An ambiguous split for one identity may not.
-  public func selected(_ tracks: [[Float]?], isolatedWord: Bool = false) throws -> Set<Int> {
+  public func selected(_ tracks: [[Float]?]) throws -> Set<Int> {
     let units = try tracks.map { try $0.map(Self.unit) }
     var selected = Set<Int>()
     for reference in references {
@@ -34,12 +34,9 @@ public struct VoiceReferences: Sendable {
       guard let best = scores.indices.max(by: { scores[$0] < scores[$1] }) else { continue }
       let score = scores[best]
       let other = scores.indices.filter { $0 != best }.map { scores[$0] }.max() ?? -1
-      // A compact isolated word gives less identity evidence than a sentence.
-      // Never apply that allowance to a competing track or a clipped turn.
       let margin = score - other
       if (score >= 0.42 && margin >= 0.08)
         || (other > -1 && score >= 0.38 && margin >= 0.25)
-        || (isolatedWord && other == -1 && score >= 0.30)
       {
         selected.insert(best)
       }

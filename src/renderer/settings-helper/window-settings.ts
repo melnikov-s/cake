@@ -334,7 +334,7 @@ function dictationSettings({ dictation, speechInput }: SettingsStore): WindowSet
       key: "dictation.voices",
       label: "Allowed voices",
       about:
-        "Whose voice dictation listens to: null for everyone, [“me”] for only the user. [] blocks dictation.",
+        "Whose voice dictation, recordings and voice mode listen to, also on an iPad or in a browser: null for everyone, [“me”] for only the user. [] blocks both. Short answers such as “yes” can be missed unless it is null.",
       type: "null | [voice id], see its choices",
       targetId: "setting-dictation-voices",
       choices: () => [

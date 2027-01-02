@@ -10,12 +10,18 @@ import {
 import {
   DictationError,
   type DictationState,
+  type SpeechRecognitionSettings,
 } from "../../../src/contracts/dictation/dictation-data";
 import { BackendRpc } from "../../../src/ipc/protocol/BackendRpc";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
-import { makePageSpeechEngineLive } from "../../../src/services/dictation/PageSpeechEngine";
+import {
+  makePageSpeechEngineLive,
+  type SpeechProcess,
+} from "../../../src/services/dictation/PageSpeechEngine";
 import { RecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import { VoiceMode } from "../../../src/services/voice-mode/VoiceMode";
+import { VoiceModeLive } from "../../../src/services/voice-mode/VoiceModeLive";
 import { installedDictationState } from "../../helpers/dictation";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -45,8 +51,19 @@ function fakeEngine() {
     /** Rejects the next recognitions. */
     failures: 0,
     ready: Promise.resolve(),
-    utterances: [] as { id: string; heard: number[]; final: boolean }[],
-    create: () => {
+    utterances: [] as {
+      id: string;
+      heard: number[];
+      final: boolean;
+      settings: SpeechRecognitionSettings | undefined;
+      filtered: boolean;
+    }[],
+    /** Allowed voices on the Mac. */
+    voices: null as readonly (readonly number[])[] | null | DictationError,
+    /** What each process was prepared for. */
+    prepared: [] as (readonly (readonly number[])[])[],
+    unprepared: false,
+    create: (): SpeechProcess => {
       engine.started += 1;
       let dead = false;
       return {
@@ -55,11 +72,7 @@ function fakeEngine() {
           if (dead) throw new Error("The speech engine is gone");
         },
         prepareVocabulary: async () => {},
-        transcribeOpus: async (
-          audio: { utteranceId: string; opus: string; final: boolean },
-          _vocabulary: unknown,
-          wordTimes?: boolean,
-        ) => {
+        transcribe: async (audio, _vocabulary, wordTimes) => {
           if (engine.failures > 0) {
             engine.failures -= 1;
             dead = true;
@@ -67,10 +80,16 @@ function fakeEngine() {
           }
           let utterance = engine.utterances.at(-1);
           if (utterance?.id !== audio.utteranceId) {
-            utterance = { id: audio.utteranceId, heard: [], final: false };
+            utterance = {
+              id: audio.utteranceId,
+              heard: [],
+              final: false,
+              settings: audio.settings,
+              filtered: audio.speakerRoundId !== undefined,
+            };
             engine.utterances.push(utterance);
           }
-          for (const packet of unframePackets(Buffer.from(audio.opus, "base64"))!)
+          for (const packet of unframePackets(Buffer.from(audio.opus!, "base64"))!)
             utterance.heard.push(packet[0]!);
           utterance.final = audio.final;
           return {
@@ -82,7 +101,12 @@ function fakeEngine() {
         },
         decode: async () => "",
         detectSpeech: async () => false,
-        transcribe: async () => ({ text: "" }),
+        detectVoices: async () => ({ verdicts: [], others: 0, undecided: false }),
+        prepareSpeaker: async (voices) => {
+          if (engine.unprepared) throw new Error("PRIVATE");
+          engine.prepared.push(voices);
+          return { reused: false };
+        },
         close: () => {
           engine.closed += 1;
         },
@@ -96,12 +120,18 @@ const layer = (
   engine: ReturnType<typeof fakeEngine>,
   dictation: Partial<Dictation["Service"]> = {},
 ) =>
-  Layer.fresh(RecordedDictationLive).pipe(
+  Layer.fresh(Layer.mergeAll(RecordedDictationLive, VoiceModeLive)).pipe(
     Layer.provide(makePageSpeechEngineLive(engine.create)),
     Layer.provide(
-      // Nothing but these two: a phone must never claim, mute, prepare or release desktop dictation.
+      // Nothing but these: a phone must never claim, mute, prepare or release desktop dictation.
       Layer.mock(Dictation, {
         observeState: () => Stream.succeed(installedDictationState),
+        allowedVoices: () =>
+          Effect.suspend(() =>
+            engine.voices instanceof DictationError
+              ? Effect.fail(engine.voices)
+              : Effect.succeed(engine.voices),
+          ),
         engine: () =>
           Effect.succeed({
             helperPath: "/helper",
@@ -164,6 +194,79 @@ it.effect("times the words of a recording only when the page asks for it", () =>
     expect(yield* finish).toEqual(timed);
     yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 100) });
     expect(yield* service.finish(whole(SECOND, 100))).toEqual({ text: "heard 100" });
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("hears only the voices that the Mac allows, and follows a change of them", () => {
+  const engine = fakeEngine();
+  const mine = [[0.5]];
+  engine.voices = mine;
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 20) });
+    yield* settle;
+    expect(engine.utterances).toMatchObject([{ filtered: true }]);
+    yield* service.append({ id: FIRST, offset: 20, packets: encoded(20, 10) });
+    yield* settle;
+    expect(engine.prepared).toEqual([mine]);
+    // Its words were chosen for the old list, so the whole recording is read again.
+    const others = [[0.25]];
+    engine.voices = others;
+    expect(yield* service.finish(whole(FIRST, 30))).toEqual({ text: "heard 30" });
+    expect(engine.prepared).toEqual([mine, others]);
+    expect(engine.utterances).toHaveLength(2);
+
+    engine.voices = null;
+    yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 5) });
+    expect(yield* service.finish(whole(SECOND, 5))).toEqual({ text: "heard 5" });
+    expect(engine.utterances.at(-1)).toMatchObject({ filtered: false });
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("says that it can't check the voices, and keeps the recording until it can", () => {
+  const engine = fakeEngine();
+  engine.voices = new DictationError({
+    code: "speaker-preparation-failed",
+    message: "Record or select voices.",
+  });
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 20) });
+    yield* settle;
+    expect(yield* Effect.flip(service.finish(whole(FIRST, 20)))).toMatchObject({
+      code: "unavailable",
+      message: "Cake on your Mac can't check whose voice it hears. Record or select voices.",
+    });
+    engine.voices = [[0.5]];
+    engine.unprepared = true;
+    expect(yield* Effect.flip(service.finish(whole(FIRST, 20)))).toMatchObject({
+      message: "Cake on your Mac could not prepare the check of allowed voices.",
+    });
+    expect(engine.utterances).toEqual([]);
+    engine.unprepared = false;
+    expect(yield* service.finish(whole(FIRST, 20))).toEqual({ text: "heard 20" });
+    expect(engine.utterances).toMatchObject([{ filtered: true }]);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("recognizes with the detection settings of the desktop app, as voice mode does", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    const voice = yield* VoiceMode;
+    yield* voice.setSettings({
+      enabled: true,
+      tuning: { speechStartThreshold: 0.8, minimumSpeechMs: 400 },
+      interruptions: true,
+      shortCommands: true,
+      textProcessingMode: "raw",
+    });
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 5) });
+    yield* service.finish(whole(FIRST, 5));
+    expect(engine.utterances[0]!.settings).toMatchObject({
+      thresholds: { start: 0.8, continuation: 0.4 },
+      minimumSpeechMs: 400,
+    });
   }).pipe(Effect.provide(layer(engine)));
 });
 

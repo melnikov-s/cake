@@ -329,15 +329,6 @@ private func voiceReferenceTests() throws {
   try check(ambiguous.isEmpty, "Ambiguous separated tracks must not be admitted")
   try check(additive == [0, 1], "Independent matching must preserve the earlier reference")
   try check(remaining == [0], "Removing a reference removes its match")
-
-  var word = b
-  word[0] = 0.35
-  let ordinary = try one.selected([word, nil])
-  let isolated = try one.selected([word, nil], isolatedWord: true)
-  let competing = try one.selected([word, b], isolatedWord: true)
-  let wrong = try one.selected([nil, b], isolatedWord: true)
-  try check(ordinary.isEmpty && competing.isEmpty && wrong.isEmpty && isolated == [0],
-    "Short-word allowance is only for matching isolated single-track speech")
 }
 
 @main
@@ -359,6 +350,8 @@ struct ProtocolTests {
     try wordsKeepTheirMomentAcrossDroppedSilence()
     try voiceReferenceTests()
     try await voiceFollowerTests()
+    try await shortWordTests()
+    try voiceVerdictTests()
     print("Native dictation: protocol, speech-boundary, speaker and rolling-revision tests passed")
   }
 }

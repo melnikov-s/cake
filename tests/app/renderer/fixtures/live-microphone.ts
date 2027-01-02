@@ -2,8 +2,10 @@ import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import type {
   DictationAudio,
+  DictationVoiceList,
   SpeechEvidence,
   SpokenWord,
+  TimedTranscript,
 } from "../../../../src/contracts/dictation/dictation-data";
 import { unframePackets } from "../../../../src/contracts/dictation/opus-packets";
 import { RecordedDictationError } from "../../../../src/contracts/dictation/recorded-dictation";
@@ -17,6 +19,7 @@ import type {
   OpusRecorder,
   OpusRecorderEvents,
 } from "../../../../src/renderer/dictation/opus-recorder";
+import { withoutInvented } from "../../../../src/utils/invented-words";
 import { detectFixtureSpeech } from "../../../helpers/speech-detection";
 
 const STEP_MS = 100;
@@ -25,6 +28,9 @@ const SAMPLES_PER_MS = 16;
 const WORD_MS = 300;
 const PACKET_SAMPLES = 320;
 const PACKETS_PER_STEP = (STEP_MS * SAMPLES_PER_MS) / PACKET_SAMPLES;
+
+/** So many frames after speech the engine knows whose voice it was. */
+const VOICE_KNOWN_AFTER = 3;
 
 const lost = () => new ClientError("transport", "test", "The connection was lost.", "test");
 
@@ -36,6 +42,30 @@ const lost = () => new ClientError("transport", "test", "The connection was lost
 export function liveMicrophone() {
   const vocabulary: string[] = [];
   const evidence = new Map<string, SpeechEvidence>();
+  /** Words of somebody else than the user. */
+  const foreign = new Set<number>();
+  const level = (word: string) => 0.1 + vocabulary.indexOf(word) / 1_000;
+  const wordAt = (sample: number) => Math.round((sample - 0.1) * 1_000);
+  /** The setting Allowed voices, which the Mac keeps for every window and device. */
+  const voices: { library: DictationVoiceList; locked?: string; failure?: string } = {
+    library: { voices: [] },
+  };
+  /** Verdicts from this frame on, until one is not known yet. As the real engine, in order. */
+  const verdictsOf = (frames: readonly (readonly number[])[], everyone: boolean) => {
+    const verdicts: boolean[] = [];
+    let others = 0;
+    for (const [index, frame] of frames.entries()) {
+      const spoken = frame.filter(Boolean);
+      const speech = spoken.length > DETECTOR_FRAME_SAMPLES / 2;
+      if (speech && !everyone && index + VOICE_KNOWN_AFTER >= frames.length) break;
+      const allowed = everyone || spoken.some((sample) => !foreign.has(wordAt(sample)));
+      if (speech && !allowed) others++;
+      verdicts.push(speech && allowed);
+    }
+    return { verdicts, others, undecided: verdicts.length < frames.length };
+  };
+  const unheardOf = (samples: readonly number[]) =>
+    samples.map((sample) => (foreign.has(wordAt(sample)) ? 0 : sample));
   let listen: ((samples: Float32Array) => void) | undefined;
   let opened = 0;
   let next: string[] = [];
@@ -45,7 +75,7 @@ export function liveMicrophone() {
     let last = 0;
     samples.forEach((sample, index) => {
       const at = index / SAMPLES_PER_MS;
-      const text = sample ? vocabulary[Math.round((sample - 0.1) * 1_000)]! : undefined;
+      const text = sample ? vocabulary[wordAt(sample)]! : undefined;
       if (text && sample !== last) words.push({ text, startMs: at, endMs: at });
       if (text) words[words.length - 1] = { ...words.at(-1)!, endMs: at };
       last = sample;
@@ -55,20 +85,25 @@ export function liveMicrophone() {
     return final ? [...words, { ...final, endMs: final.endMs + 500 }] : words;
   };
   /** Like the real engine, it says nothing about more than three words. */
-  const transcript = (words: readonly SpokenWord[]) => {
+  const transcript = (words: readonly SpokenWord[]): TimedTranscript => {
     const doubted = words.length <= 3 ? words.find(({ text }) => evidence.has(text)) : undefined;
     return {
       text: words.map(({ text }) => text).join(" "),
+      words,
       ...(doubted && { evidence: evidence.get(doubted.text)! }),
     };
   };
-  const transcribe = ({ utteranceId, pcm }: DictationAudio) => {
+  const transcribe = ({ utteranceId, pcm, voiceIds }: DictationAudio) => {
     const bytes = Uint8Array.from(atob(pcm), (character) => character.charCodeAt(0));
     const chunks = [...(heard.get(utteranceId) ?? []), new Float32Array(bytes.buffer)];
     heard.set(utteranceId, chunks);
-    const words = recognize(chunks.flatMap((chunk) => [...chunk]));
-    return { ...transcript(words), words };
+    const samples = chunks.flatMap((chunk) => [...chunk]);
+    const words = recognize(voiceIds ? unheardOf(samples) : samples);
+    // The Mac drops what nobody said before any window gets it.
+    return withoutInvented(transcript(words));
   };
+  const undecided = new Map<string, number[][]>();
+  let prepared = 0;
   /** The device takes this long to open the microphone. */
   const device: { opening?: Promise<void> } = {};
   const microphone: Microphone = {
@@ -87,10 +122,26 @@ export function liveMicrophone() {
     prepare: async () => {},
     release: async () => {},
     claim: async () => ({ claim: 1 }),
-    listVoices: async () => ({ voices: [] }),
+    listVoices: async () => {
+      if (voices.locked) throw new Error(voices.locked);
+      return voices.library;
+    },
+    prepareSpeaker: async () => {
+      if (voices.failure) throw new ClientError("rejected", "test", voices.failure, "test");
+      prepared++;
+      return { reused: false };
+    },
     endRound: async () => {},
     trace: async () => {},
     detectSpeech: detectFixtureSpeech,
+    detectVoices: async ({ captureId, pcm }) => {
+      if (voices.failure) throw new ClientError("rejected", "test", voices.failure, "test");
+      const bytes = Uint8Array.from(atob(pcm), (character) => character.charCodeAt(0));
+      const frames = [...(undecided.get(captureId) ?? []), [...new Float32Array(bytes.buffer)]];
+      const detection = verdictsOf(frames, false);
+      undecided.set(captureId, frames.slice(detection.verdicts.length));
+      return detection;
+    },
     transcribe: async (audio) => transcribe(audio).text,
     transcribeWords: async (audio) => transcribe(audio),
   };
@@ -151,7 +202,7 @@ export function liveMicrophone() {
         .slice((start - from) / PACKET_SAMPLES, Math.ceil((end - from) / PACKET_SAMPLES))
         .flatMap((packet) =>
           Array.from({ length: PACKET_SAMPLES }, () =>
-            packet[1] ? 0.1 + (packet[1] - 1) / 1_000 : 0,
+            packet[1] ? Math.fround(0.1 + (packet[1] - 1) / 1_000) : 0,
           ),
         ),
     end: from + packets.length * PACKET_SAMPLES,
@@ -173,14 +224,31 @@ export function liveMicrophone() {
           sound.packets.push(...incoming.slice((end - input.offset) / PACKET_SAMPLES));
         const { between, end: received } = samplesOf(sound);
         const from = Math.max(input.judged, sound.from);
-        const speech: boolean[] = [];
-        if (input.thresholds)
-          for (let at = from; at + DETECTOR_FRAME_SAMPLES <= received; at += DETECTOR_FRAME_SAMPLES)
-            speech.push(
-              between(at, at + DETECTOR_FRAME_SAMPLES).filter(Boolean).length >
-                DETECTOR_FRAME_SAMPLES / 2,
-            );
-        return { received, from, speech };
+        if (!input.thresholds) return { received, from, speech: [] };
+        if (voices.failure)
+          throw new ClientError("rejected", "test", voices.failure, "test", {
+            cause: new RecordedDictationError({ code: "unavailable", message: voices.failure }),
+          });
+        const frames = (start: number) => {
+          const all: number[][] = [];
+          for (
+            let at = start;
+            at + DETECTOR_FRAME_SAMPLES <= received;
+            at += DETECTOR_FRAME_SAMPLES
+          )
+            all.push(between(at, at + DETECTOR_FRAME_SAMPLES));
+          return all;
+        };
+        const everyone = !voices.library.selection;
+        const { verdicts: speech, undecided: open } = verdictsOf(frames(from), everyone);
+        const others = everyone ? 0 : verdictsOf(frames(sound.from), false).others;
+        return {
+          received,
+          from,
+          speech,
+          ...(others && { others }),
+          ...(open && { undecided: true }),
+        };
       }),
     ),
     recognize: vi.fn<Client["voiceMode"]["recognize"]>((input) =>
@@ -190,8 +258,10 @@ export function liveMicrophone() {
           throw new ClientError("rejected", "test", "Sound is missing.", "test", {
             cause: new RecordedDictationError({ code: "incomplete", message: "Sound is missing." }),
           });
-        const words = recognize(samplesOf(sound).between(input.start, input.to));
-        return { ...transcript(words), ...(input.wordTimes && { words }) };
+        const samples = samplesOf(sound).between(input.start, input.to);
+        const words = recognize(voices.library.selection ? unheardOf(samples) : samples);
+        const { words: timed, ...said } = withoutInvented(transcript(words));
+        return { ...said, ...(input.wordTimes && timed && { words: timed }) };
       }),
     ),
   } satisfies Partial<Client["voiceMode"]>;
@@ -201,10 +271,10 @@ export function liveMicrophone() {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(STEP_MS);
         const word = next.shift();
-        const level = word ? 0.1 + vocabulary.indexOf(word) / 1_000 : 0;
-        listen?.(new Float32Array(STEP_MS * SAMPLES_PER_MS).fill(level));
+        const loudness = word ? level(word) : 0;
+        listen?.(new Float32Array(STEP_MS * SAMPLES_PER_MS).fill(loudness));
         if (recording && !recording.paused) {
-          recording.events.delivered?.(new Float32Array(STEP_MS * SAMPLES_PER_MS).fill(level));
+          recording.events.delivered?.(new Float32Array(STEP_MS * SAMPLES_PER_MS).fill(loudness));
           flush(recording);
           recording.arrival = performance.now();
           recording.block = Array.from(
@@ -215,7 +285,26 @@ export function liveMicrophone() {
         await vi.advanceTimersByTimeAsync(0);
       });
   };
+  const say = async (text: string, proof?: SpeechEvidence) => {
+    const words = text.split(" ");
+    if (proof) for (const word of words) evidence.set(word, proof);
+    for (const word of words) if (!vocabulary.includes(word)) vocabulary.push(word);
+    next = words.flatMap((word) => [...Array.from({ length: WORD_MS / STEP_MS }, () => word), ""]);
+    await wait(next.length * STEP_MS);
+  };
   return {
+    voices,
+    get prepared() {
+      return prepared;
+    },
+    /** Somebody else talks nearby. Use words that the user does not say. */
+    async othersSay(text: string) {
+      for (const word of text.split(" ")) {
+        if (!vocabulary.includes(word)) vocabulary.push(word);
+        foreign.add(vocabulary.indexOf(word));
+      }
+      await say(text);
+    },
     device,
     microphone,
     dictation,
@@ -243,15 +332,6 @@ export function liveMicrophone() {
       return opened;
     },
     /** `proof` is what the engine measures of these words, if it is asked about them alone. */
-    async say(text: string, proof?: SpeechEvidence) {
-      const words = text.split(" ");
-      if (proof) for (const word of words) evidence.set(word, proof);
-      for (const word of words) if (!vocabulary.includes(word)) vocabulary.push(word);
-      next = words.flatMap((word) => [
-        ...Array.from({ length: WORD_MS / STEP_MS }, () => word),
-        "",
-      ]);
-      await wait(next.length * STEP_MS);
-    },
+    say,
   };
 }

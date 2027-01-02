@@ -8,6 +8,7 @@ import {
   KEPT_SOUND_SAMPLES,
   STREAM_STEP_SAMPLES,
 } from "../../../src/contracts/speech/voice-mode-data";
+import { DictationError } from "../../../src/contracts/dictation/dictation-data";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import {
   makePageSpeechEngineLive,
@@ -56,15 +57,29 @@ function fakeEngine() {
   const engine = {
     started: 0,
     /** Crashes at the next of these. */
-    crash: undefined as "decode" | "detectSpeech" | "transcribe" | undefined,
+    crash: undefined as
+      | "decode"
+      | "detectSpeech"
+      | "detectVoices"
+      | "prepareSpeaker"
+      | "transcribe"
+      | undefined,
     recognizing: Promise.resolve(),
     judged: 0,
     requests: [] as { utteranceId: string; packets: number[]; final: boolean; flush: boolean }[],
     recordings: 0,
+    /** Allowed voices on the Mac. */
+    voices: null as readonly (readonly number[])[] | null | DictationError,
+    /** What each process was prepared for. */
+    prepared: [] as (readonly (readonly number[])[])[],
+    /** Packets with the voice of somebody who is not allowed. */
+    others: [] as number[],
     create: (): SpeechProcess => {
       engine.started += 1;
       let dead = false;
       const heard = new Map<string, number[]>();
+      const waiting = new Map<string, number[]>();
+      let filtered = false;
       const maybeCrash = (at?: typeof engine.crash) => {
         if (at && engine.crash === at) {
           engine.crash = undefined;
@@ -75,10 +90,6 @@ function fakeEngine() {
       return {
         prepare: async () => maybeCrash(),
         prepareVocabulary: async () => {},
-        transcribeOpus: async ({ opus }) => {
-          engine.recordings += 1;
-          return { text: `recorded ${unframePackets(Buffer.from(opus, "base64"))!.length}` };
-        },
         decode: async ({ opus }) => {
           maybeCrash("decode");
           const samples = unframePackets(Buffer.from(opus, "base64"))!.flatMap((packet) =>
@@ -92,10 +103,45 @@ function fakeEngine() {
           // Speech is everything from the second detector frame on.
           return Buffer.from(pcm, "base64").readFloatLE(0) > 1;
         },
-        transcribe: async ({ utteranceId, pcm, final, flush = false, evidence }) => {
+        prepareSpeaker: async (voices) => {
+          maybeCrash("prepareSpeaker");
+          engine.prepared.push(voices);
+          filtered = true;
+          return { reused: false };
+        },
+        // A voice is known two frames after it spoke.
+        detectVoices: async ({ captureId, pcm }) => {
+          maybeCrash("detectVoices");
+          if (!filtered) throw new Error("No voices were prepared");
+          const [packet] = packetsIn(pcm);
+          const frames = [...(waiting.get(captureId) ?? []), packet!];
+          const known = frames.splice(0, frames[0]! > 1 ? Math.max(0, frames.length - 2) : 1);
+          waiting.set(captureId, frames);
+          const verdicts = known.map((value) => value > 1 && !engine.others.includes(value));
+          return {
+            verdicts,
+            others: known.filter((value) => engine.others.includes(value)).length,
+            undecided: frames.length > 0,
+          };
+        },
+        transcribe: async ({
+          utteranceId,
+          pcm = "",
+          opus,
+          final,
+          flush = false,
+          speakerRoundId,
+        }) => {
+          if (opus !== undefined) {
+            engine.recordings += 1;
+            return { text: `recorded ${unframePackets(Buffer.from(opus, "base64"))!.length}` };
+          }
           await engine.recognizing;
           maybeCrash("transcribe");
-          const packets = packetsIn(pcm);
+          if (speakerRoundId && !filtered) throw new Error("No voices were prepared");
+          const packets = packetsIn(pcm).filter(
+            (packet) => !speakerRoundId || !engine.others.includes(packet),
+          );
           engine.requests.push({ utteranceId, packets, final, flush });
           const all = [...(heard.get(utteranceId) ?? []), ...packets];
           heard.clear();
@@ -103,7 +149,7 @@ function fakeEngine() {
           return {
             text: `heard ${all[0]} to ${all.at(-1)}`,
             // Too little sound to be sure.
-            ...(evidence && all.length < 10 && { evidence: { confidence: 0.2, speech: 0.01 } }),
+            ...(all.length < 10 && { evidence: { confidence: 0.2, speech: 0.01 } }),
           };
         },
         close: () => {},
@@ -120,6 +166,12 @@ const layer = (engine: ReturnType<typeof fakeEngine>) =>
       // Nothing but these: a page must never claim, mute or release the desktop's dictation.
       Layer.mock(Dictation, {
         observeState: () => Stream.succeed(installedDictationState),
+        allowedVoices: () =>
+          Effect.suspend(() =>
+            engine.voices instanceof DictationError
+              ? Effect.fail(engine.voices)
+              : Effect.succeed(engine.voices),
+          ),
         engine: () =>
           Effect.succeed({
             helperPath: "/helper",
@@ -174,6 +226,111 @@ it.effect("recognizes only the asked part, continues it, and answers a repeated 
     expect(early.code).toBe("incomplete");
   }).pipe(Effect.provide(layer(engine)));
 });
+
+/** The packet that detector frame `index` begins in. */
+const packetOfFrame = (index: number) => Math.floor((index * DETECTOR_FRAME_SAMPLES) / PACKET) + 1;
+const MINE = [[0.5]];
+
+it.effect("hears only the voices that the Mac allows, whatever the page asks for", () => {
+  const engine = fakeEngine();
+  engine.voices = MINE;
+  engine.others = [packetOfFrame(2), 30, 31, 32];
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    // Three frames: silence is known at once, speech only later.
+    expect(yield* voice.listen(listen(0, 40))).toEqual({
+      received: 40 * PACKET,
+      from: 0,
+      speech: [false],
+      undecided: true,
+    });
+    const answer = {
+      received: 64 * PACKET,
+      from: DETECTOR_FRAME_SAMPLES,
+      speech: [true, false],
+      others: 1,
+      undecided: true,
+    };
+    expect(yield* voice.listen(listen(40, 24, DETECTOR_FRAME_SAMPLES))).toEqual(answer);
+    // The answer got lost on the way.
+    expect(yield* voice.listen(listen(40, 24, DETECTOR_FRAME_SAMPLES))).toEqual(answer);
+    yield* voice.recognize({
+      id: SOUND,
+      utteranceId: FIRST,
+      start: 28 * PACKET,
+      to: 34 * PACKET,
+      final: true,
+    });
+    expect(engine.requests.at(-1)!.packets).toEqual([29, 33, 34]);
+    // The voices are prepared once.
+    expect(engine.prepared).toEqual([MINE]);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("follows a change of the allowed voices in an open microphone", () => {
+  const engine = fakeEngine();
+  engine.others = [30, 31, 32];
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    yield* voice.listen(listen(0, 64));
+    const request = { id: SOUND, utteranceId: FIRST, start: 28 * PACKET, final: false };
+    yield* voice.recognize({ ...request, to: 34 * PACKET });
+    expect(engine.requests.at(-1)!.packets).toEqual([29, 30, 31, 32, 33, 34]);
+    engine.voices = MINE;
+    // The words of everybody are heard again, now from the allowed voices only.
+    yield* voice.recognize({ ...request, to: 36 * PACKET });
+    expect(engine.requests.at(-1)!.packets).toEqual([29, 33, 34, 35, 36]);
+    const other = [[0.25]];
+    engine.voices = other;
+    yield* voice.recognize({ ...request, to: 37 * PACKET });
+    expect(engine.prepared).toEqual([MINE, other]);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("says that it can't check the voices, and hears nobody then", () => {
+  const engine = fakeEngine();
+  engine.voices = new DictationError({
+    code: "speaker-preparation-failed",
+    message: "Record or select voices.",
+  });
+  return Effect.gen(function* () {
+    const voice = yield* VoiceMode;
+    const utterance = { id: SOUND, utteranceId: FIRST, start: 0, to: 40 * PACKET, final: true };
+    const problem = {
+      code: "unavailable",
+      message: "Cake on your Mac can't check whose voice it hears. Record or select voices.",
+    };
+    expect(yield* Effect.flip(voice.listen(listen(0, 40)))).toMatchObject(problem);
+    expect(yield* Effect.flip(voice.recognize(utterance))).toMatchObject(problem);
+    expect(engine.judged).toBe(0);
+    expect(engine.requests).toEqual([]);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect.each(["prepareSpeaker", "detectVoices", "transcribe"] as const)(
+  "prepares the voices again after a crash in %s",
+  (crash) => {
+    const engine = fakeEngine();
+    engine.voices = MINE;
+    engine.others = [30];
+    engine.crash = crash;
+    return Effect.gen(function* () {
+      const voice = yield* VoiceMode;
+      const heard = yield* voice.listen(listen(0, 64));
+      expect(heard.speech).toEqual([false, true, true]);
+      yield* voice.recognize({
+        id: SOUND,
+        utteranceId: FIRST,
+        start: 28 * PACKET,
+        to: 32 * PACKET,
+        final: true,
+      });
+      expect(engine.requests.at(-1)!.packets).toEqual([29, 31, 32]);
+      expect(engine.started).toBe(2);
+      expect(engine.prepared.at(-1)).toEqual(MINE);
+    }).pipe(Effect.provide(layer(engine)));
+  },
+);
 
 it.effect("flushes the last word without repeating audio or ending the page's utterance", () => {
   const engine = fakeEngine();

@@ -13,6 +13,8 @@ import type {
   VoiceEnrollment,
   VoiceEdit,
   SpeechDetectionAudio,
+  VoiceDetection,
+  VoiceDetectionAudio,
   TimedTranscript,
 } from "../../contracts/dictation/dictation-data";
 
@@ -31,6 +33,14 @@ export class Dictation extends Context.Service<
     readonly observeState: () => Stream.Stream<DictationState>;
     /** Fails when this Mac cannot recognize speech. Starts nothing. */
     readonly engine: () => Effect.Effect<SpeechEngine, DictationError>;
+    /**
+     * The samples of the voices that the user allowed, or null for everyone. Fails when they cannot
+     * be read or none is allowed. The same array comes back until something changes.
+     */
+    readonly allowedVoices: () => Effect.Effect<
+      readonly (readonly number[])[] | null,
+      DictationError
+    >;
     readonly listVocabulary: (
       input: typeof VocabularyListInput.Type,
     ) => Effect.Effect<typeof VocabularyPage.Type, DictationError>;
@@ -72,5 +82,9 @@ export class Dictation extends Context.Service<
       document?: AbortSignal,
     ) => Effect.Effect<TimedTranscript, DictationError>;
     readonly detectSpeech: (audio: SpeechDetectionAudio) => Effect.Effect<boolean, DictationError>;
+    /** Speech of these voices only, which `prepareSpeaker` must know. */
+    readonly detectVoices: (
+      audio: VoiceDetectionAudio,
+    ) => Effect.Effect<VoiceDetection, DictationError>;
   }
 >()("cake/services/dictation/Dictation") {}

@@ -6,6 +6,7 @@ import {
   DictationError,
   DictationVoice,
   VoiceSelection,
+  isPersonalVoice,
   type DictationVoiceList,
 } from "../../contracts/dictation/dictation-data";
 
@@ -50,6 +51,21 @@ export const publicVoices = ({ voices, selection }: VoiceLibrary): DictationVoic
   })),
   ...(selection !== undefined && { selection }),
 });
+
+/** The samples of these voices, or nothing if one of them has none. */
+export function voiceSamples(voices: readonly VoiceProfile[], ids: readonly string[]) {
+  // "me" is a group, including after deletion of the original recording.
+  // Native VoiceReferences compares each embedding independently (OR).
+  const selected = new Set<VoiceProfile>();
+  for (const id of ids) {
+    const matches = voices.filter((voice) =>
+      id === "me" ? isPersonalVoice(voice) : voice.id === id,
+    );
+    if (!matches.length) return undefined;
+    for (const voice of matches) selected.add(voice);
+  }
+  return selected.size ? Array.from(selected, (voice) => voice.embedding) : undefined;
+}
 
 /** Serialized by DictationLive with inference. No plaintext file, fallback key or raw audio. */
 export function voiceProfiles(root: string, encryption: VoiceProfileEncryption) {

@@ -109,7 +109,7 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
           <HelpTip
             id="allowed-voices-help"
             subject="Allowed voices"
-            text="Any sample of an allowed voice can dictate and submit by voice. Voice mode listens to everyone."
+            text="Applies to dictation and voice mode on all your devices. Cake can miss short answers such as “yes”."
           />
           <SettingsChangeMark targetId="setting-dictation-voices" className="ml-1" />
         </div>
@@ -137,7 +137,7 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
       ) : store.status === "failed" ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-destructive">
-            Dictation paused. {store.error}
+            Dictation and voice mode are paused. {store.error}
           </p>
           <Button size="sm" variant="outline" onClick={() => void store.refresh()}>
             Retry
@@ -151,16 +151,16 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
           {!store.voices.length && <p className="text-muted-foreground">No saved voice samples.</p>}
           {selected?.length === 0 && (
             <p role="status" className="text-muted-foreground">
-              Dictation is paused until you select a voice.
+              Dictation and voice mode are paused until you select a voice.
             </p>
           )}
           {!!missing?.length && (
             <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
               {store.mode === "Only my voice" ? (
-                "Add your first sample or mark a saved sample as yours to start dictating."
+                "Add your first sample or mark a saved sample as yours to use dictation and voice mode."
               ) : (
                 <>
-                  Dictation paused. A selected voice is unavailable.
+                  Dictation and voice mode are paused. A selected voice is unavailable.
                   <Button
                     size="sm"
                     variant="outline"

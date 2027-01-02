@@ -23,12 +23,14 @@ import {
 } from "../../contracts/dictation/vocabulary";
 import vadManifest from "../../../native/dictation/vad-manifest.json";
 import { VoiceEmbedding } from "./voice-profiles";
+import { withoutInvented } from "../../utils/invented-words";
 import { trackNativeHelper } from "../diagnostics/native-helpers";
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS,
   DictationError,
   TimedTranscript,
+  VoiceDetection,
   type DictationAudio,
   type SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
@@ -75,6 +77,7 @@ const WorkerReply = Schema.Union([
     speakerPassedSpeech: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ speech: Schema.Boolean }),
+  VoiceDetection,
   Schema.Struct({ pcm: Schema.String }),
   Schema.Struct({ roundEnded: Schema.Literal(true) }),
   Schema.Struct({ error: Schema.String }),
@@ -250,6 +253,12 @@ async function installModel(
   }
 }
 
+/** Samples from a desktop window, or packets from the browser app that the helper decodes. */
+export type SpeechAudio = Omit<DictationAudio, "pcm"> & {
+  readonly pcm?: string;
+  readonly opus?: string;
+};
+
 /** Serialized NDJSON over stdio to the bundled native helper. No shell or runtime installation. */
 export class ParakeetWorker {
   private readonly process: ChildProcessWithoutNullStreams;
@@ -371,35 +380,21 @@ export class ParakeetWorker {
       throw new Error("Invalid native speaker preparation response");
     return { reused: reply.reused };
   }
+  /** The one way from sound to words, for dictation, recordings and voice mode. */
   async transcribe(
-    audio: DictationAudio,
+    audio: SpeechAudio,
     vocabulary: readonly VocabularyEntry[] = [],
     wordTimes = false,
   ) {
     if (this.failure) throw this.failure;
-    const { utteranceId, pcm, final, flush, speakerRoundId, settings, evidence } = audio;
+    const { utteranceId, pcm = "", opus, final, flush, speakerRoundId, settings } = audio;
     const response = this.response(30_000);
     this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, final, flush, speakerRoundId, settings, evidence, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
+      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, opus, final, flush, speakerRoundId, settings, evidence: true, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");
-    return reply;
-  }
-  /** One recording from the browser app. The helper decodes its packets in memory. */
-  async transcribeOpus(
-    audio: { readonly utteranceId: string; readonly opus: string; readonly final: boolean },
-    vocabulary: readonly VocabularyEntry[],
-    wordTimes = false,
-  ): Promise<TimedTranscript> {
-    if (this.failure) throw this.failure;
-    const response = this.response(30_000);
-    this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", pcm: "", ...audio, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
-    );
-    const reply = await response;
-    if (!("text" in reply)) throw new Error("Invalid native transcription response");
-    return { text: reply.text, ...(reply.words && { words: reply.words }) };
+    return withoutInvented(reply);
   }
   /** The next packets of one stream as 32-bit PCM. The helper continues the stream it had before. */
   async decode(stream: { readonly streamId: string; readonly opus: string }) {
@@ -424,6 +419,17 @@ export class ParakeetWorker {
     const reply = await response;
     if (!("speech" in reply)) throw new Error("Invalid native speech detection response");
     return reply.speech;
+  }
+  /** The detector with the voices of `prepareSpeaker`. */
+  async detectVoices({ captureId, pcm, thresholds }: SpeechDetectionAudio) {
+    if (this.failure) throw this.failure;
+    const response = this.response(30_000);
+    this.process.stdin.write(
+      `${JSON.stringify({ operation: "detectVoices", captureId, pcm, thresholds })}\n`,
+    );
+    const reply = await response;
+    if (!("verdicts" in reply)) throw new Error("Invalid native voice detection response");
+    return reply;
   }
   close() {
     this.fail(new DictationError({ code: "stopped", message: "Dictation stopped" }));

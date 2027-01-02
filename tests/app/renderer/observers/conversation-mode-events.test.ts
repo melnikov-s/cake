@@ -76,6 +76,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     client: {
       dictation: {
         prepare: async () => {},
+        listVoices: async () => ({ voices: [], selection: null }),
         release,
         transcribeWords,
         detectSpeech: detectFixtureSpeech,

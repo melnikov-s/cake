@@ -288,7 +288,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             label: "Allowed voices",
             targetId: "setting-dictation-voices",
             keywords:
-              "dictation speech only my voice selected voices everyone background noise overlap speaker filter enroll record add voice sample rename delete",
+              "dictation voice mode speech only my voice selected voices everyone background noise overlap speaker filter enroll record add voice sample rename delete",
           },
           {
             label: "Submit message by voice",

@@ -75,13 +75,19 @@ export class DictationVoicesStore extends Store<{
     const ids = this.selected ?? [];
     return this.select(checked ? [...ids, id] : ids.filter((value) => value !== id));
   }
+  /** A failed read is tried again, so that whoever wants to listen does not need Settings for it. */
   ensureLoaded() {
     if (this.pending) return this.pending;
-    return this.status === "loading" ? this.refresh() : Promise.resolve(this.status === "ready");
+    return this.status === "ready" ? Promise.resolve(true) : this.refresh();
   }
   refresh() {
     if (this.pending) return this.pending;
     this.status = "loading";
+    return this.update(() => this.props.client.listVoices({ signal: this.signal }), false);
+  }
+  /** The latest library, also after a change in another window. Keeps showing the old one meanwhile. */
+  async sync(): Promise<boolean> {
+    while (this.pending) await this.pending;
     return this.update(() => this.props.client.listVoices({ signal: this.signal }), false);
   }
   async flush() {
