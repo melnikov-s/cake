@@ -674,7 +674,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     const question = this.offeredAnswers.get(part.entryId)?.answers.question;
     if (!question) return;
     this.transcriptInteraction.noteSentMessage();
-    SentMessageContext.consume(this)?.(this.id);
+    SentMessageContext.consume(this)?.(this.id, "answer");
     const open = this.props.openSubject?.();
     this.props.sendAnnotation?.(
       { messageId: part.id, entryId: part.entryId, ...question, comment: label },
@@ -1254,7 +1254,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       // Record composer sends without changing the reader's transcript position.
       // Editing an earlier message rewrites history in place instead.
       if (!this.editingMessage) this.transcriptInteraction.noteSentMessage();
-      SentMessageContext.consume(this)?.(conversationId);
+      SentMessageContext.consume(this)?.(conversationId, "composer");
       const submittedRevision = this.draftRevision;
       const inputHistoryRevision = this.inputHistoryRevision;
       let revealed = false;

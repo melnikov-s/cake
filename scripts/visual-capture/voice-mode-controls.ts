@@ -51,8 +51,10 @@ export function createVoiceModeControlsScenario(
   return {
     name: "voice-mode-controls",
     description:
-      "Voice mode on a touch screen: unsent words, mute and an answer, in a chat and on a board",
-    states: ["chat", "chat-muted", "chat-answer", "board", "board-muted", "board-answer"],
+      "Voice mode on a touch screen: unsent words while the user talks, is muted or has stopped, and while the agent works or answers, in a chat and on a board",
+    states: ["chat", "board"].flatMap((place) =>
+      ["", "-muted", "-unfinished", "-working", "-answer"].map((shows) => `${place}${shows}`),
+    ),
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
       const { token, document } = await compileInlineWidget("html", boardSource, "artifact", {
@@ -85,9 +87,7 @@ export function createVoiceModeControlsScenario(
               : file;
           return route.fulfill({ body, contentType: contentTypes[extname(pathname)] });
         });
-        await view.goto(
-          `${url}${place === "board" ? "&board" : ""}${shows === "answer" ? "&keeps-answering" : ""}`,
-        );
+        await view.goto(`${url}${place === "board" ? "&board" : ""}`);
         const button = (name: string) => view.getByRole("button", { name, exact: true });
         await button(place === "board" ? "Voice mode" : "Enter voice mode").tap();
         const mute = button(place === "board" ? "Mute" : "Mute input");
@@ -103,15 +103,29 @@ export function createVoiceModeControlsScenario(
         // test-time: process — The made-up recognizer writes four words a second.
         await view.waitForTimeout(2_500);
         if (shows === "muted") await mute.tap();
-        if (shows === "answer") {
-          await view.evaluate(() => Reflect.get(globalThis, "voice").answer());
-          await expect(button("Stop answer")).toBeVisible();
+        if (shows === "unfinished") {
+          await talk(false);
+          await expect(view.getByText("Not finished yet?")).toBeAttached();
         }
+        if (shows === "working" || shows === "answer") {
+          await view.evaluate(
+            (action) => Reflect.get(globalThis, "voice")[action](),
+            shows === "working" ? "work" : "answer",
+          );
+          await expect(
+            view.getByText(
+              place === "board"
+                ? "Not sent yet, waits for the agent"
+                : "Sent when the agent is done",
+            ),
+          ).toBeAttached();
+        }
+        if (shows === "answer") await expect(button("Stop answer")).toBeVisible();
+        await expect(button("Send now")).toBeVisible();
+        await expect(button("Clear what you said")).toBeVisible();
         if (place === "board") await expectSeparate(view);
         await view.waitForFunction(() => document.fonts.status === "loaded");
       } catch (error) {
-        await view.screenshot({ path: "/tmp/vs-fail.png" });
-        console.log(await view.locator("iframe").evaluateAll((f) => f.map((x) => x.outerHTML))); // DBG
         await browser.close();
         throw error;
       }

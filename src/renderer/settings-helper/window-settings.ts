@@ -215,7 +215,7 @@ function speechInputSettings({ speechInput }: SettingsStore): WindowSetting[] {
       key: "speechInput.interruptions",
       label: "Let speech interrupt answers",
       about:
-        "When off, Cake ignores everything it hears while it speaks, so noise can't stop an answer. Voice mode only.",
+        "Off by default. Then Cake keeps what the user says while the agent works or speaks, and sends it when it's their turn or when they press Send. Voice mode only.",
       type: "boolean",
       targetId: "setting-voice-interruptions",
       read: () => speechInput.values.interruptions,

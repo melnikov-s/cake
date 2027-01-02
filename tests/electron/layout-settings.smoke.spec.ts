@@ -132,6 +132,10 @@ for (const theme of ["dark", "light"] as const) {
     await disclosure.press("Enter");
     await expect(disclosure).toHaveAttribute("aria-expanded", "true");
     await expect(advanced).toBeVisible();
+    // Shows the other controls of an interruption.
+    const interruptions = advanced.getByRole("switch", { name: "Let speech interrupt answers" });
+    await expect(interruptions).not.toBeChecked();
+    await interruptions.click();
     const continuation = advanced.getByRole("slider", { name: "Speech continuation threshold" });
     await continuation.focus();
     await continuation.press("Shift+Tab");
@@ -231,9 +235,15 @@ for (const theme of ["dark", "light"] as const) {
       dictationVoiceIds: ["me"],
       speechStartThreshold: 0.65,
       speechContinueThreshold: 0.05,
+      interruptions: true,
       shortCommands: false,
     });
     await advanced.getByRole("button", { name: "Reset speech input settings" }).click();
+    await expect(interruptions).not.toBeChecked();
+    await expect
+      .poll(preferences)
+      .toEqual({ ...defaultSpeechInputPreferences, dictationVoiceIds: ["me"] });
+    await interruptions.click();
     for (const control of speechInputControls) {
       await expect(section.getByRole("slider", { name: control.label, exact: true })).toHaveValue(
         String(defaultSpeechInputPreferences[control.key]),
@@ -241,9 +251,6 @@ for (const theme of ["dark", "light"] as const) {
     }
     await expect(shortCommands).toBeChecked();
     await expect(speakerFilter).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .poll(preferences)
-      .toEqual({ ...defaultSpeechInputPreferences, dictationVoiceIds: ["me"] });
     expect(
       await application.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isVisible() && !window.isFocused()),

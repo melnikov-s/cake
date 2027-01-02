@@ -76,8 +76,8 @@ waits). `phone-options`, `phone-waiting` and `phone-paused` are the same at phon
 made-up backend updates, so that the step never ends.
 
 `voice-mode-controls` shows voice mode on a touch screen at the size that you ask for: unsent words with Send
-and Clear in the `chat` and on the `board`, the same while muted (`chat-muted`, `board-muted`), and an answer
-that speech can't interrupt (`chat-answer`, `board-answer`). The board states fail if anything in the top row
+and Clear in the `chat` and on the `board`, each also while muted (`-muted`), after a pause in the middle of a sentence
+(`-unfinished`), and while the agent works (`-working`) or answers (`-answer`). The board states fail if anything in the top row
 overlaps. Use `--width 744`, `820` and `1180` for iPads and `640` for a narrow window.
 
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic

@@ -95,6 +95,8 @@ function fixture(
     openMicrophone?: Microphone["open"];
     streaming?: boolean;
     snapshot?: StoreSnapshot;
+    /** Whether speech interrupts answers. Most of these tests are about that. It is off by default. */
+    interruptions?: boolean;
   } = {},
 ) {
   let onAudio: ((samples: Float32Array) => void) | undefined;
@@ -168,13 +170,15 @@ function fixture(
   });
   const { root } = rootFixture;
   root.speechSettingsStore.applySettings(speechOutputSettings());
+  if (options.interruptions ?? !options.snapshot)
+    root.speechInputSettingsStore.setInterruptions(true);
   if (options.speechEnd) root.settingsStore.applyApplicationState(1, options.speechEnd.state);
   const session = root.sessionRegistry.load("one", "/project");
   root.navigationStore.selectProjectSession("one");
   root.projectWorkbenchStore.showLoadedSession("one");
   let revision = 0;
   let parts: UiPart[] = [assistant("Historical answer", "complete", "history")];
-  function publish(next: UiPart[]) {
+  function publish(next: UiPart[], streaming = options.streaming ?? false) {
     parts = next;
     applyConversationUpdate(session.model, {
       _tag: "Snapshot",
@@ -186,7 +190,7 @@ function fixture(
         models: [],
         thinkingLevel: "off",
         availableThinkingLevels: ["off"],
-        streaming: options.streaming ?? false,
+        streaming,
         diagnostics: [],
         commands: [],
         compatibility: { resources: [], diagnostics: [] },
@@ -246,8 +250,8 @@ function fixture(
       await this.frames(0, 33);
       await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
     },
-    publish(next: UiPart[]) {
-      act(() => publish(next));
+    publish(next: UiPart[], streaming?: boolean) {
+      act(() => publish(next, streaming));
     },
     [Symbol.dispose]() {
       view.unmount();
@@ -695,6 +699,31 @@ describe("Project Session voice mode", () => {
         .value,
     ).toBe("6");
   });
+  it.each([
+    { name: "never chosen, so it was saved as the old default", choose: undefined, now: false },
+    { name: "switched on", choose: true, now: true },
+    { name: "switched off", choose: false, now: false },
+  ])("lets speech interrupt only after a choice: $name", ({ choose, now }) => {
+    const saved = (() => {
+      using f = fixture({ interruptions: false });
+      const settings = f.root.speechInputSettingsStore;
+      if (choose !== undefined) settings.setInterruptions(choose);
+      // Another setting was changed, which saves all of them.
+      settings.setNumber("sendPauseSeconds", 2);
+      if (choose === undefined)
+        act(() => {
+          settings.preferences = { ...settings.preferences, interruptions: true };
+        });
+      return toSnapshot(f.root);
+    })();
+    using restored = fixture({ snapshot: saved });
+    const settings = restored.root.speechInputSettingsStore;
+    expect(settings.values).toMatchObject({ interruptions: now, sendPauseSeconds: 2 });
+    settings.setInterruptions(true);
+    expect(settings.values.interruptions).toBe(true);
+    settings.reset();
+    expect(settings.values.interruptions).toBe(false);
+  });
   it("advanced settings persist, constrain coupled dials and reset without persisting live audio state", async () => {
     using f = fixture();
     render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
@@ -740,6 +769,9 @@ describe("Project Session voice mode", () => {
       (screen.getByRole("slider", { name: "Pause before automatic send" }) as HTMLInputElement)
         .value,
     ).toBe("3");
+    const interruptions = screen.getByRole("switch", { name: "Let speech interrupt answers" });
+    expect(interruptions.getAttribute("aria-checked")).toBe("false");
+    await restored.user.click(interruptions);
     expect(
       screen
         .getByRole("switch", { name: "Allow short interruption commands" })
@@ -2282,88 +2314,158 @@ describe("Project Session voice mode", () => {
   });
 });
 
-describe("an answer that speech can't interrupt", () => {
-  /** In the chat, with one answer that plays until `finish`. The user had said `before` by then. */
-  async function answering(before: string) {
+describe("taking turns with the agent", () => {
+  /** In the chat, with an agent that works and then speaks until the test lets it finish. */
+  async function talking(options: Parameters<typeof fixture>[0] = {}) {
     const mic = liveMicrophone();
-    const output = deferred<void>();
+    let output = deferred<void>();
     const f = fixture({
+      interruptions: false,
       openMicrophone: mic.microphone.open,
       // A hiss sounds like speech to the detector, but it has no words.
       transcribe: async (audio) => (await mic.dictation.transcribe!(audio)).replace("hiss", ""),
       drain: async (signal) => Promise.race([output.promise, untilAborted(signal)]),
+      ...options,
     });
-    f.root.speechInputSettingsStore.setInterruptions(false);
     await f.enter();
     await settleTranscriptFrames();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     await mic.wait(300);
-    if (before) await mic.say(before);
-    f.publish([consumed(), assistant("First answer. ", "complete")]);
-    await mic.wait(100);
     const stops = vi.mocked(f.playback.stop).mock.calls.length;
+    const answer = assistant("The queue is a list of messages.", "complete");
     return {
       ...f,
       mic,
       stopped: () => vi.mocked(f.playback.stop).mock.calls.length > stops,
-      finish: () => act(async () => output.resolve()),
+      work: () => f.publish([consumed()], true),
+      speak: async (streaming = false) => {
+        f.publish([consumed(), answer], streaming);
+        await mic.wait(100);
+      },
+      /** The voice ends. */
+      finish: () =>
+        act(async () => {
+          output.resolve();
+          await vi.advanceTimersByTimeAsync(0);
+          output = deferred();
+        }),
+      rest: () => f.publish([consumed(), answer], false),
       draft: () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" }).value,
+      controls: () => screen.queryByRole("group", { name: "Unsent words" }),
+      notice: () => screen.queryByText("Sent when the agent is done"),
+      click: async (name: string) => {
+        fireEvent.click(screen.getByRole("button", { name }));
+        await act(async () => vi.advanceTimersByTimeAsync(0));
+      },
       sent: () => f.prompt.mock.calls.map(([{ text }]) => text),
       [Symbol.dispose]: () => f[Symbol.dispose](),
     };
   }
 
-  it("keeps what was said before it, and adds only what is said after it", async () => {
-    using f = await answering("please check the tests");
-    await f.mic.say("stop");
-    await f.mic.say("I was talking to somebody else");
+  it("keeps what is said while it works and speaks, and sends it with what follows", async () => {
+    using f = await talking();
+    f.work();
+    await f.mic.say("check the tests");
     await f.mic.wait(5_000);
+    expect(f.draft()).toBe("check the tests");
+    expect(f.controls()).not.toBeNull();
+    expect(f.notice()).not.toBeNull();
+    // A sentence that begins while it works and ends while it speaks.
+    await f.mic.say("and the");
+    await f.speak(true);
+    await f.mic.say("docs");
+    await f.mic.say("stop");
+    await f.mic.wait(5_000);
+    expect(f.draft()).toBe("check the tests and the docs stop");
     expect(f.stopped()).toBe(false);
-    expect(f.draft()).toBe("please check the tests");
-    expect(f.sent()).toEqual([]);
+    // The voice was a lead-in. The work goes on.
     await f.finish();
-    await f.mic.say("and the docs");
-    await f.mic.wait(3_500);
-    expect(f.sent()).toEqual(["please check the tests and the docs"]);
+    await f.mic.wait(5_000);
+    expect(f.sent()).toEqual([]);
+
+    f.rest();
+    await f.mic.wait(2_000);
+    expect(f.notice()).toBeNull();
+    await f.mic.say("please");
+    await f.mic.wait(2_500);
+    expect(f.sent()).toEqual([]);
+    await f.mic.wait(1_000);
+    expect(f.sent()).toEqual(["check the tests and the docs stop please"]);
+    expect(f.draft()).toBe("");
   });
 
-  it("sends what was said before it also when only noise follows", async () => {
-    using f = await answering("please check the tests");
+  it("sends the kept words after a pause of their own, also if only noise follows", async () => {
+    using f = await talking();
+    await f.speak();
+    await f.mic.say("check the tests");
+    await f.mic.wait(5_000);
     await f.finish();
+    await f.mic.wait(2_500);
+    expect(f.sent()).toEqual([]);
     await f.mic.say("hiss");
     await f.mic.wait(3_500);
-    expect(f.sent()).toEqual(["please check the tests"]);
+    expect(f.sent()).toEqual(["check the tests"]);
   });
 
-  it("sends nothing of what was said only during it", async () => {
-    using f = await answering("");
-    await f.mic.say("wait I was talking to somebody else");
+  it("asks the end-of-speech model about them once it is the user's turn", async () => {
+    const verdicts = [chosen("unfinished", 0.1), chosen("finished", 0.95)];
+    const model = speechEndFixture(async () => verdicts.shift()!);
+    using f = await talking({ speechEnd: model });
+    await f.speak();
+    await f.mic.say("check the");
+    await f.mic.wait(5_000);
+    expect(model.asked()).toEqual([]);
+    expect(screen.queryByText("Not finished yet?")).toBeNull();
     await f.finish();
     await f.mic.wait(5_000);
-    expect(f.stopped()).toBe(false);
-    expect(f.draft()).toBe("");
+    expect(model.asked()).toEqual(["check the"]);
+    expect(screen.queryByText("Not finished yet?")).not.toBeNull();
     expect(f.sent()).toEqual([]);
+    await f.mic.say("tests");
+    await f.mic.wait(1_500);
+    expect(model.asked()).toEqual(["check the", "check the tests"]);
+    expect(f.sent()).toEqual(["check the tests"]);
   });
 
-  it("sends what was said before it with a tap, and nothing of it again", async () => {
-    using f = await answering("please check the tests");
-    await f.mic.say("I was talking to somebody else");
-    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  it.each(["works", "speaks"])("sends at once with Send while it %s", async (activity) => {
+    using f = await talking();
+    if (activity === "works") f.work();
+    else await f.speak(true);
+    await f.mic.say("check the tests");
+    await f.click("Send now");
     await f.mic.wait(400);
-    expect(f.sent()).toEqual(["please check the tests"]);
+    expect(f.sent()).toEqual(["check the tests"]);
     expect(f.draft()).toBe("");
-    await f.finish();
-    await f.mic.say("and the docs");
-    await f.mic.wait(3_500);
-    expect(f.sent()).toEqual(["please check the tests", "and the docs"]);
+    expect(f.stopped()).toBe(activity === "speaks");
+    expect(f.abort).not.toHaveBeenCalled();
+    await f.mic.wait(5_000);
+    expect(f.sent()).toHaveLength(1);
   });
 
-  it("clears what was said before it, and goes on speaking", async () => {
-    using f = await answering("please check the tests");
+  it("stops the voice also when the message box sends the kept words", async () => {
+    using f = await talking();
+    await f.speak();
+    await f.mic.say("check the tests");
     await f.mic.wait(500);
-    fireEvent.click(screen.getByRole("button", { name: "Clear what you said" }));
-    await f.mic.wait(500);
+    await f.click("Send");
+    await f.mic.wait(400);
+    expect(f.sent()).toEqual(["check the tests"]);
+    expect(f.stopped()).toBe(true);
+    expect(f.prompt.mock.calls[0]![0].responseMode).toMatchObject({
+      mode: "voice",
+      playback: { status: "interrupted" },
+    });
+  });
+
+  it("drops the kept words with Clear, and goes on speaking", async () => {
+    using f = await talking();
+    await f.speak();
+    await f.mic.say("check the tests");
+    await f.click("Clear what you said");
     expect(f.draft()).toBe("");
+    expect(f.controls()).toBeNull();
+    expect(f.notice()).toBeNull();
+    await f.mic.wait(500);
     expect(f.stopped()).toBe(false);
     await f.finish();
     await f.mic.wait(5_000);
@@ -2373,17 +2475,31 @@ describe("an answer that speech can't interrupt", () => {
     expect(f.sent()).toEqual(["check the docs"]);
   });
 
-  it("stops with a tap in the chat", async () => {
-    using f = await answering("");
-    fireEvent.click(screen.getByRole("button", { name: "Stop answer" }));
-    await f.mic.wait(100);
+  it("only silences the voice with Stop answer, and then it is the user's turn", async () => {
+    using f = await talking();
+    await f.speak();
+    await f.mic.say("check the tests");
+    await f.click("Stop answer");
     expect(f.stopped()).toBe(true);
+    expect(f.sent()).toEqual([]);
     expect(f.abort).not.toHaveBeenCalled();
     expect(f.root.conversationModeStore.phase).toBe("active");
     expect(screen.queryByRole("button", { name: "Stop answer" })).toBeNull();
-    await f.mic.say("try the other one");
+    await f.mic.say("and the docs");
     await f.mic.wait(3_500);
-    expect(f.sent()).toEqual(["try the other one"]);
+    expect(f.sent()).toEqual(["check the tests and the docs"]);
+  });
+
+  it("does not send the kept words by itself after the countdown is cancelled", async () => {
+    using f = await talking();
+    await f.speak();
+    await f.mic.say("check the tests");
+    await f.finish();
+    await f.mic.wait(2_500);
+    await f.click("Cancel automatic send");
+    await f.mic.wait(5_000);
+    expect(f.sent()).toEqual([]);
+    expect(f.draft()).toBe("check the tests");
   });
 });
 

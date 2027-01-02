@@ -121,6 +121,8 @@ function cakeChatVoiceFixture(
   });
   const { root } = fixture;
   root.speechSettingsStore.applySettings(speechOutputSettings());
+  // These tests are about answers that speech interrupts.
+  root.speechInputSettingsStore.setInterruptions(true);
   if (options.speechEnd) root.settingsStore.applyApplicationState(1, options.speechEnd.state);
   // The permanent Cake Chat is pending until its first message reaches the backend.
   if (options.materialized === false)

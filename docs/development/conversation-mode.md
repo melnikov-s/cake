@@ -13,7 +13,8 @@ conversational LLM.
 2. Under **Speech output**, download the [local voice](local-speech-output.md).
 3. Enter voice mode in an existing Project Session or in Cake Chat and wait for
    capture readiness. A brand-new Cake Chat offers voice after its first typed message.
-4. Speech updates the normal composer. A quiet pause after recognized speech arms
+4. Speech updates the normal composer. While the agent works or speaks, Cake keeps what you say and sends it
+   [when it is your turn](#taking-turns-with-the-agent). Otherwise, a quiet pause after recognized speech arms
    automatic sending of the **complete composer, including typed text and attachments**.
    Resume speaking to reset the countdown, or click the ear during the countdown to
    cancel sending without clearing the draft. Busy conversations queue ordinary follow-up input.
@@ -40,7 +41,7 @@ as dictation. The voice keeps speaking and the button shows **Reconnecting micro
 speech engine that sends no first audio for 60 seconds or no further audio for 15 seconds, and
 playback that does not move for 15 seconds, end voice mode with an error.
 
-A confirmed spoken interruption stops playback, not Pi/tool work. Short acknowledgments
+With **Let speech interrupt answers** on, a confirmed spoken interruption stops playback, not Pi/tool work. Short acknowledgments
 may be ignored while the agent speaks. Interrupted answers remain readable. If recognition
 then takes the words back, so that no message is sent, the next answer is spoken again. Voice mode
 speaks new assistant prose rather than replaying history, code blocks or tool output.
@@ -50,7 +51,8 @@ what Cake said last. Fewer than three words are an echo only if Cake said exactl
 **stop** and **wait** never are. From three words on, three quarters of them are enough. If echoed
 words come before others, the interruption needs more proof, because the recognizer invents an end
 for an echo that breaks off. Once the voice is silent, everything the user says is ordinary speech,
-also in an utterance that began over the voice.
+also in an utterance that began over the voice. While speech doesn't interrupt, the
+[stricter rules for kept words](#taking-turns-with-the-agent) apply.
 
 ### Words that nobody said
 
@@ -156,6 +158,41 @@ the widget's corner, which iPadOS uses to resize the window and to open a note. 
   that the user has edited (`withoutSpoken`).
 - A widget gets `onClear` and drops the marks of those words. A turn that it is still writing, or that a
   mute has stopped, is not sent.
+
+## Taking turns with the agent
+
+Speech doesn't interrupt the agent by default. While the agent works or speaks, Cake goes on listening and
+recognizes what the user says. The words show as unsent and are kept, with their marks on a board.
+
+- `agentsTurn` is true while the chat is busy or has a message on its way, and while the voice speaks or has
+  something to say. It ends 600 ms after all of that is over. A `[[cake:ack]]` line while the work goes
+  on does not end it. Work that no user message started counts as well.
+- No pause is judged and nothing is sent meanwhile. A stretch of speech still ends after the usual pause, so that
+  the recognizer finishes its words. At the end of the turn the pause begins anew: the
+  [end-of-speech model](#the-end-of-speech-model) is asked about all the kept words, and they go out
+  together with what the user adds.
+- **Send now** stops the voice and sends the kept words at once. The work goes on, and the message joins it
+  like every other message. The Send button of the message box does the same with kept words. **Clear what you said** drops them. **Stop answer** only silences the voice; it
+  shows in the chat and in a widget's toolbar while an answer plays. In the chat, pressing the ear during
+  the countdown keeps the words in the message box.
+- After a mute, the kept words wait for the next spoken ones, as always.
+- Findings of background work and messages that wait for silence wait for the kept words too.
+- A widget's toolbar shows whose turn it is: the robot while the agent works, the speaker while it speaks, and the
+  level meter when it is the user's turn. A message with a pause sign on it, beside them, means that words are kept. In the
+  chat, **Sent when the agent is done** shows above the message box.
+
+Every word is kept, however few they are, so Cake's own voice must not be among them. `withoutVoice` compares only
+the words that were said while a phrase could be heard, by their times, with exactly these phrases. Words
+from before and after the voice are always the user's. If at least three words are an echo, or the
+sound right before them was one, the echoed words are removed, and what is left counts only if it is long enough to
+be an interruption. Without an echo, what the user says stays as it is, also if it quotes the answer. Two limits
+remain: one or two words over the voice that Cake is just saying are dropped, and a piece of echo that the
+recognizer hears as other words is kept. Both need echo cancellation to fail or an unlucky choice of words.
+
+**Let speech interrupt answers** turns this off: four words or a short command then stop the voice, other
+words over it are dropped, and a message goes out after the pause also while the agent works. The
+setting applies at once. It was on by default before, and saved settings contain every default. `interruptionsChosen`
+therefore marks a choice, and without it the saved value does not count.
 
 ## Voice mode with a widget
 
@@ -264,15 +301,15 @@ not take it back by itself. Every other device [shows who has it](#voice-mode-on
 text processing in memory with `voiceMode.share`. Without a desktop window, defaults apply. Models and
 voices can be changed only on the Mac, and the web app says so if one is missing.
 
-| What happens                                        | What Cake does                                                                                      |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| The connection drops for 15 seconds during startup  | Cancels startup and closes the microphone. Start voice mode again after reconnecting                |
-| The connection drops briefly while listening        | Keeps the microphone open and sends the turn after reconnecting and the usual pause                 |
+| What happens                                        | What Cake does                                                                                       |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The connection drops for 15 seconds during startup  | Cancels startup and closes the microphone. Start voice mode again after reconnecting                 |
+| The connection drops briefly while listening        | Keeps the microphone open and sends the turn after reconnecting and the usual pause                  |
 | The connection drops for 15 seconds while listening | Closes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
-| Cake hears nothing from the iPad for 90 seconds     | Voice mode is over and does not resume. The words stay in the message box                           |
-| A call, Siri or another app takes the microphone    | Opens it again with the retries above. If that fails, voice mode ends and the words stay            |
-| The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again if the page is visible within 90 seconds            |
-| The page is reloaded                                | Voice mode is over. What was not in the composer yet is lost                                        |
+| Cake hears nothing from the iPad for 90 seconds     | Voice mode is over and does not resume. The words stay in the message box                            |
+| A call, Siri or another app takes the microphone    | Opens it again with the retries above. If that fails, voice mode ends and the words stay             |
+| The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again if the page is visible within 90 seconds             |
+| The page is reloaded                                | Voice mode is over. What was not in the composer yet is lost                                         |
 
 ## Spoken answers and background work
 
@@ -450,19 +487,8 @@ capture. Browser echo cancellation is not a guarantee of full-duplex audio quali
 Gray spoken text is provisional; typed text remains ordinary composer content.
 Review important dictated instructions before sending.
 
-### Answers that speech can't interrupt
-
-**Let speech interrupt answers** is on by default. While it is off, `ConversationModeStore.audio` drops
-the sound that was made while an answer played, so noise or a talk with somebody else can't stop the
-answer or get into a message. The other interruption settings are hidden, because they have no effect.
-
-- Verdicts come late, above all in the browser app. Cake therefore compares when the sound was made,
-  not when its verdict arrives, with the time from the first sound of the answer to its end.
-- What the user said before the answer stays in the composer or with the widget. Its pause stands still
-  during the answer and goes on after it, so the words go out with what the user says next, or alone.
-  **Send now** and **Clear what you said** work on them during the answer too.
-- **Stop answer** in the chat and in a widget's toolbar silences the answer. It shows only while an
-  answer plays that speech can't interrupt. The agent goes on, and voice mode stays on.
+The other interruption settings are hidden while **Let speech interrupt answers** is off, because they have
+no effect.
 
 ## Privacy and billing
 
@@ -497,8 +523,8 @@ each thing it heard, and for each reply. If it did not react to speech, look bet
   away, or `stopped` because the microphone closed first. Repeated `empty` and `ignored` lines are collapsed to one a minute.
 - `confidence` and `speech` in a `heard` line are the two numbers of that decision, in percent. Every
   utterance of at most three words has them, also one that was sent.
-- No `heard` line means that nothing was taken for speech, or that it came during an answer that
-  [speech can't interrupt](#answers-that-speech-cant-interrupt). `ended` has the total, `speechMs`, and the
+- No `heard` line means that nothing was taken for speech. The reason `agents-turn` means that the words
+  [waited for the user's turn](#taking-turns-with-the-agent). `ended` has the total, `speechMs`, and the
   loudest sample, `peak`, from 0 to 1. A peak of 0 is a silent microphone.
 - No `started` line means that dictation was listening, or nothing was. Dictation has
   [lines of its own](dictation.md#when-dictation-did-not-hear-you).
@@ -612,9 +638,11 @@ pen events. It cannot verify Safari's permission prompts, acoustic echo cancella
 ### Quick check on an iPad with Apple Pencil
 
 1. Use the built-in speakers, not headphones. Ask for a long answer and stay quiet. Only the iPad
-   should speak. The answer should finish without sending its own words back as a new turn.
-2. Ask again. Say “mm-hmm,” then “No, explain the other box instead.” Only the second should stop
-   playback. Check that the new turn contains your words once, without the end of Cake's answer.
+   should speak. The answer should finish, and no words of its own should show as unsent or go out.
+2. Ask again, and say “explain the other box too” over the answer. The voice should go on, the words should
+   show as not sent, and go out after the answer. Then do the same with **Send**: the voice should stop at
+   once. Check that each message contains your words once, without Cake's. Mute during an answer:
+   the voice should go on without a gap, and the next answer should be heard while muted.
 3. On a board, say “Move this box down” and circle the box with Pencil as you say “this.” Check that
    one turn includes the mark. Mute mid-sentence, draw, unmute and finish. Check that both halves arrive.
 4. Switch apps or lock and unlock, then try a call or switch Bluetooth audio. Check for one working

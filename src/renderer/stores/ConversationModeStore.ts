@@ -21,7 +21,7 @@ import { localSpeechEngines } from "../../contracts/speech/local-speech-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
 import { AudioClock } from "../dictation/audio-clock";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
-import { CLEAR_ECHO_WORDS, separateEcho } from "../speech/echo";
+import { CLEAR_ECHO_WORDS, separateEcho, withoutVoice, type VoicedPhrase } from "../speech/echo";
 import type { HeardSound, Hearing, OpenHearing } from "../speech/hearing";
 import type { SpeechPlayback } from "../speech/playback";
 import { retimeWords } from "../screen-capture/capture-narration";
@@ -203,8 +203,12 @@ const OFFLINE_LIMIT_MS = 15_000;
 const MISSED_SAMPLES = 16_000;
 /** The last sound of the voice still reaches the microphone. */
 const ECHO_TAIL_MS = 100;
+/** After a piece of the echo, the next one comes at once. */
+const ECHO_GOES_ON_MS = 1_000;
 /** What an echo is compared with. */
 const SAID_PHRASES = 4;
+/** More than fit into the longest stretch of speech. */
+const REMEMBERED_PHRASES = 64;
 const NOTHING_TO_SAY = "The details are in the chat.";
 /** A finding can wait this long for a quiet moment. After that it is no news any more. */
 const REPORT_LIMIT_MS = 120_000;
@@ -365,11 +369,10 @@ interface Utterance {
   muted: boolean;
   /** It began while the voice could be heard. */
   readonly overVoice: boolean;
-  /** An answer that speech can't interrupt began meanwhile. It gets no more sound, and its pause
-   * goes on after the answer. */
-  sealed: boolean;
-  /** The sealed one before it. Its words go out with these, or alone if these turn out to be none. */
-  readonly follows?: Utterance;
+  /** It goes on from sound that was Cake's own voice. */
+  readonly afterEcho: boolean;
+  /** It ended in the agent's turn, so it waits for the user's own. */
+  kept: boolean;
   /** Grows with each result that sounds like an interruption but has an echo in it. */
   doubts: number;
   /** Everything the engine heard of it so far, and whether that is all. */
@@ -510,6 +513,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   /** Replies whose outcome is not recorded yet. */
   private readonly open = observable(new Set<VoiceReplyProgress>());
   private outputEligible = false;
+  /** The agent's turn lasts a moment longer than its work and its voice, which can go on. */
+  private agentRests = false;
+  /** The user said something in the agent's turn that is not sent yet. */
+  private kept = false;
   /** Speech stopped the voice, but what the user said is not a message yet. */
   private held = false;
   /** Wall-clock entry time; assistant messages requested later are new replies, not history. */
@@ -519,10 +526,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private recognition: Promise<void> = Promise.resolve();
   private releaseDevices: (() => void) | undefined;
   /** What the voice said last, and until when it could be heard. */
-  private said: readonly string[] = [];
+  private said: readonly VoicedPhrase[] = [];
   private audibleUntil = Number.NEGATIVE_INFINITY;
-  /** When the last answer began to play, and when it ended. */
-  private answerTime: { readonly from: number; readonly until: number } | undefined;
+  /** When the microphone last heard it. */
+  private echoedAt = Number.NEGATIVE_INFINITY;
   private readonly finalizing: Utterance[] = observable([]);
   private readonly preroll: HeardSound[] = observable([]);
   private onset = 0;
@@ -548,9 +555,16 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.reaction(
       () => this.interruptible,
       (interruptible) => {
-        if (interruptible) return;
-        for (const run of this.openRuns) this.rejectInterruption(run);
-        if (this.utterance?.interruption?.state === "rejected") this.finishUtterance();
+        if (interruptible) {
+          this.endAgentTurn();
+          return;
+        }
+        // Words that could have stopped the voice now wait for the user's turn.
+        for (const run of this.openRuns) {
+          if (run.interruption?.state !== "pending") continue;
+          this.clearInterruptionTimer(run);
+          run.interruption = undefined;
+        }
         this.pumpRecognition();
       },
     );
@@ -589,10 +603,20 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       return () => clearTimeout(timer);
     });
     this.effect(() => {
+      if (this.agentActive) {
+        untracked(() => this.beginAgentTurn());
+        return;
+      }
+      if (!this.agentRests) return;
+      const timer = setTimeout(() => this.endAgentTurn(), ANSWERED_AFTER_MS);
+      return () => clearTimeout(timer);
+    });
+    this.effect(() => {
       // Sent by hand or cleared.
       if (!this.target || this.target.draft().trim()) return;
       untracked(() => {
         this.spoken = [];
+        if (!this.turns) this.kept = false;
         if (this.turns || this.waiting !== "unfinished") return;
         this.endWaiting();
         this.releaseHold();
@@ -663,12 +687,39 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private get awaitsAnswer() {
     return this.answeredTurns < this.sentTurns;
   }
+  private get agentActive() {
+    return (
+      this.phase === "active" &&
+      !this.interruptible &&
+      Boolean(
+        this.target?.busy?.() ||
+        this.target?.waiting?.() ||
+        (this.awaitsAnswer && !this.answerBegan) ||
+        this.hasOutput,
+      )
+    );
+  }
+  /** The voice speaks or is about to. */
+  private get hasOutput() {
+    return this.speaking || this.outputRunning || this.phrases.length > 0;
+  }
+  /**
+   * The agent works or speaks, and speech doesn't interrupt it. What the user says meanwhile is kept,
+   * and goes out once the turn is theirs or they press Send.
+   */
+  get agentsTurn(): boolean {
+    return !this.interruptible && (this.agentActive || this.agentRests);
+  }
+  /** Words of the user wait for the end of the agent's turn. */
+  get keepsWords(): boolean {
+    return this.agentsTurn && this.canClear;
+  }
   get activity(): ConversationActivity | undefined {
     if (this.phase === "preparing") return "starting";
     if (this.phase !== "active") return undefined;
     if (this.sendingTurn) return "sending";
     if (this.speaking) return "answering";
-    if (this.awaitsAnswer && !this.utterance) return "thinking";
+    if (this.agentActive || (this.awaitsAnswer && !this.utterance)) return "thinking";
     // After an unmute, the microphone takes a moment to open.
     return this.listening || this.muted || this.reconnecting ? "listening" : "starting";
   }
@@ -724,7 +775,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !this.finalizing.length &&
       !this.recognitionRunning &&
       !this.waitingForMore &&
-      (this.waiting || !this.turns?.unsent) &&
+      (this.waiting || (!this.turns?.unsent && !this.kept)) &&
       !this.sendingTurn &&
       !this.awaitsAnswer &&
       !this.phrases.length &&
@@ -745,7 +796,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.recognitionRunning ||
         this.waitingForMore ||
         this.turns?.held ||
-        (!this.waiting && this.turns?.unsent) ||
+        (!this.waiting && (this.turns?.unsent || this.kept)) ||
         this.sendingTurn ||
         this.awaitsAnswer ||
         this.target?.waiting?.() ||
@@ -914,6 +965,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private finishPlayed(reply: VoiceReplyProgress) {
     if (reply.queued && reply.played) this.finish(reply);
   }
+  /** The message box is about to send. Kept words in it go along, which stops the voice like Send. */
+  composerSends(sessionId: string): void {
+    if (this.sessionId === sessionId && !this.turns && this.keepsWords && this.hasOutput)
+      this.interrupt(true);
+  }
   /** Called once when reserving a composer submission, not when reading settings. */
   captureResponseMode(sessionId: string, edit = false): ConversationResponseMode {
     if (this.stopNotice(sessionId)) this.dismissStopNotice();
@@ -968,6 +1024,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.preferences = this.props.preferences.values;
     this.transcript = "";
     this.muted = false;
+    this.said = [];
     this.outputEligible = false;
     this.users.clear();
     this.cursors.clear();
@@ -1059,7 +1116,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.trace((context) => ({ ...context, step: "ended", reason, ...this.totals.report() }));
     this.stopOutput();
     this.props.playback.close?.();
-    this.said = [];
     this.heardReply = undefined;
     this.reports.splice(0);
     this.closedReports.clear();
@@ -1082,6 +1138,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.answers.clear();
     this.outputEligible = false;
     this.held = false;
+    this.agentRests = false;
+    this.kept = false;
     this.captureAttempts = 0;
     // Do not use the disposed Store signal: release is resource cleanup, not agent cancellation.
     this.cleanup = this.cleanup
@@ -1107,6 +1165,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (this.turns) this.leave(this.turns);
     this.turns = turns;
     this.sendRequest = undefined;
+    this.kept = false;
     // The composer keeps its words. Only what is said from here on is for `turns`.
     this.endWaiting();
     if (this.muted) void this.setMuted(false);
@@ -1136,6 +1195,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (said) this.spoken = [...this.spoken, said];
     this.turns = undefined;
     this.sendRequest = undefined;
+    this.kept = false;
     this.outgoing = undefined;
     this.turnTrace = undefined;
     this.sentTurns = 0;
@@ -1180,7 +1240,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     // The engine answers in order, and the first of them may be waiting for its answer.
     await this.recognition;
     for (const run of runs) {
-      const text = (run.heard?.final ? run.heard : await this.hearWords(run, true)).text.trim();
+      const heard = run.heard?.final
+        ? { text: run.heard.text, words: run.words }
+        : this.timed(run, await this.hearWords(run, true));
+      const text = this.ownWords(run, heard.text, heard.words).text.trim();
       if (this.signal.aborted || text === run.draftText.trim()) continue;
       const draft = target.draft();
       if (run.draftText && draft.endsWith(run.draftText)) {
@@ -1195,6 +1258,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   cancelPendingSend(): void {
     this.sendRequest = undefined;
+    this.kept = false;
     this.endPause("not-sent");
     for (const run of this.openRuns) run.autoSend = false;
     this.sendProgress = undefined;
@@ -1218,9 +1282,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private get arrivedSamples() {
     return this.capturedSamples + (this.capture?.unheard ?? 0);
   }
-  /** Sends everything the user has said until now, as soon as all of it has its words. */
+  /**
+   * Sends everything the user has said until now, as soon as all of it has its words. It stops the
+   * voice, but not the agent's work, which the message joins.
+   */
   sendNow(): void {
     if (!this.canSend || this.sendRequest) return;
+    if (this.hasOutput) this.interrupt(true);
     if (this.outgoing) this.outgoing.automatic = false;
     this.sendRequest = { until: this.arrivedSamples };
     this.sendProgress = undefined;
@@ -1285,6 +1353,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.turnTrace = undefined;
     } else target?.setDraft(withoutSpoken(target.draft(), spokenWords));
     this.spoken = [];
+    this.kept = false;
     this.provisionalText = undefined;
     this.sendProgress = undefined;
     this.transcript = "";
@@ -1317,6 +1386,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (!target) return;
     // Without a stretch, these are words already logged as kept.
     const trace = run?.trace ?? new VoiceTrace();
+    if (!run) trace.note(judgedAt(this.endTurnPause()));
+    this.kept = false;
     this.endWaiting();
     this.submitting = trace;
     const accepted = await target.submitUtterance();
@@ -1381,24 +1452,25 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     // is not evidence that a detected noise was speech. Async recognition can
     // arrive mid-pause, so refresh here as well as at the audio boundary.
     if (run !== (this.utterance ?? this.finalizing.at(-1))) return;
-    const countdownSeconds = this.pauseSeconds - this.preferences.countdownDelaySeconds;
     this.sendProgress =
-      countdownSeconds > 0 &&
       !this.sendRequest &&
+      !this.agentsTurn &&
       this.pause?.verdict !== "unfinished" &&
       run.autoSend &&
       !run.draftInvalid &&
       run.draftText.trim().length > 0 &&
-      run.quiet > 0 &&
-      run.quiet >= this.preferences.countdownDelaySeconds * 16000 &&
       run.interruption?.state !== "pending" &&
       run.interruption?.state !== "rejected"
-        ? Math.min(
-            1,
-            (run.quiet - this.preferences.countdownDelaySeconds * 16000) /
-              (countdownSeconds * 16000),
-          )
+        ? this.countdown(run.quiet)
         : undefined;
+  }
+  /** How much of the time before the message goes out is over, once that shows. */
+  private countdown(quiet: number) {
+    const delay = this.preferences.countdownDelaySeconds;
+    const seconds = this.pauseSeconds - delay;
+    return seconds > 0 && quiet > 0 && quiet >= delay * 16000
+      ? Math.min(1, (quiet - delay * 16000) / (seconds * 16000))
+      : undefined;
   }
   private stopOutput() {
     this.played = undefined;
@@ -1414,8 +1486,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private silence() {
     const now = performance.now();
     if (this.speaking) this.audibleUntil = now;
-    if (this.answerTime?.until === Number.POSITIVE_INFINITY)
-      this.answerTime = { from: this.answerTime.from, until: now };
+    for (const phrase of this.said) phrase.until = Math.min(phrase.until, now);
     this.speaking = false;
   }
   async setMuted(muted: boolean): Promise<void> {
@@ -1541,6 +1612,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   /** Cake heard itself. What the user says from here on begins anew. */
   private dropEcho(run: Utterance) {
     recordVoiceDiagnostic("echo", { turn: run.trace.ordinal });
+    this.echoedAt = performance.now();
     const following = run.chunks.slice();
     run.interruption ??= { state: "pending", deadline: 0 };
     if (run.interruption.state === "confirmed") return;
@@ -1651,34 +1723,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private audio(samples: HeardSound, speech: boolean) {
     const cleared = this.capturedSamples < this.clearedUntil;
     this.capturedSamples += samples.length;
-    const during = this.interruptible ? "outside" : this.placeInAnswer(samples);
-    if (during === "inside") this.ignoreSound();
-    else {
-      // A noise too short for an utterance does not start the pause again.
-      this.quietSamples += samples.length;
-      // What began under the answer starts nothing, but the first word can begin in the same piece.
-      if (!cleared) this.hear(samples, speech && during !== "end");
-    }
+    // A noise too short for an utterance does not start the pause again.
+    this.quietSamples += samples.length;
+    if (!cleared) this.hear(samples, speech);
     if (this.sendRequest) this.pumpRecognition();
-    if (during !== "inside") this.sendDueTurn();
-  }
-  /** Verdicts come late, so this asks when the sound was made and not whether the voice speaks now. */
-  private placeInAnswer({ length }: HeardSound): "inside" | "end" | "outside" {
-    if (!this.answerTime) return "outside";
-    const { from, until } = this.answerTime;
-    const ended = this.clock.timeAt(this.capturedSamples / 16);
-    const began = ended - length / 16;
-    if ((began + ended) / 2 < from || began >= until) return "outside";
-    return ended > until ? "end" : "inside";
-  }
-  /** An answer that speech can't interrupt plays. What was said before it stays, and waits. */
-  private ignoreSound() {
-    this.preroll.splice(0);
-    this.onset = 0;
-    const run = this.utterance;
-    if (!run || run.sealed) return;
-    run.sealed = true;
-    this.pumpRecognition();
+    this.sendDueTurn();
   }
   /**
    * The one place that says when the user has finished talking: how long ago, in samples of sound.
@@ -1694,6 +1743,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   private beginPause(run: Utterance) {
     if (
+      !this.agentsTurn &&
       this.props.speechEnd.enabled() &&
       run.interruption?.state !== "rejected" &&
       (run.turns || (run.autoSend && !run.draftInvalid))
@@ -1740,13 +1790,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     return reply?.text ?? "";
   }
   /** Asks whether the user has finished. Without an answer the pause ends as it does without a model. */
-  private async judgePause(pause: SpeechPause, run: Utterance, text: string) {
+  private async judgePause(pause: SpeechPause, run?: Utterance, text = "") {
     // Not if the user has rewritten it by hand.
     const earlier = this.spoken.join(" ");
     const said = this.target?.draft().includes(earlier) ? earlier : "";
     const question = pause.question(
       this.heardReply?.text ?? this.shownReply(),
-      run.turns?.unsent ?? `${said} ${text}`,
+      (run ? run.turns : this.turns)?.unsent ?? `${said} ${text}`,
       text,
       this.preferences.sendPauseSeconds,
     );
@@ -1762,17 +1812,57 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (answer && "problem" in answer) this.noticeFailures(answer.status);
     if (this.pause !== pause) return;
     pause.answered(answer);
-    if (this.utterance === run) this.endUtterance(run);
-    else if (pause.verdict === "unfinished") {
+    if (run && this.utterance === run) this.endUtterance(run);
+    else if (pause.verdict === "unfinished" && !run) {
+      this.endPause("not-sent");
+      this.sendProgress = undefined;
+      this.askForMore();
+    } else if (pause.verdict === "unfinished" && run) {
       // The last recognition pass or a stroke may still be holding a turn at the normal deadline.
       run.unfinished = true;
       run.autoSend = false;
       this.endPause("not-sent");
       if (!this.finalizing.includes(run)) this.waitForMore();
     }
-    this.updateSendProgress(run);
+    if (run) this.updateSendProgress(run);
     this.pumpRecognition();
     this.sendDueTurn();
+  }
+  private askForMore() {
+    this.waitForMore();
+    if (this.waitingForMore && this.quietAround) this.props.playback.cue?.();
+  }
+  /** The agent works or speaks, so no pause of the user ends their message. */
+  private beginAgentTurn() {
+    if (this.agentRests) return;
+    this.agentRests = true;
+    this.endPause("not-sent");
+    this.sendProgress = undefined;
+  }
+  /** What the user said meanwhile goes out after a pause of its own, in which they can add to it. */
+  private endAgentTurn() {
+    this.agentRests = false;
+    this.quietSamples = 0;
+    if (this.utterance) this.utterance.quiet = 0;
+    this.judgeKept();
+    this.pumpRecognition();
+  }
+  private judgeKept() {
+    if (
+      !this.kept ||
+      this.agentsTurn ||
+      this.pause ||
+      this.waiting ||
+      this.muted ||
+      this.utterance ||
+      this.finalizing.length ||
+      !this.props.speechEnd.enabled()
+    )
+      return;
+    const pause = new SpeechPause("", this.quietSamples / 16);
+    pause.needsWords = false;
+    this.pause = pause;
+    void this.judgePause(pause);
   }
   private noticeFailures({ paused, episode }: SpeechEndStatus) {
     if (paused === null || episode === this.noticedFailures) return;
@@ -1787,25 +1877,31 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     const { turns } = this;
     const finished = this.finishedTalking(this.quietSamples);
     if (
-      !turns?.unsent ||
+      !(turns ? turns.unsent : this.kept && !this.recognitionRunning) ||
       this.phase !== "active" ||
+      this.agentsTurn ||
       this.sendingTurn ||
       this.sendRequest ||
       this.muted ||
       this.waiting ||
       this.onset ||
       this.utterance ||
-      this.finalizing.length ||
-      finished < 0 ||
-      (turns.held && finished < HELD_LIMIT_SAMPLES)
+      this.finalizing.length
     )
       return;
+    if (!turns) {
+      if (finished >= 0) this.recognition = this.sendDraft();
+      else this.sendProgress = this.countdown(this.quietSamples);
+      return;
+    }
+    if (finished < 0 || (turns.held && finished < HELD_LIMIT_SAMPLES)) return;
     void this.sendTurn(turns, this.captureController?.signal);
   }
   private async sendTurn(turns: ConversationTurns, capture?: AbortSignal) {
     const { revision, turnTrace = new VoiceTrace() } = this;
     turnTrace.stage("turnEnded");
     turnTrace.note(judgedAt(this.endTurnPause()));
+    this.kept = false;
     this.endWaiting();
     const outgoing = { cancel: new AbortController(), automatic: capture !== undefined };
     const muted = () => {
@@ -1860,8 +1956,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private hear(samples: HeardSound, speech: boolean) {
     if (speech && this.utterance) this.speaksAfterVoice(this.utterance, samples);
     let run = this.utterance;
-    const sealed = run?.sealed ? run : undefined;
-    if (!run || sealed) {
+    if (!run) {
       this.preroll.push(samples);
       while (
         this.preroll.reduce((sum, chunk) => sum + chunk.length, 0) >
@@ -1874,11 +1969,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.preroll.shift();
       this.onset = speech ? this.onset + samples.length : 0;
       // Recognition now decides barge-in; a short spoken "stop" must reach it too.
-      if (this.onset < this.preferences.minimumSpeechMs * 16) {
-        if (sealed && !this.onset) this.extendPause(sealed, samples);
-        return;
-      }
-      if (sealed) this.finishUtterance();
+      if (this.onset < this.preferences.minimumSpeechMs * 16) return;
       // Quiet input is not an interruption. Cancelling here would suppress an
       // upcoming reply (or its next sentence) even if recognition returns empty.
       // Only the transcript-confirmed barge-in path below suppresses output.
@@ -1891,7 +1982,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         chunks: observable(this.preroll.slice()),
         samples: prerollSamples,
         turns: this.turns,
-        timed: Boolean(this.turns),
+        // Only the times tell the user's words from those of the voice.
+        timed: Boolean(this.turns) || !this.interruptible,
         clock: this.clock,
         startMs: (this.capturedSamples - prerollSamples) / 16,
         spokenMs: 0,
@@ -1900,8 +1992,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           this.speaking ||
           this.clock.timeAt((this.capturedSamples - this.onset) / 16) <
             this.audibleUntil + ECHO_TAIL_MS,
-        sealed: false,
-        follows: sealed,
+        afterEcho:
+          this.clock.timeAt((this.capturedSamples - prerollSamples) / 16) <
+          this.echoedAt + ECHO_GOES_ON_MS,
+        kept: false,
         doubts: 0,
         duration: 0,
         quiet: 0,
@@ -1983,6 +2077,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       if (tooLong) run.trace.stage("suspectedCutoff");
       this.endPause("not-sent");
     }
+    run.kept = this.agentsTurn;
     this.finishUtterance();
   }
   private pumpRecognition() {
@@ -2026,10 +2121,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !run.finishing && this.pause?.needsWords && this.pause.utterance === run.id
         ? this.pause
         : undefined;
-    // The user sees all the words that wait for the end of an answer.
-    const flush = Boolean(paused) || (run.sealed && !run.finishing);
-    if (!run.finishing && !paused && run.samples < (run.sealed ? 1 : RECOGNITION_BATCH_SAMPLES))
-      return;
+    if (!run.finishing && !paused && run.samples < RECOGNITION_BATCH_SAMPLES) return;
     if (paused) paused.needsWords = false;
     const revision = this.revision;
     const signal = AbortSignal.any([this.controller.signal, this.recognizing.signal, this.signal]);
@@ -2042,26 +2134,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       state: final ? "final" : "progressive",
     });
     try {
-      const { clock } = run;
       const previous = run.heard;
-      const heard = await this.hearWords(run, final, flush);
+      const heard = this.timed(run, await this.hearWords(run, final, Boolean(paused)));
       let { text } = heard;
-      run.words = heard.words?.map((word) => ({
-        text: word.text,
-        startMs: clock.timeAt(run.startMs + word.startMs),
-        endMs: clock.timeAt(run.startMs + word.endMs),
-      }));
-      const last = run.words?.at(-1);
-      // The engine stretches the last word half a second into the silence. A stroke begun there
-      // would count as drawn with the word.
-      if (last)
-        run.words = [
-          ...run.words!.slice(0, -1),
-          {
-            ...last,
-            endMs: Math.max(last.startMs, Math.min(last.endMs, clock.timeAt(run.spokenMs))),
-          },
-        ];
+      run.words = heard.words;
       if (final) run.trace.stage("finalRecognitionEnd");
       recordVoiceDiagnostic("recognition-complete", {
         turn: run.trace.ordinal,
@@ -2071,9 +2147,16 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       });
       if (signal.aborted || revision !== this.revision) return;
       if (final && this.pause?.utterance === run.id) this.pause.finallyRecognized(text);
-      const { user, echoed } = run.overVoice
-        ? separateEcho(text, this.said.join(" "))
-        : { user: text, echoed: 0 };
+      const own = this.ownWords(run, text, run.words);
+      if (own.text !== text) {
+        if (!own.text && (final || !own.undecided)) this.dropEcho(run);
+        text = own.text;
+        run.words = run.words && retimeWords(run.words, text);
+      }
+      const { user, echoed } =
+        run.overVoice && this.interruptible
+          ? separateEcho(text, this.recentlySaid)
+          : { user: text, echoed: 0 };
       if (text.trim() && !user) this.dropEcho(run);
       const interrupts = isSpeechInterruption(user, this.preferences);
       // The recognizer invents an end for an echo that was cut off, and corrects it with more
@@ -2134,21 +2217,26 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         if (!this.utterance) this.sendProgress = undefined;
         this.keepSaid(run);
         if (run.unfinished && !run.draftInvalid) {
-          this.waitForMore();
-          if (!run.muted && this.waitingForMore && this.quietAround) this.props.playback.cue?.();
+          if (run.muted) this.waitForMore();
+          else this.askForMore();
         }
         const unused = run.cleared ? "cleared" : rejected ? "ignored" : undefined;
         const words = !rejected && !run.draftInvalid && Boolean(text.trim());
+        run.kept ||= this.agentsTurn;
+        if (run.kept && words && !run.muted) this.kept = true;
+        const keptReason = run.kept && words ? "agents-turn" : undefined;
         if (run.turns) {
           if (!run.cleared) this.turnTrace = run.trace;
-          this.heard(run, unused ?? (text.trim() ? "to-widget" : "empty"));
+          this.heard(run, unused ?? (text.trim() ? "to-widget" : "empty"), keptReason);
+          this.judgeKept();
           this.sendDueTurn();
           if (!run.turns.unsent && !this.utterance && !this.finalizing.length) this.releaseHold();
         } else if (
-          (words || this.followsUnsent(run)) &&
+          words &&
           this.target &&
           (asked ||
             (run.autoSend &&
+              !run.kept &&
               !this.muted &&
               !this.waiting &&
               !this.utterance &&
@@ -2157,17 +2245,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           if (asked) this.sendRequest = undefined;
           run.trace.stage("turnEnded");
           run.trace.note(judgedAt(this.endTurnPause()));
-          if (!words) this.heard(run, unused ?? "empty");
-          await this.submitDraft(words ? run : undefined);
+          await this.submitDraft(run);
         } else {
           if (unused) this.heard(run, unused);
           else if (run.muted) this.heard(run, "stopped");
           else if (!text.trim()) this.heard(run, "empty");
-          else this.heard(run, "kept", this.keptReason(run));
+          else this.heard(run, "kept", keptReason ?? this.keptReason(run));
           if (!this.utterance && !this.finalizing.length) {
             this.endPause("not-sent");
             // The agent stays silent while the user thinks about the rest.
             if (!this.waitingForMore) this.releaseHold();
+            this.judgeKept();
           }
         }
       }
@@ -2178,12 +2266,34 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       if (this.phase === "active") this.pumpRecognition();
     }
   }
-  /** What was said before the answer still waits in the composer, as it was said. */
-  private followsUnsent({ follows }: Utterance): boolean {
-    if (!follows) return false;
-    if (!follows.draftText.trim()) return this.followsUnsent(follows);
-    const draft = this.target?.draft() ?? "";
-    return follows.autoSend && !follows.draftInvalid && draft.endsWith(follows.draftText);
+  /** The times of the words on the clock of the page. */
+  private timed(
+    { clock, startMs, spokenMs }: Utterance,
+    { text, words }: { text: string; words?: readonly SpokenWord[] },
+  ) {
+    const placed = words?.map((word) => ({
+      text: word.text,
+      startMs: clock.timeAt(startMs + word.startMs),
+      endMs: clock.timeAt(startMs + word.endMs),
+    }));
+    const last = placed?.at(-1);
+    // The engine stretches the last word half a second into the silence. A stroke begun there
+    // would count as drawn with the word.
+    if (last) last.endMs = Math.max(last.startMs, Math.min(last.endMs, clock.timeAt(spokenMs)));
+    return { text, words: placed };
+  }
+  /** In the agent's turn every word is kept, so none of them may come from the speaker. */
+  private ownWords(run: Utterance, text: string, words: readonly SpokenWord[] | undefined) {
+    if (this.interruptible || !text.trim()) return { text, undecided: false };
+    const began = run.clock.timeAt(run.startMs);
+    const voice = this.said.filter(({ until }) => until + ECHO_TAIL_MS >= began);
+    return withoutVoice({ text, words }, voice, run.afterEcho, this.preferences);
+  }
+  private get recentlySaid() {
+    return this.said
+      .slice(-SAID_PHRASES)
+      .map(({ text }) => text)
+      .join(" ");
   }
   private keptReason(run: Utterance): VoiceKeptReason {
     if (run.draftInvalid) return "edited";
@@ -2578,19 +2688,23 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           continue;
         }
         const { reply, number, text } = phrase;
-        this.said = [...this.said, text].slice(-SAID_PHRASES);
+        const voiced = { text, from: Number.POSITIVE_INFINITY, until: Number.POSITIVE_INFINITY };
+        this.said = [...this.said, voiced].slice(-REMEMBERED_PHRASES);
         const report = "expires" in phrase ? phrase : undefined;
         if (!report) this.speaking = true;
         const enqueue = async (audio: SpeechOutputAudio) => {
           failure = "playback";
           expect("playback");
-          if (this.answerTime?.until !== Number.POSITIVE_INFINITY)
-            this.answerTime = { from: performance.now(), until: Number.POSITIVE_INFINITY };
+          voiced.from = Math.min(voiced.from, performance.now());
           const queued = this.props.playback.enqueue(audio, signal, (duration, gap, held) => {
             if (signal.aborted || revision !== this.outputRevision) return;
             if (waitingForPlayback) expect("playback");
             this.played = reply;
             this.noteHeard(phrase);
+            // What came before this one is over.
+            const now = performance.now();
+            for (const earlier of this.said)
+              if (earlier.from < voiced.from) earlier.until = Math.min(earlier.until, now);
             reply.heard(number, gap, held);
             reply.trace.rendered(reply.kind, duration, gap);
             this.traceTurn(reply.trace);

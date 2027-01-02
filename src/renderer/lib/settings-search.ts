@@ -348,7 +348,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
           {
             label: "Let speech interrupt answers",
             targetId: "setting-voice-interruptions",
-            keywords: "voice mode interruption barge-in background noise stop talking over",
+            keywords:
+              "voice mode interruption barge-in background noise stop talking over take turns keep words",
           },
         ],
       },

@@ -81,6 +81,8 @@ export const VoiceKeptReason = Schema.Literals([
   "too-long",
   "more-speech",
   "not-accepted",
+  // Said while the agent worked or spoke. Goes out in the user's own turn, or with Send.
+  "agents-turn",
 ]);
 export type VoiceKeptReason = typeof VoiceKeptReason.Type;
 

@@ -285,6 +285,14 @@ export const ChatIcon = ({ size = 16 }: { size?: number }) => (
   </Icon>
 );
 /** A conversation with a panel beside it: the side chats of a chat. */
+/** A message that waits until it may go out. */
+export const HeldMessageIcon = () => (
+  <Icon>
+    <path d="M20 15a3 3 0 0 1-3 3H9l-5 3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z" />
+    <path d="M10 8.5v5M14 8.5v5" />
+  </Icon>
+);
+
 export const SideChatIcon = ({ size = 16 }: { size?: number }) => (
   <Icon size={size}>
     <path d="M20 15a3 3 0 0 1-3 3H8l-5 3 1.7-5.1A7 7 0 0 1 4 13V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z" />

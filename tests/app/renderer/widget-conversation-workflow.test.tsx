@@ -98,6 +98,7 @@ async function setup({
   speechEnabled = true,
   speechEnd,
   cakeChat = false,
+  interruptions = true,
 }: {
   browserHost?: boolean;
   activeSession?: string;
@@ -105,6 +106,8 @@ async function setup({
   speechEnd?: ReturnType<typeof speechEndFixture>;
   /** The board belongs to Cake Chat and not to a Project Session. */
   cakeChat?: boolean;
+  /** Whether speech interrupts answers. It is off by default, and many of these tests turn it on. */
+  interruptions?: boolean;
 } = {}) {
   const user = liveMicrophone();
   const widgets = runningWidgets(boardWidget);
@@ -169,20 +172,23 @@ async function setup({
     },
   });
   const { root } = fixture;
-  const applyVoiceState = (interruptions: boolean) =>
+  const applyVoiceState = (allowed: boolean) =>
     root.remoteVoiceStore!.applyState({
       speech: speechOutputSettings(),
       // What the user set in the desktop app.
       settings: {
         enabled: speechEnabled,
         tuning: {},
-        interruptions,
+        interruptions: allowed,
         shortCommands: true,
         textProcessingMode: "raw",
       },
     });
-  if (browserHost) applyVoiceState(true);
-  else root.speechSettingsStore.applySettings(speechOutputSettings());
+  if (browserHost) applyVoiceState(interruptions);
+  else {
+    root.speechSettingsStore.applySettings(speechOutputSettings());
+    if (interruptions) root.speechInputSettingsStore.setInterruptions(true);
+  }
   if (speechEnd) root.settingsStore.applyApplicationState(1, speechEnd.state);
   const chatId = cakeChat ? CAKE_CHAT_SESSION_ID : "planning";
   if (cakeChat)
@@ -305,6 +311,11 @@ async function setup({
     composer: session.conversationSessionStore.composerStore.draftStore,
     /** What the widget knows: voice mode in this chat, phase, sent turns and answered turns. */
     seen: () => page.document.querySelector("#shown")!.textContent,
+    /** The sign in the top row that words wait for the agent. */
+    held: () =>
+      within(ui.getByRole("group", { name: "Voice mode in Board" })).queryByText(
+        "Not sent yet, waits for the agent",
+      ) !== null,
     status: () =>
       ui.queryByRole("group", { name: "Voice mode in Board" })?.querySelector("[data-activity]")
         ?.textContent,
@@ -615,47 +626,7 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
     expect(test.seen()).toBe("on listening 2 2");
   });
 
-  it("hears nothing during an answer that speech can't interrupt, and everything around it", async () => {
-    using test = await setup(host);
-    await test.letSpeechInterrupt(false);
-    await test.press("Voice mode");
-    await test.user.say("what is this");
-    await test.user.wait(PAUSE_MS + 500);
-    // The answer begins while the user still talks.
-    await test.user.say("and move that");
-    await test.answer("That is the public API.", 1);
-    test.stopPlayback.mockClear();
-    await test.user.say("stop");
-    await test.user.say("no I mean something else entirely");
-    await test.user.wait(PAUSE_MS * 2);
-    expect(test.status()).toBe("Answering");
-    expect(test.stopPlayback).not.toHaveBeenCalled();
-    expect(test.prompt).toHaveBeenCalledOnce();
-
-    await test.finishSpeaking();
-    await test.done(1);
-    await test.user.say("over there");
-    expect(test.prompt).toHaveBeenCalledOnce();
-    await test.user.wait(PAUSE_MS + 500);
-    expect(test.sent().slice(1)).toEqual(["and move that over there"]);
-  });
-
-  it("sends what was said before such an answer after it, also if the user says no more", async () => {
-    using test = await setup(host);
-    await test.letSpeechInterrupt(false);
-    await test.press("Voice mode");
-    await test.user.say("what is this");
-    await test.user.wait(PAUSE_MS + 500);
-    await test.user.say("and move that");
-    await test.answer("That is the public API.", 1);
-    await test.user.wait(PAUSE_MS * 2);
-    expect(test.prompt).toHaveBeenCalledOnce();
-    await test.finishSpeaking();
-    await test.user.wait(PAUSE_MS + 500);
-    expect(test.sent().slice(1)).toEqual(["and move that"]);
-  });
-
-  it("stops such an answer with a tap and then listens", async () => {
+  it("only silences an answer with Stop answer, which shows only if speech can't", async () => {
     using test = await setup(host);
     await test.press("Voice mode");
     await test.user.say("what is this");
@@ -688,12 +659,14 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
     await test.user.wait(PAUSE_MS + 500);
     expect(test.stopPlayback).not.toHaveBeenCalled();
     expect(test.prompt).toHaveBeenCalledOnce();
+    expect(test.held()).toBe(true);
 
     await test.letSpeechInterrupt(true);
+    expect(test.held()).toBe(false);
     await test.user.say("go back to the first one");
     await test.user.wait(PAUSE_MS + 500);
     expect(test.stopPlayback).toHaveBeenCalled();
-    expect(test.sent().slice(1)).toEqual(["go back to the first one"]);
+    expect(test.sent().slice(1)).toEqual(["no I mean the other box go back to the first one"]);
   });
 
   it("says nothing of background work that the chat keeps minimized, and shown results once", async () => {
@@ -922,6 +895,180 @@ it.each([
   await test.press("Voice mode");
   expect(document.body.textContent).toContain(reason);
   expect(test.user.listening).toBe(false);
+});
+
+describe.each(devices)("taking turns with the agent on a board in the $name", (host) => {
+  const click = async (test: Awaited<ReturnType<typeof setup>>, name: string) => {
+    await act(async () => test.ui.getByRole("button", { name }).click());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+  };
+  /** The agent works on the first question. */
+  async function working(options: Parameters<typeof setup>[0] = {}) {
+    const test = await setup({ ...host, interruptions: false, ...options });
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["what is this"]);
+    expect(test.status()).toBe("Thinking");
+    expect(test.held()).toBe(false);
+    await test.publish(true);
+    test.stopPlayback.mockClear();
+    return test;
+  }
+
+  it("keeps words and marks while it works and speaks, and sends them with what follows", async () => {
+    using test = await working();
+    await test.user.say("move that");
+    await test.stroke();
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.status()).toBe("Thinking");
+    expect(test.held()).toBe(true);
+    expect(test.ui.queryByRole("group", { name: "Unsent words" })).not.toBeNull();
+    // Begins while it works and goes on while it speaks.
+    await test.user.say("over");
+    await test.answer("That is the public API.", 1);
+    await test.user.say("there stop");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.status()).toBe("Answering");
+    expect(test.held()).toBe(true);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    // The line was a lead-in. The work goes on after it.
+    await test.finishSpeaking();
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.status()).toBe("Thinking");
+    expect(test.sent()).toHaveLength(1);
+
+    await test.done(1);
+    await test.user.wait(2_000);
+    expect(test.status()).toBe("Listening");
+    expect(test.held()).toBe(false);
+    await test.user.say("please");
+    await test.user.wait(PAUSE_MS - 500);
+    expect(test.sent()).toHaveLength(1);
+    await test.user.wait(1_000);
+    expect(test.sent().slice(1)).toEqual(["move that over[^1] there stop please"]);
+    const kept = test
+      .traced()
+      .filter((event) => event.step === "heard" && event.reason === "agents-turn");
+    expect(kept.length).toBeGreaterThan(0);
+    for (const event of test.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
+  });
+
+  it("sends the kept words also if the user says no more", async () => {
+    using test = await working();
+    await test.answer("That is the public API.", 1);
+    await test.user.say("and move that");
+    await test.user.wait(PAUSE_MS * 2);
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).toHaveBeenCalledOnce();
+    await test.finishSpeaking();
+    await test.user.wait(PAUSE_MS - 500);
+    expect(test.prompt).toHaveBeenCalledOnce();
+    await test.user.wait(1_500);
+    expect(test.sent().slice(1)).toEqual(["and move that"]);
+  });
+
+  it("asks the end-of-speech model about them in the user's turn", async () => {
+    const verdicts = [chosen("finished", 0.95), chosen("unfinished", 0.1)];
+    const model = speechEndFixture(async () => verdicts.shift() ?? chosen("finished", 0.95));
+    using test = await working({ speechEnd: model });
+    await test.user.say("and then move");
+    await test.answer("That is the public API.", 1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(model.asked()).toEqual(["what is this"]);
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(model.asked()).toEqual(["what is this", "and then move"]);
+    expect(test.status()).toBe("Not finished yet?");
+    expect(test.sent()).toHaveLength(1);
+    await test.user.say("that");
+    await test.user.wait(1_500);
+    expect(test.sent().slice(1)).toEqual(["and then move that"]);
+  });
+
+  it.each(["works", "speaks"])("sends at once with Send while it %s", async (activity) => {
+    using test = await working();
+    if (activity === "speaks") await test.answer("That is the public API.", 1);
+    await test.stroke();
+    await test.user.say("no the other box");
+    await click(test, "Send now");
+    await test.user.wait(400);
+    expect(test.stopPlayback).toHaveBeenCalledTimes(activity === "speaks" ? 1 : 0);
+    // The work goes on, and the message joins it.
+    expect(test.sent().slice(1)).toEqual(["no[^1] the other box"]);
+    expect(test.status()).toBe("Thinking");
+    expect(test.held()).toBe(false);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toHaveLength(2);
+    // What follows is the answer to it.
+    test.synthesize.mockClear();
+    await test.answer("Ah, the queue.", 2);
+    expect(test.spoken()).toEqual(["Ah, the queue."]);
+  });
+
+  it.each(["works", "speaks"])("drops the words with Clear while it %s", async (activity) => {
+    using test = await working();
+    if (activity === "speaks") await test.answer("That is the public API.", 1);
+    await test.stroke();
+    await test.user.say("move that");
+    await click(test, "Clear what you said");
+    expect(test.held()).toBe(false);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    if (activity === "works") await test.answer("That is the public API.", 1);
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toHaveLength(1);
+    await test.user.say("draw a queue");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent().slice(1)).toEqual(["draw a queue"]);
+  });
+
+  it("keeps Cake's own voice out of the words, beside them", async () => {
+    using test = await working();
+    // Said before the voice, so these words are the user's although it says the same.
+    await test.user.say("the message queue");
+    await test.answer("That is the public interface of the message queue.", 1);
+    await test.user.say("that is the public interface of");
+    await test.user.say("a message queue");
+    await test.user.wait(PAUSE_MS);
+    await test.user.say("the public interface no I mean your other box");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.sent().slice(1)).toEqual(["the message queue no I mean your other box"]);
+  });
+
+  it("sends nothing when only Cake's own voice was heard", async () => {
+    using test = await working();
+    await test.answer("That is the public interface of the message queue.", 1);
+    await test.user.say("that is the public interface of");
+    await test.user.say("a message queue");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toHaveLength(1);
+    expect(test.held()).toBe(false);
+  });
+
+  it("keeps the words over a mute, for what the user says after it", async () => {
+    using test = await working();
+    await test.answer("That is the public API.", 1);
+    await test.user.say("move that");
+    await click(test, "Mute");
+    await test.user.say("private words");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toHaveLength(1);
+    await click(test, "Unmute");
+    await test.user.say("over there");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent().slice(1)).toEqual(["move that over there"]);
+  });
 });
 
 describe.each(devices)("mute on the board in the $name", (host) => {
@@ -1324,38 +1471,6 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
     await act(async () => writing.resolve());
     await test.user.wait(300);
     expect(test.sent()).toEqual(["draw a queue"]);
-  });
-
-  it("sends or clears what waits for the end of an answer that speech can't interrupt", async () => {
-    using test = await setup(host);
-    await test.letSpeechInterrupt(false);
-    await test.press("Voice mode");
-    await test.user.say("what is this");
-    await test.user.wait(PAUSE_MS + 500);
-    await test.stroke();
-    await test.user.say("move that");
-    await test.answer("That is the public API.", 1);
-    await test.user.wait(500);
-    test.stopPlayback.mockClear();
-    await click(test, "Clear what you said");
-    await test.finishSpeaking();
-    await test.done(1);
-    await test.user.wait(PAUSE_MS * 2);
-    expect(test.sent()).toEqual(["what is this"]);
-
-    await test.user.say("draw a queue");
-    await test.user.wait(PAUSE_MS + 500);
-    expect(test.sent().slice(1)).toEqual(["draw a queue"]);
-    await test.user.say("and name it");
-    await test.answer("Here is the queue.", 2);
-    await test.user.say("not for you");
-    expect(test.status()).toBe("Answering");
-    await click(test, "Send now");
-    await test.user.wait(400);
-    expect(test.sent().slice(2)).toEqual(["and name it"]);
-    await test.finishSpeaking();
-    await test.user.wait(PAUSE_MS * 2);
-    expect(test.sent()).toHaveLength(3);
   });
 
   /** A board like the drawing template: a picture of everything in each turn, and one of each mark. */

@@ -12,14 +12,20 @@ import {
  * ConversationModeStore those to `interruptions`. */
 export class SpeechInputSettingsStore extends Store {
   @snapshot preferences = normalizeSpeechInputPreferences();
+  /** Saved preferences have every default, and `interruptions` was on by default before. */
+  @snapshot interruptionsChosen = false;
   get values() {
-    return normalizeSpeechInputPreferences(this.preferences);
+    return normalizeSpeechInputPreferences({
+      ...this.preferences,
+      ...(this.interruptionsChosen ? null : { interruptions: undefined }),
+    });
   }
   setNumber(key: SpeechInputNumericSetting, value: number): void {
     this.preferences = normalizeSpeechInputPreferences({ ...this.values, [key]: value });
   }
   setInterruptions(enabled: boolean): void {
     this.preferences = { ...this.values, interruptions: enabled };
+    this.interruptionsChosen = true;
   }
   setShortCommands(enabled: boolean): void {
     this.preferences = { ...this.values, shortCommands: enabled };
@@ -63,6 +69,7 @@ export class SpeechInputSettingsStore extends Store {
     };
   }
   reset(): void {
+    this.interruptionsChosen = false;
     // Reset speech tuning without widening the separate Allowed voices policy.
     this.preferences = normalizeSpeechInputPreferences({
       dictationVoiceIds: this.values.dictationVoiceIds,

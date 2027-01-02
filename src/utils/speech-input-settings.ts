@@ -144,7 +144,7 @@ export const defaultSpeechInputPreferences: SpeechInputPreferences = {
   maximumUtteranceSeconds: 30,
   interruptionWords: 4,
   interruptionWindowMs: 3000,
-  interruptions: true,
+  interruptions: false,
   shortCommands: true,
   dictationVoiceIds: null,
   dictationVoiceSend: false,

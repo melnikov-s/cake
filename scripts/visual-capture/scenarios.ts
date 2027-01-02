@@ -9659,14 +9659,14 @@ const speechInputSettingsScenario: VisualCaptureScenario = {
     await page
       .locator("#speech-input-settings-title")
       .evaluate((element) => element.scrollIntoView({ block: "start" }));
+    const interruptions = page.getByRole("switch", { name: "Let speech interrupt answers" });
     if (state === "lower") {
+      await interruptions.click();
       await page
         .getByRole("switch", { name: "Allow short interruption commands" })
         .scrollIntoViewIfNeeded();
     }
     if (state === "interruptions-off") {
-      const interruptions = page.getByRole("switch", { name: "Let speech interrupt answers" });
-      await interruptions.click();
       await expect(interruptions).not.toBeChecked();
       await page
         .getByRole("button", { name: "Reset speech input settings" })

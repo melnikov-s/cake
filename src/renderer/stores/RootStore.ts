@@ -329,7 +329,8 @@ export class RootStore extends Store<{
   }
 
   [SentMessageContext.provide]() {
-    return (conversationId: string) => {
+    return (conversationId: string, sent: "composer" | "answer") => {
+      if (sent === "composer") this.conversationModeStore.composerSends(conversationId);
       const sideChat = this.workspaceSession?.conversationSessionStore.sideChatStore.target;
       if (
         conversationId === this.appShellStore.activeConversation?.sessionId ||

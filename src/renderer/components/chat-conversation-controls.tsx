@@ -85,7 +85,8 @@ export const StopAnswerButton = observer(function StopAnswerButton({
 const noticeClass = "flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground";
 const noticeButtonClass = "h-6 shrink-0 px-2 font-normal";
 
-/** Above the words that Cake holds back, because the user stopped in the middle of a sentence. */
+/** Above the words that Cake holds back: the user stopped in the middle of a sentence, or it is not
+ * their turn. */
 export const VoiceWaitingNotice = observer(function VoiceWaitingNotice({
   conversation,
   target,
@@ -94,14 +95,15 @@ export const VoiceWaitingNotice = observer(function VoiceWaitingNotice({
   target: ConversationModeTarget;
 }) {
   // A widget that has joined holds the words, and shows it in its own toolbar.
-  const waiting =
-    conversation.waitingForMore &&
-    !conversation.turns &&
-    conversation.sessionId === target.sessionId;
-  if (!waiting) return null;
+  const reason = conversation.keepsWords
+    ? "Sent when the agent is done"
+    : conversation.waitingForMore
+      ? WAITING_QUESTION
+      : undefined;
+  if (!reason || conversation.turns || conversation.sessionId !== target.sessionId) return null;
   return (
     <div className={noticeClass} role="status">
-      <span className="min-w-0">{WAITING_QUESTION}</span>
+      <span className="min-w-0">{reason}</span>
     </div>
   );
 });

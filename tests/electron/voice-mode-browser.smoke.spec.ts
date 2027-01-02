@@ -428,16 +428,22 @@ test("a spoken conversation in a chat on an iPad", () =>
     expect((await state(ipad)).heard.filter(({ stoppedAt }) => stoppedAt)).toEqual([]);
     await expect(ipad.getByRole("combobox", { name: "Message" })).toHaveValue("");
 
-    // An interruption, with the echo still there.
+    // Words said over the answer wait for Send, with the echo still there.
     await turn(ipad, "long");
     const interruption = await say(ipad, "interruption");
+    const send = ipad.getByRole("button", { name: "Send now" });
+    await expect(send).toBeVisible();
+    await expect.poll(async () => (await state(ipad)).now).toBeGreaterThan(interruption.to + 300);
+    expect((await state(ipad)).heard.filter(({ stoppedAt }) => stoppedAt)).toEqual([]);
+    const pressed = (await state(ipad)).now;
+    await send.tap();
     await expect
       .poll(async () => (await state(ipad)).heard.some(({ stoppedAt }) => stoppedAt))
       .toBe(true);
     const stopped = (await state(ipad)).heard.find(({ stoppedAt }) => stoppedAt)!.stoppedAt!;
     console.log(
       JSON.stringify({
-        interruptedAfterMs: Math.round(stopped - interruption.from),
+        interruptedAfterMs: Math.round(stopped - pressed),
         interruptionLastsMs: Math.round(interruption.to - interruption.from),
       }),
     );
@@ -492,7 +498,8 @@ test("a spoken conversation on a board with the Pencil of an iPad", () =>
     await silent(ipad);
     await board.getByRole("button", { name: "Mute" }).tap();
     await expect(status).toHaveText("Muted");
-    expect((await state(ipad)).open).toBe(0);
+    // An iPad plays a page's sound only while the page has a microphone.
+    expect((await state(ipad)).open).toBe(1);
     await ipad.screenshot({ path: join(shots, "board-muted.png") });
     await board.getByRole("button", { name: "End voice mode" }).tap();
     await expect.poll(async () => (await state(ipad)).open).toBe(0);

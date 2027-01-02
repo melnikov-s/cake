@@ -1,6 +1,8 @@
+import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { createRoot } from "react-dom/client";
 import { StoreProvider } from "r-state-tree/react";
 import { decodeArtifactLineageId } from "../../src/contracts/artifacts/artifact-lineage";
+import type { ArtifactRecord } from "../../src/contracts/artifacts/artifact-contract";
 import type { ConversationSnapshot } from "../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../src/contracts/conversations/session-contract";
 import { ArtifactHost } from "../../src/renderer/components/artifact-host";
@@ -23,13 +25,15 @@ const words = "Move the cache next to the client and call it";
 const voice = {
   /** What the microphone hears from now on. */
   talking: false,
+  /** The agent has a message and works on it. */
+  work() {
+    parts = [...parts, text("3", "user", "What does the arrow mean?")];
+    publish(true);
+  },
   /** The answer is spoken and does not end. */
   answer() {
-    parts = [
-      ...parts,
-      text("3", "user", "What does the arrow mean?"),
-      text("4", "assistant", "The client sends each request to the API."),
-    ];
+    voice.work();
+    parts = [...parts, text("4", "assistant", "The client sends each request to the API.")];
     publish();
   },
 };
@@ -47,7 +51,7 @@ let parts: UiPart[] = [
   text("1", "user", "Draw how the client reads its data."),
   text("2", "assistant", "The drawing has a client and an API now."),
 ];
-const publish = () =>
+const publish = (streaming = false) =>
   applyConversationSnapshot(session.model, {
     sessionId: id,
     sessionFile: `/sessions/${id}.jsonl`,
@@ -55,7 +59,7 @@ const publish = () =>
     models: [],
     thinkingLevel: "off",
     availableThinkingLevels: ["off"],
-    streaming: false,
+    streaming,
     diagnostics: [],
     commands: [],
     compatibility: { resources: [], diagnostics: [] },
@@ -63,6 +67,23 @@ const publish = () =>
     tree: [],
   } satisfies ConversationSnapshot);
 
+const lineageId = decodeArtifactLineageId("board");
+const artifact = {
+  protocol: "cake.artifact/v1",
+  id: lineageId,
+  sessionId: id,
+  revision: 1,
+  title: "How the client reads its data",
+  kind: "widget",
+  payload: {
+    language: "html",
+    source: "",
+    brief: "A drawing to talk about",
+    generationSessionId: "visual-generation",
+    browser: { digest: "c".repeat(64) },
+  },
+  fallback: { markdown: "Board" },
+} satisfies ArtifactRecord["artifact"];
 const heard = new Map<string, number>();
 const { root } = createRendererStoreFixture({
   projects: [projectRecord({ path, name: "Cake" })],
@@ -122,17 +143,24 @@ const { root } = createRendererStoreFixture({
       reportViewing: async () => undefined,
     },
     electron: { setFullscreenSurfaceOpen: async () => undefined },
+    workspaces: {
+      // The words break off, so nobody knows whether the user is done.
+      judgeSpeechEnd: async () => ({ verdict: "unfinished", scores: null }),
+      speechEndStatus: async () => ({ paused: null, episode: 0 }),
+    },
   },
 });
-const lineageId = decodeArtifactLineageId("board");
 root.speechSettingsStore.applySettings(speechOutputSettings());
+root.settingsStore.applyApplicationState(1, {
+  ...defaultApplicationState(),
+  speechEndModel: { kind: "classifier", provider: "typesafe", modelId: "turn-end" },
+});
 const session = root.sessionRegistry.load(id, path);
 publish();
 root.navigationStore.selectProjectSession(id);
 root.projectWorkbenchStore.showLoadedSession(id);
 root.sessionLayoutStore.showSession(id);
 root.workspaceNavigatorStore.close();
-if (query.has("keeps-answering")) root.speechInputSettingsStore.setInterruptions(false);
 
 const theme = query.get("theme") === "dark" ? "dark" : "light";
 root.settingsStore.appearance.setTheme(theme);
@@ -144,22 +172,7 @@ createRoot(document.getElementById("root")!).render(
       <StoreProvider store={root.fullscreenSurfaceStore}>
         <ArtifactHost
           record={{
-            artifact: {
-              protocol: "cake.artifact/v1",
-              id: lineageId,
-              sessionId: id,
-              revision: 1,
-              title: "How the client reads its data",
-              kind: "widget",
-              payload: {
-                language: "html",
-                source: "",
-                brief: "A drawing to talk about",
-                generationSessionId: "visual-generation",
-                browser: { digest: "c".repeat(64) },
-              },
-              fallback: { markdown: "Board" },
-            },
+            artifact,
             workspacePath: path,
             digest: "d".repeat(64),
             createdAt: "",

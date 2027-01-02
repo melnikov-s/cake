@@ -1955,6 +1955,7 @@ describe("Dictation writing-field workflow", () => {
     fireEvent.change(screen.getByRole("slider", { name: "Pause before automatic send" }), {
       target: { value: "1" },
     });
+    await f.user.click(screen.getByRole("switch", { name: "Let speech interrupt answers" }));
     await f.user.click(screen.getByRole("switch", { name: "Allow short interruption commands" }));
     for (const label of [
       "Speech detection sensitivity",

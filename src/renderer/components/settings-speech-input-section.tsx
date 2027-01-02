@@ -101,7 +101,7 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
                     <SettingsToggle
                       id="setting-voice-interruptions"
                       label="Let speech interrupt answers"
-                      description="When off, Cake ignores everything it hears while it speaks. To stop an answer, press Stop answer."
+                      description="When off, Cake keeps what you say while the agent works or speaks, and sends it when it’s your turn. Send stops the answer and sends at once."
                       checked={values.interruptions}
                       onChange={(enabled) => store.setInterruptions(enabled)}
                     />

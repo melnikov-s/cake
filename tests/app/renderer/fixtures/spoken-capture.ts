@@ -112,7 +112,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
         deliver(own);
       };
       signal.addEventListener("abort", () => void stop());
-      return { stop };
+      return { stop, pause: async () => {}, resume: () => {} };
     },
   };
   /** The Mac as the browser reaches it. */

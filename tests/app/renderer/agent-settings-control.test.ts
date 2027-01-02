@@ -1471,9 +1471,9 @@ describe("Agent Settings through the real application-control/Client/domain boun
       }
       await call("settings.dictation.update", { action: "short-commands", enabled: false });
       expect(
-        await call("settings.dictation.update", { action: "interruptions", enabled: false }),
-      ).toMatchObject({ value: { speechInput: { interruptions: false } } });
-      expect(otherWindow.root.speechInputSettingsStore.values.interruptions).toBe(true);
+        await call("settings.dictation.update", { action: "interruptions", enabled: true }),
+      ).toMatchObject({ value: { speechInput: { interruptions: true } } });
+      expect(otherWindow.root.speechInputSettingsStore.values.interruptions).toBe(false);
       await call("settings.dictation.update", {
         action: "discard-filter-add",
         filter: { text: "Yeah.", matchCase: true },

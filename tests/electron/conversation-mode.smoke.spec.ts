@@ -7,7 +7,8 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { seedLocalSpeech } from "../fixtures/local-speech";
-import { windowState } from "../fixtures/window-state";
+import { defaultSpeechInputPreferences } from "../../src/utils/speech-input-settings";
+import { store, windowStateChildren, windowStateDocument } from "../fixtures/window-state";
 import { openSession, openSettings } from "./fixtures/workspace-navigation";
 import { defaultCakePrompts } from "../../src/contracts/application/cake-prompt-defaults";
 import { withSystemClipboard } from "./clipboard-harness";
@@ -27,6 +28,7 @@ async function launch({
   postProcessedText,
   holdFirstRecognition = false,
   onlyTestFrames = false,
+  interruptions = false,
 }: {
   reasoning?: boolean;
   recognizeSpeech?: boolean;
@@ -41,6 +43,8 @@ async function launch({
   holdFirstRecognition?: boolean;
   /** Drops the fake microphone's own silence, which counts toward the pause before a send. */
   onlyTestFrames?: boolean;
+  /** The user has chosen that speech interrupts answers. */
+  interruptions?: boolean;
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "cake-conversation-"));
   const userData = join(directory, "user-data"),
@@ -204,7 +208,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   await writeFile(wavPath, wav);
   await writeFile(
     join(userData, "window-state.json"),
-    windowState({ project, sessionId, theme: "dark" }),
+    windowStateDocument({
+      ...windowStateChildren({ project, sessionId, theme: "dark" }),
+      ...(interruptions && {
+        speechInputSettingsStore: store({
+          preferences: { ...defaultSpeechInputPreferences, interruptions },
+          interruptionsChosen: true,
+        }),
+      }),
+    }),
   );
   await writeFile(
     join(cakeHome, "state", "application.json"),
@@ -452,6 +464,7 @@ test("speech input sliders support keyboard input, scope labels, persistence and
     await expect(
       f.page.getByRole("slider", { name: "Pause before automatic send" }),
     ).toHaveAccessibleDescription(/Voice mode only/);
+    await f.page.getByRole("switch", { name: "Let speech interrupt answers" }).click();
     await expect(
       f.page.getByRole("switch", { name: "Allow short interruption commands" }),
     ).toHaveAccessibleDescription(/Voice mode only/);
@@ -490,6 +503,7 @@ test("speech input sliders support keyboard input, scope labels, persistence and
         maximumUtteranceSeconds: 5,
         interruptionWords: 10,
         interruptionWindowMs: 500,
+        interruptions: true,
         shortCommands: false,
       });
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
@@ -1560,7 +1574,7 @@ for (const { text, frames } of [
   { text: "Actually change that approach", frames: 8 },
 ]) {
   test(`background acknowledgment leaves speech running, but ${text} interrupts through recognition`, async () => {
-    const f = await launch({ recognitionTexts: ["all right", text] });
+    const f = await launch({ interruptions: true, recognitionTexts: ["all right", text] });
     try {
       await f.configure();
       await f.page.getByRole("button", { name: "Enter voice mode" }).click();
@@ -1625,7 +1639,11 @@ for (const { text, frames } of [
 }
 
 test("barge-in keeps the interrupted reply silent and speaks the next turn from its beginning", async () => {
-  const f = await launch({ reasoning: true, recognitionTexts: ["Wait."] });
+  const f = await launch({
+    interruptions: true,
+    reasoning: true,
+    recognitionTexts: ["Wait."],
+  });
   try {
     await f.configure();
     await f.page.getByRole("button", { name: "Enter voice mode" }).click();

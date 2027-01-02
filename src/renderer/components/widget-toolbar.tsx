@@ -37,6 +37,7 @@ import {
   EditIcon,
   EraserIcon,
   HandIcon,
+  HeldMessageIcon,
   InfoIcon,
   LinkIcon,
   MicrophoneIcon,
@@ -293,6 +294,26 @@ function activityOf(voice: ConversationModeStore) {
   return { icon: "listening", name: activityNames.listening } as const;
 }
 
+/** What the user said waits for the end of the agent's turn. */
+function HeldWords() {
+  const { anchor, show, hide } = useTooltip();
+  const name = "Not sent yet, waits for the agent";
+  return (
+    <>
+      <span
+        role="status"
+        className="grid size-7 shrink-0 place-items-center text-attention-ink"
+        onMouseEnter={(event) => show(event.currentTarget)}
+        onMouseLeave={hide}
+      >
+        <HeldMessageIcon />
+        <span className="sr-only">{name}</span>
+      </span>
+      {anchor && <TooltipBubble label={name} anchor={anchor} />}
+    </>
+  );
+}
+
 /** The user talks with the chat while this widget has joined. Cake's own sign, like a recording's. */
 const ConversationStatus = observer(function ConversationStatus({
   view,
@@ -306,6 +327,8 @@ const ConversationStatus = observer(function ConversationStatus({
   const { anchor, show, hide } = useTooltip();
   return (
     <>
+      {/* First, so that the buttons stay where they are when it appears. */}
+      {voice.keepsWords && <HeldWords />}
       <span
         role="status"
         data-activity={icon}
