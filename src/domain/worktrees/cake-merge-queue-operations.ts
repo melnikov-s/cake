@@ -152,6 +152,7 @@ export function createCakeMergeQueueOperations(
         deciderOnly,
         orBatchAgent,
         "Takes the work out of the queue, also out of a running batch, and prompts its session with your instructions, Cake's finding if there is one, and how to declare readiness again. Do not send the same request with sessions.send.",
+        "Work that the user added to the queue goes back to the user, who sees your note on the session. Its agent is not prompted.",
         "The corrected work joins the queue as a new commit, so review it again. If the session ends without new readiness, it shows as failed and Project Chat is told.",
         "Work on hold can go back too, which ends a hold in the queue. If heldBy is user, only when the user asks for it.",
         "Include the relevant check output in your note. Project Chat without a manager cannot return an unchanged commit twice.",

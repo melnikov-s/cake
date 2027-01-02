@@ -75,7 +75,7 @@ export const finish = Effect.fn("AutoMerge.finish")(function* (
   const coordinator = yield* WorktreeLandingCoordinator;
   let outcome: AutoMergeOutcome | undefined;
   if (state === "landed" || state === "failed") {
-    const { record, landedCommit: recorded } = yield* readReceipt(request);
+    const { record, receipt, landedCommit: recorded } = yield* readReceipt(request);
     const operation = (yield* SubscriptionRef.get(coordinator.state)).operations.get(
       request.workspacePath,
     );
@@ -86,8 +86,9 @@ export const finish = Effect.fn("AutoMerge.finish")(function* (
     outcome = {
       targetBranch: record?.baseBranch ?? "unknown",
       merged: confirmed,
-      resolutionSucceeded: confirmed && state === "landed",
+      resolutionSucceeded: confirmed && state === "landed" && !receipt?.staysOpen,
       message,
+      ...(receipt?.staysOpen ? { label: "Merged" } : null),
       ...(confirmed ? { landedCommit } : null),
     };
     retire ||= confirmed && state !== "landed";
@@ -170,6 +171,10 @@ export const settleMerged = Effect.fn("AutoMerge.settleMerged")(function* (
   const { record, receipt } = yield* readReceipt(request);
   if (!receipt) return false;
   yield* recordMerge(request);
+  if (receipt.staysOpen) {
+    yield* finish(request, "landed", "Merged");
+    return true;
+  }
   // Cake can quit after it resolved the session and before it deleted the worktree.
   const alreadyResolved =
     request.state === "canceled" &&

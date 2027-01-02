@@ -552,6 +552,7 @@ const makeLayer = (
       changes: () => Stream.empty,
       authorizeAutoMerge: () => Effect.void,
       redirectOutcomes: () => Effect.void,
+      addToMergeQueue: () => Effect.void,
       retireProjectAutoMerge: () => Effect.void,
       markNoticeFailure: () => Effect.void,
       retryNoticeDelivery: () => Effect.void,

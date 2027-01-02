@@ -63,6 +63,12 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
             root.sessionCatalogStore.projectPathFor(session.workspacePath),
           )?.settings.worktreeLanding
         }
+        mergeQueue={root.mergeQueueStore.entry(
+          session,
+          root.sessionCatalogStore.projectPathFor(session.workspacePath),
+          root.sessionCatalogStore.sessionPurpose(session.sessionId) === "delegated",
+        )}
+        queueWait={root.sidebarStore.sessionListStore.sessionWait(session.sessionId)}
         resolved={root.sessionCatalogStore.find(session.sessionId)?.resolved}
         isFamilyChild={
           root.sessionCatalogStore.find(session.sessionId)?.familyParentSessionId !== undefined &&

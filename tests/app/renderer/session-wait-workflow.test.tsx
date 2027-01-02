@@ -380,20 +380,22 @@ it("says that the merge queue stopped, and why", () => {
   expect(view.tooltip("worker")).toBe(`On hold: ${holdReason}`);
 });
 
-it("keeps rows in My Sessions, except when one asked the user", () => {
+it("keeps rows in My Sessions, except when one asked the user or is in the merge queue", () => {
   using view = setup([
     session("mine", "user", { familyId: "mine", familyChildSessionIds: ["child"] }),
     session("child", "delegated", { familyId: "mine", familyParentSessionId: "mine" }),
     session("asked", "user"),
+    session("added", "user"),
   ]);
   const time = view.status("mine");
-  view.showQueue({ sessions: [{ sessionId: "child", inBatch: true }], activity: "checking" });
+  view.showQueue({ sessions: [{ sessionId: "added", inBatch: true }], activity: "checking" });
   view.ask("asked");
   expect(view.status("mine")).toBe(time);
   expect(view.status("child")).toBe(time);
   expect(view.icon("child")).toBeNull();
   expect(view.dot("mine")).toBeNull();
   expect(view.status("asked")).toBe("Waiting on you");
+  expect(view.status("added")).toBe("In merge queue · checking");
 });
 
 it("shows on a collapsed Delegated group that one of its sessions waits for the user", async () => {

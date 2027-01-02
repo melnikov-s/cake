@@ -80,6 +80,17 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: AddToMergeBatchResult,
     error: WorktreeLandingError,
   }),
+  /** Also one of My sessions, and without Auto-merge. */
+  Rpc.make("managedWorktrees.addToMergeQueue", {
+    payload: { workspacePath: Schema.NonEmptyString, sessionId: Schema.NonEmptyString },
+    success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
+  Rpc.make("managedWorktrees.takeOutOfMergeQueue", {
+    payload: { workspacePath: Schema.NonEmptyString, sessionId: Schema.NonEmptyString },
+    success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
   Rpc.make("managedWorktrees.stopMergeBatch", {
     payload: { projectPath: Schema.NonEmptyString },
     success: Schema.Void,

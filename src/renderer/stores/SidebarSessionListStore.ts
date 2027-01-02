@@ -183,8 +183,8 @@ export class SidebarSessionListStore extends Store<{
   /**
    * What the row says instead of its last activity time. Only its own activity makes a session wait
    * for the user: a linked to-do that needs attention says so itself. A User Session's row says only
-   * that the session asked something or waits for another one; the user already follows the rest
-   * there.
+   * that the session asked something, waits for another one, or is in the merge queue, where only the
+   * user can put it; the user already follows the rest there.
    */
   sessionWait(sessionId: string): SessionWait | undefined {
     if (this.metadata.isResolved(sessionId)) return undefined;
@@ -194,7 +194,7 @@ export class SidebarSessionListStore extends Store<{
     if (delegated && activity === "blocked") return { for: "user" };
     const title = this.metadata.mergeWaitTitle(sessionId);
     if (title !== undefined && activity !== "blocked") return { for: "session", title };
-    if (!delegated) return undefined;
+    if (!delegated) return this.metadata.mergeQueueWait(sessionId);
     const hold = this.metadata.landingHold(sessionId);
     if (hold !== undefined && !isActiveSessionActivity(activity))
       return { for: "project-chat", reason: hold };

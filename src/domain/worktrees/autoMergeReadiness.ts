@@ -193,12 +193,12 @@ export const inspectReadyHead = Effect.fn("AutoMerge.inspectReadyHead")(function
   if (state.rebasing || state.merging)
     return {
       head: state.head,
-      problem: `A ${state.rebasing ? "rebase" : "merge"} is still in progress. Resolve, stage and continue it until Git finishes, then report readiness.`,
+      problem: `A ${state.rebasing ? "rebase" : "merge"} is still in progress. Resolve, stage and continue it until Git finishes.`,
     };
   if (state.changedFiles.length)
     return {
       head: state.head,
-      problem: `The worktree has ${state.changedFiles.length} uncommitted or untracked file(s): ${listed(state.changedFiles)}. Commit or discard them first, then report readiness.`,
+      problem: `The worktree has ${state.changedFiles.length} uncommitted or untracked file(s): ${listed(state.changedFiles)}. Commit or discard them first.`,
     };
   if (asserted && !state.head.startsWith(asserted.toLowerCase()))
     return {
@@ -276,7 +276,9 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
   if (inspected.problem !== undefined || !inspected.head)
     return yield* new WorktreeLandingError({
       operation: "readiness",
-      message: inspected.problem ?? "Cake could not read the worktree HEAD.",
+      message: inspected.problem
+        ? `${inspected.problem} Then report readiness.`
+        : "Cake could not read the worktree HEAD.",
     });
   const head = inspected.head;
   const projectPath = record.projectPath;

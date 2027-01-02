@@ -35,6 +35,8 @@ export const MergePublication = Schema.Struct({
       landed: bounded(1, 256),
       /** Its changes against the target, which cannot be counted once they are merged. */
       stats: Schema.optionalKey(ContributionStats),
+      /** One of My sessions, which Cake merges but never resolves. */
+      staysOpen: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
 });
@@ -76,6 +78,8 @@ export const WorktreeRecord = Schema.Struct({
       /** The declared commit. After a rebase, landedSourceCommit is the one that landed. */
       commit: bounded(1, 256),
       resolutionAuthorized: Schema.optionalKey(Schema.Literal(true)),
+      /** One of My sessions: the merge is complete without a resolution. */
+      staysOpen: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   /** `resolved`: Cake deleted the checkout. `missing`: it disappeared without Cake. */

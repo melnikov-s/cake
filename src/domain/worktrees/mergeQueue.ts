@@ -46,6 +46,7 @@ import {
   type MergeStarter,
   type WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
+import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import {
   landingHeld,
   landingHoldReason,
@@ -204,6 +205,8 @@ export interface Member {
   /** What its own project's settings say about when a batch starts. */
   readonly start: WaitingWork["rules"];
   readonly rules: BatchRules;
+  /** One of My sessions, which only the user resolves. */
+  readonly staysOpen: boolean;
 }
 type Standing =
   | { readonly status: "eligible"; readonly member: Member }
@@ -242,6 +245,7 @@ export const takesFastTrack = Effect.fn("MergeQueue.takesFastTrack")(function* (
   const document = yield* (yield* SessionFamilyStorage).state();
   if (
     !onFastTrack(document, request.sessionId) ||
+    !landsByProjectSettings(document, request) ||
     landingHoldReason(document, request.sessionId) !== undefined
   )
     return false;
@@ -299,7 +303,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
       reason: "This project merges outside Cake; auto-merge is unavailable.",
     };
   const document = yield* (yield* SessionFamilyStorage).state();
-  if (!landsByProjectSettings(document, request))
+  if (!request.addedByUser && !landsByProjectSettings(document, request))
     return { status: "gone", reason: notDelegatedReason };
   yield* dropFinishedRebase(request.workspacePath);
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
@@ -394,6 +398,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
         trigger: settings.mergeBatchTriggerSessions,
       },
       rules: batchRulesOf(project, request),
+      staysOpen: sessionPurpose(document, request.sessionId) === "user",
     },
   };
 });
@@ -481,13 +486,14 @@ const mergedAmong = Effect.fn("MergeQueue.mergedAmong")(function* (
   }
   return merged;
 });
-const checkedOf = ({ request, check }: Member, landed: string): Checked => ({
+const checkedOf = ({ request, check, staysOpen }: Member, landed: string): Checked => ({
   worktreePath: request.workspacePath,
   operationId: operationIdOf(request),
   sessionId: request.sessionId,
   source: request.commit,
   check: check.script,
   landed,
+  ...(staysOpen ? { staysOpen: true as const } : null),
 });
 /** Whether a batch may still take all of these, with the command they are checked with. */
 const stillEligible = (
@@ -560,7 +566,8 @@ export const cameBackUnchanged = Effect.fn("MergeQueue.cameBackUnchanged")(funct
 
 /**
  * Takes work out of the queue and lets its own session repair it. False if it just left. Somebody
- * who decided this may send the same commit back again.
+ * who decided this may send the same commit back again. What the user added goes back to the user,
+ * and only the user sends it on to its session.
  */
 export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
   { request, record }: Pick<Member, "request" | "record" | "projectPath">,
@@ -571,6 +578,10 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
   const storage = yield* SessionFamilyStorage;
   const agent = yield* WorktreeLandingAgent;
   const coordinator = yield* WorktreeLandingCoordinator;
+  if (request.addedByUser && cause.by !== "user") {
+    yield* finish(request, "failed", `${problem} Nothing of it was merged.\n\n${evidence}`, true);
+    return true;
+  }
   if (cause.by === "cake" && (yield* cameBackUnchanged(request))) {
     yield* finish(
       request,
@@ -598,7 +609,11 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
   const repair = Effect.gen(function* () {
     yield* agent.promptAndWait({
       sessionId: request.sessionId,
-      text: `${problem} Nothing of it was merged, and the other sessions in the merge queue go on without it.\n\n${evidence}\n\nRebase onto the current ${record.baseBranch} with worktrees.rebase, fix this, commit, and call worktrees.reportReadiness {readyToMerge: true, taskCompleted: true}. The work then joins the merge queue again. Do not merge, resolve sessions, push, or change Auto-merge. If you cannot fix it, say why and do not report readiness.`,
+      text: `${problem} Nothing of it was merged, and the other sessions in the merge queue go on without it.\n\n${evidence}\n\nRebase onto the current ${record.baseBranch} with worktrees.rebase, fix this, commit${
+        request.addedByUser
+          ? " and say what you did. The user then adds the work to the merge queue again. Do not merge, resolve sessions, push, or change Auto-merge."
+          : ", and call worktrees.reportReadiness {readyToMerge: true, taskCompleted: true}. The work then joins the merge queue again. Do not merge, resolve sessions, push, or change Auto-merge. If you cannot fix it, say why and do not report readiness."
+      }`,
     });
     yield* workIn(request.workspacePath).pipe(
       Effect.repeat({
@@ -623,7 +638,9 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
       yield* finish(
         returned,
         "failed",
-        `${problem} The session got it back and ended without new readiness.`,
+        request.addedByUser
+          ? `${problem} The session worked on it. Add it to the merge queue again once it is ready.`
+          : `${problem} The session got it back and ended without new readiness.`,
       );
   }).pipe(
     Effect.catch((error) =>
@@ -2010,7 +2027,9 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         if (source.problem !== undefined || source.head !== request.commit) {
           const reason =
             source.problem ??
-            `Readiness was declared for ${request.commit}, but HEAD is now ${source.head}.`;
+            (request.addedByUser
+              ? "The worktree has other commits than the ones you added. Add it again."
+              : `Readiness was declared for ${request.commit}, but HEAD is now ${source.head}.`);
           yield* finish(request, "failed", reason, true);
           yield* history.settle(batchId, request.sessionId, { outcome: "left", reason });
           continue;

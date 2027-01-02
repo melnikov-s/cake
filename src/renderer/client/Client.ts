@@ -528,6 +528,15 @@ interface ManagedWorktreeCommands {
     input: AddToMergeBatchInput,
     options?: ClientCommandOptions,
   ): Promise<AddToMergeBatchResult>;
+  /** Puts the committed work of a session into the merge queue, also of one of My sessions. */
+  addToMergeQueue(
+    input: { workspacePath: string; sessionId: string },
+    options?: ClientCommandOptions,
+  ): Promise<void>;
+  takeOutOfMergeQueue(
+    input: { workspacePath: string; sessionId: string },
+    options?: ClientCommandOptions,
+  ): Promise<void>;
   stopMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
   /** Answers `confirm` and changes nothing if finished work would merge at once. */
   setFastTrack(input: SetFastTrackInput, options?: ClientCommandOptions): Promise<FastTrackResult>;

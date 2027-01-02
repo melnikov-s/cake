@@ -21,7 +21,7 @@ import { MergeCheckProcesses, type MergeCheckProcess } from "./MergeCheckProcess
 import { matchesMerge, mergeCommitsIn } from "./merge-commit-changes";
 import { WorktreeCommands, type WorktreeCommandRequest } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
-import { closedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
+import { mergedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
 import type { makeWorktreeLandingQueue } from "./WorktreeLandingQueue";
 import { internalError } from "./WorktreeRefused";
 import type { WorktreeRepository } from "./WorktreeRepository";
@@ -513,20 +513,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         if (record.worktreePath === batchPath) return { ...record, mergeBatch: {} };
         const member = members.find((item) => item.worktreePath === record.worktreePath);
         if (!member) return record;
-        return {
-          ...closedRecord(record, "landed", {
-            source: member.source,
-            target: member.landed,
-            stats: member.stats,
-            automaticReceipt: {
-              operationId: member.operationId,
-              sessionId: member.sessionId,
-              commit: member.source,
-              resolutionAuthorized: true,
-            },
-          }),
-          resolveAfterLanding: true,
-        };
+        return mergedRecord(record, member);
       }),
     );
     for (const { worktreePath } of members) yield* publishRecord(worktreePath);

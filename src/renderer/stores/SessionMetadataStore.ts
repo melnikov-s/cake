@@ -217,11 +217,17 @@ export class SessionMetadataStore extends Store<{
       const project = operations?.autoMergeProjects.find(
         (project) => project.projectPath === projectPath,
       );
+      const added = operations?.autoMergeRequests.findLast(
+        (request) => request.sessionId === sessionId,
+      )?.addedByUser;
+      const automatic =
+        projectPath !== undefined &&
+        this.props.projects.find(projectPath)?.settings.mergeBatchStart !== "manual";
       // Projects on one repository share the timer. It is not for one that has a merge manager, or
-      // where no batch starts by itself.
+      // for work that no batch starts with by itself.
       return {
         for: "merge-queue",
-        ...(project?.enabled && !manager
+        ...(automatic && (project?.enabled || added) && !manager
           ? { startsAt: queue.startsAt, workingSessions: queue.workingSessions }
           : null),
       };

@@ -41,6 +41,7 @@ import * as fastTrack from "../../../src/domain/worktrees/fastTrack";
 import * as mergeBatchHistory from "../../../src/domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
 import * as mergeQueue from "../../../src/domain/worktrees/mergeQueue";
+import * as mergeQueueEntry from "../../../src/domain/worktrees/mergeQueueEntry";
 import * as decisions from "../../../src/domain/worktrees/mergeQueueDecisions";
 import { sessionLandings } from "../../../src/domain/worktrees/sessionLandings";
 import { createCheckout } from "../../../src/domain/worktrees/worktreeCreation";
@@ -622,6 +623,24 @@ export function makeMergeQueueHarness(
         );
         return worktreePath;
       }),
+      /** One of My sessions with committed work, which its agent does not declare. */
+      own: Effect.fn("own")(function* (
+        sessionId: string,
+        files: Readonly<Record<string, string>>,
+        project = projects[0] ?? root,
+      ) {
+        const { worktreePath, checkoutPath } = yield* createCheckout(project);
+        owners.set(worktreePath, sessionId);
+        site.commit(`Work of ${sessionId}`, files, checkoutPath ?? worktreePath);
+        return worktreePath;
+      }),
+      /** The button in the session. */
+      addToQueue: (sessionId: string, workspacePath: string) =>
+        mergeQueueEntry.add({ sessionId, workspacePath, title: `${sessionId} title` }),
+      takeOut: (sessionId: string, workspacePath: string) =>
+        mergeQueueEntry.takeOut({ sessionId, workspacePath }),
+      mergeInstead: (sessionId: string, workspacePath: string) =>
+        mergeQueueEntry.takeOutForDirectMerge({ sessionId, workspacePath }),
       /** Declares the current commit of a session's worktree in place of the one it joined with. */
       redeclare: Effect.fn("redeclare")(function* (sessionId: string) {
         const current = yield* request(sessionId);

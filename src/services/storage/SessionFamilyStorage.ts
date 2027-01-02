@@ -124,6 +124,10 @@ export class SessionFamilyStorage extends Context.Service<
       request: AutoMergeRequest,
       queuedAt: number,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Puts work into the merge queue for the user, in place of what its worktree declared. */
+    readonly addToMergeQueue: (
+      request: AutoMergeRequest,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** Takes a waiting declaration out of the merge queue, so that it lands by itself. The queue
      * outlives app runs, so the declaration gets the current authorization. */
     readonly unqueueAutoMerge: (
@@ -1099,6 +1103,34 @@ export const makeSessionFamilyStorageLive = (
             };
           }),
       );
+      const addToMergeQueue = Effect.fn("SessionFamilyStorage.addToMergeQueue")(
+        (request: AutoMergeRequest) =>
+          update((current) => {
+            const document = retireTaskReviews(
+              current,
+              (sessionId) => sessionId === request.sessionId,
+            );
+            return {
+              ...document,
+              autoMergeRequests: [
+                ...(document.autoMergeRequests ?? []).map((item) =>
+                  item.workspacePath === request.workspacePath &&
+                  item.readyToMerge &&
+                  (item.state === "ready" || item.state === "pending")
+                    ? {
+                        ...item,
+                        readyToMerge: false,
+                        state: "canceled" as const,
+                        message: "The user added this work to the merge queue",
+                        settledAt: item.settledAt ?? null,
+                      }
+                    : item,
+                ),
+                request,
+              ],
+            };
+          }),
+      );
       const unqueueAutoMerge = Effect.fn("SessionFamilyStorage.unqueueAutoMerge")(function* (
         request: AutoMergeRequest,
         { runId, epoch }: Pick<AutoMergeRequest, "runId" | "epoch">,
@@ -1422,7 +1454,7 @@ export const makeSessionFamilyStorageLive = (
                             readyToMerge: false,
                             state: "canceled" as const,
                             message:
-                              "Moved to My sessions: User Sessions never auto-merge; delegate again and declare fresh readiness",
+                              "Moved to My sessions, which only the user merges or adds to the merge queue",
                           }
                         : item,
                     ),
@@ -2760,6 +2792,7 @@ export const makeSessionFamilyStorageLive = (
         recordAutoMerge,
         updateAutoMerge,
         queueAutoMerge,
+        addToMergeQueue,
         unqueueAutoMerge,
         recordMergeQueueStop,
         recordNotice,

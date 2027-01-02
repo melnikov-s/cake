@@ -256,6 +256,11 @@ export const MergeIcon = () => (
     <path d="M6 7v3c0 3 6 3 6 7M18 7v3c0 3-6 3-6 7" />
   </Icon>
 );
+export const MergeQueueIcon = () => (
+  <Icon size={15}>
+    <path d="M4 6h15M4 12h15M4 18h7M18 15v6M15 18h6" />
+  </Icon>
+);
 export const MergeResolveIcon = () => (
   <Icon size={15}>
     <circle cx="5" cy="5" r="2" />

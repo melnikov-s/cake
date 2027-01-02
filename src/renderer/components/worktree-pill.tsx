@@ -4,7 +4,9 @@ import type {
   ExistingWorktreeCandidate,
   WorktreeCreationStore,
 } from "../stores/WorktreeCreationStore";
+import type { MergeQueueEntry } from "../stores/MergeQueueStore";
 import type { WorktreeStore } from "../stores/WorktreeStore";
+import type { SessionWait } from "../lib/session-wait";
 import type { IntegrationIdentity } from "../../contracts/integrations/icons";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import {
@@ -24,6 +26,7 @@ import {
   CloseIcon,
   FolderIcon,
   MergeIcon,
+  MergeQueueIcon,
   MergeResolveIcon,
   PullRequestIcon,
   RebaseIcon,
@@ -33,6 +36,7 @@ import {
 } from "./ui/icons";
 import { IntegrationIcon } from "./ui/integration-icon";
 import { LoadingState } from "./ui/loading-state";
+import { SessionWaitStatus } from "./ui/session-wait-status";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
 import { WorktreePromptConfirmation } from "./worktree-prompt-confirmation";
@@ -73,6 +77,10 @@ export interface WorktreePillProps {
   isFamilyChild?: boolean;
   /** Pull-request projects never merge through Cake; their sessions resolve instead. */
   landing?: "merge" | "pull-request";
+  /** The user's own way into the project's merge queue. */
+  mergeQueue?: MergeQueueEntry;
+  /** What the session waits for. Only the merge queue shows here. */
+  queueWait?: SessionWait;
   /** An unsent session, which still chooses its checkout. */
   configuring?: boolean;
   onConfigured(): void;
@@ -96,6 +104,8 @@ export const WorktreePill = observer(function WorktreePill({
   resolved = false,
   isFamilyChild = false,
   landing = "merge",
+  mergeQueue,
+  queueWait,
   configuring = false,
   onConfigured,
   integration,
@@ -299,10 +309,21 @@ export const WorktreePill = observer(function WorktreePill({
       : operationDisabledReason) ??
     statusDisabledReason ??
     (!hasWorkToMerge ? "There are no changes or commits to merge." : undefined);
+  const queueChange = landing === "merge" ? mergeQueue?.change : undefined;
+  const inQueue = queueChange?.queued === true;
   const rebaseDisabledReason =
     operationDisabledReason ??
+    (inQueue ? "Take the work out of the merge queue before rebasing." : undefined) ??
     statusDisabledReason ??
     (hasUncommittedChanges ? "Commit or discard changes before rebasing." : undefined);
+  const addDisabledReason =
+    operationDisabledReason ??
+    statusDisabledReason ??
+    (hasUncommittedChanges
+      ? "Commit or discard changes before adding this work."
+      : !hasCommits
+        ? "There are no commits to merge."
+        : undefined);
   const mergeLabel =
     actions.phase === "committing"
       ? "Committing…"
@@ -448,6 +469,33 @@ export const WorktreePill = observer(function WorktreePill({
               {landNewCommitsLabel}
             </WorktreePillAction>
           )}
+          {queueChange &&
+            !isFamilyChild &&
+            !record.parentWorktreePath &&
+            (inQueue ? (
+              <WorktreePillAction
+                icon={<CloseIcon size={14} />}
+                aria-label="Take out of merge queue"
+                tooltip="Take this work out of the merge queue"
+                disabled={queueChange.pending}
+                onClick={() => void queueChange.run()}
+              >
+                Take out of queue
+              </WorktreePillAction>
+            ) : (
+              (!landed || hasWorkSinceLanding) && (
+                <WorktreePillAction
+                  icon={<MergeQueueIcon />}
+                  aria-label="Add to merge queue"
+                  tooltip="Check and merge the committed work with the project’s merge queue"
+                  disabled={queueChange.pending}
+                  disabledReason={addDisabledReason}
+                  onClick={() => void queueChange.run()}
+                >
+                  Add to merge queue
+                </WorktreePillAction>
+              )
+            ))}
           {(!merges || (landed && !hasWorkSinceLanding)) && !isFamilyChild && (
             <WorktreePillAction
               icon={<ResolveIcon />}
@@ -549,6 +597,19 @@ export const WorktreePill = observer(function WorktreePill({
       )}
       {actions.isQueued && (
         <p className="px-2 text-xs text-muted-foreground">{actions.queuedStatus}</p>
+      )}
+      {inQueue && queueWait?.for === "merge-queue" && (
+        <div role="status" className="px-2">
+          <SessionWaitStatus wait={queueWait} />
+        </div>
+      )}
+      {mergeQueue?.problem && (
+        <p
+          role="status"
+          className="max-h-32 overflow-y-auto px-2 text-xs whitespace-pre-line text-destructive"
+        >
+          {mergeQueue.problem}
+        </p>
       )}
       {actions.stalled && !actions.promptConfirmation && (
         <p role="status" className="px-2 text-xs text-warning">

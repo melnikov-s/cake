@@ -2641,7 +2641,7 @@ it.effect.each(["d".repeat(40), "dddddddd"])(
     return Effect.gen(function* () {
       const error = yield* report(target, { ...readiness, validatedCommit }).pipe(Effect.flip);
       expect(error.message).toBe(
-        `HEAD is ${commit}; you passed ${validatedCommit}. Omit validatedCommit to declare the current HEAD, or commit the validated work first.`,
+        `HEAD is ${commit}; you passed ${validatedCommit}. Omit validatedCommit to declare the current HEAD, or commit the validated work first. Then report readiness.`,
       );
       expect(yield* requests).toEqual([]);
     }).pipe(Effect.provide(test.layer));
@@ -2674,7 +2674,7 @@ it.effect("rejects readiness while uncommitted or untracked files remain", () =>
     test.setChangedFiles(["src/a.ts", "notes.txt"]);
     const error = yield* report(target, declareOnlyHead).pipe(Effect.flip);
     expect(error.message).toBe(
-      "The worktree has 2 uncommitted or untracked file(s): src/a.ts, notes.txt. Commit or discard them first, then report readiness.",
+      "The worktree has 2 uncommitted or untracked file(s): src/a.ts, notes.txt. Commit or discard them first. Then report readiness.",
     );
     expect(yield* requests).toEqual([]);
     test.setChangedFiles([]);

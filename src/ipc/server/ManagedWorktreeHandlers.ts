@@ -9,6 +9,8 @@ import * as fastTrack from "../../domain/worktrees/fastTrack";
 import * as mergeBatchHistory from "../../domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../domain/worktrees/mergeManager";
 import * as mergeQueue from "../../domain/worktrees/mergeQueue";
+import * as mergeQueueEntry from "../../domain/worktrees/mergeQueueEntry";
+import * as projectSessionMetadata from "../../domain/project-sessions/projectSessionMetadata";
 import * as mergeQueueDecisions from "../../domain/worktrees/mergeQueueDecisions";
 import * as worktreeLandings from "../../domain/worktrees/worktreeLandings";
 import { ManagedWorktreeRpc } from "../protocol/ManagedWorktreeRpc";
@@ -38,6 +40,17 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
     Effect.flatMap(RendererConnection, () =>
       mergeQueueDecisions.addToBatch({ by: "user", projectPath }, input),
     ).pipe(asMergeQueueError),
+  "managedWorktrees.addToMergeQueue": (work) =>
+    Effect.flatMap(RendererConnection, () =>
+      projectSessionMetadata
+        .lookup({ sessionId: work.sessionId, workingDirectory: work.workspacePath })
+        .pipe(
+          asMergeQueueError,
+          Effect.flatMap(({ title }) => mergeQueueEntry.add({ ...work, title })),
+        ),
+    ),
+  "managedWorktrees.takeOutOfMergeQueue": (work) =>
+    Effect.flatMap(RendererConnection, () => mergeQueueEntry.takeOut(work)),
   "managedWorktrees.stopMergeBatch": ({ projectPath }) =>
     Effect.flatMap(RendererConnection, () =>
       mergeQueueDecisions.stopBatch({ by: "user", projectPath }),
@@ -89,19 +102,22 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
   "managedWorktrees.get-worktree-landing": (request) =>
     Effect.flatMap(RendererConnection, () => worktreeLandings.inspect(request)),
   "managedWorktrees.start-worktree-landing": (request) =>
-    Effect.flatMap(RendererConnection, () =>
-      worktreeLandings.start({
-        startedByUser: true,
-        operationId: request.requestId,
-        workspacePath: request.workspacePath,
-        sessionId: request.sessionId,
-        strategy: request.strategy,
-        allowDirtyTarget: request.allowDirtyTarget,
-        commitBeforeLanding: request.commitBeforeLanding,
-        confirmAgentPrompts: request.confirmAgentPrompts === true,
-        resolveAfterLanding: request.resolveAfterLanding,
-      }),
-    ).pipe(Effect.map((operation) => ({ requestId: request.requestId, operation }))),
+    Effect.flatMap(RendererConnection, () => mergeQueueEntry.takeOutForDirectMerge(request)).pipe(
+      Effect.andThen(
+        worktreeLandings.start({
+          startedByUser: true,
+          operationId: request.requestId,
+          workspacePath: request.workspacePath,
+          sessionId: request.sessionId,
+          strategy: request.strategy,
+          allowDirtyTarget: request.allowDirtyTarget,
+          commitBeforeLanding: request.commitBeforeLanding,
+          confirmAgentPrompts: request.confirmAgentPrompts === true,
+          resolveAfterLanding: request.resolveAfterLanding,
+        }),
+      ),
+      Effect.map((operation) => ({ requestId: request.requestId, operation })),
+    ),
   "managedWorktrees.retry-worktree-landing": (request) =>
     Effect.flatMap(RendererConnection, () =>
       worktreeLandings.retry({

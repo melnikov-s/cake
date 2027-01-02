@@ -2,7 +2,10 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
-import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
+import {
+  defaultProjectSettings,
+  type ProjectSettings,
+} from "../../../src/contracts/application/application-data";
 import { observer, StoreProvider } from "r-state-tree/react";
 import { AutoMergeToggle } from "../../../src/renderer/components/auto-merge-toggle";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
@@ -10,11 +13,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResolutionCleanupFailed } from "../../../src/contracts/project-sessions/project-session-resolution";
 import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
 import type { WorktreeLandingOperation } from "../../../src/contracts/worktrees/worktree-landing-data";
+import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
 import type { WorktreeStatus } from "../../../src/contracts/worktrees/worktree-contract";
 import type { Client } from "../../../src/renderer/client/Client";
 import { QuakeTerminal } from "../../../src/renderer/components/quake-terminal";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { WorktreePill } from "../../../src/renderer/components/worktree-pill";
+import { ProjectComposerHeader } from "../../../src/renderer/components/project-composer-header";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -71,6 +76,9 @@ function renderWorktree(
     record?: WorktreeRecord;
     client?: TestClientOverrides;
     landing?: "merge" | "pull-request";
+    purpose?: "user" | "delegated";
+    settings?: Partial<ProjectSettings>;
+    autoMerge?: boolean;
   } = {},
 ) {
   let currentStatus: WorktreeStatus | undefined = options.status ?? status();
@@ -81,7 +89,11 @@ function renderWorktree(
     projects: [
       projectRecord({
         path: "/project",
-        settings: { ...defaultProjectSettings(), worktreeLanding: options.landing ?? "merge" },
+        settings: {
+          ...defaultProjectSettings(),
+          worktreeLanding: options.landing ?? "merge",
+          ...options.settings,
+        },
       }),
     ],
     sessions: [
@@ -90,6 +102,7 @@ function renderWorktree(
         projectPath: "/project",
         workingDirectory: "/worktree",
         resolved: options.resolved,
+        purpose: options.purpose,
         familyId: options.child ? "parent" : undefined,
         familyParentSessionId: options.child ? "parent" : undefined,
         familyDepth: options.child ? 1 : undefined,
@@ -132,7 +145,41 @@ function renderWorktree(
   applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
     operations: options.operation ? [options.operation] : [],
   });
-  const session = fixture.root.sessionRegistry.load("session-1", "/worktree");
+  const publishQueue = (request?: Partial<AutoMergeRequest>, queue?: Partial<MergeQueue>) =>
+    applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+      operations: options.operation ? [options.operation] : [],
+      autoMergeProjects: [
+        { projectPath: "/project", enabled: options.autoMerge ?? false, epoch: "1", status: "" },
+      ],
+      autoMergeRequests: request
+        ? [
+            {
+              id: "request",
+              sessionId: "session-1",
+              workspacePath: "/worktree",
+              commit: "a".repeat(40),
+              projectPath: "/project",
+              epoch: "1",
+              runId: "run",
+              state: "ready",
+              readyToMerge: true,
+              queuedAt: 1,
+              ...request,
+            },
+          ]
+        : [],
+      mergeQueues: queue
+        ? [
+            {
+              projectPaths: ["/project"],
+              sessions: [{ sessionId: "session-1", inBatch: false }],
+              ...queue,
+            },
+          ]
+        : [],
+    });
+  if (options.autoMerge !== undefined) publishQueue();
+  fixture.root.sessionRegistry.load("session-1", "/worktree");
   let revision = 0;
   const publishConversation = (streaming: boolean) =>
     applyConversationUpdate(fixture.models.projectConversation("session-1", "/worktree"), {
@@ -158,24 +205,10 @@ function renderWorktree(
   fixture.root.projectWorkbenchStore.showLoadedSession("session-1");
   fixture.root.sessionLayoutStore.ensureSession("session-1");
   const Surface = observer(function Surface() {
-    const summary = fixture.root.sessionCatalogStore.find("session-1");
+    const session = fixture.root.sessionRegistry.peekSession("session-1");
     return (
       <section data-slot="session-pane">
-        <WorktreePill
-          creation={fixture.root.projectSessionCreationStore.worktrees}
-          actions={session.worktreeStore}
-          record={fixture.root.sessionCatalogStore.managedWorktree("/worktree")}
-          resolved={summary?.resolved}
-          isFamilyChild={Boolean(
-            summary?.familyParentSessionId && summary.familyParentSessionId !== summary.sessionId,
-          )}
-          sessionId="session-1"
-          projectPath="/project"
-          landing={fixture.root.projectCatalogStore.find("/project")?.settings.worktreeLanding}
-          onConfigured={() =>
-            session.conversationSessionStore.composerStore.draftStore.requestFocus()
-          }
-        />
+        {session && <ProjectComposerHeader session={session} />}
         <QuakeTerminal
           store={fixture.root.terminalStore}
           retirement={fixture.root.workingDirectoryRetirementStore}
@@ -194,6 +227,9 @@ function renderWorktree(
     user: userEvent.setup(),
     landing,
     root: fixture.root,
+    async publishQueue(...state: Parameters<typeof publishQueue>) {
+      await act(async () => publishQueue(...state));
+    },
     async setLanding(worktreeLanding: "merge" | "pull-request") {
       await act(async () =>
         applySnapshot(fixture.models.projects, {
@@ -236,6 +272,120 @@ function renderWorktree(
   };
 }
 afterEach(cleanup);
+
+describe("adding work to the merge queue", () => {
+  const withQueue = { mergeCheckCommand: "pnpm test" };
+  const addButton = () => screen.queryByRole("button", { name: "Add to merge queue" });
+  const takeOutButton = () => screen.queryByRole("button", { name: "Take out of merge queue" });
+
+  it("adds the committed work of a My session, shows what it waits for, and takes it out", async () => {
+    const answer = gate<void>();
+    const addToMergeQueue = vi.fn<Client["managedWorktrees"]["addToMergeQueue"]>(
+      () => answer.promise,
+    );
+    const takeOutOfMergeQueue = vi.fn<Client["managedWorktrees"]["takeOutOfMergeQueue"]>(
+      async () => undefined,
+    );
+    using fixture = renderWorktree({
+      purpose: "user",
+      autoMerge: true,
+      settings: withQueue,
+      status: status({ behindCount: 1 }),
+      client: { managedWorktrees: { addToMergeQueue, takeOutOfMergeQueue } },
+    });
+    const add = await screen.findByRole("button", { name: "Add to merge queue" });
+    await fixture.user.dblClick(add);
+    const work = { workspacePath: "/worktree", sessionId: "session-1" };
+    expect(addToMergeQueue.mock.calls).toEqual([[work]]);
+
+    await fixture.publishQueue({ addedByUser: true }, {});
+    await act(async () => answer.resolve());
+    expect(addButton()).toBeNull();
+    expect(screen.getByText("In merge queue")).toBeTruthy();
+    // Merging directly stays possible; a rebase would change the commit that the queue has.
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge" }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Rebase" }).disabled).toBe(true);
+
+    await fixture.user.click(screen.getByRole("button", { name: "Take out of merge queue" }));
+    expect(takeOutOfMergeQueue.mock.calls).toEqual([[work]]);
+    await fixture.publishQueue({ addedByUser: true, state: "canceled" });
+    expect(takeOutButton()).toBeNull();
+    expect(addButton()).toBeTruthy();
+  });
+
+  it("tells the user why the queue gave his work back, and lets him add it again", async () => {
+    using fixture = renderWorktree({ purpose: "user", autoMerge: true, settings: withQueue });
+    await fixture.publishQueue({
+      addedByUser: true,
+      state: "failed",
+      outcome: {
+        targetBranch: "main",
+        merged: false,
+        resolutionSucceeded: false,
+        message: "Conflicts with main in src/a.ts",
+      },
+    });
+    expect(screen.getByText("Conflicts with main in src/a.ts")).toBeTruthy();
+    expect(addButton()).toBeTruthy();
+  });
+
+  it("shows why Cake refused to add it", async () => {
+    using fixture = renderWorktree({
+      purpose: "user",
+      autoMerge: false,
+      settings: withQueue,
+      client: {
+        managedWorktrees: {
+          addToMergeQueue: async () => {
+            throw new Error("The session is still running. Add it once it is idle.");
+          },
+        },
+      },
+    });
+    await fixture.user.click(await screen.findByRole("button", { name: "Add to merge queue" }));
+    expect(
+      await screen.findByText("The session is still running. Add it once it is idle."),
+    ).toBeTruthy();
+    expect(addButton()).toBeTruthy();
+  });
+
+  it.each([
+    ["uncommitted files", { status: status({ dirtyCount: 1 }) }],
+    ["no commits", { status: status({ aheadCount: 0 }) }],
+    ["a running session", { streaming: true }],
+  ])("needs a finished commit: %s", async (_case, options) => {
+    const addToMergeQueue = vi.fn<Client["managedWorktrees"]["addToMergeQueue"]>();
+    using fixture = renderWorktree({
+      purpose: "user",
+      autoMerge: false,
+      settings: withQueue,
+      client: { managedWorktrees: { addToMergeQueue } },
+      ...options,
+    });
+    const add = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Add to merge queue",
+    });
+    await waitFor(() => expect(add.disabled).toBe(true));
+    await fixture.user.click(add);
+    expect(addToMergeQueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a delegated session without Auto-merge", { purpose: "delegated", autoMerge: false }, true],
+    ["a delegated session that joins by itself", { purpose: "delegated", autoMerge: true }, false],
+    ["a family child", { purpose: "delegated", autoMerge: false, child: true }, false],
+    [
+      "a project whose queue is off",
+      { autoMerge: false, settings: { ...withQueue, mergeQueueEnabled: false } },
+      false,
+    ],
+    ["a project that merges outside Cake", { autoMerge: false, landing: "pull-request" }, false],
+  ] as const)("is there only where it does something: %s", async (_case, options, shown) => {
+    using _fixture = renderWorktree({ settings: withQueue, ...options });
+    await screen.findByTestId("worktree-pill-toolbar");
+    await waitFor(() => expect(addButton() !== null).toBe(shown));
+  });
+});
 
 describe("manual worktree prompt confirmation", () => {
   it.each([

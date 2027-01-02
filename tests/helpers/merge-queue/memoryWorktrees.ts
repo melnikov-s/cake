@@ -30,7 +30,7 @@ import {
   type MergeCheckResult,
   type PublishResult,
 } from "../../../src/services/worktrees/ManagedWorktrees";
-import { closedRecord } from "../../../src/services/worktrees/WorktreeLanding";
+import { closedRecord, mergedRecord } from "../../../src/services/worktrees/WorktreeLanding";
 import { makeWorktreeLandingQueue } from "../../../src/services/worktrees/WorktreeLandingQueue";
 import { unstubbed } from "../fakes/unstubbed";
 import type { MergeCheckProcess } from "../../../src/services/worktrees/MergeCheckProcesses";
@@ -695,19 +695,7 @@ export const memoryWorktrees = (
       const writeReceipts = (batchPath: string, { members }: MergePublication) => {
         setPublishing(batchPath, undefined);
         for (const member of members)
-          change(member.worktreePath, (record) => ({
-            ...closedRecord(record, "landed", {
-              source: member.source,
-              target: member.landed,
-              automaticReceipt: {
-                operationId: member.operationId,
-                sessionId: member.sessionId,
-                commit: member.source,
-                resolutionAuthorized: true,
-              },
-            }),
-            resolveAfterLanding: true,
-          }));
+          change(member.worktreePath, (record) => mergedRecord(record, member));
       };
       /** Same admission as every other landing in the repository. */
       const admitted = <A, E>(record: WorktreeRecord, effect: Effect.Effect<A, E>) => {

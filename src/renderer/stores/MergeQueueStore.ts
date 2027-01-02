@@ -60,6 +60,18 @@ const failureTitles = {
   "merge-now": "Could not merge now",
 } satisfies Record<Decision | MergeQueueRequest["kind"], string>;
 
+/** How the queue and the user's work of one session stand. */
+export interface MergeQueueEntry {
+  /** Why work that the user had added came back. */
+  readonly problem?: string | undefined;
+  readonly change?: {
+    /** It is in the queue now, so `run` takes it out. Otherwise it adds the work. */
+    readonly queued: boolean;
+    readonly pending: boolean;
+    run(): Promise<void>;
+  };
+}
+
 /**
  * One window's view of the merge queues. The backend owns every queue; this only joins what it
  * reports with what the user asked for a moment ago, and keeps what the user is about to decide.
@@ -74,6 +86,8 @@ export class MergeQueueStore extends Store<{
 }> {
   private readonly selected = observable(new Set<string>());
   private readonly pending = observable(new Set<Decision>());
+  /** Worktrees whose work the user is adding to a queue or taking out. */
+  private readonly entering = observable(new Set<string>());
   /** What the backend's queues do not show yet. Each goes as soon as they do. */
   private readonly requests = observable(
     new Map<
@@ -295,6 +309,63 @@ export class MergeQueueStore extends Store<{
   /** The declaration that a session waits with. A decision about it names its exact commit. */
   request(sessionId: string) {
     return this.props.operations.autoMergeRequests.findLast((item) => item.sessionId === sessionId);
+  }
+
+  /**
+   * What the user can do in a session about its place in the queue. Undefined if nothing: the
+   * project has no queue, or the finished work of this session joins by itself.
+   */
+  entry(
+    { sessionId, workspacePath }: { sessionId: string; workspacePath: string },
+    projectPath: string,
+    delegated: boolean,
+  ): MergeQueueEntry | undefined {
+    const request = this.props.operations.autoMergeRequests.findLast(
+      (item) => item.workspacePath === workspacePath,
+    );
+    const joinsByItself =
+      delegated && this.props.autoMerge().forProject(projectPath)?.enabled === true;
+    const queued =
+      request?.queuedAt !== undefined && request.state === "ready" && request.readyToMerge;
+    const problem =
+      request?.addedByUser && request.state === "failed" && !request.reviewSuperseded
+        ? request.outcome?.message
+        : undefined;
+    if (
+      queued ? joinsByItself && !request.addedByUser : joinsByItself || !this.hasQueue(projectPath)
+    )
+      return problem === undefined ? undefined : { problem };
+    const input = { workspacePath, sessionId };
+    return {
+      problem,
+      change: {
+        queued,
+        pending: this.entering.has(workspacePath),
+        run: () =>
+          this.enter(
+            workspacePath,
+            (client) =>
+              queued ? client.takeOutOfMergeQueue(input) : client.addToMergeQueue(input),
+            queued ? "Could not take this work out" : "Could not add this work",
+          ),
+      },
+    };
+  }
+
+  private async enter(
+    workspacePath: string,
+    run: (client: Client["managedWorktrees"]) => Promise<void>,
+    failure: string,
+  ) {
+    if (this.signal.aborted || this.entering.has(workspacePath)) return;
+    this.entering.add(workspacePath);
+    try {
+      await run(this.client());
+    } catch (error) {
+      if (!this.signal.aborted) this.fail(failure, error);
+    } finally {
+      if (!this.signal.aborted) this.entering.delete(workspacePath);
+    }
   }
 
   private batches(projectPath: string) {

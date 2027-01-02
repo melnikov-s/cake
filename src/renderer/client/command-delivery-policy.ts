@@ -139,6 +139,8 @@ const deliveries = {
   "managedWorktrees.setAutoMerge": "action",
   "managedWorktrees.startMergeBatch": "action",
   "managedWorktrees.addToMergeBatch": "action",
+  "managedWorktrees.addToMergeQueue": "action",
+  "managedWorktrees.takeOutOfMergeQueue": "action",
   "managedWorktrees.stopMergeBatch": "action",
   "managedWorktrees.mergeNow": "action",
   "managedWorktrees.holdMergeWork": "action",

@@ -1,6 +1,9 @@
 import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import { Effect, Ref } from "effect";
-import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import type {
+  MergePublication,
+  WorktreeRecord,
+} from "../../contracts/worktrees/managed-worktree-data";
 import { Git } from "../git/Git";
 import type { WorktreeLandRequest } from "../../contracts/worktrees/worktree-contract";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
@@ -69,6 +72,27 @@ export function closedRecord(
   }
   return closed;
 }
+
+/** What a record says once a merge batch landed its work. */
+export const mergedRecord = (
+  current: WorktreeRecord,
+  member: MergePublication["members"][number],
+): WorktreeRecord => ({
+  ...closedRecord(current, "landed", {
+    source: member.source,
+    target: member.landed,
+    ...(member.stats ? { stats: member.stats } : null),
+    automaticReceipt: {
+      operationId: member.operationId,
+      sessionId: member.sessionId,
+      commit: member.source,
+      ...(member.staysOpen
+        ? { staysOpen: true as const }
+        : { resolutionAuthorized: true as const }),
+    },
+  }),
+  ...(member.staysOpen ? null : { resolveAfterLanding: true }),
+});
 
 /** Landing execution and pause/proposal state; called under the catalog owner's locks. */
 export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(function* (

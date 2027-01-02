@@ -82,7 +82,10 @@ export const observeApplicationEvents = (
         root.sessionRegistry.silenceWorktreeLanding(event.operationId);
         const title = root.sessionCatalogStore.find(event.sessionId)?.title || event.title;
         root.toastStore.show({
-          title: "Session auto-merged",
+          title:
+            root.sessionCatalogStore.sessionPurpose(event.sessionId) === "user"
+              ? "Session merged"
+              : "Session auto-merged",
           // Git success is independent of subsequent resolution/cleanup failures.
           message: `“${title}” was merged into the project.`,
           coalesceKey: `worktree-landed:${event.operationId}`,

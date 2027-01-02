@@ -452,6 +452,18 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.managedWorktrees.stopMergeBatch({ projectPath }),
           options,
         ),
+      addToMergeQueue: (input, options) =>
+        execute(
+          "managedWorktrees.addToMergeQueue",
+          (client) => client.managedWorktrees.addToMergeQueue(input),
+          options,
+        ),
+      takeOutOfMergeQueue: (input, options) =>
+        execute(
+          "managedWorktrees.takeOutOfMergeQueue",
+          (client) => client.managedWorktrees.takeOutOfMergeQueue(input),
+          options,
+        ),
       setFastTrack: (input, options) =>
         execute(
           "managedWorktrees.setFastTrack",

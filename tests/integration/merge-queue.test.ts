@@ -9,6 +9,7 @@ import { workLayer } from "../app/helpers/workLayer";
 import * as worktreeChanges from "../../src/domain/worktrees/worktreeChanges";
 import { makeGitLive } from "../../src/services/git/GitLive";
 import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
+import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
 import { git } from "../helpers/merge-queue/gitRepository";
 import { fresh, lastCheck, messages, runningBatch, settled } from "../helpers/merge-queue/harness";
 import { fixBroken } from "../helpers/merge-queue/memory";
@@ -49,6 +50,37 @@ it("waits for a file that Git ignores and the batch adds, and keeps it", async (
     }),
   );
   expect(project.read("local.txt")).toBe("from alpha\n");
+});
+
+it("merges what the user added and leaves its session and worktree for more work", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const worktree = yield* cake.own("mine", { "mine.txt": "one\n" });
+      yield* cake.addToQueue("mine", worktree);
+      yield* cake.until(settled);
+      expect(project.read("mine.txt")).toBe("one\n");
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const { workspacePath = "" } = (yield* cake.request("mine")) ?? {};
+      expect(yield* cake.request("mine")).toMatchObject({ state: "landed" });
+      expect(git(workspacePath, "status", "--porcelain")).toBe("");
+      const record = (yield* (yield* ManagedWorktrees).records()).find(
+        (item) => item.worktreePath === workspacePath,
+      );
+      expect(record).toMatchObject({ state: "landed" });
+      expect(record?.resolveAfterLanding).toBeUndefined();
+
+      writeFileSync(join(workspacePath, "mine.txt"), "two\n");
+      git(workspacePath, "commit", "-qam", "More work");
+      yield* cake.addToQueue("mine", workspacePath);
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.read("mine.txt")).toBe("two\n");
+  expect(project.status()).toBe("");
 });
 
 it.each(["after the index", "before the index"])(
