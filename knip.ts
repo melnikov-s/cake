@@ -62,6 +62,7 @@ export default {
     "tests/tooling/effect-tooling.test.mjs",
     "tests/tooling/test-time.test.mjs",
     "tests/tooling/typecheck.test.mjs",
+    "tests/tooling/update-packages.test.mjs",
   ],
   // Configs reached through the queue must be loaded before graph analysis so
   // these plugins discover browser HTML, test includes, setup and global setup.
