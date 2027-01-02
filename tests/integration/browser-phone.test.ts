@@ -619,6 +619,10 @@ it("covers the menu button with full-screen views and dialogs on tablets and pho
                 return element?.closest('[role="dialog"]') ? "dialog" : "other";
               }, center);
             await browserExpect.poll(front).toBe("menu");
+            // Anything wider than the screen lets focus scroll the whole app sideways.
+            expect(await page.locator("main").evaluate((main) => main.scrollWidth)).toBe(
+              viewport.width,
+            );
 
             await page.getByRole("button", { name: "View Checkout enlarged" }).tap();
             const viewer = page.getByRole("dialog", { name: "Checkout", exact: true });

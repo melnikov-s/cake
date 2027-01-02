@@ -96,7 +96,7 @@ type StartReason =
 const attemptId = () => crypto.randomUUID().slice(0, 8);
 const cannotCheckVoices = (reason = "Retry in Settings → Voice & Dictation → Allowed voices.") =>
   new Error(`Cake can't check whose voice it hears. ${reason}`);
-export function sameVoices(a: readonly string[] | null, b: readonly string[] | null) {
+function sameVoices(a: readonly string[] | null, b: readonly string[] | null) {
   return (
     a === b ||
     (a !== null && b !== null && a.length === b.length && a.every((id, i) => id === b[i]))

@@ -416,7 +416,8 @@ it("starts the run on GitHub without waiting for the quick checks, and needs onl
   await vi.waitFor(
     () => {
       expect(quickHere()).toEqual(["knip ran", expect.stringMatching(/^types waits \d+$/)]);
-      expect(readStatus().status).toContain("This Mac: running types");
+      // Only the types: GitHub's success ends what still runs here, before it can report.
+      expect(readStatus().status).toMatch(/This Mac: running types$/);
     },
     { timeout: 20_000 },
   );

@@ -248,7 +248,8 @@ it("lets an agent read the live state of an open view", async () => {
   await test.press("Take minutes");
   await test.audio.wait(800);
   await test.press("Mark this moment");
-  await test.audio.wait(1_000);
+  // The last word is there once a pause has ended the sentence.
+  await test.audio.wait(1_600);
   expect(await test.call()).toEqual({ text: "The budget is approved", marks: [800] });
   expect(await test.call({ from: 900 }, { view: view!.view })).toMatchObject({ marks: [] });
 });

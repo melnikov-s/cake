@@ -185,7 +185,8 @@ export function WorkspaceTabStrip({
       <div
         aria-hidden="true"
         inert
-        className="pointer-events-none invisible absolute top-0 left-0 h-0 overflow-visible"
+        // Clipped here too: the strip's clip margin can reach past the screen, which would then scroll.
+        className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-clip"
       >
         {measuredStages.map((measured) => (
           <div

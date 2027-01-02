@@ -431,6 +431,8 @@ it("real Chromium uses the shared navigation, project chat and Cake Chat without
             await browserExpect(
               page.getByRole("button", { name: "VS Code", exact: true }),
             ).toHaveCount(0);
+            // The Workspace panel that was open beside the chat is a tab here.
+            await viewTabs(page).getByRole("button", { name: /^Chat/ }).click();
             await browserExpect(
               page.getByRole("button", { name: "Terminal", exact: true }),
             ).toBeVisible();

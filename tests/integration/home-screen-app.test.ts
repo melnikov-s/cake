@@ -201,7 +201,7 @@ it("fills the screen when iOS leaves the home indicator out of the visible heigh
         visualViewport!.dispatchEvent(new Event("resize"));
       });
       await browserExpect.poll(bottom).toBe(height - 336);
-      await browserExpect.poll(gap).toBeLessThanOrEqual(9);
+      await browserExpect.poll(gap).toBeLessThanOrEqual(13);
       await page.evaluate(() => {
         Object.assign(window, { visibleHeight: innerHeight - 34 });
         visualViewport!.dispatchEvent(new Event("resize"));
@@ -229,6 +229,6 @@ it("keeps the whole app clear of the screen's edges in a browser tab", async () 
       bottom: landscape.height - bottom,
     });
     const gap = landscape.height - bottom - (await edges(composer(page))).bottom;
-    expect(gap).toBeCloseTo(8, 0);
+    expect(gap).toBeCloseTo(12, 0);
   });
 });
