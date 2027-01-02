@@ -195,7 +195,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   /** Its chat shows that the agent has this message. The answer may be late or lost. */
   confirm(id: string) {
     const entry = this.find(id);
-    if (entry?.left && entry.refusal === undefined) this.settleDelivered(entry, "chat");
+    // Cancelling it can also end its turn, so then only Cake's answer to the cancel counts.
+    if (entry?.left && !entry.recalled && entry.refusal === undefined)
+      this.settleDelivered(entry, "chat");
   }
 
   /** Keeps a message that was not sent while nobody could see its chat. */
@@ -268,7 +270,23 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     await this.props.storage?.clear();
   }
 
-  /** Stops a message unless Cake already has it. */
+  /**
+   * Takes back a message that Cake has confirmed, and that may still wait for the agent. It is kept
+   * again until Cake says what became of it, also across a reload.
+   */
+  recall(id: string, message: OutgoingMessage): Promise<MessageDelivery> {
+    if (!this.find(id)) {
+      const entry = this.add({ id, message, left: true, recalled: true });
+      entry.unattended = true;
+      this.save(entry);
+      this.keepFiles(id, message);
+      // If it cannot be taken back, this asks again and learns that Cake has it.
+      this.start(entry);
+    }
+    return this.takeBack(id);
+  }
+
+  /** Stops a message, or removes it from its chat's queue, unless the agent already has it. */
   async takeBack(id: string): Promise<MessageDelivery> {
     const entry = this.find(id);
     if (!entry) return "delivered";
@@ -286,7 +304,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
             () => this.props.withdraw(entry.message.sessionId, id),
             () => this.find(id) === entry,
           ),
-          // The message's own answer can come first.
+          // Something else can end it first, such as signing out.
           entry.answer.then(() => "delivered" as const),
         ]);
         if (status === undefined || status === "delivered") {
@@ -442,7 +460,12 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     try {
       const answer = await this.withConnection(
         entry,
-        () => this.attempt(entry),
+        async () => {
+          const answer = await this.attempt(entry);
+          // Cake has it, but it can still wait there. The cancel decides what becomes of it.
+          if (answer && entry.recalled) throw new WaitForTakeBack();
+          return answer;
+        },
         () => this.sending(entry),
       );
       if (this.signal.aborted || !answer || !this.find(entry.id)) return;

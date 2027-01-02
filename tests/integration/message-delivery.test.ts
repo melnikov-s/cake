@@ -976,6 +976,130 @@ describe("Messages that reach Cake more than once", () => {
     60_000,
   );
 
+  const takeBack = (cake: Cake, sessionId: string, messageId: string) =>
+    cake.request(sessionChatHandlers["sessionChats.withdrawMessage"]({ sessionId, messageId }));
+  const openChat = {
+    "Cake Chat": async () => CAKE_CHAT_SESSION_ID,
+    "a Project Session": async (cake: Cake) => (await startSession(cake, "opening")).sessionId,
+  };
+
+  for (const [name, open] of Object.entries(openChat)) {
+    it(
+      `removes a message from the queue of ${name} when its sender cancels it`,
+      withCake(async (cake) => {
+        const sessionId = await open(cake);
+        const before = await questions(cake, sessionId);
+        const queue = async () =>
+          (
+            await cake.request(
+              sessionChatHandlers["sessionChats.listQueuedMessages"]({ sessionId }),
+            )
+          ).followUp;
+        const sendLater = (input: ReturnType<typeof message>) =>
+          cake.request(sessionChatHandlers["sessionChats.followUp"](input));
+        cake.model.hold();
+        const running = message("running", sessionId);
+        await cake.request(sessionChatHandlers["sessionChats.prompt"](running));
+        await vi.waitFor(() => expect(cake.model.questions).toContain("running"));
+        const cancelled = message("cancelled", sessionId);
+        const kept = message("kept", sessionId);
+        expect(await sendLater(cancelled)).toBe(cancelled.clientId);
+        expect(await sendLater(kept)).toBe(kept.clientId);
+        expect(await queue()).toHaveLength(2);
+        // The second one is the repeat of a page that lost the answer.
+        expect(
+          await Promise.all([
+            takeBack(cake, sessionId, cancelled.clientId),
+            takeBack(cake, sessionId, cancelled.clientId),
+          ]),
+        ).toEqual(["withdrawn", "withdrawn"]);
+        expect(await queue()).toEqual(["Question kept"]);
+        // A copy that was still on its way does not bring it back.
+        await expect(sendLater(cancelled)).rejects.toThrow(/taken back/);
+        expect(await takeBack(cake, sessionId, running.clientId)).toBe("delivered");
+        cake.model.release();
+        await answered(cake, sessionId, "kept");
+        expect(await takeBack(cake, sessionId, kept.clientId)).toBe("delivered");
+        expect(await questions(cake, sessionId)).toEqual([...before, "running", "kept"]);
+        expect(cake.model.questions).not.toContain("cancelled");
+      }),
+      60_000,
+    );
+
+    it(
+      `gives a cancel that meets the agent in ${name} exactly one outcome`,
+      withCake(async (cake) => {
+        const sessionId = await open(cake);
+        const outcomes = new Set<string>();
+        // How long after the answer ends the cancel leaves. Each round halves the time between a
+        // cancel that came first and an agent that did, so the last ones meet.
+        let [early, late] = [-100, 1_500];
+        const expected = await questions(cake, sessionId);
+        for (let round = 0; round < 10; round++) {
+          cake.model.hold();
+          const running = message(`running${round}`, sessionId);
+          await cake.request(sessionChatHandlers["sessionChats.prompt"](running));
+          await vi.waitFor(() => expect(cake.model.questions).toContain(`running${round}`));
+          const raced = message(`raced${round}`, sessionId);
+          await cake.request(sessionChatHandlers["sessionChats.followUp"](raced));
+          const delay = (early + late) / 2;
+          // test-time: measurement — Move the cancel to the moment when the agent takes the message.
+          const wait = (ms: number) => new Promise((done) => setTimeout(done, Math.max(0, ms)));
+          const [outcome] = await Promise.all([
+            wait(delay).then(() => takeBack(cake, sessionId, raced.clientId)),
+            wait(-delay).then(() => cake.model.release()),
+          ]);
+          outcomes.add(outcome);
+          if (outcome === "withdrawn") early = delay;
+          else late = delay;
+          expected.push(`running${round}`);
+          if (outcome === "delivered") {
+            expected.push(`raced${round}`);
+            await answered(cake, sessionId, `raced${round}`);
+          } else await answered(cake, sessionId, `running${round}`);
+          expect(await takeBack(cake, sessionId, raced.clientId)).toBe(outcome);
+          const last = message(`after${round}`, sessionId);
+          await cake.request(sessionChatHandlers["sessionChats.prompt"](last));
+          await answered(cake, sessionId, `after${round}`);
+          expected.push(`after${round}`);
+          expect(await questions(cake, sessionId)).toEqual(expected);
+        }
+        expect([...outcomes].toSorted()).toEqual(["delivered", "withdrawn"]);
+      }),
+      120_000,
+    );
+  }
+
+  for (const [name, open] of Object.entries(openChat))
+    it(
+      `cancels a message that is just entering the queue of ${name}`,
+      withCake(async (cake) => {
+        const sessionId = await open(cake);
+        cake.model.hold();
+        await cake.request(
+          sessionChatHandlers["sessionChats.prompt"](message("running", sessionId)),
+        );
+        await vi.waitFor(() => expect(cake.model.questions).toContain("running"));
+        for (let round = 0; round < 20; round++) {
+          const entering = message(`entering${round}`, sessionId);
+          const sent = cake
+            .request(sessionChatHandlers["sessionChats.prompt"](entering))
+            .catch(() => undefined);
+          // test-time: measurement — Move the cancel across the delivery of the message.
+          await new Promise((done) => setTimeout(done, round * 6));
+          expect(await takeBack(cake, sessionId, entering.clientId)).toBe("withdrawn");
+          await sent;
+        }
+        expect(
+          await cake.request(sessionChatHandlers["sessionChats.listQueuedMessages"]({ sessionId })),
+        ).toEqual({ steering: [], followUp: [] });
+        cake.model.release();
+        await answered(cake, sessionId, "running");
+        expect(cake.model.questions.filter((item) => item.startsWith("entering"))).toEqual([]);
+      }),
+      120_000,
+    );
+
   it(
     "leaves a resolved session resolved when a message is checked or taken back",
     withCake(async (cake) => {
@@ -988,13 +1112,11 @@ describe("Messages that reach Cake more than once", () => {
       cake.forgetDeliveries();
       const check = (messageId: string) =>
         cake.request(sessionChatHandlers["sessionChats.checkMessage"]({ sessionId, messageId }));
-      const takeBack = (messageId: string) =>
-        cake.request(sessionChatHandlers["sessionChats.withdrawMessage"]({ sessionId, messageId }));
       expect(await check(clientId)).toBe("delivered");
-      expect(await takeBack(clientId)).toBe("delivered");
+      expect(await takeBack(cake, sessionId, clientId)).toBe("delivered");
       const unsent = randomUUID();
       expect(await check(unsent)).toBe("unknown");
-      expect(await takeBack(unsent)).toBe("withdrawn");
+      expect(await takeBack(cake, sessionId, unsent)).toBe("withdrawn");
       expect(await resolved()).toBe(true);
     }),
     60_000,

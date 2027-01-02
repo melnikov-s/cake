@@ -60,7 +60,7 @@ import { prepareAgentCommand } from "../../../src/domain/project-sessions/projec
 import { read as readSession } from "../../../src/domain/conversations/sessionTranscripts";
 import { savedRow } from "../../../src/domain/cake-chats/chatTranscript";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
-import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
+import { openRecipient, withdrawMessage } from "../../../src/domain/conversations/messageDelivery";
 import { widgetMessageText } from "../../../src/contracts/widgets/widget-message";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
@@ -5514,6 +5514,38 @@ const slowClaude = Effect.gen(function* () {
   assert.equal(received("Canceled"), 0);
   assert.equal(yield* recorded("Canceled"), 0);
   step("slow claude: a canceled send never arrives");
+
+  // A message that waited has left the queue while its session starts, but the agent does not have
+  // it. Its sender can still take it back, and the next one goes out instead.
+  for (const startsAfter of [1_000, 60_000]) {
+    fake.set({});
+    yield* chat.applyConfiguration(choose(first));
+    const name = `with a start of ${startsAfter} ms`;
+    yield* holding(chat, `Busy ${name}`);
+    yield* chat.applyConfiguration(choose(claude));
+    const waited = yield* chat.followUp(`Taken back ${name}`);
+    const fails = startsAfter > pastDeadline;
+    if (!fails) yield* chat.followUp(`Goes next ${name}`);
+    fake.set({ startsAfter });
+    const earlier = starts().length;
+    server.release();
+    yield* until("Claude starts", Effect.sync(starts), (all) => all.length > earlier);
+    assert.deepEqual(
+      (yield* chat.pendingMessages()).items.map(({ text }) => text),
+      fails ? [] : [`Goes next ${name}`],
+    );
+    const cancel = withdrawMessage({ sessionId: chatId, messageId: waited });
+    assert.equal(yield* cancel, "withdrawn");
+    assert.equal(yield* cancel, "withdrawn");
+    // test-time: process — Outlast the deadline of the real Claude start that was cancelled.
+    if (fails) yield* Effect.sleep(pastDeadline * 2);
+    else yield* once(`Goes next ${name}`);
+    assert.equal(received(`Taken back ${name}`), 0);
+    assert.equal(yield* recorded(`Taken back ${name}`), 0);
+    assert.deepEqual((yield* chat.pendingMessages()).items, []);
+    assert.equal((yield* chat.snapshot()).queuePaused ?? false, false);
+  }
+  step("slow claude: a waiting message is taken back while its session starts");
 });
 
 type Presented = Extract<UiPart, { kind: "tool" }>;

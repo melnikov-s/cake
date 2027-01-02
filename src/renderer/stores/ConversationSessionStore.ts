@@ -496,8 +496,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       removeQueuedPrompt: (id) => {
         const { deliveryStore } = this.composerStore;
         if (deliveryStore.optimisticUserMessages.queuedMessages.some((entry) => entry.id === id))
-          void deliveryStore.takeBack(id);
-        else void this.editRuntimeQueuedPrompt(id, "remove");
+          return void deliveryStore.takeBack(id);
+        const entry = this.runtimeQueuedPrompts.find((item) => item.id === id);
+        const remove = () => this.editRuntimeQueuedPrompt(id, "remove");
+        // Commands, reports and schedules are not text the user can get back.
+        void (entry?.editable ? deliveryStore.takeBackQueued(entry, remove) : remove());
       },
       withdrawQueuedPrompt: async (entry) => {
         // A Pi display row can be reused by an equal successor. Never resolve it
@@ -599,7 +602,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       ? pending.findIndex((entry) => entry.skipPausedQueue)
       : -1;
     const priority = priorityIndex < 0 ? [] : pending.splice(priorityIndex, 1);
-    return [...priority, ...this.runtimeQueuedPrompts, ...pending];
+    // A message that the user cancels says so, also once Cake shows it in its queue.
+    const waiting = this.runtimeQueuedPrompts.map((entry) =>
+      entry.turnId && this.composerStore.deliveryStore.isTakingBack(entry.turnId)
+        ? { ...entry, pending: true, unsent: "taking-back" as const }
+        : entry,
+    );
+    return [...priority, ...waiting, ...pending];
   }
 
   /** External session controls share ordinary delivery, including deferred first input. */

@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Option, Schedule } from "effect";
 import type { DiscussionSessionAcceptedTurn } from "../../contracts/discussion-sessions/discussion-session-data";
 import {
   isCakeChatSessionId,
@@ -26,6 +26,7 @@ import {
   acquireTarget,
   restoreIfResolved,
 } from "../project-sessions/projectSessionOperations";
+import * as sessionChats from "./sessionChats";
 
 const deliverError = (cause: { readonly message: string; readonly missing?: true | undefined }) =>
   new SessionChatError({
@@ -150,8 +151,15 @@ const openToRead = Effect.fn("MessageDelivery.openToRead")(function* (sessionId:
   return yield* acquireMaintenanceTarget(yield* findLocation({ sessionId }), sessionId);
 }, Effect.mapError(deliverError));
 
+const waitingRow = (handle: CakeSessionHandle, messageId: string) =>
+  handle
+    .pendingMessages(true)
+    .pipe(
+      Effect.map(({ items }) => items.find((item) => (item.inputId ?? item.turnId) === messageId)),
+    );
+
 /**
- * Whether the agent already has this input. The record of delivered messages is written just after
+ * Whether the chat already has this input. The record of delivered messages is written just after
  * the agent accepts one, so Cake can stop in between.
  */
 const isReceived = Effect.fn("MessageDelivery.isReceived")(function* (
@@ -160,7 +168,7 @@ const isReceived = Effect.fn("MessageDelivery.isReceived")(function* (
   messageId: string,
 ) {
   const receipt = yield* handle.inputReceipt?.(messageId) ?? Effect.succeed(undefined);
-  if (receipt) return true;
+  if (receipt || (yield* waitingRow(handle, messageId))) return true;
   // A permanent chat moves between sessions, and only its memory covers the earlier ones.
   const scope = chatScope(sessionId);
   if (!scope) return false;
@@ -197,17 +205,57 @@ export const checkMessage = Effect.fn("MessageDelivery.checkMessage")(function* 
   return (yield* receivedTurn(input.sessionId, input.messageId)) ? ("delivered" as const) : known;
 });
 
-/** Takes back a message that may still be on its way. One that arrived stays delivered. */
+/** A queue that changes at this moment can refuse a removal, and accept it right after. */
+const removeAgain = { times: 40, schedule: Schedule.spaced("50 millis") };
+
+/**
+ * Removes a message that waits in its chat. False once the agent has it. The chat decides, in one
+ * step with handing the message to the agent, so exactly one of the two happens.
+ */
+const removeWaiting = Effect.fn("MessageDelivery.removeWaiting")(
+  function* (sessionId: string, messageId: string) {
+    const handle = yield* openToRead(sessionId);
+    const find = Effect.gen(function* () {
+      const row = yield* waitingRow(handle, messageId);
+      const receipt = yield* handle.inputReceipt?.(messageId) ?? Effect.succeed(undefined);
+      return { row, receipt };
+    });
+    return yield* Effect.gen(function* () {
+      const { row, receipt } = yield* find;
+      if (receipt === "canceled") return true;
+      if (!row && receipt === "consumed") return false;
+      // One whose session still starts is in no list, but can be removed.
+      return yield* sessionChats.removeQueuedMessage({ sessionId }, row?.itemId ?? messageId).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.flatMap(find, (now) =>
+            now.row ? Effect.fail(error) : Effect.succeed(now.receipt === "canceled"),
+          ),
+        ),
+      );
+    }).pipe(Effect.retry(removeAgain));
+  },
+  Effect.scoped,
+  Effect.mapError(deliverError),
+);
+
+/**
+ * Takes back a message, wherever it is: on its way, or waiting in its chat. Only one that the
+ * agent has stays delivered.
+ */
 export const withdrawMessage = Effect.fn("MessageDelivery.withdrawMessage")(function* (input: {
   readonly sessionId: string;
   readonly messageId: string;
 }) {
   const messages = yield* DeliveredMessages;
   yield* messages.stop(input.messageId);
-  if ((yield* checkMessage(input)) === "delivered") return "delivered" as const;
-  return yield* messages.withdraw({
-    id: input.messageId,
-    sessionId: input.sessionId,
-    operation: "withdraw",
-  });
+  const message = { id: input.messageId, sessionId: input.sessionId, operation: "withdraw" };
+  const arrived =
+    (yield* checkMessage(input)) === "delivered" ||
+    (yield* messages.withdraw(message)) === "delivered";
+  const result = arrived
+    ? yield* messages.retract(message, removeWaiting(input.sessionId, input.messageId))
+    : ("withdrawn" as const);
+  yield* Effect.logInfo("Message cancelled by its sender", { ...input, arrived, result });
+  return result;
 });

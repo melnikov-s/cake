@@ -30,6 +30,7 @@ export interface OptimisticQueuedUserMessage {
   skipPausedQueue?: boolean;
   text: string;
   attachments: Attachment[];
+  original?: OriginalInput;
   renderUserMessageAsMarkdown: boolean;
   state: "queued" | "steering";
 }
@@ -151,6 +152,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
           skipPausedQueue: message.skipPausedQueue,
           text: message.text,
           attachments: message.attachments.map((attachment) => ({ ...attachment })),
+          ...(message.original ? { original: message.original } : null),
           renderUserMessageAsMarkdown: textPart.renderAs === "markdown",
           state: textPart.deliveryState,
         },

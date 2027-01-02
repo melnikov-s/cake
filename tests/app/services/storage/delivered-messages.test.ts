@@ -84,6 +84,33 @@ describe("DeliveredMessages", () => {
     }).pipe(Effect.provide(inMemoryDeliveredMessages)),
   );
 
+  it.effect("takes back a delivered message once, and only if it still waited", () =>
+    Effect.gen(function* () {
+      const messages = yield* DeliveredMessages;
+      yield* deliver(Effect.succeed("turn"));
+      expect(yield* messages.retract(message, Effect.succeed(false))).toBe("delivered");
+      expect(yield* messages.check(message.id)).toBe("delivered");
+
+      const removing = yield* Deferred.make<void>();
+      const removed = yield* Deferred.make<boolean>();
+      const remove = Deferred.succeed(removing, undefined).pipe(
+        Effect.andThen(Deferred.await(removed)),
+      );
+      const first = yield* messages.retract(message, remove).pipe(Effect.forkChild);
+      yield* Deferred.await(removing);
+      // The page lost its connection and asks again.
+      yield* Fiber.interrupt(first);
+      yield* messages.stop(message.id);
+      const again = yield* messages
+        .retract(message, Effect.die("must not run"))
+        .pipe(Effect.forkChild);
+      const late = yield* deliver(Effect.die("must not run")).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.succeed(removed, true);
+      expect(yield* Fiber.join(again)).toBe("withdrawn");
+      expect(yield* Fiber.join(late)).toBe("withdrawn");
+    }).pipe(Effect.provide(inMemoryDeliveredMessages)),
+  );
+
   it.effect("takes back a message whose delivery is stuck", () =>
     Effect.gen(function* () {
       const messages = yield* DeliveredMessages;

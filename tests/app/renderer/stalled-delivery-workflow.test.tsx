@@ -118,4 +118,46 @@ describe.each(["project", "project-chat"] as const)("%s stalled send", (profile)
     expect(input.value).toBe("Never mind");
     expect(screen.queryByText("Cancelling…")).toBeNull();
   });
+
+  // The answer can come before the chat shows the message in Cake's queue, or during the cancel.
+  it.each([
+    ["before", "withdrawn"],
+    ["before", "delivered"],
+    ["during", "withdrawn"],
+    ["during", "delivered"],
+  ] as const)(
+    "needs one Cancel for a message that Cake confirmed %s it, which ends %s",
+    async (confirmed, result) => {
+      const accepted = deliveryGate<TurnId>();
+      const decided = deliveryGate<typeof result>();
+      const prompt = vi.fn((_input: { clientId?: string }) => accepted.promise);
+      const withdrawMessage = vi.fn(() => decided.promise);
+      using fixture = renderConversationSession(
+        profile,
+        { sessionChats: { prompt, followUp: prompt, withdrawMessage } },
+        [],
+      );
+      fixture.publish({ streaming: true });
+      const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: fixture.inputLabel });
+      await fixture.user.type(input, "Never mind");
+      await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+      const id = prompt.mock.calls[0]![0].clientId as TurnId;
+      const answer = () => act(async () => accepted.resolve(id));
+      if (confirmed === "before") await answer();
+      await fixture.user.click(
+        screen.getByRole("button", { name: "Cancel queued message: Never mind" }),
+      );
+      if (confirmed === "during") await answer();
+      screen.getByText("Cancelling…");
+      expect(input.value).toBe("");
+      await act(async () => decided.resolve(result));
+      expect(withdrawMessage).toHaveBeenCalledOnce();
+      expect(input.value).toBe(result === "withdrawn" ? "Never mind" : "");
+      expect(
+        screen.queryAllByRole("button", { name: "Cancel queued message: Never mind" }),
+      ).toHaveLength(result === "withdrawn" ? 0 : 1);
+      expect(screen.queryByText("Cancelling…")).toBeNull();
+      expect(fixture.composer.error).toBeUndefined();
+    },
+  );
 });

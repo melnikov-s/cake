@@ -625,30 +625,180 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
     90_000,
   );
 
+  /** The agent works, and the next message reaches the Mac's queue without the page hearing it. */
+  const queueUnheard = async (setup: Setup, question: string) => {
+    const { network, page, model } = setup;
+    model.hold();
+    await send(page, "running");
+    await browserExpect(page.getByText("Answering running")).toBeVisible();
+    network.current()!.freeze("down");
+    await send(page, question);
+    await browserExpect
+      .poll(() => queued(setup), { timeout: 10_000 })
+      .toEqual([`Question ${question}`]);
+  };
+  const queued = async ({ request }: Setup) =>
+    (
+      await request(
+        sessionChatHandlers["sessionChats.listQueuedMessages"]({ sessionId: CAKE_CHAT_SESSION_ID }),
+      )
+    ).followUp;
+  const cancelQueued = (page: Page) =>
+    page.getByRole("button", { name: /^Cancel queued message/ }).click();
+  /** One press was enough: the message is nowhere but in the message box. */
+  const expectTakenBack = async (setup: Setup, question: string) => {
+    const { page, model } = setup;
+    await browserExpect(composerOf(page)).toHaveValue(`Question ${question}`, { timeout: 20_000 });
+    await browserExpect(page.getByRole("button", { name: /^Cancel queued message/ })).toHaveCount(
+      0,
+    );
+    await browserExpect(page.getByText("Already sent")).toHaveCount(0);
+    expect(await queued(setup)).toEqual([]);
+    model.release();
+    await answered(page, "running");
+    await send(page, "next");
+    await answered(page, "next");
+    expect(model.questions).toContain("next");
+    expect(model.questions).not.toContain(question);
+  };
+
   it(
-    "says that a message had already arrived when it is cancelled",
+    "removes a cancelled message from the Mac's queue with one press",
+    onPhone(async (setup) => {
+      const { page } = setup;
+      await queueUnheard(setup, "waiting");
+      await cancelQueued(page);
+      await browserExpect(page.getByText("Cancelling…")).toBeVisible();
+      await browserExpect(composerOf(page)).toHaveValue("Question waiting", { timeout: 12_000 });
+      await page.screenshot({ path: `${shots}/taken-back.png` });
+      await expectTakenBack(setup, "waiting");
+      await expectOnce(setup, ["running", "next"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "returns the text of a message that the page already showed in the queue",
     onPhone(async (setup) => {
       const { network, page, model } = setup;
       model.hold();
       await send(page, "running");
       await browserExpect(page.getByText("Answering running")).toBeVisible();
-      // Cake gets the message, but the page does not hear of it.
-      const connection = network.current()!;
-      connection.freeze("down");
-      await send(page, "arrived");
-      await browserExpect
-        .poll(async () => (await asked(setup)).server, { timeout: 10_000 })
-        .toContain("arrived");
-      await page.getByRole("button", { name: /^Cancel queued message/ }).click();
-      await browserExpect(page.getByText("Already sent")).toBeVisible({ timeout: 12_000 });
-      await browserExpect(page.getByText(/Cancelling…|Queueing…/)).toHaveCount(0);
-      await page.screenshot({ path: `${shots}/already-sent.png` });
-      await browserExpect(composerOf(page)).toHaveValue("");
-      model.release();
-      await answered(page, "arrived");
-      await expectOnce(setup, ["running", "arrived"]);
+      for (const question of ["connected", "disconnected"]) {
+        await send(page, question);
+        // Only a row that Cake confirmed can be edited.
+        await browserExpect(
+          page.getByRole("button", { name: /^Edit queued prompt/ }),
+        ).toBeEnabled();
+        if (question === "disconnected") {
+          network.conditions.offline = true;
+          network.cut();
+          await cancelQueued(page);
+          await browserExpect(page.getByText("Cancelling…")).toBeVisible();
+          network.conditions.offline = false;
+          break;
+        }
+        await cancelQueued(page);
+        await browserExpect(composerOf(page)).toHaveValue(`Question ${question}`);
+      }
+      await expectTakenBack(setup, "disconnected");
+      expect(model.questions).not.toContain("connected");
+      await expectOnce(setup, ["running", "next"]);
     }),
     90_000,
+  );
+
+  for (const reload of [false, true])
+    it(
+      `removes a message from the Mac's queue that was cancelled while the connection was down${reload ? ", also after a reload" : ""}`,
+      onPhone(async (setup) => {
+        const { network, page } = setup;
+        await queueUnheard(setup, "waiting");
+        network.conditions.offline = true;
+        network.cut();
+        await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+        await page.getByRole("button", { name: /^Cancel queued message/ }).click();
+        await browserExpect(page.getByText("Cancelling…")).toBeVisible();
+        if (reload) {
+          await page.reload();
+          await browserExpect(page.getByText(/^Cancelling/)).toBeVisible();
+        }
+        expect(await queued(setup)).toEqual(["Question waiting"]);
+        network.conditions.offline = false;
+        await expectTakenBack(setup, "waiting");
+        await expectOnce(setup, ["running", "next"]);
+      }),
+      90_000,
+    );
+
+  it(
+    "says that the agent already had a message when it is cancelled",
+    onPhone(async (setup) => {
+      const { network, page, model } = setup;
+      await queueUnheard(setup, "taken");
+      network.conditions.offline = true;
+      network.cut();
+      await cancelQueued(page);
+      // The agent takes it before the cancel arrives.
+      model.release();
+      await browserExpect.poll(() => model.questions.includes("taken")).toBe(true);
+      network.conditions.offline = false;
+      await browserExpect(page.getByText("Already sent")).toBeVisible({ timeout: 20_000 });
+      await page.screenshot({ path: `${shots}/already-sent.png` });
+      await answered(page, "taken");
+      await expectOnce(setup, ["running", "taken"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "shows the one outcome of a cancel that meets the agent",
+    onPhone(async (setup) => {
+      const { page, model } = setup;
+      const arrived: string[] = [];
+      const outcomes = new Set<string>();
+      // When the press comes after the agent's answer ends. Each round halves the time between a
+      // press that won and one that lost.
+      let [early, late] = [-1_000, 400];
+      for (let round = 0; round < 8; round++) {
+        const delay = (early + late) / 2;
+        const [running, raced] = [`running${round}`, `raced${round}`];
+        model.hold();
+        await send(page, running);
+        await browserExpect(page.getByText(`Answering ${running}`)).toBeVisible();
+        await send(page, raced);
+        const wait = (ms: number) => pause(Math.max(0, ms));
+        await Promise.all([
+          wait(-delay).then(() => model.release()),
+          wait(delay).then(() =>
+            // The agent can take the row away before the press.
+            cancelQueued(page).catch(() => undefined),
+          ),
+        ]);
+        arrived.push(running);
+        await answered(page, running);
+        await browserExpect(page.getByText(/^Cancelling/)).toHaveCount(0);
+        await browserExpect(
+          page.getByRole("button", { name: /^Cancel queued message/ }),
+        ).toHaveCount(0);
+        // test-time: measurement — A message that was removed would reach the model within this time.
+        await pause(500);
+        const sent = model.questions.includes(raced);
+        outcomes.add(sent ? "sent" : "taken back");
+        if (sent) late = delay;
+        else early = delay;
+        if (sent) {
+          arrived.push(raced);
+          await answered(page, raced);
+        }
+        // It is with the agent or in the message box: never in both, and never gone.
+        await browserExpect(composerOf(page)).toHaveValue(sent ? "" : `Question ${raced}`);
+        await composerOf(page).fill("");
+      }
+      expect([...outcomes].toSorted()).toEqual(["sent", "taken back"]);
+      expect((await asked(setup)).server).toEqual(["first", ...arrived]);
+    }),
+    120_000,
   );
 
   it(

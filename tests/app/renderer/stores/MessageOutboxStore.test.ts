@@ -423,6 +423,55 @@ it("ends a message that Cake already had when it was taken back, without sending
   expect(send).toHaveBeenCalledOnce();
 });
 
+it.each(["withdrawn", "delivered"] as const)(
+  "lets only the answer to a cancel decide whether a message is %s",
+  async (result) => {
+    const { outbox, send, withdraw } = setup();
+    const accepted = Promise.withResolvers<MessageAnswer>();
+    const decided = Promise.withResolvers<MessageDelivery>();
+    send.mockImplementationOnce(() => accepted.promise);
+    withdraw.mockImplementationOnce(() => decided.promise);
+    const sent = outbox.deliver(message(A));
+    const settled = vi.fn();
+    void sent.then(settled, settled);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const back = outbox.takeBack(A);
+    await vi.waitFor(() => expect(withdraw).toHaveBeenCalledOnce());
+    // Cake has the message in its queue. Removing it there also ends its turn.
+    accepted.resolve(TurnId.make(A));
+    await accepted.promise;
+    outbox.confirm(A);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    expect(outbox.state(A)).toBe("taking-back");
+    decided.resolve(result);
+    await expect(back).resolves.toBe(result);
+    if (result === "delivered") await expect(sent).resolves.toBe(A);
+    else await expect(sent).rejects.toBeInstanceOf(MessageTakenBack);
+  },
+);
+
+it("takes back a message that Cake had confirmed, also after a reload without a connection", async () => {
+  const before = setup();
+  await before.outbox.deliver(message(A));
+  expect(before.tab.saved()).toEqual([]);
+  before.connection.connectionChanged(false);
+  void before.outbox.recall(A, message(A)).catch(() => undefined);
+  expect(before.outbox.state(A)).toBe("taking-back");
+  before.outbox[Symbol.dispose]();
+
+  const { connection, outbox, withdraw, attempts, reports } = setup({
+    tab: before.tab,
+    connected: false,
+  });
+  expect(outbox.state(A)).toBe("taking-back");
+  withdraw.mockResolvedValueOnce("withdrawn");
+  connection.connectionChanged(true);
+  await vi.waitFor(() => expect(outbox.returned).toMatchObject([{ id: A, text: "Hello" }]));
+  expect(attempts).toEqual([]);
+  expect(reports).toMatchObject([{ messageId: A, outcome: "cancelled" }]);
+});
+
 it("asks whether the connection works before each request", async () => {
   const { connection, outbox } = setup();
   const confirm = vi.spyOn(connection, "confirm");

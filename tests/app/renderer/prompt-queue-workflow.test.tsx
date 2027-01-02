@@ -922,6 +922,9 @@ describe("Prompt queue workflow", () => {
           { sessionId: queueSessionId, partId: latest.id },
           commandOptions,
         );
+        // Its text is back in the composer.
+        await waitFor(() => expect(input).toHaveProperty("value", latest.text));
+        await fixture.user.clear(input);
       } else if (scenario === "failed admission") {
         await waitFor(() => expect(input).toHaveProperty("value", latest.text));
         await fixture.user.clear(input);

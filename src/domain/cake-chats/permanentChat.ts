@@ -448,16 +448,42 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   let problem: string | undefined;
   const running = new Map<string, RunningTurn>();
   /** On its way to a session, which may still have to start. */
-  let starting: { readonly input: IntegrationInput; readonly waited: boolean } | undefined;
-  const whileStarting = <A, E, R>(
-    input: IntegrationInput,
-    waited: boolean,
-    effect: Effect.Effect<A, E, R>,
-  ) =>
-    Effect.suspend(() => {
-      starting = { input, waited };
-      return effect;
-    }).pipe(Effect.ensuring(Effect.sync(() => (starting = undefined))));
+  let starting:
+    | {
+        readonly input: IntegrationInput;
+        readonly waited: boolean;
+        /** Stops it, unless the agent got it first. Only for one that left the queue. */
+        readonly cancel?: Effect.Effect<boolean>;
+        /** The agent has it. An interrupt right after that ends the work, but not the turn. */
+        given?: boolean;
+      }
+    | undefined;
+  const whileStarting = Effect.fn("PermanentChat.whileStarting")(
+    function* <A, E, R>(input: IntegrationInput, waited: boolean, effect: Effect.Effect<A, E, R>) {
+      if (!waited) {
+        starting = { input, waited };
+        return yield* effect;
+      }
+      const fiber = yield* Effect.forkChild(effect);
+      let canceling = false;
+      const canceled = (exit: Exit.Exit<A, E>) => canceling && !Exit.isSuccess(exit) && !own.given;
+      const own: NonNullable<typeof starting> = {
+        input,
+        waited,
+        cancel: Effect.suspend(() => {
+          canceling = true;
+          return Fiber.interrupt(fiber);
+        }).pipe(Effect.andThen(Fiber.await(fiber)), Effect.map(canceled)),
+      };
+      starting = own;
+      const exit = yield* Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+      if (!canceling || Exit.isSuccess(exit)) return yield* exit;
+      // Whatever waited behind it goes out instead.
+      if (canceled(exit)) spawn(next);
+      yield* publish;
+    },
+    Effect.ensuring(Effect.sync(() => (starting = undefined))),
+  );
   /** To-dos opened here or still being arranged by the current reply. */
   const openedTodoIds = () => {
     const waiting = [...queue, ...(starting ? [starting.input] : [])].map(internalOf);
@@ -1420,6 +1446,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             if (human && !received) yield* memory.forget(chatId, [item.turnId]).pipe(Effect.ignore);
           }),
         ),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (starting?.input.turnId === item.turnId) starting.given = true;
+          }),
+        ),
         Effect.flatMap((sent) =>
           record(sent).pipe(
             // The agent has the message. Reporting a failure would have it sent again.
@@ -2138,10 +2169,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             const row = running.get(turnId)?.steers ? yield* pendingRow(turnId) : undefined;
             if (row !== undefined && current) {
               withdrawn.add(turnId);
-              yield* current.handle.removeQueuedMessage(row.removal);
+              yield* current.handle
+                .removeQueuedMessage(row.removal)
+                // The agent has just read it.
+                .pipe(Effect.tapError(() => Effect.sync(() => withdrawn.delete(turnId))));
               return;
             }
-            take(turnId);
+            const leaving = starting?.input.turnId === turnId ? starting.cancel : undefined;
+            if (!leaving || !(yield* leaving)) take(turnId);
             endEmptyPause();
             withdrawn.add(turnId);
             emit({ type: "settled", turnId, outcome: "aborted" });

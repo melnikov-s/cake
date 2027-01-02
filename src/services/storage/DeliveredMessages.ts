@@ -38,6 +38,15 @@ export class DeliveredMessages extends Context.Service<
     readonly stop: (id: string) => Effect.Effect<void>;
     /** Refuses this ID from now on, unless the message was already delivered. */
     readonly withdraw: (message: MessageIdentity) => Effect.Effect<MessageDelivery>;
+    /**
+     * Takes back a delivered message. `remove` says whether its chat still had it waiting. Every
+     * cancel of the message gets the same answer, and a copy that arrives later is refused. Like a
+     * delivery, it keeps going if its sender disconnects.
+     */
+    readonly retract: <E, R>(
+      message: MessageIdentity,
+      remove: Effect.Effect<boolean, E, R>,
+    ) => Effect.Effect<MessageDelivery, E, R>;
   }
 >()("cake/services/storage/DeliveredMessages") {}
 
@@ -77,6 +86,7 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
       );
       const select = db.prepare("SELECT turn_id FROM messages WHERE id = ?");
       const insert = db.prepare("INSERT OR IGNORE INTO messages VALUES (?, ?, ?, ?, ?)");
+      const replace = db.prepare("INSERT OR REPLACE INTO messages VALUES (?, ?, ?, ?, ?)");
       /** Null marks a message its sender took back. */
       const recorded = (id: string): string | null | undefined => {
         const row = select.get(id);
@@ -86,6 +96,7 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
         insert.run(id, sessionId, operation, Date.now(), turnId);
       const running = yield* FiberMap.make<string, unknown, unknown>();
       const stopped = new Set<string>();
+      const retracting = new Set<string>();
       // Looking an ID up and starting its delivery is one step, so it can never start twice.
       const admission = yield* Semaphore.make(1);
       /** Runs `decide` once no delivery of this message is running. */
@@ -159,7 +170,7 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
       const stop = Effect.fn("DeliveredMessages.stop")(function* (id: string) {
         // A delivery that is just starting is registered once it has the permit.
         const started = yield* admission.withPermit(FiberMap.has(running, id));
-        if (!started) return;
+        if (!started || retracting.has(id)) return;
         stopped.add(id);
         yield* FiberMap.remove(running, id);
       });
@@ -173,6 +184,34 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
         ),
       );
 
-      return DeliveredMessages.of({ once, check, stop, withdraw });
+      const retract = Effect.fn("DeliveredMessages.retract")(function* <E, R>(
+        message: MessageIdentity,
+        remove: Effect.Effect<boolean, E, R>,
+      ) {
+        const { id, sessionId, operation } = message;
+        const fiber = yield* whenSettled(
+          id,
+          Effect.suspend(() => {
+            if (recorded(id) === null) return Effect.succeed(undefined);
+            retracting.add(id);
+            return FiberMap.run(
+              running,
+              id,
+              remove.pipe(
+                Effect.tap((removed) =>
+                  Effect.sync(() => {
+                    if (removed) replace.run(id, sessionId, operation, Date.now(), null);
+                  }),
+                ),
+                Effect.ensuring(Effect.sync(() => retracting.delete(id))),
+              ),
+            );
+          }),
+        );
+        if (!fiber) return "withdrawn" as const;
+        return (yield* Fiber.join(fiber)) ? ("withdrawn" as const) : ("delivered" as const);
+      });
+
+      return DeliveredMessages.of({ once, check, stop, withdraw, retract });
     }),
   );

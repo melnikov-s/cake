@@ -26,6 +26,7 @@ import { ClientContext } from "./context/ClientContext";
 import { MessageDropped, MessageTakenBack, type OutgoingMessage } from "./MessageOutboxStore";
 import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 import { ToastContext } from "./context/ToastContext";
+import type { QueuedPrompt } from "./ChatStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -187,6 +188,10 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     return state === "sending" ? undefined : state;
   }
 
+  isTakingBack(id: string) {
+    return this.unsentState(id) === "taking-back";
+  }
+
   private get outbox() {
     return ClientContext.consume(this)?.outbox;
   }
@@ -256,38 +261,68 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   }
 
   /**
-   * Returns a message that Cake has not confirmed to the composer. If Cake already has it, it stays
-   * sent, and the person is told.
+   * Returns a message to the composer, also one that waits in Cake's queue. If the agent already has
+   * it, it stays sent, and the person is told. `shown` is the row of one in Cake's queue.
    */
-  async takeBack(id: string) {
+  async takeBack(id: string, shown?: QueuedMessage) {
     const sessionId = this.props.sessionId();
     const client = ClientContext.consume(this);
     if (!sessionId || !client || this.unsentState(id) === "taking-back") return;
     if (this.cancelPreparing(id)) return;
-    // Cake has answered, but its chat does not show the message yet.
-    if (!this.activeOperations.includes(id)) return this.reportAlreadySent(id);
+    const row =
+      shown ?? this.optimisticUserMessages.queuedMessages.find((message) => message.id === id);
+    // Cake has answered, so only its row still has the text.
+    const confirmed =
+      row && !this.activeOperations.includes(id) ? confirmedMessage(sessionId, id, row) : undefined;
     try {
       let status: MessageDelivery;
-      if (client.outbox) status = await client.outbox.takeBack(id);
-      else {
+      if (client.outbox) {
+        // `adopt` shows the one that the outbox keeps again, and returns its text.
+        if (confirmed) this.optimisticUserMessages.remove(id);
+        status = await (confirmed
+          ? client.outbox.recall(id, confirmed)
+          : client.outbox.takeBack(id));
+      } else {
         const answer = client.sessionChats.withdrawMessage({ sessionId, messageId: id });
         this.takingBack.set(id, answer);
         status = await answer;
       }
       if (this.signal.aborted) return;
-      if (status === "withdrawn") this.sending.get(id)?.abort(new MessageTakenBack());
-      else this.reportAlreadySent(id);
+      if (status !== "withdrawn") this.reportAlreadySent(id);
+      else if (!confirmed) this.sending.get(id)?.abort(new MessageTakenBack());
+      else if (!client.outbox) {
+        this.optimisticUserMessages.remove(id);
+        this.giveBack(id, confirmed);
+      }
     } catch (error) {
       // It goes on, and can be cancelled again.
       this.takingBack.delete(id);
       if (!this.signal.aborted) this.reportError(error);
+    } finally {
+      if (confirmed) this.takingBack.delete(id);
     }
+  }
+
+  /**
+   * Cancels the user's own message in Cake's queue. Without an outbox, `remove` asks for it, and
+   * says whether it was still there.
+   */
+  async takeBackQueued(row: QueuedMessage, remove: () => Promise<boolean>) {
+    const sessionId = this.props.sessionId();
+    if (!sessionId) return;
+    if (this.outbox && row.turnId) return this.takeBack(row.turnId, row);
+    if ((await remove()) && !this.signal.aborted)
+      this.giveBack(row.turnId ?? row.id, confirmedMessage(sessionId, row.turnId, row));
+  }
+
+  private takenBack(id: string) {
+    return this.takingBack.get(id)?.catch(() => undefined);
   }
 
   private reportAlreadySent(id: string) {
     ToastContext.consume(this)?.show({
       title: "Already sent",
-      message: "The message had reached Cake before you cancelled it.",
+      message: "The agent had the message before you cancelled it.",
       coalesceKey: `already-sent:${id}`,
     });
   }
@@ -470,11 +505,17 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       };
       watch();
       const delivered = await untilAborted(
-        this.props.deliver({ ...input, ...sent }).catch(async (error: unknown) => {
-          if ((await this.takingBack.get(operationId)?.catch(() => undefined)) === "delivered")
-            return true;
-          throw error;
-        }),
+        this.props.deliver({ ...input, ...sent }).then(
+          async (delivered) => {
+            // Cake has it, but cancelling can still remove it from the queue.
+            if ((await this.takenBack(operationId)) === "withdrawn") throw new MessageTakenBack();
+            return delivered;
+          },
+          async (error: unknown) => {
+            if ((await this.takenBack(operationId)) === "delivered") return true;
+            throw error;
+          },
+        ),
         controller.signal,
       );
       if (this.signal.aborted) {
@@ -699,6 +740,22 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     this.props.operations.finish(operationId);
   }
 }
+
+type QueuedMessage = Pick<
+  QueuedPrompt,
+  "id" | "turnId" | "text" | "attachments" | "original" | "state"
+>;
+
+/** A message that only its queue row still describes, as the outbox would keep it. */
+const confirmedMessage = (
+  sessionId: string,
+  clientId: string | undefined,
+  { state, text, attachments, original }: QueuedMessage,
+): OutgoingMessage => ({
+  operation: state === "steering" ? "sessionChats.steer" : "sessionChats.followUp",
+  sessionId,
+  input: { clientId, text, attachments, ...(original ? { original } : null) },
+});
 
 /** Settles with the delivery, or rejects as soon as the person cancels it. */
 const untilAborted = <A>(promise: Promise<A>, signal: AbortSignal) =>

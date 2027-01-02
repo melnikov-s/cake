@@ -649,8 +649,11 @@ paths do not. The editor listener serves only active editor leases, not app asse
 - A message keeps one ID until Cake confirms it. After a lost connection the browser sends it
   again under that ID, and the backend recognises one it already has, also after a restart.
   This covers prompts, queued messages, steering, edits and the first message of a new session
-  or side chat. **Take back** and **Cancel** return a message to the composer
-  unless it arrived. Until that is known it says **Cancelling…**, also after a reload.
+  or side chat. **Take back** and **Cancel** return a message to the composer,
+  also one that already waits in the backend's queue, unless the agent has it. The chat decides that
+  in one step with handing the message over, and the page shows only that answer: the text comes back,
+  or a notice says **Already sent**. Until then it says **Cancelling…**, also after a reload. A
+  cancelled message stays refused, so a late copy of it does not arrive either.
 - The browser keeps a message from the moment the composer clears. If the page closes while a
   message is still cleaned up or its session loads, the next page sends it as it was written. The
   first message of a new session comes back instead if its session was not requested yet.

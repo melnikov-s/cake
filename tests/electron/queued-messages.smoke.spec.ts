@@ -286,6 +286,8 @@ for (const theme of ["dark", "light"] as const) {
 
       await queue.getByRole("button", { name: /^Cancel queued message:/ }).click();
       await expect(queue).toHaveCount(0);
+      await expect(input).not.toHaveValue("");
+      await input.fill("");
       await expect(chip).toBeVisible();
       if (theme === "dark") await form.screenshot({ path: join(output, "dark-no-queue.png") });
 
@@ -462,6 +464,8 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     await expect.poll(labels).toEqual(["Second user", "First user"]);
     await page.getByRole("button", { name: "Cancel steering: Second user" }).click();
     await expect.poll(labels).toEqual(["First user"]);
+    await expect(composer).toHaveValue("Second user");
+    await composer.fill("");
     await send("Keep queued");
     await openMessages();
     const stopAndSend = messages.getByRole("button", {
@@ -953,6 +957,8 @@ test("composer Enter targets the latest manual queue item with a future repeat w
     await expect(
       queue.getByRole("button", { name: `View queued message: ${removed}` }),
     ).toHaveCount(0);
+    await expect(input).toHaveValue(removed);
+    await input.fill("");
     await input.focus();
     await page.keyboard.press("Enter");
     await expect(steer(older)).toBeEnabled();
