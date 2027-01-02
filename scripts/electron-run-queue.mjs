@@ -24,6 +24,13 @@ const modulePath = fileURLToPath(import.meta.url);
 const marker = "CAKE_ELECTRON_RUN_PARENT";
 /** Applications open at once on this computer, over all runs: a run holds one slot per worker. */
 export const electronCapacity = 6;
+/** Places of the main validation lane. */
+export const validationCapacity = 8;
+/**
+ * How many of those places whole suites, builds and Electron runs can take, together with merge
+ * checks. Three peak at 7 to 9 GB; eight would bring a 16 GB Mac to a memory warning.
+ */
+export const heavyCapacity = 3;
 /** The renderer's `relayFile` in electron.vite.config.ts. */
 const inspectorRecord = ".r-state-tree-inspector.json";
 
@@ -90,7 +97,11 @@ function registerValidationGroup(request, pid) {
   };
 }
 
-function database(path, validation = false, capacity = validation ? 3 : electronCapacity) {
+function database(
+  path,
+  validation = false,
+  capacity = validation ? validationCapacity : electronCapacity,
+) {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path, { timeout: 5_000 });
   db.exec(`CREATE TABLE IF NOT EXISTS requests (
@@ -128,6 +139,9 @@ function database(path, validation = false, capacity = validation ? 3 : electron
     INSERT OR IGNORE INTO validation_maintenance VALUES (1, 0);
     CREATE TABLE IF NOT EXISTS merge_checks (
       request_id INTEGER PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS heavy_requests (
+      request_id INTEGER PRIMARY KEY
     )`);
   return db;
 }
@@ -148,8 +162,10 @@ function pruneStaleRequests(db) {
         db.prepare("DELETE FROM requests WHERE id = ?").run(row.id);
         db.prepare("DELETE FROM admissions WHERE request_id = ?").run(row.id);
         db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(row.id);
-        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'validation_waiting'").get())
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'validation_waiting'").get()) {
           db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(row.id);
+          db.prepare("DELETE FROM heavy_requests WHERE request_id = ?").run(row.id);
+        }
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -189,6 +205,32 @@ const isHeld = (db) =>
 
 const mergeCheckRuns = (db) =>
   Boolean(db.prepare("SELECT 1 FROM merge_checks JOIN requests ON id = request_id").get());
+
+/** Heavy jobs of a validation registry. A merge check counts as a running one. */
+function heavyState(db) {
+  const count = (admitted) =>
+    Number(
+      db
+        .prepare(
+          `SELECT count(*) AS n FROM requests
+          WHERE (id IN (SELECT request_id FROM heavy_requests)
+            OR id IN (SELECT request_id FROM merge_checks))
+          AND id ${admitted ? "IN" : "NOT IN"} (SELECT request_id FROM admissions)`,
+        )
+        .get().n,
+    );
+  return { capacity: heavyCapacity, running: count(true), queued: count(false) };
+}
+
+export function heavyQueueState(path) {
+  const db = database(path, true);
+  try {
+    pruneStaleRequests(db);
+    return heavyState(db);
+  } finally {
+    db.close();
+  }
+}
 
 /** Whether a merge check holds a place in this validation registry. */
 export function mergeCheckHoldsPlace(path) {
@@ -515,6 +557,8 @@ async function supervise() {
       db.prepare(
         "INSERT OR IGNORE INTO validation_waiting(request_id, sort_key) VALUES (?, ?)",
       ).run(id, sortKey);
+    if (validation?.heavy)
+      db.prepare("INSERT OR IGNORE INTO heavy_requests(request_id) VALUES (?)").run(id);
     return restored > 0;
   };
   const notify = (message) => {
@@ -561,12 +605,14 @@ async function supervise() {
       let restored = false;
       let merging;
       let held;
+      let heavy;
       try {
         restored = keepTicket();
         state = queueState(db);
         const waiting = validation
           ? db
-              .prepare(`SELECT requests.id FROM requests
+              .prepare(`SELECT requests.id,
+                requests.id IN (SELECT request_id FROM heavy_requests) AS heavy FROM requests
               JOIN validation_waiting ON requests.id = request_id
               WHERE requests.id NOT IN (SELECT request_id FROM admissions)
               ORDER BY sort_key, requests.id`)
@@ -576,7 +622,10 @@ async function supervise() {
                 "SELECT id FROM requests WHERE id NOT IN (SELECT request_id FROM admissions) ORDER BY id",
               )
               .all();
-        const head = waiting[0];
+        heavy = validation && heavyState(db);
+        // Smaller jobs pass the heavy ones that wait for one of their own places.
+        const head =
+          heavy && heavy.running >= heavy.capacity ? waiting.find((row) => !row.heavy) : waiting[0];
         if ((request.unlimited || state.running < state.capacity) && head?.id === id) {
           const slots = request.unlimited
             ? request.workers
@@ -605,10 +654,11 @@ async function supervise() {
         admittedAt = Date.now();
         break;
       }
-      const feedback = `${position}:${state.running}:${state.capacity}:${merging}:${held}`;
+      const heavyPlaces = validation?.heavy ? `, ${heavy.running}/${heavy.capacity} heavy` : "";
+      const feedback = `${position}:${state.running}:${state.capacity}:${merging}:${held}${heavyPlaces}`;
       if (feedback !== previousFeedback) {
         console.error(
-          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running${merging ? ", one for a merge check" : ""}${held ? "; the shared packages are updated first" : ""}); Ctrl-C cancels`,
+          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running${heavyPlaces}${merging ? ", one for a merge check" : ""}${held ? "; the shared packages are updated first" : ""}); Ctrl-C cancels`,
         );
         notify({ type: "queued", id, position, ...state });
         previousFeedback = feedback;
@@ -811,7 +861,9 @@ async function supervise() {
             await delay(100);
           db.prepare("DELETE FROM electron_groups WHERE request_id = ?").run(id);
           unregisterJob?.();
-          if (validation) db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(id);
+          if (validation)
+            for (const table of ["validation_waiting", "heavy_requests"])
+              db.prepare(`DELETE FROM ${table} WHERE request_id = ?`).run(id);
           db.prepare("DELETE FROM requests WHERE id = ?").run(id);
           db.prepare("DELETE FROM admissions WHERE request_id = ?").run(id);
           db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(id);

@@ -1,6 +1,7 @@
 import process from "node:process";
 import console from "node:console";
 import {
+  heavyState,
   mergeCheckState,
   sideQueueState,
   validationQueueState,
@@ -11,12 +12,14 @@ const usage = "Usage: pnpm validation:queue status | capacity <positive-integer>
 const [command = "status", value, ...extra] = process.argv.slice(2);
 if (command === "--help" || command === "help") {
   console.log(usage);
-  console.log("Three shared Cake validation slots by default. Reductions never stop running work.");
   console.log(
-    "Separate, and not changed by capacity: one slot for typechecks, two light slots for format, lint and Knip, two focused slots for runs that name a few test files, and two for the builds of screenshots. Screenshots themselves never wait.",
+    "Eight shared Cake validation slots by default, at most three of them for whole suites, builds and Electron runs (`heavy`). Reductions never stop running work.",
   );
   console.log(
-    "Cake's merge check starts at once too, except its typecheck, which goes first in line for its slot. While `mergeCheck.holdsPlace` is true, it counts as one running job of the main slots, so sessions have one less.",
+    "Separate, and not changed by capacity: two slots for typechecks, one for `tsc`, two light slots for format, lint and Knip, two focused slots for runs that name a few test files, and two for the builds of screenshots. Screenshots themselves never wait.",
+  );
+  console.log(
+    "Cake's merge check starts at once too, except its typecheck, which goes first in line for its slot. While `mergeCheck.holdsPlace` is true, it counts as one running job of the main slots, and as a heavy one, so sessions have one less.",
   );
 } else {
   if (
@@ -32,7 +35,9 @@ if (command === "--help" || command === "help") {
       ...(command === "status"
         ? validationQueueState()
         : setValidationQueueCapacity(Number(value))),
+      heavy: heavyState(),
       typecheck: sideQueueState("typecheck"),
+      tsc: sideQueueState("tsc"),
       light: sideQueueState("light"),
       focused: sideQueueState("focused"),
       captureBuild: sideQueueState("captureBuild"),

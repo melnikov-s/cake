@@ -238,8 +238,10 @@ const toolLanes = new Map([
   ["oxfmt", "light"],
   ["oxlint", "light"],
   ["knip", "light"],
-  ["tsc", "typecheck"],
+  ["tsc", "tsc"],
 ]);
+// Those that can run a whole suite or a build.
+const heavyTools = new Set(["vitest", "playwright", "vite", "electron-vite", "pnpm", "npx"]);
 
 // One worker keeps every focused run near 1 GB, so what counts is how long it holds its slot.
 // Files that start the whole app take many times as long as other ones.
@@ -321,6 +323,8 @@ export function validationLane(name, args, env = process.env) {
     return captureWork(args) === "build" && env.CAKE_BUILD_MODE === "full" ? "main" : undefined;
   if (namesFewTestFiles(vitestArguments(name, args))) return "focused";
   if (args.some((arg) => /^(-w|--watch)(=|$)/.test(arg))) return "main";
+  // Also runs `tsc`.
+  if (name === "typecheck" && args.includes("--compare")) return "tsc";
   const lists =
     // Choosing tests takes seconds; running them does not.
     (/^test:(affected|merge)$/.test(name) &&
@@ -329,6 +333,12 @@ export function validationLane(name, args, env = process.env) {
     (name === "test:electron:run" && args.includes("--list"));
   if (lists) return "light";
   return (name === "--" ? toolLanes.get(args[0]) : validationCommands[name]?.lane) ?? "main";
+}
+
+/** Whether a command takes one of the few places for heavy jobs in the main lane. */
+export function isHeavy(name, args) {
+  if (validationLane(name, args) !== "main") return false;
+  return name === "--" ? heavyTools.has(args[0]) : validationCommands[name]?.priority === 2;
 }
 
 const modulePath = fileURLToPath(import.meta.url);
@@ -346,6 +356,7 @@ if (process.argv[1] === modulePath) {
         childArgs.unshift("--threads=1");
       process.exitCode = await runValidationCommand(command, childArgs, {
         lane: validationLane(name, args),
+        heavy: isHeavy(name, args),
         label: command,
       });
     } else {
@@ -373,6 +384,7 @@ if (process.argv[1] === modulePath) {
           [modulePath, name, ...args],
           {
             lane,
+            heavy: isHeavy(name, args),
             priority: validationPriority(name, args),
             label: `pnpm ${name}`,
           },

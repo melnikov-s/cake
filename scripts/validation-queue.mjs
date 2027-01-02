@@ -9,6 +9,7 @@ import { hasAncestor, mergeCheckProcess } from "./electron-process-cleanup.mjs";
 import {
   electronCapturePath,
   electronQueueState,
+  heavyQueueState,
   holdMergeCheckPlace,
   holdQueue,
   mergeCheckHoldsPlace,
@@ -49,11 +50,13 @@ export function validationQueuePath(cwd = process.cwd()) {
 // release a slot. Each of these lanes has a registry of its own, so worktrees with
 // older scripts, which only know the main registry, keep counting it correctly.
 const sideLanes = {
-  // One typecheck peaks at 5 GB; two at once brought a 16 GB Mac to a memory warning. Older
-  // scripts run theirs in the registry named "quick", so this name must stay.
-  typecheck: { capacity: 1, registry: "quick" },
+  // `tsrs` peaks at about 1.3 GB.
+  typecheck: { capacity: 2 },
+  // `tsc` peaks at 5 GB; two at once brought a 16 GB Mac to a memory warning. Older scripts run
+  // their typechecks, also with `tsc`, in the registry named "quick", so this name must stay.
+  tsc: { capacity: 1, registry: "quick" },
   // Format, lint, Knip and listing tests. Each takes seconds and peaks at 1 GB or less, so
-  // both slots together add at most 2 GB to a typecheck.
+  // both slots together add at most 2 GB.
   light: { capacity: 2 },
   // A few named test files. One worker each, so both slots together add no more
   // workers than one ordinary test run.
@@ -83,6 +86,10 @@ export function validationQueueState(path = validationQueuePath()) {
 export function sideQueueState(lane, path = validationQueuePath()) {
   return electronQueueState(sideQueuePath(lane, path), true, sideLanes[lane].capacity);
 }
+/** The heavy jobs among those of the main lane. */
+export function heavyState(path = validationQueuePath()) {
+  return heavyQueueState(mainQueuePath(path));
+}
 export function mergeCheckState(path = validationQueuePath()) {
   return { holdsPlace: mergeCheckHoldsPlace(mainQueuePath(path)) };
 }
@@ -110,6 +117,7 @@ export async function holdChecks({
     for (const [queue, options] of [
       [mainQueuePath(path), { validation: true }],
       side("typecheck"),
+      side("tsc"),
       side("light"),
       side("focused"),
       [capturePath, {}],
@@ -195,6 +203,7 @@ function chooseLane(lane, path) {
 }
 
 // A typecheck keeps to the limit of its lane in a merge check too, but goes first in line.
+// `heavy` jobs in the main lane also keep to a limit of their own.
 export async function runValidationCommand(command, args, options = {}) {
   const path = options.queuePath ?? validationQueuePath(options.cwd);
   const priority = options.priority ?? 1;
@@ -203,7 +212,9 @@ export async function runValidationCommand(command, args, options = {}) {
   const mergeCheck = mergeCheckProcess();
   if (mergeCheck) holdMergeCheckPlace(mainQueuePath(path), mergeCheck);
   const lane =
-    mergeCheck && options.lane !== "typecheck" ? "merge" : chooseLane(options.lane, path);
+    mergeCheck && !["typecheck", "tsc"].includes(options.lane)
+      ? "merge"
+      : chooseLane(options.lane, path);
   const side = sideLanes[lane];
   return runElectronCommand(command, args, {
     ...options,
@@ -216,6 +227,7 @@ export async function runValidationCommand(command, args, options = {}) {
     validation: {
       priority,
       label: options.label ?? command,
+      heavy: !side && options.heavy === true,
       ...(side && { lane, capacity: side.capacity }),
     },
   });

@@ -27,7 +27,7 @@ import { writeWholeFile } from "../helpers/write-whole-file.ts";
 const clientPath = resolve("tests/fixtures/validation-queue-client.mjs");
 const jobPath = resolve("tests/fixtures/validation-queue-job.mjs");
 const script = resolve("scripts/update-packages.mjs");
-const lanes = ["typecheck", "light", "focused", "captureBuild"];
+const lanes = ["typecheck", "tsc", "light", "focused", "captureBuild"];
 
 async function eventually(probe, message) {
   const deadline = Date.now() + 15_000;
@@ -150,7 +150,7 @@ test("installs once after a merge that changed the packages, and not after one t
   project.assertFree();
 });
 
-for (const lane of [undefined, "typecheck"])
+for (const lane of [undefined, "typecheck", "tsc"])
   test(`waits for a running check (${lane ?? "main"} lane) and keeps later ones waiting until the install is over`, async (t) => {
     const project = fixture(t);
     const running = project.check("running", lane);

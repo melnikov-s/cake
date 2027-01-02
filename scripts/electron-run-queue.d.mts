@@ -72,6 +72,12 @@ export function runElectronCommand(
     queuePath?: string;
     onEvent?: (event: ElectronQueueEvent) => void;
     /** Internal Cake validation policy; shares supervision, not Electron capacity. */
-    validation?: { priority: number; label: string; lane?: string; capacity?: number };
+    validation?: {
+      priority: number;
+      label: string;
+      heavy?: boolean;
+      lane?: string;
+      capacity?: number;
+    };
   },
 ): Promise<number>;

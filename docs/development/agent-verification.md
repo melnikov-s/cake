@@ -62,15 +62,16 @@ is fixed, for example when a missing package is installed; `--full` clears it.
 
 ### Shared local validation lane
 
-Cake's repository tooling runs at most **three tests, builds or measurements at
+Cake's repository tooling runs at most **eight tests, builds or measurements at
 once by default**, across this checkout and all linked worktrees on the same user
-account, plus **one typecheck**, **two light checks** (format, lint or Knip) and **two
-focused test runs**. These have their own slots so that they never wait behind a long
-run. [Screenshots](#screenshots-and-the-queue) don't wait at all. There is only one
-typecheck slot because one typecheck with `tsc` peaks at 5 GB and two at once at 10 GB
-([measurements](#the-merge-check-and-the-queue)). With `tsrs` one peaks at about 1.3 GB, but
-older worktrees still use `tsc` in the same slot. A light check peaks at 1 GB or less and
-takes seconds, so two slots add at most 2 GB to a typecheck and still empty quickly when
+account. At most [three of the eight](#heavy-jobs) can be whole suites, builds or Electron
+runs. Beside them run **two typechecks**, **two light checks** (format, lint or Knip) and
+**two focused test runs**. These have their own slots so that they never wait behind a long
+run. [Screenshots](#screenshots-and-the-queue) don't wait at all. A typecheck with `tsrs`
+peaks at about 1.3 GB. `tsc` peaks at 5 GB and two at once at 10 GB
+([measurements](#the-merge-check-and-the-queue)), so it has **one slot** of its own, which
+`pnpm typecheck --compare` and older worktrees use. A light check peaks at 1 GB or less and
+takes seconds, so two slots add at most 2 GB and still empty quickly when
 many sessions finish together. Measured in December 2026 on the whole repository:
 
 | Check        | Peak memory | Time |
@@ -97,7 +98,7 @@ A waiter whose ticket is removed joins again with the same number and place, and
 
 ```sh
 pnpm validation:queue status
-pnpm validation:queue capacity 3  # default; also updates existing queues live
+pnpm validation:queue capacity 8  # default; also updates existing queues live
 pnpm validation:queue capacity 1  # optional conservative limit
 pnpm test tests/app/example.test.ts  # focused run, does not wait for the main lane
 pnpm test:electron:run tests/electron/example.smoke.spec.ts  # reuse built output
@@ -108,14 +109,16 @@ Capacity is a positive integer stored in SQLite under
 `/tmp/cake-validation-<uid>/<hash-of-real-git-common-directory>.sqlite`, outside
 all worktrees. Changing it affects all waiting callers within one admission tick,
 never interrupts running work, and leaves the other slots alone. Their
-registries are the `.quick.sqlite` (typechecks), `.light.sqlite`, `.focused.sqlite` and
-`.captureBuild.sqlite` files beside it. `status` reports them as `typecheck`, `light`,
-`focused` and `captureBuild`.
+registries are the `.typecheck.sqlite`, `.quick.sqlite` (`tsc`), `.light.sqlite`,
+`.focused.sqlite` and `.captureBuild.sqlite` files beside it. `status` reports them as
+`typecheck`, `tsc`, `light`, `focused` and `captureBuild`, and the heavy jobs of the main lane
+as `heavy`.
 The [merge check](#the-merge-check-and-the-queue) has a `.merge.sqlite` file there too.
 Worktrees with older scripts format, lint and typecheck in the one slot of
-`.quick.sqlite`. Typechecks still use that file, so an old and a new one never run at once.
+`.quick.sqlite`. `tsc` still uses that file, so an old and a new one never run at once.
 Scripts from before that slot use only the main registry, for every check, so all versions
-count its slots alike, but their typechecks don't share the typecheck slot. Do not delete a live registry: removing it can split
+count its slots alike, but their typechecks don't share the `tsc` slot. Scripts from before the
+limit for heavy jobs don't count theirs as heavy. Do not delete a live registry: removing it can split
 admission between old and new database handles. OS temp cleanup resets capacity on
 next use. A shared filesystem across different hosts is not supported.
 
@@ -128,8 +131,9 @@ starting the long-lived application. Development servers, interactive
 `dev/start/electron:run`, installation hooks, theme-independent metadata
 acceptance (`perf:accept`), and queue-control commands are not validation jobs.
 `theme:build` is gated. A test run that starts as the only job in the main lane, or in the
-merge check, uses three workers. One that joins other jobs uses two for `pnpm test` and one for
-`pnpm test:integration`, because more workers slow every job down when three run at once.
+merge check, uses three workers. The second and third job, focused runs included, use two for
+`pnpm test` and one for `pnpm test:integration`, because more workers slow every job down when
+three run at once. From the fourth on, each uses one. A run keeps the number it started with.
 CI uses one (`scripts/vitest-workers.ts`).
 Playwright takes up to four, as far as the
 [Electron limit](electron-testing.md#shared-automated-run-queue) has room.
@@ -137,7 +141,7 @@ Playwright takes up to four, as far as the
 Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
 full tests/builds/E2E/performance work priority two. Through `validation:run --`,
-`oxfmt`, `oxlint` and `knip` use the light lane and `tsc` the typecheck lane; anything else
+`oxfmt`, `oxlint` and `knip` use the light lane and `tsc` its own; anything else
 except a focused run, and any `--watch`, uses the main one. So does a wrapped script: run
 `pnpm typecheck` itself, not `pnpm validation:run -- pnpm typecheck`, which would escape the
 typecheck limit. `pnpm test:electron:run --list` uses the light lane: it starts no application, but loading every spec takes 1 GB. Priority is a 30-second
@@ -195,14 +199,34 @@ pnpm installed last. It is meant as this project's
 - **It never rebuilds the whole folder.** If pnpm wants to delete `node_modules`, it stops instead, and the
   user has to decide.
 
+#### Heavy jobs
+
+Whole suites, directories of tests, builds, Electron runs and measurements are heavy, and so are
+`vitest`, `playwright`, `vite`, `electron-vite`, `pnpm` and `npx` through `validation:run --`. Three
+run at once. A fourth says `3/3 heavy` and waits, and smaller jobs pass it. The limit is
+`heavyCapacity` in `scripts/electron-run-queue.mjs`; `capacity` doesn't change it.
+
+It follows from peaks measured one by one in December 2026, on a Mac with 16 GB and 10 cores. Eight
+at once were not measured. The sums count a worker as a third of a run with three, and assume
+that all jobs peak together, which is rare:
+
+| Jobs in the main lane                         | Sum of the peaks |
+| --------------------------------------------- | ---------------- |
+| 3 heavy: integration tests alone, then 2 more | 7 to 9 GB        |
+| the same and 5 small ones of 0.7 to 1 GB      | 11 to 14 GB      |
+| 8 integration runs, 7 of them with one worker | 15 GB            |
+
+The same Mac showed a memory warning at 7 GB of screenshot builds and at 10 GB of typechecks, so
+even three heavy and five small jobs can cause one if they peak together.
+
 #### The merge check and the queue
 
 The check command of Cake's merge queue doesn't wait in the main lane, and never stops a
 session's check. Each of its steps starts at once, even if every slot is taken, and its test runs get the
 workers of a run that is alone.
 
-The typecheck is the exception. It goes first in line in the typecheck lane, also before older
-scripts, so it waits for one running job at most. Measured in December 2026 on a Mac with
+The typecheck is the exception. It goes first in line in the typecheck lane, so it waits for one
+running job at most. Measured in December 2026 on a Mac with
 16 GB, with `tsc`, while other sessions ran tests:
 
 | Typechecks at once | Peak memory, all together | Time | macOS memory pressure |
@@ -214,12 +238,19 @@ Oxfmt, Oxlint, Knip and listing the Electron specs peak at 1 GB or less each, so
 once beside a session's typecheck.
 
 From its first step in the queue to its end, also between two steps, the check holds one slot
-of the main lane. So sessions have two of the three. Jobs that already run finish; new ones
-wait until there is room. A waiting job then says `3/3 running, one for a merge check`, and
+of the main lane, which counts as heavy. So sessions have seven of the eight, and two of the three
+for heavy jobs. Jobs that already run finish; new ones wait until there is room. A waiting heavy
+job then says `3/8 running, 3/3 heavy, one for a merge check`, and
 `pnpm validation:queue status` shows it too:
 
 ```json
-{ "capacity": 3, "running": 3, "queued": 1, "mergeCheck": { "holdsPlace": true } }
+{
+  "capacity": 8,
+  "running": 3,
+  "queued": 1,
+  "heavy": { "capacity": 3, "running": 3, "queued": 1 },
+  "mergeCheck": { "holdsPlace": true }
+}
 ```
 
 `running` includes the slot of the check. With a capacity of 1, sessions wait in the main lane
@@ -227,7 +258,7 @@ until the check is over.
 
 Steps that run [at the same time](#checks-that-overlap-in-the-merge-queue) are processes of their
 own, and each holds a slot until it ends. Format and lint end within seconds, so sessions then have
-one of the three slots, and two again once the typecheck is over.
+one of the three heavy slots, and two again once the typecheck is over.
 
 The slot belongs to the process of the whole check command. When that process is gone, whether
 it passed, failed, was stopped or crashed, the next waiting job or `status` frees the slot,

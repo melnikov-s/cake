@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  heavyState,
   mergeCheckState,
   sideQueuePath,
   sideQueueState,
@@ -23,6 +24,7 @@ import {
   setValidationQueueCapacity,
 } from "../../scripts/validation-queue.mjs";
 import {
+  isHeavy,
   misplacedTests,
   validationCommands,
   validationLane,
@@ -76,7 +78,7 @@ function fixture(t, { capacity = 1 } = {}) {
     for (const registry of registries) {
       assert.equal(validationQueueState(registry).running, 0);
       await rm(registry, { force: true });
-      for (const lane of ["typecheck", "light", "focused", "captureBuild", "merge"]) {
+      for (const lane of ["typecheck", "tsc", "light", "focused", "captureBuild", "merge"]) {
         assert.equal(sideQueueState(lane, registry).running, 0);
         await rm(sideQueuePath(lane, registry), { force: true });
       }
@@ -235,7 +237,7 @@ async function success(client, code = 0) {
 // These tests intentionally use independent processes and real Git worktrees:
 // the process/registry boundary IS the behavior under test. All children are fake.
 test(
-  "first use shares three slots across worktrees; a fourth waits until a slot releases",
+  "first use shares eight slots across worktrees; a ninth waits until a slot releases",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t, { capacity: null });
@@ -249,32 +251,66 @@ test(
     assert.equal(validationQueuePath(second), path);
     assert.equal(validationQueuePath(third), path);
     // No caller initializes capacity first: concurrent first-use must be safe.
-    const a = f.start("a", { cwd: first, queuePath: undefined });
-    const b = f.start("b", { cwd: second, queuePath: undefined });
-    const c = f.start("c", { cwd: third, queuePath: undefined });
-    for (const [name, cwd] of [
-      ["a", first],
-      ["b", second],
-      ["c", third],
-    ])
-      assert.equal((await f.started(name)).cwd, cwd);
-    assert.deepEqual(validationQueueState(path), { capacity: 3, running: 3, queued: 0 });
+    const jobs = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name, index) => {
+      const cwd = [first, second, third][index % 3];
+      return { name, cwd, client: f.start(name, { cwd, queuePath: undefined }) };
+    });
+    for (const { name, cwd } of jobs) assert.equal((await f.started(name)).cwd, cwd);
+    assert.deepEqual(validationQueueState(path), { capacity: 8, running: 8, queued: 0 });
 
-    const d = f.start("d", { cwd: first, queuePath: undefined });
-    await f.event(d, "queued");
-    f.absent("d");
-    assert.deepEqual(validationQueueState(path), { capacity: 3, running: 3, queued: 1 });
+    const last = f.start("last", { cwd: first, queuePath: undefined });
+    await f.event(last, "queued");
+    f.absent("last");
+    assert.deepEqual(validationQueueState(path), { capacity: 8, running: 8, queued: 1 });
     await eventually(
-      () => /position 1 \(3\/3 running\); Ctrl-C cancels/.test(d.stderr()),
+      () => /position 1 \(8\/8 running\); Ctrl-C cancels/.test(last.stderr()),
       "Waiting caller never reported the updated queue position",
     );
     f.release("b");
-    await success(b);
-    assert.equal((await f.started("d")).cwd, first);
-    assert.deepEqual(validationQueueState(path), { capacity: 3, running: 3, queued: 0 });
-    for (const name of ["a", "c", "d"]) f.release(name);
-    await Promise.all([a, c, d].map((client) => success(client)));
-    assert.deepEqual(validationQueueState(path), { capacity: 3, running: 0, queued: 0 });
+    await success(jobs[1].client);
+    assert.equal((await f.started("last")).cwd, first);
+    assert.deepEqual(validationQueueState(path), { capacity: 8, running: 8, queued: 0 });
+    for (const { name } of jobs) f.release(name);
+    f.release("last");
+    await Promise.all([...jobs.map(({ client }) => client), last].map((client) => success(client)));
+    assert.deepEqual(validationQueueState(path), { capacity: 8, running: 0, queued: 0 });
+  },
+);
+
+test(
+  "a fourth heavy job waits for one of three places while smaller jobs pass it",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t, { capacity: null });
+    const heavy = { heavy: true, priority: 2 };
+    const clients = {};
+    for (const name of ["heavy-1", "heavy-2", "heavy-3"]) {
+      clients[name] = f.start(name, heavy);
+      await f.started(name);
+    }
+    clients["heavy-4"] = f.start("heavy-4", heavy);
+    await f.event(clients["heavy-4"], "queued");
+    assert.match(clients["heavy-4"].stderr(), /position 1 \(3\/8 running, 3\/3 heavy\)/);
+    // Later and less urgent, but it takes none of the three.
+    clients.small = f.start("small", { priority: 2 });
+    await f.started("small");
+    f.absent("heavy-4");
+    assert.deepEqual(validationQueueState(f.path), { capacity: 8, running: 4, queued: 1 });
+    assert.deepEqual(heavyState(f.path), { capacity: 3, running: 3, queued: 1 });
+
+    // A canceled one leaves the line, and a crashed one gives its place back.
+    clients.canceled = f.start("canceled", heavy);
+    await f.event(clients.canceled, "queued");
+    clients.canceled.process.send({ cancel: true });
+    await success(clients.canceled, 130);
+    clients["heavy-1"].process.kill("SIGKILL");
+    await f.started("heavy-4");
+    assert.deepEqual(heavyState(f.path), { capacity: 3, running: 3, queued: 0 });
+    for (const name of ["heavy-2", "heavy-3", "heavy-4", "small"]) {
+      f.release(name);
+      await success(clients[name]);
+    }
+    assert.equal(f.sql((db) => db.prepare("SELECT count(*) AS n FROM heavy_requests").get()).n, 0);
   },
 );
 
@@ -455,7 +491,7 @@ for (const crash of [false, true]) {
 }
 
 test(
-  "format and lint start while a typecheck runs and the main lane is full; a third waits for a light slot",
+  "format and lint start while typechecks run and the main lane is full; a third waits for a light slot",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
@@ -463,9 +499,11 @@ test(
     const typecheck = f.start("typecheck", { lane: "typecheck" });
     await f.started("tests");
     await f.started("typecheck");
+    const second = f.start("second-typecheck", { lane: "typecheck" });
+    await f.started("second-typecheck");
     const waitingTypecheck = f.start("waiting-typecheck", { lane: "typecheck" });
     await f.event(waitingTypecheck, "queued");
-    assert.match(waitingTypecheck.stderr(), /position 1 \(1\/1 typecheck running\)/);
+    assert.match(waitingTypecheck.stderr(), /position 1 \(2\/2 typecheck running\)/);
 
     const format = f.start("format", { lane: "light", priority: 0 });
     const lint = f.start("lint", { lane: "light", priority: 0 });
@@ -476,7 +514,7 @@ test(
     await f.event(knip, "queued");
     assert.match(knip.stderr(), /position 1 \(2\/2 light running\)/);
     assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
-    assert.deepEqual(sideQueueState("typecheck", f.path), { capacity: 1, running: 1, queued: 1 });
+    assert.deepEqual(sideQueueState("typecheck", f.path), { capacity: 2, running: 2, queued: 1 });
     assert.deepEqual(sideQueueState("light", f.path), { capacity: 2, running: 2, queued: 1 });
 
     // A free slot of another lane is not theirs to take.
@@ -494,6 +532,7 @@ test(
     for (const [name, client] of Object.entries({
       lint,
       knip,
+      "second-typecheck": second,
       "waiting-typecheck": waitingTypecheck,
     })) {
       f.release(name);
@@ -503,14 +542,14 @@ test(
 );
 
 test(
-  "typechecks of older and current scripts run one at a time, and a current format job beside them",
+  "`tsc` runs once at a time, also in older scripts, and a current typecheck beside it",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
     const client = join(olderCheckout(f.root), "tests/fixtures/validation-queue-client.mjs");
     // The older scripts call this lane "quick" and also format and lint in it.
     const older = (name) => f.start(name, { client, lane: "quick" });
-    const current = (name) => f.start(name, { lane: "typecheck" });
+    const current = (name) => f.start(name, { lane: "tsc" });
     const jobs = { "old-1": older("old-1") };
     await f.started("old-1");
     jobs["new-1"] = current("new-1");
@@ -519,10 +558,12 @@ test(
     await f.event(jobs["old-2"], "queued");
     jobs["new-2"] = current("new-2");
     await f.event(jobs["new-2"], "queued");
-    const format = f.start("format", { lane: "light" });
-    await f.started("format");
-    f.release("format");
-    await success(format);
+    for (const lane of ["typecheck", "light"]) {
+      const beside = f.start(lane, { lane });
+      await f.started(lane);
+      f.release(lane);
+      await success(beside);
+    }
 
     const order = Object.keys(jobs);
     for (const [index, name] of order.entries()) {
@@ -530,7 +571,7 @@ test(
       // test-time: measurement — Catch jobs starting out of order across the process scheduler's wake cycle.
       await delay(1_000);
       for (const later of order.slice(index + 1)) f.absent(later);
-      assert.equal(sideQueueState("typecheck", f.path).running, 1);
+      assert.equal(sideQueueState("tsc", f.path).running, 1);
       f.release(name);
       await success(jobs[name]);
     }
@@ -725,16 +766,16 @@ test(
     const f = fixture(t);
     const tests = f.start("tests");
     await f.started("tests");
-    const running = f.start("running", { lane: "typecheck", mode: "tree" });
+    const running = f.start("running", { lane: "tsc", mode: "tree" });
     const parent = await f.started("running");
     const child = await f.started("running-descendant");
-    const canceled = f.start("canceled", { lane: "typecheck" });
+    const canceled = f.start("canceled", { lane: "tsc" });
     await f.event(canceled, "queued");
-    const next = f.start("next", { lane: "typecheck" });
+    const next = f.start("next", { lane: "tsc" });
     await f.event(next, "queued");
     canceled.process.send({ cancel: true });
     await success(canceled, 130);
-    assert.deepEqual(sideQueueState("typecheck", f.path), { capacity: 1, running: 1, queued: 1 });
+    assert.deepEqual(sideQueueState("tsc", f.path), { capacity: 1, running: 1, queued: 1 });
     running.process.kill("SIGTERM");
     await success(running, 143);
     await f.started("next");
@@ -754,15 +795,15 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
-    const crashed = f.start("crashed", { lane: "typecheck", mode: "tree" });
+    const crashed = f.start("crashed", { lane: "tsc", mode: "tree" });
     const parent = await f.started("crashed");
     const child = await f.started("crashed-descendant");
-    const next = f.start("next", { lane: "typecheck" });
+    const next = f.start("next", { lane: "tsc" });
     await f.event(next, "queued");
     const { owner } = f.sql(
       (db) =>
         db.prepare("SELECT owner FROM requests JOIN admissions ON requests.id = request_id").get(),
-      sideQueuePath("typecheck", f.path),
+      sideQueuePath("tsc", f.path),
     );
     process.kill(Number(owner), "SIGKILL");
     await crashed.exit;
@@ -832,17 +873,17 @@ test(
 );
 
 test(
-  "a merge check starts each step at once and leaves sessions one place less until it ends",
+  "a merge check starts each step at once and leaves sessions one heavy place less until it ends",
   { timeout: 60_000 },
   async (t) => {
     const f = fixture(t, { capacity: null });
     const sessions = {};
     for (const name of ["a", "b", "c"]) {
-      sessions[name] = f.start(name);
+      sessions[name] = f.start(name, { heavy: true });
       await f.started(name);
     }
     for (const name of ["d", "e"]) {
-      sessions[name] = f.start(name, { priority: 0 });
+      sessions[name] = f.start(name, { heavy: true, priority: 0 });
       await f.event(sessions[name], "queued");
     }
     const workers = `'${process.execPath}' --input-type=module -e 'import { testWorkers } from "${workersPath}";
@@ -853,16 +894,17 @@ test(
       workers,
       f.step("named-tests", { lane: "focused" }),
     );
-    // Every place is taken and two sessions wait, but the check does not.
+    // Every heavy place is taken and two sessions wait, but the check does not.
     await f.started("tests");
-    assert.deepEqual(validationQueueState(f.path), { capacity: 3, running: 4, queued: 2 });
+    assert.deepEqual(validationQueueState(f.path), { capacity: 8, running: 4, queued: 2 });
     assert.deepEqual(mergeCheckState(f.path), { holdsPlace: true });
     for (const name of ["a", "b", "c"]) assert.equal(sessions[name].process.exitCode, null);
 
     f.release("a");
     await success(sessions.a);
     await eventually(
-      () => /position 1 \(3\/3 running, one for a merge check\)/.test(sessions.d.stderr()),
+      () =>
+        /position 1 \(3\/8 running, 3\/3 heavy, one for a merge check\)/.test(sessions.d.stderr()),
       `The wait was not explained: ${sessions.d.stderr()}`,
     );
     // test-time: measurement — Observe process admission through a lane handoff while the next job is blocked.
@@ -885,13 +927,13 @@ test(
     await f.started("named-tests");
     assert.match(check.output(), /workers 3/);
     assert.doesNotMatch(check.output(), /queued/);
-    assert.deepEqual(validationQueueState(f.path), { capacity: 3, running: 3, queued: 1 });
+    assert.deepEqual(validationQueueState(f.path), { capacity: 8, running: 3, queued: 1 });
     f.absent("e");
 
     f.release("named-tests");
     assert.deepEqual(await check.exit, { code: 0, signal: null }, check.output());
     await f.started("e");
-    assert.deepEqual(validationQueueState(f.path), { capacity: 3, running: 3, queued: 0 });
+    assert.deepEqual(validationQueueState(f.path), { capacity: 8, running: 3, queued: 0 });
     assert.deepEqual(mergeCheckState(f.path), { holdsPlace: false });
     for (const name of ["c", "d", "e"]) {
       f.release(name);
@@ -907,6 +949,8 @@ test(
     const f = fixture(t);
     const running = f.start("running", { lane: "typecheck" });
     await f.started("running");
+    const beside = f.start("beside", { lane: "typecheck" });
+    await f.started("beside");
     const waiting = f.start("waiting", { lane: "typecheck", priority: 0 });
     await f.event(waiting, "queued");
     const check = f.mergeCheck(
@@ -917,7 +961,7 @@ test(
     assert.doesNotMatch(check.output(), /queued/);
     f.release("lint");
     await eventually(
-      () => /queued #\d+ types, position 1 \(1\/1 typecheck running\)/.test(check.output()),
+      () => /queued #\d+ types, position 1 \(2\/2 typecheck running\)/.test(check.output()),
       `The typecheck was not first in line: ${check.output()}`,
     );
     f.absent("types");
@@ -930,6 +974,8 @@ test(
     await f.started("waiting");
     f.release("waiting");
     await success(waiting);
+    f.release("beside");
+    await success(beside);
   },
 );
 
@@ -1100,7 +1146,8 @@ test("typechecks and light checks have their own lanes; tests, builds and watche
   ]);
   for (const tool of ["oxfmt", "oxlint", "knip"])
     assert.equal(validationLane("--", [tool, "AGENTS.md"]), "light");
-  assert.equal(validationLane("--", ["tsc", "--noEmit"]), "typecheck");
+  assert.equal(validationLane("--", ["tsc", "--noEmit"]), "tsc");
+  assert.equal(validationLane("typecheck", ["--compare"]), "tsc");
   assert.equal(validationLane("test:affected", []), "main");
   assert.equal(validationLane("test:affected", ["--list"]), "light");
   assert.equal(validationLane("test:merge", ["e2e"]), "main");
@@ -1424,7 +1471,9 @@ test(
         capacity: 2,
         running: 0,
         queued: 0,
-        typecheck: { capacity: 1, running: 0, queued: 0 },
+        heavy: { capacity: 3, running: 0, queued: 0 },
+        typecheck: { capacity: 2, running: 0, queued: 0 },
+        tsc: { capacity: 1, running: 0, queued: 0 },
         light: { capacity: 2, running: 0, queued: 0 },
         focused: { capacity: 2, running: 0, queued: 0 },
         captureBuild: { capacity: 2, running: 0, queued: 0 },
@@ -1472,26 +1521,53 @@ test(
 );
 
 test(
-  "a test run uses more workers only when it is the only job",
+  "a test run gets fewer workers the more runs there are, also runs of a few named files",
   { timeout: 30_000 },
   async (t) => {
-    const f = fixture(t, { capacity: 2 });
+    const f = fixture(t, { capacity: null });
     const workers = (ci = false) => testWorkers(2, { ci, queuePath: f.path });
-    const own = f.start("own");
-    await f.started("own");
-    assert.equal(workers(), 3);
+    const jobs = [];
+    const counts = [];
+    for (const [name, lane] of [["own"], ["named", "focused"], ["third"], ["fourth"]]) {
+      jobs.push([name, f.start(name, { lane })]);
+      await f.started(name);
+      counts.push(workers());
+    }
+    assert.deepEqual(counts, [3, 2, 2, 1]);
     assert.equal(workers(true), 1);
-    const other = f.start("other");
-    await f.started("other");
-    assert.equal(workers(), 2);
-    f.release("own");
-    await success(own);
+    for (const [name, client] of jobs) {
+      f.release(name);
+      await success(client);
+    }
     assert.equal(workers(), 3);
-    f.release("other");
-    await success(other);
     assert.equal(testWorkers(2, { ci: false, queuePath: f.root }), 2);
   },
 );
+
+test("whole suites, builds and Electron runs are heavy; named files, lists and small tools are not", () => {
+  const file = "tests/app/electron-run-queue.test.ts";
+  for (const [name, ...args] of [
+    ["test"],
+    ["test", "tests/app"],
+    ["test:integration"],
+    ["build:slim"],
+    ["test:electron:run", "tests/electron/example.spec.ts"],
+    ["--", "vitest", "run"],
+    ["--", "pnpm", "test"],
+  ])
+    assert.equal(isHeavy(name, args), true, [name, ...args].join(" "));
+  for (const [name, ...args] of [
+    ["test", file],
+    ["test:electron:run", "--list"],
+    ["test:validation"],
+    ["typecheck"],
+    ["lint"],
+    ["visual:capture", "navigation"],
+    ["--", "vitest", "run", file],
+    ["--", "node", "--test"],
+  ])
+    assert.equal(isHeavy(name, args), false, [name, ...args].join(" "));
+});
 
 test("all heavy package entrypoints are gated; defaults bound workers and preserve native tsc", () => {
   for (const [name, entry] of Object.entries(validationCommands)) {

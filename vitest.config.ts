@@ -56,6 +56,7 @@ export default defineConfig({
   test: {
     ...vitestCache(import.meta.dirname),
     // With three test runs at once two workers each finish first; more slow every run down.
+    // From the fourth on, each gets one.
     maxWorkers: testWorkers(2),
     // A shared worker lives long enough to collect gigabytes of garbage without a limit.
     execArgv: ["--max-old-space-size=768"],
