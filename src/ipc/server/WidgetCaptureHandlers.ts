@@ -11,6 +11,7 @@ export const nativeWidgetCaptureHandlers = NativeWidgetCaptureRpc.of({
     widget,
     initialState,
     viewport,
+    theme,
   }) {
     if (
       !/^[0-9a-f-]{36}$/.test(widget.token) ||
@@ -28,7 +29,7 @@ export const nativeWidgetCaptureHandlers = NativeWidgetCaptureRpc.of({
       });
     const cancellation = new AbortController();
     return yield* capture.value
-      .capture(sessionId, widget, cancellation.signal, initialState, viewport)
+      .capture(sessionId, widget, cancellation.signal, initialState, viewport, theme)
       .pipe(Effect.ensuring(Effect.sync(() => cancellation.abort())));
   }),
 });

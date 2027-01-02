@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { Effect, Queue, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import type { applicationEventSchema } from "../../../../src/contracts/application/cake-rpc-contract";

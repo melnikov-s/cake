@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Queue } from "effect";
 import { describe, expect, vi } from "vitest";
@@ -8,6 +9,7 @@ import { CakeIpcClient, type CakeIpcClientService } from "../../../../src/ipc/cl
 import { respondBrowserNative } from "../../../../src/renderer/observers/browser-native-responder";
 import { respondWidgetCapture } from "../../../../src/renderer/observers/widget-capture-responder";
 import { createNativeRequestDispatch } from "../../../../src/renderer/observers/native-request-dispatch";
+import { readWidgetTheme } from "../../../../src/renderer/lib/widget-theme";
 import type { Runtime } from "../../../../src/renderer/runtime";
 
 // Typed, fail-on-unconfigured service boundary; no Store or domain policy is mocked.
@@ -189,6 +191,7 @@ describe("native responders", () => {
           widget: captureRequest.widget,
           initialState: { version: 7 },
           viewport: { width: 820, height: 1180 },
+          theme: expect.objectContaining({ colorScheme: "light" }),
         });
         expect(reply.mock.calls[0]![0]).toEqual({
           requestId: "capture-request",
@@ -217,6 +220,42 @@ describe("native responders", () => {
           message: "Native widget capture is unavailable in this browser",
         });
         expect(capture).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect.each(["light", "dark"] as const)(
+    "captures a widget in the %s theme that published widgets get",
+    (theme) =>
+      Effect.gen(function* () {
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.style.setProperty("--background", theme === "dark" ? "#101010" : "#fafafa");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            delete root.dataset.theme;
+            root.style.removeProperty("--background");
+          }),
+        );
+        const capture = vi.fn<CakeIpcClientService["widgets"]["capture-native-widget"]>(() =>
+          Effect.succeed({ pngBase64: "png", diagnostics: [] }),
+        );
+        yield* respondWidgetCapture(captureRequest, "desktop").pipe(
+          Effect.provideService(
+            CakeIpcClient,
+            clientFor({
+              widgets: {
+                "capture-native-widget": capture,
+                "respond-widget-capture": () => Effect.succeed({}),
+              },
+            }),
+          ),
+        );
+        const sent = capture.mock.calls[0]![0].theme;
+        expect(sent).toEqual(readWidgetTheme(theme));
+        expect(sent).toMatchObject({
+          colorScheme: theme,
+          tokens: { background: theme === "dark" ? "#101010" : "#fafafa" },
+        });
       }),
   );
 

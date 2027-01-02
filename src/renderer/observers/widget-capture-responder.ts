@@ -2,6 +2,8 @@ import { Effect } from "effect";
 import type { CakeEvent } from "../../contracts/application/cake-rpc-contract";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 import { CakeIpcClient } from "../../ipc/client/CakeIpcClient";
+import { currentEditorTheme } from "../lib/resolved-color-theme";
+import { readWidgetTheme } from "../lib/widget-theme";
 
 /** Captures once on the native host, preserving the backend request's correlation and result shape. */
 export const respondWidgetCapture = Effect.fn("Renderer.respondWidgetCapture")(function* (
@@ -21,6 +23,7 @@ export const respondWidgetCapture = Effect.fn("Renderer.respondWidgetCapture")(f
           widget: event.widget,
           initialState: event.initialState,
           ...(event.viewport ? { viewport: event.viewport } : null),
+          theme: readWidgetTheme(currentEditorTheme()),
         }).pipe(
           Effect.map((value) => ({ ok: true as const, ...value })),
           Effect.catch((cause) =>

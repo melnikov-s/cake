@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 /** Shared semantic colors available to every opaque-origin Cake widget. */
 export const widgetThemeColorTokens = [
   "background",
@@ -27,7 +29,8 @@ export const widgetThemeColorTokens = [
 
 export const widgetThemeFontTokens = ["font-sans", "font-mono"] as const;
 
-export interface WidgetTheme {
-  colorScheme: "light" | "dark";
-  tokens: Record<string, string>;
-}
+export const WidgetTheme = Schema.Struct({
+  colorScheme: Schema.Literals(["light", "dark"]),
+  tokens: Schema.Record(Schema.String, Schema.String),
+});
+export interface WidgetTheme extends Schema.Schema.Type<typeof WidgetTheme> {}

@@ -6,6 +6,7 @@ import {
 } from "../dictation/speech-end";
 import { ArtifactWindowTarget } from "../artifacts/artifact-window";
 import { WidgetCaptureViewport } from "../widgets/widget-capture-viewport";
+import { WidgetTheme } from "../../utils/widget-theme";
 import { BrowserMenu, BrowserMenuAction } from "../browser/browser-menu";
 import { BrowserPreferencesChange } from "../browser/browser-preferences";
 import { ProjectIconArtwork } from "../projects/project-icon-generation";
@@ -796,6 +797,7 @@ export const cakeRpcPayloadSchemas = {
     widget: Schema.Struct({ token: stringMax(64), url: stringMax(512) }),
     initialState: Schema.optional(jsonValueSchema),
     viewport: Schema.optionalKey(WidgetCaptureViewport),
+    theme: WidgetTheme,
   }),
   "respond-widget-capture": Schema.Struct({
     requestId: uuid,

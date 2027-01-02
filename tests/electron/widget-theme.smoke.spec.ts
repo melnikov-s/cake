@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -87,6 +87,55 @@ for (const language of ["react", "html"] as const) {
         await expect(frame.locator(".design-color")).toHaveCSS("color", designColor);
         await expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-downloads");
       };
+      // The picture that an agent gets goes through the window's theme and a hidden native window.
+      const assertCapture = async (theme: "light" | "dark") => {
+        const url = (await iframe.getAttribute("src"))!.split("#")[0]!;
+        const picture = app.evaluate(
+          ({ app: electronApp }) =>
+            new Promise<string>((done) => {
+              electronApp.once("web-contents-created", (_event, contents) => {
+                const capturePage = contents.capturePage.bind(contents);
+                contents.capturePage = async (...input) => {
+                  const image = await capturePage(...input);
+                  done(image.toPNG().toString("base64"));
+                  return image;
+                };
+              });
+            }),
+        );
+        await emitRendererEvent(app, {
+          type: "widget-capture-requested",
+          requestId: randomUUID(),
+          sessionId: `widget-theme-${language}`,
+          widget: { token: url.split("/").at(-1)!, url },
+        });
+        const png = await picture;
+        await mkdir(join(repositoryRoot, ".visual-captures"), { recursive: true });
+        await writeFile(
+          join(repositoryRoot, ".visual-captures", `widget-preview-${language}-${theme}.png`),
+          Buffer.from(png, "base64"),
+        );
+        // A point inside the widget's own padding shows only its background.
+        const [captured, published] = await page.evaluate(async (data) => {
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d", { willReadFrequently: true })!;
+          const image = new Image();
+          image.src = `data:image/png;base64,${data}`;
+          await image.decode();
+          canvas.width = image.width;
+          canvas.height = image.height;
+          context.drawImage(image, 0, 0);
+          const pixel = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data];
+          const shown = pixel(56, 56);
+          context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(
+            "--background",
+          );
+          context.fillRect(0, 0, 1, 1);
+          return [shown, pixel(0, 0)];
+        }, png);
+        for (const [index, channel] of captured!.entries())
+          expect(Math.abs(channel - published![index]!)).toBeLessThanOrEqual(2);
+      };
       const setTheme = async (theme: "light" | "dark" | "system") => {
         // Real window appearance operation -> Settings Store -> document -> frame bridge.
         await emitRendererEvent(app, {
@@ -114,6 +163,7 @@ for (const language of ["react", "html"] as const) {
       for (const theme of ["light", "dark"] as const) {
         await setTheme(theme);
         await assertTheme(theme);
+        await assertCapture(theme);
         await assertInteraction();
       }
       await setTheme("system");

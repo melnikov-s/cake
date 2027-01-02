@@ -2,6 +2,7 @@ import { Context, type Effect } from "effect";
 import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget-contract";
 import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
+import type { WidgetTheme } from "../../utils/widget-theme";
 import type { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 
 export interface RenderedWidgetCaptureResult {
@@ -19,6 +20,8 @@ export class RenderedWidgetCapture extends Context.Service<
       signal: AbortSignal,
       initialState?: JsonValue,
       viewport?: WidgetCaptureViewport,
+      /** The desktop window adds its theme; a backend request has none. */
+      theme?: WidgetTheme,
     ) => Effect.Effect<RenderedWidgetCaptureResult, RenderedWidgetCaptureError>;
   }
 >()("cake/services/widgets/RenderedWidgetCapture") {}

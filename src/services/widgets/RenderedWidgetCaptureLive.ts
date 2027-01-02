@@ -3,6 +3,7 @@ import { Effect, Layer, Schema, Semaphore } from "effect";
 import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget-contract";
 import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
+import type { WidgetTheme } from "../../utils/widget-theme";
 import { RenderedWidgetCapture } from "./RenderedWidgetCapture";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 
@@ -26,6 +27,7 @@ const hostDocument = () =>
 const prepareScript = (
   widget: CompiledInlineWidget,
   initialState?: JsonValue,
+  theme?: WidgetTheme,
 ) => `(() => new Promise((resolve) => {
   const token = ${JSON.stringify(widget.token)};
   const diagnostics = [];
@@ -99,7 +101,7 @@ const prepareScript = (
   frame.title = "Widget visual review capture";
   frame.sandbox = "allow-scripts";
   frame.referrerPolicy = "no-referrer";
-  frame.src = ${JSON.stringify(widget.url)};
+  frame.src = ${JSON.stringify(theme ? `${widget.url}#cake-widget=${encodeURIComponent(JSON.stringify({ theme }))}` : widget.url)};
   document.body.append(frame);
 }))()`;
 
@@ -153,6 +155,7 @@ export const RenderedWidgetCaptureLive = Layer.effect(
       signal: AbortSignal,
       initialState?: JsonValue,
       viewport?: WidgetCaptureViewport,
+      theme?: WidgetTheme,
     ) {
       const size = viewport ? { ...viewport, scale: 1 } : KEPT;
       if (signal.aborted) return yield* failure("cancelled", "Widget review was cancelled");
@@ -170,7 +173,10 @@ export const RenderedWidgetCaptureLive = Layer.effect(
             });
             const prepared = yield* Effect.tryPromise({
               try: () =>
-                window.webContents.executeJavaScript(prepareScript(widget, initialState), true),
+                window.webContents.executeJavaScript(
+                  prepareScript(widget, initialState, theme),
+                  true,
+                ),
               catch: (cause) => failure("infrastructure", cause),
             }).pipe(
               Effect.flatMap((value) =>

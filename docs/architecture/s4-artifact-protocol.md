@@ -721,7 +721,9 @@ the same bounded ready/runtime protocol used by normal widget display, then capt
 only its opaque-origin sandbox iframe with `webContents.capturePage`. Capture
 lifetimes are serialized process-wide so one candidate cannot capture another's
 pixels. The host is never associated with a renderer session, composited into a
-user's Cake window, or otherwise shown in the application.
+user's Cake window, or otherwise shown in the application. The desktop window
+that forwards the request adds its current theme, so the picture has the same colors as
+the published widget.
 
 The frame reports readiness after its bounded font/layout-settle policy. The same
 side chat then receives the PNG and bounded diagnostics as its next user message. It

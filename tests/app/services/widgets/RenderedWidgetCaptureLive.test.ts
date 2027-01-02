@@ -116,6 +116,25 @@ describe("RenderedWidgetCaptureLive", () => {
     }).pipe(Effect.provide(RenderedWidgetCaptureLive)),
   );
 
+  it.effect.each(["light", "dark"] as const)(
+    "opens the widget in the %s theme, like a published one",
+    (colorScheme) =>
+      Effect.gen(function* () {
+        const theme = { colorScheme, tokens: { background: "oklch(20% 0 0)", "font-sans": '"A"' } };
+        const capture = yield* RenderedWidgetCapture;
+        const { signal } = new AbortController();
+        yield* capture.capture("session", widget, signal, undefined, undefined, theme);
+        const { window } = new JSDOM("<body></body>", { runScripts: "outside-only" });
+        window.eval(native.executeJavaScript.mock.calls[0]![0]);
+        const url = new URL(window.document.querySelector("iframe")!.src);
+        // The widget document reads its theme from here before its first paint.
+        const initial = new URLSearchParams(url.hash.slice(1)).get("cake-widget");
+        expect(JSON.parse(initial!)).toEqual({ theme });
+        expect(url.href.split("#")[0]).toBe(widget.url);
+        window.close();
+      }).pipe(Effect.provide(RenderedWidgetCaptureLive)),
+  );
+
   it.effect("answers a widget that saves only its changes while it is drawn", () =>
     Effect.gen(function* () {
       const capture = yield* RenderedWidgetCapture;
