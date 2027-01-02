@@ -43,6 +43,17 @@ export const registeredProjectChat = Effect.fn("CakeChats.registeredProjectChat"
   return project;
 });
 
+/** The name of a permanent chat wherever another chat or the user reads it. */
+export const permanentChatTitle = Effect.fn("CakeChats.permanentChatTitle")(function* (
+  sessionId: string,
+) {
+  if (sessionId === CAKE_CHAT_SESSION_ID) return "Cake Chat";
+  return yield* registeredProjectChat(sessionId).pipe(
+    Effect.map((project) => `${project.name} / Project Chat`),
+    Effect.orElseSucceed(() => "Project Chat"),
+  );
+});
+
 /** Resolve only registered projects. Neither renderer input nor memory chooses storage paths. */
 export const resolve = Effect.fn("CakeChats.resolveLocation")(function* (
   global: CakeChatLocation,

@@ -3513,9 +3513,14 @@ describe("automatic spawned-session reporting", () => {
               ),
             );
             const decoded = yield* Schema.decodeUnknownEffect(
-              Schema.Struct({ status: Schema.String, messageId: Schema.String }),
+              Schema.Struct({
+                status: Schema.String,
+                messageId: Schema.String,
+                targetTitle: Schema.String,
+              }),
             )(receipt);
             assert.equal(decoded.status, "accepted");
+            assert.match(decoded.targetTitle, /^.+ \/ Project Chat$/);
             yield* Deferred.await(f.received);
             assert.deepEqual(f.recipients, [owner]);
             const message = parseCrossSessionMessage(f.chatTranscripts.get(owner)?.[0] ?? "");

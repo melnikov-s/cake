@@ -1,8 +1,5 @@
 import { Effect, Option, Schema } from "effect";
-import {
-  CAKE_CHAT_SESSION_ID,
-  isCakeChatSessionId,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import type { AgentTriggerCondition } from "../../contracts/triggers/agent-triggers";
 import { TriggerCondition } from "../../contracts/triggers/trigger-data";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
@@ -11,9 +8,8 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import type { PlanUsages } from "../../services/integrations/PlanUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import type { PlanLimits } from "../../services/plan-limits/PlanLimits";
-import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { permanentChatTitle } from "../cake-chats/cakeChatLocations";
 import * as metadata from "../project-sessions/projectSessionMetadata";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import { findPlan, plans } from "./plans";
@@ -22,13 +18,7 @@ import { findPlan, plans } from "./plans";
 export type TriggerServices = IntegrationRegistry | PiModels | PlanLimits | PlanUsages;
 
 export const sessionTitle = Effect.fn("Triggers.sessionTitle")(function* (sessionId: string) {
-  if (sessionId === CAKE_CHAT_SESSION_ID) return "Cake Chat";
-  if (isCakeChatSessionId(sessionId)) {
-    const project = (yield* ApplicationState)
-      .snapshot()
-      .projects.find((item) => projectChatSessionId(item.path) === sessionId);
-    return project ? `${project.name} / Project Chat` : "Project Chat";
-  }
+  if (isCakeChatSessionId(sessionId)) return yield* permanentChatTitle(sessionId);
   return yield* metadata.lookup({ sessionId }).pipe(
     Effect.map((session) => session.title),
     Effect.orElseSucceed(() => "Session"),

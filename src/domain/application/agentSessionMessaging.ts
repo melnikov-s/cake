@@ -14,7 +14,7 @@ import {
   isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
-import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
+import { permanentChatTitle, registeredProjectChat } from "../cake-chats/cakeChatLocations";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import * as discussionReferences from "../discussion-sessions/discussionSessionReferences";
 import type { AgentControlCaller } from "./agentControl";
@@ -59,11 +59,14 @@ const passiveSessionTarget = Effect.fn("AgentControl.passiveSessionTarget")(func
   if (isProjectChatSessionId(sessionId))
     return {
       workingDirectory: (yield* registeredProjectChat(sessionId)).path,
-      title: "Project Chat",
+      title: yield* permanentChatTitle(sessionId),
     };
   if (isCakeChatSessionId(sessionId)) {
     const configuration = Option.getOrUndefined(yield* Effect.serviceOption(CakeChatConfiguration));
-    return { workingDirectory: configuration?.location.workingDirectory, title: "Cake Chat" };
+    return {
+      workingDirectory: configuration?.location.workingDirectory,
+      title: yield* permanentChatTitle(sessionId),
+    };
   }
   if (isCakeChatSideChatId(sessionId)) {
     const live = yield* (yield* CakeSessionRuntimes)
@@ -404,7 +407,7 @@ const sendMessage = Effect.fn("AgentSessionMessaging.sendMessage")(function* (
     (chatTarget
       ? {
           workingDirectory: chatTarget.workspacePath,
-          title: sideChat ? "Side chat" : "Project Chat",
+          title: sideChat ? "Side chat" : yield* permanentChatTitle(targetSessionId),
         }
       : yield* metadata.lookup({ sessionId: targetSessionId }));
   if (!chatTarget && args.delivery !== "fyi")

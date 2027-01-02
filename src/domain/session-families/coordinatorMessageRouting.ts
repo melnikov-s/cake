@@ -14,7 +14,7 @@ import {
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
+import { permanentChatTitle, registeredProjectChat } from "../cake-chats/cakeChatLocations";
 import type { SessionCompletionReport } from "../../contracts/project-sessions/session-reporting";
 import { toJsonValue } from "../../utils/to-json-value";
 import { crossSessionContextSnapshot } from "../../contracts/conversations/cross-session-message";
@@ -263,7 +263,7 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
           kind: "cake-chat",
           ...(targetId === CAKE_CHAT_SESSION_ID ? null : { sessionId: targetId }),
         },
-        targetTitle: targetId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat",
+        targetTitle: yield* permanentChatTitle(targetId),
         messageId,
         threadId: metadata.threadId,
         delivery: input.delivery ?? (snapshot.streaming ? "queue" : "prompt"),
@@ -289,7 +289,7 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
         kind: "cake-chat",
         ...(targetId === CAKE_CHAT_SESSION_ID ? null : { sessionId: targetId }),
       },
-      targetTitle: targetId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat",
+      targetTitle: yield* permanentChatTitle(targetId),
       status: delivery === "queue" ? "queued" : "accepted",
       delivery,
       turnId,

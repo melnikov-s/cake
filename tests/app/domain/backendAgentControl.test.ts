@@ -3904,6 +3904,46 @@ it.effect(
     }),
 );
 
+it.effect("a receipt names the permanent chat that the message went to", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const projectChat = projectChatSessionId("/project");
+    const fromProjectChat = yield* chatControl(f, projectChat);
+    const fromCakeChat = yield* batchRegistry(f);
+    for (const delivery of ["prompt", "fyi"]) {
+      expect(
+        yield* fromProjectChat("sessions.send", {
+          sessionId: CAKE_CHAT_SESSION_ID,
+          text: "Project result",
+          delivery,
+        }),
+      ).toMatchObject({
+        ok: true,
+        target: { sessionId: CAKE_CHAT_SESSION_ID },
+        targetTitle: "Cake Chat",
+      });
+      expect(
+        (yield* fromCakeChat("sessions.send", {
+          sessionId: projectChat,
+          text: "Investigate this",
+          delivery,
+        })).details,
+      ).toMatchObject({
+        result: {
+          ok: true,
+          target: { sessionId: projectChat },
+          targetTitle: "Project / Project Chat",
+        },
+      });
+    }
+    const received = [yield* Queue.take(f.prompts), yield* Queue.take(f.prompts)];
+    expect(received.map(({ sessionId }) => sessionId)).toEqual([CAKE_CHAT_SESSION_ID, projectChat]);
+    expect(
+      received.map(({ text }) => parseCrossSessionMessage(text)?.metadata.sender.title),
+    ).toEqual(["Project / Project Chat", "Cake Chat"]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("compact roster identities route follow-up inspections without global enumeration", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
