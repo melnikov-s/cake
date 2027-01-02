@@ -1,10 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it } from "vitest";
+import { installFakeClaude } from "../helpers/fakeClaude";
 import {
   bash,
   cakeCall,
   commit,
   eventually,
+  git,
   limit,
   ready,
   startProject,
@@ -168,6 +172,48 @@ it(
       "Extend beta",
     ]);
     expect(project.moves()).toHaveLength(2);
+  },
+  limit,
+);
+
+it(
+  "closes the agent that a usage limit stopped while a message waits for it, and keeps its edits",
+  async () => {
+    let fake!: ReturnType<typeof installFakeClaude>;
+    const claude = { integration: "cake.claude", thinkingLevel: "off" };
+    const project = await startProject(
+      { mergeQueueModel: { source: "model", model: claude } },
+      "BROKEN",
+      async ({ home, state }) => {
+        await mkdir(state, { recursive: true });
+        await writeFile(
+          join(state, "builtin-integrations.json"),
+          JSON.stringify({ version: 1, enabled: ["cake.claude"] }),
+        );
+        fake = installFakeClaude(home);
+        // Restored with the rest of the environment when the test finishes.
+        Object.assign(process.env, fake.env);
+      },
+    );
+    await project.configure();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(10);
+
+    // The result of its command arrives during its turn, so it has to wait for the next one.
+    const intents = join(project.cake.folders.state, "recovery-intents");
+    await eventually(() =>
+      expect(
+        readdirSync(intents).map((name) => readFileSync(join(intents, name), "utf8")),
+      ).toContainEqual(expect.stringContaining("Result of your command")),
+    );
+    fake.signal("limit", "now");
+
+    await eventually(async () => expect(await project.queue()).toContain("The agent failed"));
+    await project.resolvedAs("Repair the merge batch of 1 session");
+    const worktrees = git(project.main, "worktree", "list", "--porcelain");
+    const folder = /^worktree (.*merge-repair.*)$/m.exec(worktrees)?.[1];
+    expect(git(folder!, "status", "--porcelain")).toBe("?? repair.txt");
+    expect(project.tip()).toBe(project.base);
   },
   limit,
 );

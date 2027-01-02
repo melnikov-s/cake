@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, vi } from "vitest";
 import { openProjectChat, showSessions } from "./navigation";
-import { startCake } from "./start-cake";
+import { type CakeData, startCake } from "./start-cake";
 
 /**
  * A project with checked merge batches, on the whole app with real Git. Only the model is
@@ -78,7 +78,11 @@ function keepSilentRequests() {
   onTestFinished(() => void (client.dispatch = dispatch));
 }
 
-export async function startProject(settings: object = {}, baseText = "base") {
+export async function startProject(
+  settings: object = {},
+  baseText = "base",
+  prepare?: CakeData["files"],
+) {
   startClock();
   keepSilentRequests();
   // Outside Cake's folders, so that a crash does not undo it.
@@ -111,7 +115,9 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     state: ({ projects }) => ({
       projects: projects.map((project) => ({ ...project, autoMergeEnabled: true })),
     }),
-    files: async ({ project, piAgent }) => {
+    files: async (folders) => {
+      const { project, piAgent } = folders;
+      await prepare?.(folders);
       // The other models of the provider, for tests that choose one.
       const models = join(piAgent, "models.json");
       const { providers } = JSON.parse(readFileSync(models, "utf8"));

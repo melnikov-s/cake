@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   watch,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -1355,6 +1356,14 @@ let stopTask: (() => void) | undefined;
 /** A turn that Claude takes by itself. An interrupt aborts it. */
 let ownTurn: AbortController | undefined;
 
+/** Repairs a merge batch until the plan's limit ends the turn, with edits that it never commits. */
+async function repairBatch(current: Turn) {
+  writeFileSync(join(cwd, "repair.txt"), "not committed\n");
+  await cake("worktrees.runMergeCommand", { sessions: [], command: "echo compared" }, current);
+  await signal("limit");
+  refuseForPlan({});
+}
+
 /** A delegated worktree task: change a file, commit it, and tell Cake it is ready. */
 async function finishTask(current: Turn) {
   const { execFileSync } = await import("node:child_process");
@@ -1656,6 +1665,8 @@ async function run(message: Fields) {
         await tool("Bash", { command: "cat log.txt" }, "x".repeat(Number(characters)));
       await say(text("Read it."));
     } else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
+    else if (current.text.includes("Cake gave you a merge batch whose check failed"))
+      await repairBatch(current);
     else if (current.text.includes("The user opened "))
       await say(text("Both dates work. Which one do you want?"));
     else if (called) {

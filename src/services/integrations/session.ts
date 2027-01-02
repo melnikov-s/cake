@@ -263,6 +263,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   /** What it was last told about open artifacts. Not saved, so a reopened session hears it again. */
   let toldViews = stored?.messageCount || stored?.fork ? unknownArtifactViews : toldNoArtifactViews;
   let queuedIds: readonly string[] = [];
+  let queuePaused = false;
   /** Saved with the mode, so that reopening doesn't take an old compaction for a new one. */
   let lastCompaction = stored?.lastCompaction;
   const noteCompaction = (part: { readonly kind: string; readonly id: string } | undefined) => {
@@ -964,6 +965,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const projectLive = async (value: IntegrationSnapshot) => {
     const queued = await queue?.list();
     queuedIds = (queued ?? []).map((item) => item.turnId);
+    queuePaused = value.queuePaused === true;
     queuedLanes = (queued ?? []).map((item) => item.delivery).join(" ");
     runningTurns.queue(queuedIds);
     noteWork();
@@ -1004,6 +1006,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const answering = () => active().some((id) => !queuedIds.includes(id));
   /** Nothing runs any more, and by the integration's word nothing follows. */
   const quiet = () => !status.streaming && !backgroundWork && !backgroundCommand && !answering();
+  /** All that is left are messages that wait until somebody resumes the queue. */
+  const onlyHolds = () => queuePaused && active().length > 0 && quiet();
   /** Settles what was held, with what the agent said last. `last` is a turn that ends with it. */
   const settleHeld = Effect.fn("Integrations.settleHeld")(function* (last?: Settled) {
     if (!held.size) return;
@@ -2252,6 +2256,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     /** What the integration last reported, if it did. */
     contextMetadata: () => contextMetadata,
     active,
+    onlyHolds,
     work,
     adopt,
     /** A turn that the agent takes by itself continues those that wait for it, the latest first. */

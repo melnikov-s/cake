@@ -594,6 +594,7 @@ export const IntegrationSessionsLive = Layer.effect(
                 ? null
                 : { ownerSessionId: options.ownerSessionId }),
               ...session.work(),
+              ...(session.onlyHolds() ? { onlyHolds: true } : null),
             })),
           ]),
         ),
@@ -608,7 +609,7 @@ export const IntegrationSessionsLive = Layer.effect(
                 new Set([
                   ...dirs,
                   ...[...live.values()]
-                    .filter((row) => row.session.active().length > 0)
+                    .filter(({ session }) => session.active().length > 0 && !session.onlyHolds())
                     .map((row) => row.key.options.runtime.cwd),
                 ]),
               ),

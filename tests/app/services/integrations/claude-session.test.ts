@@ -27,6 +27,7 @@ import { ProjectSessionConfiguration } from "../../../../src/services/project-se
 import { RuntimeRecoveryStorage } from "../../../../src/services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
+import { workIn } from "../../../../src/domain/worktrees/workingDirectoryWork";
 import { sessionContextCost } from "../../../../src/utils/session-context-cost";
 import type { FakeClaudeState } from "../../../fixtures/fake-claude";
 import { pixel } from "../../../fixtures/interactive-integration";
@@ -755,6 +756,41 @@ it.live("tells which turn the plan's limit ended, and not one that failed for an
         expect((yield* session.ask("Lose the sign-in")).outcome).toBe("failed");
         expect(refused()).toEqual([next, again]);
         expect(limits.sessionRefusal(sessionId)).toEqual(before);
+      }),
+    );
+  }),
+);
+
+it.live("has no turn while a message only waits after the plan's limit, also after a restart", () =>
+  Effect.gen(function* () {
+    const { root, cake, fake } = yield* setup();
+    const work = workIn(root);
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.send("Keep working");
+        yield* runningTool(session);
+        fake.set({ planLimit: {} });
+        yield* session.handle.followUp("Refused");
+        yield* session.handle.followUp("Waiting");
+        expect(yield* work).toBe("turn");
+        yield* session.handle.steer("Use the other file");
+        yield* until(work, (now) => now === "held");
+        expect(yield* queued(session)).toEqual(["Waiting"]);
+      }),
+    );
+    fake.set({});
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.replay;
+        yield* until(work, (now) => now === "held");
+        expect(yield* queued(session)).toEqual(["Waiting"]);
+        yield* session.handle.setQueuePaused(false);
+        yield* until(work, (now) => now === undefined);
+        expect(text((yield* session.handle.snapshot()).parts)).toContain(
+          "assistant: Echo: Waiting",
+        );
       }),
     );
   }),

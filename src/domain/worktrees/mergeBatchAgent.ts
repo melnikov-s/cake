@@ -56,7 +56,8 @@ const resolveSession = Effect.fn("MergeBatchAgent.resolveSession")(function* (
 /**
  * Resolves the agents that have nothing to decide any more: of batches that are over, however they
  * ended, and those that a new one replaced. It goes by the history, so it also finds a batch that
- * an earlier run of Cake began and none goes on with. A last turn may end.
+ * an earlier run of Cake began and none goes on with. A last turn may end. Messages that only wait
+ * in a paused queue, such as the result of a command, have no such turn: resolving keeps them.
  */
 export const closeEndedAgents = Effect.fn("MergeBatchAgent.closeEndedAgents")(function* () {
   const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);

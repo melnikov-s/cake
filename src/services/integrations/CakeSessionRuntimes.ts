@@ -495,6 +495,8 @@ export interface LiveSession {
   readonly ownerSessionId?: string;
   /** Running, or about to run an accepted message. Paused and queued messages are not work. */
   readonly working: boolean;
+  /** Nothing runs or follows by itself, but messages wait in its paused queue. */
+  readonly onlyHolds?: boolean;
   /** Its agent left a command running, such as a test run or a server. That alone is not `working`. */
   readonly backgroundCommand?: boolean;
   /** To-dos whose discussion is queued or running, or that this chat's reply is creating. */
@@ -599,7 +601,8 @@ export class CakeSessionRuntimes extends Context.Service<
     readonly liveSessions: () => Effect.Effect<ReadonlyArray<LiveSession>>;
     /** Emits once subscribed, then whenever `liveSessions` may differ. Bursts are merged. */
     readonly liveSessionChanges: () => Stream.Stream<void>;
-    /** Live activity only; does not read history/recovery or acquire runtimes. */
+    /** Live activity only, without sessions that are `onlyHolds`; does not read history/recovery
+     * or acquire runtimes. */
     readonly activeWorkingDirectories: () => Effect.Effect<ReadonlyArray<string>>;
     /** Last transcript write of an already-acquired runtime: one stat, never a transcript parse. */
     readonly currentModifiedAt: (
