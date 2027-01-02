@@ -66,7 +66,8 @@ job ends up under the bar.
 `activity-pill` shows the pill above the message box with the next to-do, queued messages, voice mode, a
 draft and nothing at all: each of its states also has `-open`, `-touch` and `-touch-open`. It fails if the
 distances around the message box are wrong, if the pill covers the end of the chat, or if a new count moves
-anything. It renders the real app over made-up backend updates.
+anything. It renders the real app over made-up backend updates. `many-open` has more rows than fit, and
+`many-changes-open` also checks that they stay in place while sessions start and finish.
 
 `chat-item-errors` shows a Project Chat with two items that could not be shown, one with its details open. It
 renders the real chat the same way, because Cake's own projections never produce such items.

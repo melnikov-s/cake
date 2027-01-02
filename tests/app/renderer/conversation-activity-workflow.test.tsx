@@ -306,8 +306,7 @@ it("counts sessions, subagents and background jobs on the pill, and lists them",
   await view.user.click(pill);
   const list = screen.getByRole("region", { name: "Background activity" });
   expect(within(list).getAllByRole("button", { name: /^Open session:/ })).toHaveLength(2);
-  // Three rows, then the rest behind one button.
-  await view.user.click(within(list).getByRole("button", { name: "Show 2 more" }));
+  expect(within(list).queryByRole("button", { name: /more$/ })).toBeNull();
   expect(within(list).getAllByRole("button", { name: /^Inspect subagent:/ })).toHaveLength(3);
 
   view.publishWorkers([]);
@@ -315,6 +314,83 @@ it("counts sessions, subagents and background jobs on the pill, and lists them",
   expect(withTooltip("Delegated Session", pill)).toHaveLength(1);
   view.publishSessions([]);
   expect(document.querySelector('[data-slot="activity-pill"]')).toBeNull();
+});
+
+const many = (count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    child({
+      sessionId: `child-${index}`,
+      title: `Child ${index}`,
+      createdAt: `2026-01-01T00:00:${59 - index}.000Z`,
+    }),
+  );
+const rowNames = () =>
+  within(screen.getByRole("region", { name: "Working now" }))
+    .getAllByRole("button", { name: /^Open session:/ })
+    .map((row) => row.textContent);
+
+it("lists every working session and keeps their order while sessions start, work and finish", async () => {
+  const sessions = many(12);
+  using view = renderActivity("project", sessions);
+  await view.user.click(screen.getByRole("button", { name: "12 working" }));
+  const names = sessions.map(({ title }) => title);
+  expect(rowNames()).toEqual(names);
+  expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+
+  const started = child({
+    sessionId: "started",
+    title: "Just started",
+    createdAt: "2026-01-01T00:01:00.000Z",
+  });
+  view.publishSessions([
+    started,
+    ...sessions.map((session, index) =>
+      index === 7
+        ? { ...session, modifiedAt: "2026-01-02T00:00:00.000Z" }
+        : { ...session, running: index !== 2 },
+    ),
+  ]);
+  expect(rowNames()).toEqual(["Just started", ...names.filter((name) => name !== "Child 2")]);
+});
+
+it("reaches every working session with the arrows, also when the focused one finishes", async () => {
+  const sessions = many(6);
+  using view = renderActivity("project", sessions);
+  await view.user.click(screen.getByRole("button", { name: "6 working" }));
+  const focused = () => document.activeElement?.textContent;
+  // The list is before its button.
+  await view.user.tab({ shift: true });
+  const up = [focused()];
+  for (let step = 0; step < 6; step++) {
+    await view.user.keyboard("{ArrowUp}");
+    up.push(focused());
+  }
+  expect(up).toEqual([5, 4, 3, 2, 1, 0, 0].map((index) => `Child ${index}`));
+  await view.user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(focused()).toBe("Child 2");
+
+  const finish = (...finished: number[]) =>
+    view.publishSessions(
+      sessions.map((session, index) => ({ ...session, running: !finished.includes(index) })),
+    );
+  finish(0);
+  expect(focused()).toBe("Child 2");
+  finish(0, 2);
+  expect(focused()).toBe("Child 3");
+  finish(0, 2, 5);
+  await view.user.keyboard("{ArrowDown}");
+  expect(focused()).toBe("Child 4");
+  finish(0, 2, 4, 5);
+  expect(focused()).toBe("Child 3");
+  await view.user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
+
+  // Elsewhere, the focus stays where the user put it.
+  await view.user.click(screen.getByRole("button", { name: "2 working" }));
+  const input = screen.getByRole("combobox");
+  act(() => input.focus());
+  finish(0, 1, 2, 4, 5);
+  expect(document.activeElement).toBe(input);
 });
 
 it.each(["project", "cake-chat"] as const)(

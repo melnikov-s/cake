@@ -14,6 +14,9 @@ const places = [
   "both-waiting",
   "both-draft",
   "none-idle",
+  "many",
+  "many-waiting",
+  "many-changes",
 ];
 
 /** What the reader looks at, to compare before and after a change of the pill. */
@@ -91,6 +94,56 @@ const gaps = (page: Page) =>
     };
   });
 
+/** A list that scrolls shows half of its last row, and holds its rows while others come and go. */
+async function checkScrolling(page: Page) {
+  const list = page.locator('[data-slot="working-rows"]');
+  const rows = list.getByRole("button");
+  const top = (name: string) =>
+    rows.filter({ hasText: name }).evaluate((row) => Math.round(row.getBoundingClientRect().top));
+  const publish = (change: { finish?: string[]; start?: string }) =>
+    page.evaluate(
+      (change) => Reflect.get(globalThis, "activityPill").publishSessions(change),
+      change,
+    );
+  const { shown, scrolls } = await list.evaluate((element) => ({
+    shown: element.clientHeight / element.firstElementChild!.getBoundingClientRect().height,
+    scrolls: element.scrollHeight > element.clientHeight,
+  }));
+  console.log(`rows shown ${shown}`);
+  expect(scrolls).toBe(true);
+  expect(shown % 1).toBeCloseTo(0.5, 1);
+  await list.evaluate((element) => element.scrollTo({ top: element.scrollHeight / 2 }));
+  const reading = await rows.evaluateAll((buttons) => {
+    const box = buttons[0]!.parentElement!.getBoundingClientRect();
+    return buttons.find((button) => button.getBoundingClientRect().top >= box.top)!.textContent!;
+  });
+  const before = await top(reading);
+  await publish({ start: "Started while you read" });
+  await expect(rows.first()).toContainText("Started while you read");
+  expect(await top(reading)).toBe(before);
+  await publish({ finish: ["Show the plan usage by project", "Load the order history in pages"] });
+  await expect(rows.filter({ hasText: "Load the order history" })).toHaveCount(0);
+  expect(await top(reading)).toBe(before);
+
+  // The arrows go through every row, and bring each one into view.
+  const focused = page.locator(":focus");
+  const names = await rows.allTextContents();
+  await rows.first().focus();
+  for (const name of names) {
+    await expect(focused).toHaveText(name);
+    await expect(focused).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("ArrowDown");
+  }
+  for (const name of names.toReversed()) {
+    await expect(focused).toHaveText(name);
+    await page.keyboard.press("ArrowUp");
+  }
+  await rows.filter({ hasText: names[5]! }).focus();
+  await publish({ finish: [names[5]!] });
+  await expect(focused).toHaveText(names[6]!);
+  await list.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+}
+
 /** The pill above the message box. Made-up updates hold every combination still. */
 export function createActivityPillScenario(base: VisualCaptureScenario): VisualCaptureScenario {
   let url = "";
@@ -157,6 +210,7 @@ export function createActivityPillScenario(base: VisualCaptureScenario): VisualC
             ratio: 1,
           });
           expect(await layout(view)).toEqual(closed);
+          if (state.includes("changes")) await checkScrolling(view);
         }
       } catch (error) {
         await view.screenshot({ path: ".visual-captures/activity-pill-failed.png" });

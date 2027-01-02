@@ -105,7 +105,8 @@ or tap outside an open list closes it and still does its normal thing, without m
 focus. Popovers, menus and dialogs opened from the list count as part of it. Scrolling,
 typing, new items and window blur keep it open. Enter and Space toggle it, and Escape in the
 list or on its button closes it and returns focus to the button, never intercepting composer
-Escape. New or changed items never open or close a list or move focus; only the user does.
+Escape. New or changed items never open or close a list or move focus; only the user does. The one
+exception is a focused row of Working now that finishes: the next row takes the focus.
 
 [`ConversationActivity`](../../src/renderer/components/conversation-activity.tsx) is the one place
 for what goes on in a chat without the user. Its pill floats above the message box and the bar with
@@ -117,7 +118,9 @@ takes no height, so it never moves the message box or the transcript. It is cent
 actions under the last message; in a narrow pane it is at the right, clear of the running turn's status.
 [`activitySummary`](../../src/renderer/lib/activity-summary.ts) has the counts, and the accessible name
 says all of it. The list has up to three parts: Working now, Messages from other sessions and
-Scheduled messages. The first shows three rows and "Show N more", so that the others stay in view.
+Scheduled messages. The first lists everything that works and scrolls on its own beyond about nine rows,
+or fewer in a low window, so that the others stay in view. Its height ends in the middle of a row, which
+shows that more follow. Rows keep their order, and the arrow keys move between them.
 Nothing to list means no pill. A chat without a message box has the same list in a popover of its
 header. Working now has only running sessions and subagents, and the session's background jobs; a row
 opens its chat, or scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx)

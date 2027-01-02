@@ -7,6 +7,7 @@ import {
 } from "../lib/cake-chat-launches";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionMetadataStore } from "./SessionMetadataStore";
+import { compareSessionSummariesByCreation } from "../../utils/session-summary-order";
 import { ToastContext } from "./context/ToastContext";
 
 /** Joins delegated Project Session activity without observing or copying their transcripts. */
@@ -55,6 +56,8 @@ export class ConversationActivityStore extends Store<{
       this.loading.delete(sessionId);
     }
   }
+
+  /** Ordered by creation, not activity, so that no session moves in an open list. */
   sessionsFor(sessionId: string): LaunchedSession[] {
     const activity = (id: string) => this.props.metadata().sessionWorkActivity(id);
     if (isCakeChatSessionId(sessionId))
@@ -66,6 +69,7 @@ export class ConversationActivityStore extends Store<{
           session.familyParentSessionId === sessionId &&
           !session.resolved,
       )
+      .sort(compareSessionSummariesByCreation)
       .map((session) => ({
         sessionId: session.sessionId,
         title: session.title,

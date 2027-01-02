@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observer, useOptionalStore, useStore } from "r-state-tree/react";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { RootStore } from "../stores/RootStore";
@@ -38,51 +38,77 @@ interface WorkingItem {
   onSelect(): void;
 }
 
-/** So many rows leave the messages and schedules below them in view. */
-const SHOWN_WORKING = 3;
-
 const JobTime = ({ job }: { job: BackgroundJob }) => backgroundJobTime(job, useNow());
 
-function WorkingRows({ items, close }: { items: readonly WorkingItem[]; close(): void }) {
-  const [all, setAll] = useState(false);
-  // Never a button for a single row, which would take the same space.
-  const hidden = all || items.length <= SHOWN_WORKING + 1 ? 0 : items.length - SHOWN_WORKING;
+function WorkingRow({ item, close }: { item: WorkingItem; close(): void }) {
   return (
-    <>
-      {items.slice(0, items.length - hidden).map((item) => (
-        <Button
-          key={item.id}
-          variant="ghost"
-          iconSize="inline"
-          className="h-auto min-h-7 w-full min-w-0 justify-start gap-2 rounded-[7px] px-2 py-1 text-left text-xs font-normal touch:min-h-11"
-          aria-label={item.accessibleLabel}
-          aria-description={`${item.iconLabel}, ${item.description}`}
-          data-tooltip={`${item.iconLabel}: ${item.fullText ?? item.title} — ${item.description}`}
-          onClick={() => {
-            close();
-            item.onSelect();
-          }}
-        >
-          <StatusDot status={item.waiting ? "pending" : "running"} />
-          <span role="img" aria-label={item.iconLabel} className="flex shrink-0">
-            {item.icon}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-foreground">{textPreview(item.title)}</span>
-          {item.detail && (
-            <span className="max-w-[40%] shrink-0 truncate tabular-nums">{item.detail}</span>
-          )}
-        </Button>
-      ))}
-      {hidden > 0 && (
-        <Button
-          variant="ghost"
-          className="h-7 px-2 text-xs font-normal touch:min-h-11"
-          onClick={() => setAll(true)}
-        >
-          Show {hidden} more
-        </Button>
+    <Button
+      variant="ghost"
+      iconSize="inline"
+      className="h-auto min-h-7 w-full min-w-0 justify-start gap-2 rounded-[7px] px-2 py-1 text-left text-xs font-normal touch:min-h-11"
+      aria-label={item.accessibleLabel}
+      aria-description={`${item.iconLabel}, ${item.description}`}
+      data-tooltip={`${item.iconLabel}: ${item.fullText ?? item.title} — ${item.description}`}
+      onClick={() => {
+        close();
+        item.onSelect();
+      }}
+    >
+      <StatusDot status={item.waiting ? "pending" : "running"} />
+      <span role="img" aria-label={item.iconLabel} className="flex shrink-0">
+        {item.icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-foreground">{textPreview(item.title)}</span>
+      {item.detail && (
+        <span className="max-w-[40%] shrink-0 truncate tabular-nums">{item.detail}</span>
       )}
-    </>
+    </Button>
+  );
+}
+
+/**
+ * All rows, in a scroll area of their own, so that the heading above and the messages and schedules
+ * below stay in view. Its greatest height always ends in the middle of a row, which shows that more
+ * follow. The browser's scroll anchoring holds the rows in place while others come and go.
+ */
+function WorkingRows({ items, close }: { items: readonly WorkingItem[]; close(): void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const focused = useRef<{ row: HTMLElement; index: number }>(undefined);
+  const indexOf = (row: HTMLElement) => [...list.current!.children].indexOf(row);
+  // Without this, a row that finishes takes the focus along, and the keys of the list stop working.
+  useLayoutEffect(() => {
+    if (!focused.current) return;
+    const { row, index } = focused.current;
+    if (row.isConnected) focused.current.index = indexOf(row);
+    else {
+      const rows = list.current!.querySelectorAll("button");
+      rows[Math.min(index, rows.length - 1)]?.focus();
+    }
+  }, [items]);
+  return (
+    <div
+      ref={list}
+      data-slot="working-rows"
+      className="flex max-h-[calc(max(round(down,min(18rem,45dvh-4rem),var(--row)),2*var(--row))-var(--row)/2)] flex-col overflow-y-auto [--row:1.75rem] *:shrink-0 touch:[--row:2.75rem]"
+      onFocus={({ target }) => {
+        focused.current = { row: target, index: indexOf(target) };
+      }}
+      onBlur={() => {
+        focused.current = undefined;
+      }}
+      // Tab leaves for the message box everywhere in the app.
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+        if (!step || !focused.current) return;
+        event.preventDefault();
+        event.currentTarget.querySelectorAll("button")[focused.current.index + step]?.focus();
+      }}
+    >
+      {items.map((item) => (
+        <WorkingRow key={item.id} item={item} close={close} />
+      ))}
+    </div>
   );
 }
 

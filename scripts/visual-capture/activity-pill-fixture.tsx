@@ -7,6 +7,7 @@ import { ConnectionStore } from "../../src/renderer/stores/ConnectionStore";
 import { DETECTOR_FRAME_SAMPLES } from "../../src/contracts/speech/voice-mode-data";
 import { RendererRoot } from "../../src/renderer/components/renderer-root";
 import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
+import { applySessionCatalogGroupUpdate } from "../../src/renderer/reducers/CatalogReducer";
 import { applyConversationUpdate } from "../../src/renderer/reducers/ConversationReducer";
 import { applyScheduledMessageUpdate } from "../../src/renderer/reducers/ScheduledMessageReducer";
 import { projectRecord, sessionSummary } from "../../tests/app/renderer/fixtures/catalog-fixtures";
@@ -24,7 +25,26 @@ const path = "/project";
 const chatId = `project-chat:${"a".repeat(64)}`;
 const titles = shows("idle")
   ? []
-  : ["Move the cache next to the client", "Show the plan usage by project"];
+  : [
+      "Move the cache next to the client",
+      "Show the plan usage by project",
+      ...(shows("many")
+        ? [
+            "Keep the draft when a session closes",
+            "Load the order history in pages",
+            "Explain a failed merge in one sentence",
+            "Open links from a report beside the chat",
+            "Measure the checkout on a slow network",
+            "Name the device that is signed in",
+            "Show the last check of each branch",
+            "Sort the projects by their last message",
+            "Warn before a large file is attached",
+            "Remember the width of the side panel",
+            "Read the release notes in the app",
+            "Find sessions by the files they changed",
+          ]
+        : []),
+    ];
 const tasks = shows("idle") || shows("sessions") ? [] : ["Find every caller of the price lookup"];
 
 /** Voice mode hears the same words for as long as the picture takes. */
@@ -101,7 +121,7 @@ const { root, models } = createRendererStoreFixture({
   ],
   sessions: titles.map((title, index) =>
     sessionSummary({
-      sessionId: `10000000-0000-4000-8000-00000000000${index}`,
+      sessionId: `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
       title,
       projectPath: path,
       purpose: "delegated",
@@ -210,7 +230,32 @@ if (shows("waiting"))
       },
     ],
   });
-Object.assign(globalThis, { activityPill: { publishWorkers } });
+/** Sessions start above the others and finish anywhere. */
+const publishSessions = ({ finish = [], start }: { finish?: string[]; start?: string }) => {
+  for (const session of models.sessionCatalog.sessions)
+    if (finish.includes(session.title)) session.running = false;
+  if (start)
+    applySessionCatalogGroupUpdate(
+      models.sessionCatalog,
+      { projectPath: path, resolved: false },
+      {
+        _tag: "Event",
+        revision: 1,
+        event: {
+          _tag: "Upserted",
+          session: sessionSummary({
+            sessionId: `new-${start}`,
+            title: start,
+            projectPath: path,
+            purpose: "delegated",
+            cakeChatLaunch: { requesterSessionId: chatId, launchedAt: new Date().toISOString() },
+            running: true,
+          }),
+        },
+      },
+    );
+};
+Object.assign(globalThis, { activityPill: { publishWorkers, publishSessions } });
 root.navigationStore.selectCakeChat(chatId);
 root.cakeChatCollectionStore.layoutFor(chatId).showSession(chatId);
 root.workspaceNavigatorStore.close();
