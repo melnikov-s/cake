@@ -44,8 +44,8 @@ private final class Recognition {
   private var newSamples = 0
   private var decodeDue = false
   private var utteranceId: String?
-  /// The last utterances that another one may go on from: the newest one, and the one before it in
-  /// case the newest was only a noise.
+  /// The last utterances that another one may go on from: the newest one, and the one that it went
+  /// on from itself, in case the newest was only a noise.
   private var resumable: [(id: String, transcript: RollingTranscript)] = []
   private var opus: OpusDecoder?
   /// The open microphone of a page, and the one before it, whose last sound can still arrive.
@@ -412,7 +412,7 @@ private final class Recognition {
     }
     if request.final {
       if request.resumable == true {
-        resumable = resumable.suffix(1) + [(request.utteranceId, transcript)]
+        resumable = resumable.filter { $0.id == request.continues } + [(request.utteranceId, transcript)]
       } else {
         // Explicit finalization releases capture-local audio, including the retained overlap.
         resumable = []

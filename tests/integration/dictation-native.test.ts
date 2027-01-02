@@ -809,8 +809,10 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       const before = await say("first", first);
       expect(before.text).toMatch(/move the table to/i);
       expect(before.earlier).toBeUndefined();
-      const noise = await say("noise", quiet(16_000), "first");
-      expect(noise).toMatchObject({ text: "", earlier: before.text });
+      for (const id of ["noise", "another-noise"]) {
+        const noise = await say(id, quiet(16_000), "first");
+        expect(noise).toMatchObject({ text: "", earlier: before.text });
+      }
       const after = await say("second", second, "first");
       // One sentence again: without the full stop that the pause had made.
       expect(after.earlier).toMatch(/move the table to$/i);

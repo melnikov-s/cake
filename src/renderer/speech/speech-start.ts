@@ -35,6 +35,9 @@ export class SpeechStart<Sound extends { readonly length: number }> {
   get begun() {
     return this.speech.samples > 0;
   }
+  get oldest(): Sound | undefined {
+    return this.kept[0];
+  }
   /** The beginning of the utterance, once there is enough speech for one. */
   add(sound: Sound, speech: boolean): Beginning<Sound> | undefined {
     const { prerollMs, minimumSpeechMs } = this.settings();

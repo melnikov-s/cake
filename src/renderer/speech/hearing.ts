@@ -46,13 +46,13 @@ export interface OpenHearing extends MicrophoneCapture {
   /** The `Hearing.voices` that it listens to. */
   readonly voices?: string;
 }
-interface HearingRequest extends Pick<
+export interface HearingRequest extends Pick<
   Required<DictationAudio>,
   "utteranceId" | "final" | "settings" | "discardFilters"
 > {
   /** Decode all the sound so far before asking the end-of-speech model. */
   readonly flush?: boolean;
-  /** See `DictationAudio`. Only dictation goes on from an earlier utterance. */
+  /** See `DictationAudio`. Voice mode answers each utterance, so it never goes on from an earlier one. */
   readonly continues?: string;
   readonly resumable?: boolean;
   /** What is new since the last request for this utterance. */

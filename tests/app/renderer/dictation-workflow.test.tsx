@@ -2015,6 +2015,29 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(48_000));
     expect(f.prompt).not.toHaveBeenCalled();
   });
+  it("keeps what was said before the recognizer began anew", async () => {
+    const said = [
+      { text: "One." },
+      // It no longer has the first utterance, so this is where it begins.
+      { text: "Two." },
+      { text: "three.", earlier: "Two" },
+    ];
+    const utterances: string[] = [];
+    const transcribe = vi.fn<SaysWords>(async ({ utteranceId }) => {
+      if (!utterances.includes(utteranceId)) utterances.push(utteranceId);
+      return said[utterances.indexOf(utteranceId)]!;
+    });
+    using f = renderDictation({ client: { dictation: { transcribe } } });
+    await f.user.click(mode());
+    await f.user.click(message());
+    for (const text of ["One.", "One. Two.", "One. Two three."]) {
+      await f.audio.push(new Float32Array(16_384).fill(0.1));
+      await waitFor(() => expect(message().value).toBe(text));
+      for (let i = 0; i < 8; i++) await f.audio.push(new Float32Array(4096));
+      await waitFor(() => expect(transcribe.mock.calls.at(-1)![0].final).toBe(true));
+    }
+    expect(message().value).toBe("One. Two three.");
+  });
   it("revises recognition across a thinking pause and drains final words before Enter without utility work", async () => {
     const before = "Is this a question that I should?";
     const final = deferred<string>();
