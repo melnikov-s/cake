@@ -41,6 +41,7 @@ import { AnnotationItemPopover } from "./annotation-item-popover";
 import type { ArtifactRecord } from "../../contracts/artifacts/artifact-contract";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import type { UiPart } from "../../contracts/conversations/session-contract";
+import type { LinkedFileOrigin } from "./inline-artifact-context";
 import type { ChatStore } from "../stores/ChatStore";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import type { InterviewStore } from "../stores/InterviewStore";
@@ -536,7 +537,7 @@ export interface ChatTranscriptBehavior {
   /** Opens an existing user-created side chat through its parent conversation owner. */
   openSideChatThread?(threadId: string, sourceEntryId?: string): void;
   /** Opens a structured workspace source location in Cake's embedded VS Code IDE. */
-  openSourceLocation?(location: SourceLocation): void;
+  openSourceLocation?(location: SourceLocation, from?: LinkedFileOrigin): void;
   waitingForUser?: boolean;
   inlineWidgets?: InlineWidgetStore;
   inlineArtifactPreviews?: InlineArtifactPreviewStore;
@@ -558,6 +559,8 @@ export interface CanonicalTranscriptBehavior extends ChatTranscriptBehavior {
   store: ChatStore;
   openSideChat?(target: SideChatTarget): void;
   hideTodoAssociations?: boolean;
+  /** The messages on screen, if the view shows a selection of the chat. */
+  shownParts?: readonly UiPart[];
 }
 
 export const AssistantTextMessage = observer(function AssistantTextMessage({

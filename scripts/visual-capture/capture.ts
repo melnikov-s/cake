@@ -24,6 +24,7 @@ import { browserVoiceElsewhereScenario, seedVoiceElsewhere } from "./voice-elsew
 import { drawingWidgetScenario, seedDrawingWidget } from "./drawing-widget.ts";
 import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserOpenedTodosScenario } from "./opened-todos.ts";
+import { browserFileNavigationScenario } from "./file-navigation.ts";
 import { browserSettingsHelperScenario } from "./settings-helper.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
@@ -45,6 +46,7 @@ const sharedScenario = (name: string) =>
     browserIncomingMessagesScenario,
     browserBackgroundWorkScenario,
     browserOpenedTodosScenario,
+    browserFileNavigationScenario,
     browserSettingsHelperScenario,
     browserTodoRecommendationScenario,
     browserModelPickerSettingsScenario,

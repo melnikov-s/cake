@@ -1,9 +1,13 @@
 import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import { Button } from "@/components/ui/button";
-import type { SessionPresentationStore, UnshownFile } from "../stores/SessionPresentationStore";
+import type {
+  PreparedFile,
+  SessionPresentationStore,
+  UnshownFile,
+} from "../stores/SessionPresentationStore";
 import { FileCard, formatBytes } from "./file-card";
-import { FullscreenSurface } from "./fullscreen-surface";
+import { FullscreenSurface, type FullscreenNavigation } from "./fullscreen-surface";
 import { MediaPlayer } from "./media-player";
 
 /** What this device can do with a file that Cake can't show on it. */
@@ -45,21 +49,24 @@ const LinkedFileCard = observer(function LinkedFileCard({
 export function LinkedFileView({
   store,
   preview,
+  navigation,
+  onClose,
 }: {
   store: SessionPresentationStore;
-  preview: Extract<
-    NonNullable<SessionPresentationStore["filePreview"]>,
-    { viewer: "media" | "external" }
-  >;
+  preview: Extract<PreparedFile, { viewer: "media" | "external" }>;
+  navigation?: FullscreenNavigation;
+  onClose(): void;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failedToken, setFailedToken] = useState<string>();
+  const failed = failedToken === preview.token;
   const media = preview.viewer === "media";
   return (
     <FullscreenSurface
       eyebrow={media ? (preview.mediaType === "audio" ? "Audio" : "Video") : "File"}
       mode="canvas"
       title={preview.path}
-      onClose={() => store.closeFilePreview()}
+      navigation={navigation}
+      onClose={onClose}
     >
       <div className="flex h-full w-full items-center justify-center bg-muted/35 p-8 phone:p-4">
         {media && !failed ? (
@@ -71,10 +78,11 @@ export function LinkedFileView({
             }
           >
             <MediaPlayer
+              key={preview.token}
               mediaType={preview.mediaType}
               src={store.linkedFileAddress(preview.token)}
               title={preview.path}
-              onError={() => setFailed(true)}
+              onError={() => setFailedToken(preview.token)}
             />
           </div>
         ) : (

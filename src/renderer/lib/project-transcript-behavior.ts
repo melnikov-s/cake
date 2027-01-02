@@ -1,5 +1,4 @@
 import { editorLocationFromPath } from "../../contracts/editor/editor-location";
-import type { SourceLocation } from "../../contracts/editor/source-location";
 import type { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import type { ChatTranscriptBehavior } from "../components/chat-transcript";
@@ -40,8 +39,8 @@ export function projectTranscriptBehaviorFor(
           },
     openSourceLocation: resolved
       ? undefined
-      : (location: SourceLocation) => {
-          void store.presentationStore.openFile(editorLocationFromPath(location));
+      : (location, from) => {
+          void store.presentationStore.openFile(editorLocationFromPath(location), from);
         },
     editorAvailable: store.presentationStore.editorAvailable,
     onOpenReviewRun: resolved

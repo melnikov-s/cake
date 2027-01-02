@@ -8,6 +8,7 @@ import {
 } from "../../contracts/artifacts/artifact-lineage";
 import type { InlineArtifactPreviewStore } from "../stores/InlineArtifactPreviewStore";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
+import { artifactKey } from "../lib/conversation-files";
 import { ArtifactHost } from "./artifact-host";
 import { ArtifactDisclosure } from "./ui/artifact-disclosure";
 import { Button } from "./ui/button";
@@ -68,6 +69,7 @@ export const InlineArtifactPreview = observer(function InlineArtifactPreview({
             openedFrom={stateSessionId ?? null}
             inlineWidgets={inlineWidgets}
             presentation="inline"
+            file={artifactKey(surfaceId ? reference : undefined)}
             onOpenInWidgets={() => store.toggle(key)}
           />
         ) : (

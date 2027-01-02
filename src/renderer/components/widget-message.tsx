@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, type ComponentProps } fr
 import { observer } from "r-state-tree/react";
 import { defaultRemarkPlugins, Streamdown, type Components, type ExtraProps } from "streamdown";
 import type { WidgetMessage } from "../../contracts/widgets/widget-message";
+import { pictureKey } from "../lib/conversation-files";
 import {
   footnotePathPrefix,
   picturePathPrefix,
@@ -64,6 +65,7 @@ const WidgetMessagePicture = observer(function WidgetMessagePicture({
         src={image.src}
         alt={alt}
         presentation={thumbnail ? "attachment" : "image"}
+        file={id && pictureKey(id)}
         imageClassName={thumbnail ? undefined : "max-h-96 max-w-full object-contain"}
       />
     );

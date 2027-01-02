@@ -14,12 +14,13 @@ import { splitComposerReferences } from "../../contracts/conversations/composer-
 import { ClientContext } from "./context/ClientContext";
 import type { SubmitProblem } from "./SubmitProblem";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
-import { child, computed, createStore, snapshot, Store } from "r-state-tree";
+import { child, computed, createStore, observable, snapshot, Store } from "r-state-tree";
 import { ChatPresentationContext } from "./context/ChatPresentationContext";
 import { DictationContext } from "./context/DictationContext";
 import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
+import { FileViewerStore, type OpenedFile } from "./FileViewerStore";
 import { visibleTranscriptParts } from "../lib/visible-transcript-parts";
 import { messageReplyContext } from "../lib/message-reply-context";
 import { hasAnswerTag, readAnswerTags, type MessageAnswers } from "../../utils/message-answers";
@@ -117,6 +118,7 @@ export interface ChatStoreProps {
     readonly initialPageError?: string;
     readonly nextCursor?: string;
     readAhead?: ConversationHistoryStore["readAhead"];
+    readFiles?: ConversationHistoryStore["readFiles"];
     readonly loading: boolean;
     readonly error?: string;
     load(): Promise<boolean>;
@@ -361,6 +363,36 @@ export class ChatStore extends Store<ChatStoreProps> {
   dismissedFooterNotice: string | undefined;
   private draftRevision = 0;
   private pendingImagePastes = 0;
+
+  /** An image in the chat beside a full-screen file can open over it, so there can be several. */
+  private readonly openedFiles = observable<OpenedFile[]>([]);
+
+  openFile(opened: OpenedFile) {
+    this.openedFiles.push(opened);
+    return () => {
+      const index = this.openedFiles.findIndex(({ id }) => id === opened.id);
+      if (index >= 0) this.openedFiles.splice(index, 1);
+    };
+  }
+
+  @child
+  get fileViewers(): FileViewerStore[] {
+    return this.openedFiles.map((opened) => {
+      // Messages that the chat shows after a jump have a gap on either side.
+      const jumped = this.projectChatScrollNavigator?.window;
+      return createStore(FileViewerStore, {
+        key: opened.id,
+        opened,
+        parts: () => this.transcriptParts,
+        cursors: opened.parts
+          ? {}
+          : jumped
+            ? { previous: jumped.cursor, next: jumped.newerCursor }
+            : { previous: this.history?.nextCursor },
+        read: this.history?.readFiles?.bind(this.history),
+      });
+    });
+  }
 
   // Source presentation belongs to the transcript, not an assistant's choice to call
   // messages.present. Discover exact identities only; bodies stay lazy in each preview.

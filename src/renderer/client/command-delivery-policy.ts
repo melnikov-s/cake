@@ -229,6 +229,7 @@ const deliveries = {
   "sessionChats.clearQueue": "action",
   "sessionChats.compact": "action",
   "sessionChats.editMessage": "message",
+  "sessionChats.findFiles": "read",
   "sessionChats.followUp": "message",
   "sessionChats.fullLink": "read",
   "sessionChats.history": "read",

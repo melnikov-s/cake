@@ -16,6 +16,9 @@ import { Button } from "./ui/button";
 import { WidgetIcon } from "./ui/icons";
 import { WidgetInitialPreview } from "./widget-initial-preview";
 import { FileArtifact } from "./file-artifact";
+import { FileViewer } from "./file-viewer";
+import type { FullscreenNavigation } from "./fullscreen-surface";
+import { artifactFileType } from "../lib/conversation-files";
 import { HtmlArtifact } from "./html-artifact";
 import { MediaArtifact } from "./media-artifact";
 import { TableArtifact } from "./table-artifact";
@@ -35,6 +38,10 @@ interface ArtifactHostProps {
   fullscreen?: boolean;
   onFullscreen?(): void;
   onClose?(): void;
+  /** Which of its message's files it is, if the chat shows it. */
+  file?: string;
+  /** The way to other files, with `presentation="fullscreen"`. */
+  navigation?: FullscreenNavigation;
   wrapContent?(content: ReactNode): ReactNode;
   inlineWidgets?: InlineWidgetStore;
   stateSessionId?: string;
@@ -57,6 +64,8 @@ export const ArtifactHost = observer(function ArtifactHost({
   fullscreen: controlledFullscreen,
   onFullscreen: onControlledFullscreen,
   onClose,
+  file,
+  navigation,
   wrapContent,
   inlineWidgets,
   stateSessionId,
@@ -250,6 +259,7 @@ export const ArtifactHost = observer(function ArtifactHost({
         sessionId={stateSessionId}
         openedFrom={openedFrom}
         toolbarRef={setFullscreenToolbar}
+        navigation={navigation}
         onClose={closeFullscreen}
       >
         <article
@@ -340,14 +350,19 @@ export const ArtifactHost = observer(function ArtifactHost({
         </p>
       )}
       {fullscreen && !moveContent && (
-        <ArtifactPresentationSurface
-          record={record}
-          sessionId={stateSessionId}
-          openedFrom={openedFrom}
-          onClose={closeFullscreen}
-        >
-          {renderArtifact(true)}
-        </ArtifactPresentationSurface>
+        <FileViewer file={file} type={artifactFileType(artifact)} onClose={closeFullscreen}>
+          {(others) => (
+            <ArtifactPresentationSurface
+              record={record}
+              sessionId={stateSessionId}
+              openedFrom={openedFrom}
+              navigation={others}
+              onClose={closeFullscreen}
+            >
+              {renderArtifact(true)}
+            </ArtifactPresentationSurface>
+          )}
+        </FileViewer>
       )}
     </article>
   );

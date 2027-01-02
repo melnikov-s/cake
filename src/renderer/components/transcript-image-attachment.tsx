@@ -5,6 +5,7 @@ import { AttachmentReference } from "@/components/ui/attachment-reference";
 import { LoadingSpinner } from "@/components/ui/loading-state";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChevronIcon } from "@/components/ui/icons";
+import { attachmentKey } from "@/lib/conversation-files";
 import { cn } from "@/lib/utils";
 import type { TranscriptInteractionStore } from "../stores/TranscriptInteractionStore";
 import type { UiPart } from "../../contracts/conversations/session-contract";
@@ -70,6 +71,7 @@ export const TranscriptImageAttachment = observer(function TranscriptImageAttach
               src={src}
               alt={name}
               caption={name}
+              file={attachmentKey}
               className="flex size-full items-center justify-center rounded-none"
               imageClassName="max-h-full max-w-full object-contain"
             />

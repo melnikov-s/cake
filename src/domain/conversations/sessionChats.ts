@@ -13,6 +13,7 @@ import * as messageReferences from "./messageReferences";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import { DELIVERY_RUNTIME_TIMEOUT, withSendDeadline, type SendWait } from "./deliveryDeadlines";
 import { messageReference } from "../../contracts/conversations/message-reference";
+import { mayHaveFile } from "../../utils/file-parts";
 import { toJsonValue } from "../../utils/to-json-value";
 import type { AttachmentReadInput } from "../../contracts/conversations/attachment-reference-control";
 import { keepSharedRun } from "../../contracts/conversations/shared-run";
@@ -69,6 +70,8 @@ import {
   pendingReportPresentation,
 } from "../../contracts/conversations/reference-notification";
 import {
+  type ConversationFileSearch,
+  type ConversationHistoryPage,
   TurnId,
   type SessionChatPromptInput,
   SessionChatError,
@@ -625,6 +628,33 @@ export const history = Effect.fn("SessionChats.history")(function* (
       message: "This conversation does not paginate history",
     });
   return yield* handle.history(input.cursor).pipe(asError("history"));
+});
+
+/**
+ * Looks for files page by page, under the same access as `history`. Only messages that may have one
+ * leave the backend, because the pages of a long chat are many megabytes.
+ */
+export const findFiles = Effect.fn("SessionChats.findFiles")(function* ({
+  sessionId,
+  cursor,
+  direction,
+  type,
+}: ConversationFileSearch) {
+  const read = new Set<string>();
+  let next: string | undefined = cursor;
+  while (next !== undefined && !read.has(next)) {
+    read.add(next);
+    const page: ConversationHistoryPage = yield* history({ sessionId, cursor: next });
+    next = direction === "previous" ? page.cursor : page.newerCursor;
+    const parts = page.parts.filter(
+      (part, index, all) =>
+        mayHaveFile(part, type) ||
+        // Attachments belong to the message before them.
+        (all[index + 1]?.kind === "attachment" && mayHaveFile(all[index + 1]!, type)),
+    );
+    if (parts.length) return { parts, ...(next === undefined ? null : { cursor: next }) };
+  }
+  return { parts: [] };
 });
 
 /** Reads chat memory for the interface. */

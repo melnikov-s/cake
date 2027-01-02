@@ -20,6 +20,8 @@ import { confirmSharedRunField } from "../../contracts/conversations/shared-run"
 import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
 import {
+  ConversationFilePage,
+  ConversationFileSearch,
   ConversationHistoryPage,
   MessageDelivery,
   QueuedConversationMessages,
@@ -77,6 +79,11 @@ export const SessionChatRpc = RpcGroup.make(
       cursor: Schema.String.check(Schema.isMaxLength(8_192)),
     },
     success: ConversationHistoryPage,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.findFiles", {
+    payload: ConversationFileSearch,
+    success: ConversationFilePage,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.chatSections", {

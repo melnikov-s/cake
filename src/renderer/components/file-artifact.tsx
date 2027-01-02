@@ -5,6 +5,7 @@ import { FileCard, formatBytes } from "./file-card";
 import { MediaPlayer } from "./media-player";
 import { PdfDocument } from "./pdf-document";
 import { Button } from "@/components/ui/button";
+import { isTextFile } from "../lib/conversation-files";
 import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract";
 
 export function FileArtifact({
@@ -32,7 +33,7 @@ export function FileArtifact({
   };
 
   if (mimeType === "text/markdown") return <Markdown>{new TextDecoder().decode(bytes)}</Markdown>;
-  if (mimeType.startsWith("text/") || isTextualApplication(mimeType))
+  if (isTextFile(mimeType))
     return (
       <pre className="overflow-auto rounded-lg border border-border/75 bg-card/50 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
         {new TextDecoder().decode(bytes)}
@@ -72,13 +73,4 @@ export function FileArtifact({
 function decodeBase64(data: string) {
   const binary = atob(data);
   return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-function isTextualApplication(mimeType: string) {
-  return [
-    "application/json",
-    "application/xml",
-    "application/yaml",
-    "application/javascript",
-  ].includes(mimeType);
 }

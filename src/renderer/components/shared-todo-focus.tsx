@@ -6,6 +6,7 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
+import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
 import { runningSubjectParts, subjectKey } from "../lib/transcript-task-sections";
 import { groupTranscriptParts, type TranscriptItem } from "../../utils/chat-transcript-items";
@@ -224,7 +225,21 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
         behavior?.waitingForUser || behavior?.interviews?.some((interview) => interview.requested),
       ),
     );
-  const local: CanonicalTranscriptBehavior = { ...behavior, store, hideTodoAssociations: true };
+  const partOf = (sessionId: string) => (part: UiPart) =>
+    sessionId === store.id ? part : { ...part, id: `${sessionId}:${part.id}` };
+  const shownParts = [
+    // The text of other conversations is plain here, so it shows no files.
+    ...ranges.flatMap(({ sessionId, parts }) =>
+      parts.filter((part) => sessionId === store.id || part.kind !== "text").map(partOf(sessionId)),
+    ),
+    ...active,
+  ];
+  const local: CanonicalTranscriptBehavior = {
+    ...behavior,
+    store,
+    hideTodoAssociations: true,
+    shownParts,
+  };
   const visibleParts = <T extends { kind: string }>(parts: readonly T[]) =>
     store.hideThinking ? parts.filter((part) => part.kind !== "reasoning") : parts;
   const live = groupTranscriptParts(visibleParts(active));
@@ -350,6 +365,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
                   workspacePath: scope,
                   plainText: true,
                   hideTodoAssociations: true,
+                  shownParts,
                 }
               : local;
             const rows = groupTranscriptParts(
@@ -357,7 +373,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
                 .filter(
                   (part) => remote || !active.length || (part.kind === "text" && part.entryId),
                 )
-                .map((part) => (remote ? { ...part, id: `${sessionId}:${part.id}` } : part)),
+                .map(partOf(sessionId)),
             );
             return (
               <section

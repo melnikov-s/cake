@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useMemo, useRef } from "react";
 import { observer } from "r-state-tree/react";
 import { isRoutineUpdate } from "../../utils/agent-activity";
 import { UpdateScopeContext } from "./update-scope-context";
@@ -42,6 +42,8 @@ import { WidgetMessageBody } from "./widget-message";
 import { WidgetItemAttachment } from "./widget-item-attachment";
 import { SessionMessage } from "./session-message";
 import { TranscriptItemBoundary } from "./transcript-item-boundary";
+import { artifactKey, linkedFileKey } from "../lib/conversation-files";
+import { linkedFileType } from "../../utils/file-parts";
 import { TranscriptItemError } from "./transcript-item-error";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
@@ -388,6 +390,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
           inlineWidgets={behavior.inlineWidgets}
           onOpenSourceLocation={behavior.openSourceLocation}
           presentation="inline"
+          file={artifactKey()}
         />
       );
     return (
@@ -570,6 +573,33 @@ function UserMessageContent({
   );
 }
 
+/** Tells the viewer of a linked file which message the link is in. */
+function useLinkedFileOrigin(behavior: CanonicalTranscriptBehavior, partId: string) {
+  const latest = useRef(behavior);
+  latest.current = behavior;
+  const { openSourceLocation: open } = behavior;
+  const openSourceLocation = useMemo<typeof open>(
+    () =>
+      open &&
+      ((location) =>
+        open(
+          location,
+          linkedFileType(location.path)
+            ? {
+                message: {
+                  conversationId: latest.current.store.id,
+                  partId,
+                  behavior: latest.current,
+                },
+                file: linkedFileKey(location.path),
+              }
+            : undefined,
+        )),
+    [open, partId],
+  );
+  return useMemo(() => ({ ...behavior, openSourceLocation }), [behavior, openSourceLocation]);
+}
+
 /** Marks every rendered transcript part in the DOM so right-click selection
  *  capture can resolve any selectable surface back to its conversation part.
  *  The wrapper is layout-invisible via `display: contents`. */
@@ -583,7 +613,8 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
   live?: boolean;
   omitToolDiff?: boolean;
 }) {
-  const { part, behavior } = props;
+  const { part } = props;
+  const behavior = useLinkedFileOrigin(props.behavior, part.id);
   if (part.kind === "annotation")
     return <SentAnnotations parts={[part]} className="ml-auto w-fit max-w-[min(85%,40rem)]" />;
   const attachedSources =
@@ -593,9 +624,9 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
   return (
     <InlineArtifactContext
       value={{
-        conversationId: props.behavior.store.id,
-        partId: props.part.id,
-        behavior: props.behavior,
+        conversationId: behavior.store.id,
+        partId: part.id,
+        behavior,
       }}
     >
       <div
@@ -610,7 +641,7 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
         aria-label={props.part.pendingIncoming ? "Pending incoming update" : undefined}
       >
         <TranscriptItemBoundary sessionId={behavior.store.id} part={part}>
-          <TranscriptPartContent {...props} part={part} />
+          <TranscriptPartContent {...props} part={part} behavior={behavior} />
         </TranscriptItemBoundary>
         {attachedSources.length > 0 && (
           <TranscriptItemBoundary sessionId={behavior.store.id} part={part}>

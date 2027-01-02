@@ -1,6 +1,7 @@
 import { observable, batch, Store } from "r-state-tree";
 import type { Conversation } from "../models/Conversation";
 import { ClientContext } from "./context/ClientContext";
+import type { ConversationFileSearch } from "../../contracts/conversations/conversation-data";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { todoMessageMatches } from "../lib/todo-message-matches";
@@ -118,6 +119,16 @@ export class ConversationHistoryStore extends Store<{
     prependParts(this.props.model.earlierParts, parts);
     this.cursor = cursor;
     this.loaded = true;
+  }
+
+  /** Looks for files beyond a cursor without adding messages to the chat. */
+  async readFiles(search: Omit<ConversationFileSearch, "sessionId">, signal: AbortSignal) {
+    const { sessionId } = this.props.model;
+    const page = await ClientContext.consume(this)!.sessionChats.findFiles(
+      { ...search, sessionId },
+      { signal: AbortSignal.any([this.signal, signal]) },
+    );
+    return { ...page, parts: readableParts(page.parts, sessionId, "leave-out") };
   }
 
   /** Probe without publishing unrelated pages or moving the ordinary history cursor.

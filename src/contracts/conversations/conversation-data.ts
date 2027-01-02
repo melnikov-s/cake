@@ -30,6 +30,24 @@ export interface ConversationHistoryPage extends Schema.Schema.Type<
   typeof ConversationHistoryPage
 > {}
 
+/** Files that Cake shows in full screen. From one, the arrows go to the next of its type. */
+export const ConversationFileType = Schema.Literals(["image", "pdf", "document", "audio", "video"]);
+export type ConversationFileType = typeof ConversationFileType.Type;
+
+export const ConversationFileSearch = Schema.Struct({
+  ...SessionChatTarget.fields,
+  cursor: Schema.String.check(Schema.isMaxLength(8_192)),
+  direction: Schema.Literals(["previous", "next"]),
+  type: ConversationFileType,
+});
+export interface ConversationFileSearch extends Schema.Schema.Type<typeof ConversationFileSearch> {}
+
+/** The messages with files on the nearest page that has any, and where to go on. */
+export const ConversationFilePage = Schema.Struct({
+  parts: ConversationHistoryPage.fields.parts,
+  cursor: ConversationHistoryPage.fields.cursor,
+});
+
 export const SessionChatConfiguration = Schema.Struct({
   ...integrationSelectionFields,
   preset: Schema.optionalKey(PresetContext),

@@ -17,6 +17,8 @@ import { combineSubagentWorkLogParts } from "../lib/subagent-work-log";
 import { useArrivals } from "../hooks/use-arrivals";
 import type { CanonicalTranscriptBehavior } from "./chat-message";
 import { TranscriptPart } from "./chat-transcript-part";
+import { InlineArtifactContext } from "./inline-artifact-context";
+import { toolImageKey } from "../lib/conversation-files";
 import { WorkLogRunTimer } from "./work-log-run-timer";
 
 interface WorkLogScrollState {
@@ -458,16 +460,21 @@ export const ActivityGroup = observer(function ActivityGroup({
                       part.name === "image_generation" && "w-fit max-w-full",
                     )}
                   >
-                    <ImagePreview
-                      src={`data:${item.mimeType};base64,${item.data}`}
-                      alt={toolImageCaption(part) ?? `Tool output image ${index + 1}`}
-                      {...(part.name === "image_generation"
-                        ? {
-                            imageClassName: "max-h-[36vh] object-contain",
-                            className: "flex w-full justify-center",
-                          }
-                        : null)}
-                    />
+                    <InlineArtifactContext
+                      value={{ conversationId: behavior.store.id, partId: part.id, behavior }}
+                    >
+                      <ImagePreview
+                        file={toolImageKey(part.id, index)}
+                        src={`data:${item.mimeType};base64,${item.data}`}
+                        alt={toolImageCaption(part) ?? `Tool output image ${index + 1}`}
+                        {...(part.name === "image_generation"
+                          ? {
+                              imageClassName: "max-h-[36vh] object-contain",
+                              className: "flex w-full justify-center",
+                            }
+                          : null)}
+                      />
+                    </InlineArtifactContext>
                     {toolImageCaption(part) && (
                       <figcaption className="group/path flex items-center gap-1 px-3 py-2 text-xs break-all text-muted-foreground">
                         {toolImageCaption(part)}

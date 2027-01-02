@@ -343,6 +343,13 @@ envelope format in `cross-session-message.ts`. System/reminder context remains `
 
 [`CakeChatComposerHeader`](../../src/renderer/components/cake-chat-composer-header.tsx) is the bar above the message box, a `ComposerCap` with one next step and nothing else: the first item in Needs attention, labelled "Needs you", or the recommendation, labelled "Suggested". Without either it renders nothing. An interrupted discussion shows “Resume discussion” with its title, recap and next decision. Both share `NextText` and `NextLine`: the label, then the title over the reason as one `Button`, then the controls at a fixed place, visible without hover. "Needs you" has the count, Later and X. "Suggested" has one text button, Skip, at every width; it is dimmed while no other subject can be suggested. Every part is on one center line at every width, however long the text is. In a narrow chat the title takes two lines, the reason is left out and the X of "Needs you" moves into the menu of Later; in a very narrow one the label is an icon. X clears attention. Later is a `MenuButton` with the to-do list's times for a snooze. Skip puts the recommendation behind all others. After any of these, the next item takes the place and focus returns to the message box. The line ignores clicks for 400 ms after its item changes, so that a double-click can't act on an item the user has not seen. For two or more attention items the count ("1 of 5") opens the list, where X appears on hover or keyboard focus and always on touch devices. Its number is a [`RollingCount`](../../src/renderer/components/ui/rolling-count.tsx): the digits roll up or down to a new count, and it nudges when `changeKey` changes but the count does not.
 
+[`FileViewer`](../../src/renderer/components/file-viewer.tsx) wraps a file that a chat opens in full screen and adds the
+way to the other files of the same type: image, PDF, document, sound or video. `FileViewerStore` derives the list from
+the messages (`conversationFiles`) and asks the backend only for the next earlier message that may have such a file, so
+nothing keeps a second list. A new kind of file in a message needs an entry in `conversationFiles`, and its full-screen
+view needs `FileViewer` with the same key. `FullscreenSurface` draws the arrows from its `navigation` prop and handles
+the arrow keys and swipes. Controls in the file that use the arrow keys keep them, and so does a zoomed page.
+
 `AttachmentTile` uses `imageSrc` for contained image thumbnails and opens originals
 in the shared fullscreen preview; non-image attachments retain labels. Thumbnails
 are renderer presentation only: Cake Chat still admits opaque input references,

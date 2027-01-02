@@ -1,10 +1,34 @@
+import type { ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import type { SessionPresentationStore } from "../stores/SessionPresentationStore";
 import { formatSourceLocation } from "../../utils/source-location";
-import { ChatImage } from "./chat-image-blinders";
+import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
+import { FileViewer } from "./file-viewer";
 import { FullscreenMessage } from "./fullscreen-message";
-import { FullscreenSurface } from "./fullscreen-surface";
+import { InlineArtifactContext, type LinkedFileOrigin } from "./inline-artifact-context";
 import { LinkedFileView } from "./linked-file-view";
+
+/** Gives the viewer, which is outside the chat, what the chat reads its files with. */
+function LinkingMessage({
+  origin,
+  children,
+}: {
+  origin: LinkedFileOrigin | undefined;
+  children: ReactNode;
+}) {
+  const behavior = origin?.message.behavior;
+  return (
+    <InlineArtifactContext value={origin?.message}>
+      <ConversationMarkdownProvider
+        workspacePath={behavior?.workspacePath}
+        projectPath={behavior?.projectPath}
+        stateSessionId={behavior?.messageReferenceSessionId}
+      >
+        {children}
+      </ConversationMarkdownProvider>
+    </InlineArtifactContext>
+  );
+}
 
 /** Shows a linked file for as long as it is open, never as a persisted artifact or transcript. */
 export const FileLocationPreview = observer(function FileLocationPreview({
@@ -14,27 +38,40 @@ export const FileLocationPreview = observer(function FileLocationPreview({
 }) {
   const preview = store.filePreview;
   if (!preview) return null;
-  if (preview.viewer === "media" || preview.viewer === "external")
-    return <LinkedFileView key={preview.token} store={store} preview={preview} />;
+  const close = () => store.closeFilePreview();
+  const origin = store.filePreviewOrigin;
+  if (preview.viewer === "media")
+    return (
+      <LinkingMessage key={preview.token} origin={origin}>
+        <FileViewer file={origin?.file} type={preview.mediaType} onClose={close}>
+          {(navigation) => (
+            <LinkedFileView
+              store={store}
+              preview={preview}
+              navigation={navigation}
+              onClose={close}
+            />
+          )}
+        </FileViewer>
+      </LinkingMessage>
+    );
+  if (preview.viewer === "external")
+    return <LinkedFileView key={preview.token} store={store} preview={preview} onClose={close} />;
   const location = preview.location;
   if (preview.viewer === "image")
     return (
-      <FullscreenSurface
-        key={preview.path}
-        eyebrow="Image"
-        mode="canvas"
-        title={preview.path}
-        onClose={() => store.closeFilePreview()}
-      >
-        <div className="flex h-full w-full items-center justify-center bg-muted/35 p-8">
-          <ChatImage
-            src={`data:${preview.mimeType};base64,${preview.data}`}
-            alt={preview.path}
-            draggable={false}
-            className="max-h-[calc(100vh-112px)] max-w-full rounded-lg border border-border/65 bg-card object-contain shadow-xl"
-          />
-        </div>
-      </FullscreenSurface>
+      <LinkingMessage key={preview.path} origin={origin}>
+        <FileViewer
+          file={origin?.file}
+          type="image"
+          image={{
+            src: `data:${preview.mimeType};base64,${preview.data}`,
+            alt: preview.path,
+            eyebrow: "Image",
+          }}
+          onClose={close}
+        />
+      </LinkingMessage>
     );
   const changes = location.view === "changes";
   const range =
@@ -64,7 +101,7 @@ export const FileLocationPreview = observer(function FileLocationPreview({
       sourceRanges={
         changes && location.side === "before" ? [] : (location.ranges ?? (range ? [range] : []))
       }
-      onClose={() => store.closeFilePreview()}
+      onClose={close}
     />
   );
 });

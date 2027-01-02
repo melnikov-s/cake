@@ -19,6 +19,7 @@ import {
   shownInFinderToast,
 } from "../lib/open-file-failure";
 import { ToastContext } from "./context/ToastContext";
+import type { LinkedFileOrigin } from "../components/inline-artifact-context";
 import type { StoreEvent } from "../events/StoreEvent";
 import { BrowserStore } from "./BrowserStore";
 import { EmbeddedEditorStore } from "./EmbeddedEditorStore";
@@ -54,7 +55,7 @@ export interface SessionPresentationStoreProps {
   projectSidebarWidth(): number;
 }
 
-type PreparedFile = Exclude<PreparedFileLocation, { viewer: "vscode" }>;
+export type PreparedFile = Exclude<PreparedFileLocation, { viewer: "vscode" }>;
 export type UnshownFile = Extract<PreparedFile, { viewer: "external" }>;
 
 /** Only a click may open another app, so agents get this as the error of their navigation. */
@@ -67,6 +68,8 @@ class NotShownInCake extends Error {
 /** Coordinates Agent, embedded VS Code, and browser presentation for the active session. */
 export class SessionPresentationStore extends Store<SessionPresentationStoreProps> {
   filePreview: (PreparedFile & { location: EditorLocation }) | undefined;
+  /** The message with the link that opened it. */
+  filePreviewOrigin: LinkedFileOrigin | undefined;
 
   /** Bottom edge of the open menu of the Code or Browser pane's header, which floats over it. */
   headerMenuBottom = 0;
@@ -77,6 +80,23 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
 
   closeFilePreview() {
     this.filePreview = undefined;
+  }
+
+  /** Another file that the same conversation links to. It never opens in VS Code. */
+  async readLinkedFile(
+    path: string,
+    { workspacePath, sessionId }: { workspacePath?: string; sessionId?: string },
+    signal: AbortSignal,
+  ) {
+    const prepared = await ClientContext.consume(this)!.filesystem.prepareFileLocation(
+      {
+        ...(workspacePath ? { originatingDirectory: workspacePath } : null),
+        ...(sessionId ? { sessionId } : null),
+        location: workingDirectoryEditorLocation({ path }),
+      },
+      { signal },
+    );
+    return prepared.viewer === "vscode" ? undefined : prepared;
   }
 
   private get linkedFiles() {
@@ -286,7 +306,7 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
   }
 
   /** User navigation from links and lists; a failure becomes a dismissible toast. */
-  async openFile(location: EditorLocation): Promise<void> {
+  async openFile(location: EditorLocation, from?: LinkedFileOrigin): Promise<void> {
     try {
       const session = this.session;
       if (!session || this.props.activeSessionResolved())
@@ -294,12 +314,13 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
       this.props.dismissCommandPane();
       this.browserStore.suspend();
       const { warning } = await session.editorSelectionsStore.open(location);
+      if (this.filePreview) this.filePreviewOrigin = from;
       if (warning) ToastContext.consume(this)?.show(selectionHighlightWarningToast(warning));
     } catch (error) {
       if (this.signal.aborted || isAbortError(error)) return;
       if (error instanceof NotShownInCake) {
         // Another device shows what it can do, and nothing opens unseen on the computer.
-        if (!this.linkedFilesAreLocal) this.showFilePreview({ ...error.file, location });
+        if (!this.linkedFilesAreLocal) this.showFilePreview({ ...error.file, location }, from);
         else {
           void this.browserStore.restore();
           await this.openInDefaultApp(error.file);
@@ -313,11 +334,15 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
     }
   }
 
-  private showFilePreview(preview: NonNullable<SessionPresentationStore["filePreview"]>) {
+  private showFilePreview(
+    preview: NonNullable<SessionPresentationStore["filePreview"]>,
+    from?: LinkedFileOrigin,
+  ) {
     this.embeddedEditorStore.suspend();
     this.browserStore.suspend();
     this.session?.showPresentation("normal");
     this.filePreview = preview;
+    this.filePreviewOrigin = from;
   }
 
   /** Tool navigation uses the VS Code server's workspace path policy. Only a window without VS Code

@@ -44,6 +44,7 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.abort": sessionChats.abort,
   "sessionChats.stopAfterStep": sessionChats.stopAfterStep,
   "sessionChats.history": sessionChats.history,
+  "sessionChats.findFiles": sessionChats.findFiles,
   "sessionChats.chatSections": sessionChats.chatSections,
   "sessionChats.chatSubjects": sessionChats.chatSubjects,
   "sessionChats.subjectMessages": sessionChats.subjectMessages,

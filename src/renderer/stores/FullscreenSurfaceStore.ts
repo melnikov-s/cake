@@ -1,6 +1,18 @@
 import { observable, Store } from "r-state-tree";
 import { surfaceContains } from "../lib/frame-in-place";
 import { fullscreenEscapeOverlay, fullscreenFrameEscapeEvent } from "../lib/fullscreen-escape";
+import { isIn, movesSideways, pageIsZoomed, type SwipeDirection } from "../lib/swipe";
+
+/** What the arrow keys already do something in. */
+const arrowKeyOwners =
+  "input, textarea, select, audio, video, iframe, [contenteditable=true], [role=slider], [role=separator], [role=tab], [role=menu], [role=listbox], [role=radiogroup], [role=tree], [role=grid], aside";
+
+interface OpenSurface {
+  readonly element: HTMLElement;
+  close(): void;
+  /** Goes to another file. True when there was somewhere to go. */
+  step?(direction: SwipeDirection): boolean;
+}
 
 interface FullscreenSurfaceStoreProps {
   setOpen?(surfaceId: string, open: boolean): Promise<void>;
@@ -8,9 +20,7 @@ interface FullscreenSurfaceStoreProps {
 
 /** Owns fullscreen close requests and, when present, informs native surface controls. */
 export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
-  private readonly surfaces = observable(
-    new Map<string, { element: HTMLElement; close: () => void }>(),
-  );
+  private readonly surfaces = observable(new Map<string, OpenSurface>());
   private listening = false;
   private claimedEscape = false;
   private previousOverflow = "";
@@ -19,12 +29,12 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
     return this.surfaces.size > 0;
   }
 
-  open(surfaceId: string, element: HTMLElement, close: () => void) {
+  open(surfaceId: string, element: HTMLElement, close: () => void, step?: OpenSurface["step"]) {
     if (!this.hasOpenSurface) {
       this.previousOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
     }
-    const surface = { element, close };
+    const surface: OpenSurface = { element, close, step };
     this.surfaces.set(surfaceId, surface);
     if (!this.listening) {
       this.listening = true;
@@ -43,6 +53,8 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "ArrowLeft") this.stepOnArrow(event, "previous");
+    if (event.key === "ArrowRight") this.stepOnArrow(event, "next");
     if (event.key !== "Escape") return;
     if (!event.repeat) this.claimedEscape = false;
     if (
@@ -62,6 +74,35 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
     }
     if (!event.repeat) this.dismissOnEscape(event);
   };
+
+  private stepOnArrow(event: KeyboardEvent, direction: SwipeDirection) {
+    const surface = [...this.surfaces.values()].at(-1);
+    if (
+      !surface?.step ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      // A video that fills the screen. The whole browser app can fill it too.
+      (document.fullscreenElement && !document.fullscreenElement.contains(surface.element)) ||
+      document.querySelector("dialog[open]") ||
+      fullscreenEscapeOverlay(document) ||
+      // The arrow keys move around in an enlarged page.
+      pageIsZoomed()
+    )
+      return;
+    const { target } = event;
+    if (target instanceof Element && target !== document.body) {
+      if (!surface.element.contains(target)) return;
+      if (isIn(target, arrowKeyOwners, surface.element) || movesSideways(target, surface.element))
+        return;
+    }
+    if (!surface.step(direction)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
   private readonly onFrameEscape = (event: Event) => {
     // A cooperating frame may dismiss only its own active viewer.

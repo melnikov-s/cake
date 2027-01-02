@@ -26,8 +26,11 @@ export function cakeChatTranscriptBehaviorFor(
     inlineWidgets: root.inlineWidgetStore,
     inlineArtifactPreviews: root.inlineArtifactPreviewStore,
     editorAvailable: root.projectWorkbenchStore.presentationStore.editorAvailable,
-    openSourceLocation: (location) => {
-      void root.projectWorkbenchStore.presentationStore.openFile(editorLocationFromPath(location));
+    openSourceLocation: (location, from) => {
+      void root.projectWorkbenchStore.presentationStore.openFile(
+        editorLocationFromPath(location),
+        from,
+      );
     },
   };
 }

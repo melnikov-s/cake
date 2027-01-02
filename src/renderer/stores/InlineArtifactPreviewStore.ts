@@ -204,6 +204,29 @@ export class InlineArtifactPreviewStore extends Store<{
     if (disclosure.expanded) void this.load(key);
   }
 
+  /** What is known of the revision that a reference shows. The record is there once it was read. */
+  shownRevision(reference: ArtifactStableRef) {
+    const resolved = this.resolvedReference(reference);
+    if (!resolved) return undefined;
+    const { lineageId, revision } = parseArtifactRef(resolved);
+    return this.props.model.find(lineageId)?.revision(revision!);
+  }
+
+  /** Reads what a reference shows into the shared Model: first its kind, then its content. */
+  async read(reference: ArtifactStableRef, signal: AbortSignal) {
+    if (!this.shownRevision(reference)) {
+      const metadata = await this.client.artifacts.referenceMetadata(reference, { signal });
+      signal.throwIfAborted();
+      this.props.model.applyReferenceMetadata(metadata);
+      if (!this.shownRevision(reference)) throw new Error("This version is not available");
+      return;
+    }
+    const { lineageId, revision } = parseArtifactRef(this.resolvedReference(reference)!);
+    const content = await this.client.artifacts.readExact(lineageId, revision!, { signal });
+    signal.throwIfAborted();
+    this.props.model.upsertRevision(content);
+  }
+
   async load(key: string) {
     const state = this.states[key];
     if (!state || state.loading) return;

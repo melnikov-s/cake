@@ -1,14 +1,13 @@
 import { useRef, useState, type ComponentProps } from "react";
 import { observer } from "r-state-tree/react";
 import { ImageBlindersButton, useImageBlinders } from "./chat-image-blinders";
-import { FullscreenSurface } from "@/components/fullscreen-surface";
+import { FileViewer } from "./file-viewer";
 import { Button } from "@/components/ui/button";
 import { AttachmentTile } from "@/components/ui/attachment-tile";
 import { cn } from "@/lib/utils";
 import { useImageCopy } from "@/lib/use-image-copy";
 import { ContextMenu } from "@/components/ui/context-menu";
-import { CopyButton } from "@/components/ui/copy-button";
-import { Callout, calloutVariants } from "@/components/ui/callout";
+import { calloutVariants } from "@/components/ui/callout";
 
 type ImagePreviewProps = {
   src: string;
@@ -17,6 +16,8 @@ type ImagePreviewProps = {
   className?: string;
   imageClassName?: string;
   presentation?: "image" | "attachment";
+  /** Which of its message's files it is, so that full screen leads to the other images of the chat. */
+  file?: string;
   onRemove?(): void;
 };
 
@@ -32,12 +33,12 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
   className,
   imageClassName,
   presentation = "image",
+  file,
   onRemove,
 }: ImagePreviewProps) {
   const [open, setOpen] = useState(false);
   const blinders = useImageBlinders();
   const previewButton = useRef<HTMLButtonElement>(null);
-  const fullscreenImage = useRef<HTMLImageElement>(null);
   const inlineImage: ComponentProps<"img"> = {
     ref: blinders.imageRef,
     src,
@@ -45,7 +46,8 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
     onLoad: (event) => blinders.onLoad(event.currentTarget),
     onError: blinders.onError,
   };
-  const { copy, error } = useImageCopy(src);
+  const copying = useImageCopy(src);
+  const { copy, error } = copying;
   const items = [{ label: "Copy image", onSelect: () => void copy().catch(() => undefined) }];
 
   return (
@@ -108,38 +110,14 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
             {error}
           </span>
         )}
-      {open ? (
-        <FullscreenSurface
-          eyebrow="Image preview"
-          mode="canvas"
-          title={alt}
-          toolbar={<CopyButton label="image" copy={copy} />}
+      {open && (
+        <FileViewer
+          file={file}
+          type="image"
+          image={{ src, alt, caption, blinders, copying }}
           onClose={() => setOpen(false)}
-        >
-          <figure className="m-0 flex h-full w-full flex-col items-center justify-center gap-3 bg-muted/35 p-8">
-            <ContextMenu label="Image actions" items={items} className="relative max-w-full">
-              <img
-                ref={fullscreenImage}
-                src={src}
-                alt={alt}
-                tabIndex={-1}
-                draggable={false}
-                className={cn(
-                  "max-h-[calc(100vh-112px)] max-w-full rounded-lg border border-border/65 bg-card object-contain shadow-xl",
-                  blinders.className,
-                )}
-              />
-              <ImageBlindersButton blinders={blinders} focusAfterReveal={fullscreenImage} />
-            </ContextMenu>
-            {error && <Callout variant="error">{error}</Callout>}
-            {caption ? (
-              <figcaption className="max-w-[600px] text-center text-xs text-muted-foreground">
-                {caption}
-              </figcaption>
-            ) : null}
-          </figure>
-        </FullscreenSurface>
-      ) : null}
+        />
+      )}
     </>
   );
 });

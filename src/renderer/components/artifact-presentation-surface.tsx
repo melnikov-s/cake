@@ -7,7 +7,7 @@ import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior
 import { cakeChatTranscriptBehaviorFor } from "../lib/cake-chat-transcript-behavior";
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { ArtifactPresentationChatContext } from "./artifact-presentation-chat-context";
-import { FullscreenSurface } from "./fullscreen-surface";
+import { FullscreenSurface, type FullscreenNavigation } from "./fullscreen-surface";
 import { OpenArtifactWindowButton } from "./open-artifact-window-button";
 import { ArtifactAttachmentMenu } from "./artifact-attachment-menu";
 import { WorkspacePanelToggle } from "./ui/workspace-panel-toggle";
@@ -30,6 +30,7 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
   windowState,
   fromWidgetsTab = false,
   toolbarRef,
+  navigation,
   children,
   onClose,
 }: {
@@ -41,6 +42,7 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
   fromWidgetsTab?: boolean;
   /** Receives the place for the widget's own buttons. */
   toolbarRef?: Ref<HTMLDivElement>;
+  navigation?: FullscreenNavigation;
   children: ReactNode;
   onClose(): void;
 }) {
@@ -124,6 +126,7 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
     <FullscreenSurface
       mode={artifact.kind === "widget" || artifact.kind === "html" ? "canvas" : "reader"}
       eyebrow="Artifact"
+      navigation={navigation}
       title={artifact.title ?? artifact.id}
       onClose={onClose}
       toolbar={

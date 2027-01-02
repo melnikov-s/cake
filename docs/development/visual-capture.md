@@ -128,6 +128,9 @@ and `missing` states follow them.
 `linked-media` shows the player that a link to a sound file opens (`default`), and with
 `CAKE_VISUAL_VIDEO=/path/to/clip.mp4` a link to a video (`video`). Both fail if the file does not seek.
 `pdf-artifact` shows a PDF file artifact beside the chat that links to it.
+`file-navigation`, and `browser-file-navigation` for the browser app, iPads and phones, show the arrows of a file in full
+screen: `default` at the last image, `first` at an image that the chat had not loaded, `missing` at a lost file, `pdf` and
+`pdf-chat` at the second PDF, and after a `swipe` (touch screens only).
 `answer-buttons` shows the answers an agent offers under its messages (`default`) and the sent reply after a
 click (`answered`), or waiting in the queue while the agent works (`queued`); use `--height 1300` to see all three messages. `browser-phone-screens` has `answers` and `answers-sent`.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally

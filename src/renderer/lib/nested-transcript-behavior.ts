@@ -46,11 +46,12 @@ export function nestedTranscriptBehaviorFor(
     inlineArtifactPreviews: root.inlineArtifactPreviewStore,
     openSourceLocation:
       workspacePath && parent.openSourceLocation
-        ? (location) =>
+        ? (location, from) =>
             parent.openSourceLocation?.(
               workspacePath !== parent.workspacePath && !location.path.startsWith("/")
                 ? { ...location, path: `${workspacePath}/${location.path}` }
                 : location,
+              from,
             )
         : undefined,
     interviews: discussion?.conversationSessionStore.interviewStore.interviews,

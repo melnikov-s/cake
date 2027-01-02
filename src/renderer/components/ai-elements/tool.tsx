@@ -21,6 +21,7 @@ import { fencedCode, Markdown } from "./markdown";
 import { SubagentTool } from "./subagent-tool";
 import type { SubagentActivityStore } from "../../stores/SubagentActivityStore";
 import { ImagePreview } from "@/components/image-preview";
+import { toolImageKey } from "@/lib/conversation-files";
 import { CopyFilePathButton } from "@/components/copy-file-path-button";
 import { parseToolInput, toolDisplayTitle, toolPath } from "@/lib/tool-presentation";
 import { cn } from "@/lib/utils";
@@ -73,14 +74,15 @@ function toolText(value: string, className: string, language: string, streaming:
 }
 
 function toolOutputContent(
-  content: readonly ToolOutputContent[],
+  callId: string,
+  content: readonly (readonly [number, ToolOutputContent])[],
   className: string,
   language: string,
   streaming: boolean,
   omitImages: boolean,
   imageAlt: string | undefined,
 ) {
-  return content.map((item, index) =>
+  return content.map(([index, item]) =>
     item.type === "text" ? (
       <Markdown
         className={className}
@@ -96,6 +98,7 @@ function toolOutputContent(
         key={`image-${index}`}
       >
         <ImagePreview
+          file={toolImageKey(callId, index)}
           src={`data:${item.mimeType};base64,${item.data}`}
           alt={imageAlt ?? `Tool output image ${index + 1}`}
           imageClassName="max-h-96 w-auto"
@@ -115,12 +118,14 @@ function toolOutput(
   if (part.outputContent && part.outputContent.length > 0) {
     const read = part.name === "read";
     const path = read ? toolPath(part) : undefined;
+    const output = [...part.outputContent.entries()];
     // An image read's text only restates "Read image file [mime]"; the image is the result.
     const content =
       read && part.outputContent.some((item) => item.type === "image")
-        ? part.outputContent.filter((item) => item.type === "image")
-        : part.outputContent;
+        ? output.filter(([, item]) => item.type === "image")
+        : output;
     return toolOutputContent(
+      part.id,
       content,
       className,
       language,
