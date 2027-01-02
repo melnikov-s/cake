@@ -39,14 +39,14 @@ export const MergeQueueNavigatorSection = observer(function MergeQueueNavigatorS
         label="Merge queue"
         badge={
           short && (
-            <span className="font-normal tabular-nums" title={hold}>
+            <span className="font-normal tabular-nums" data-tooltip={hold}>
               {short}
             </span>
           )
         }
         description={
           why && (
-            <span className="block truncate tabular-nums" title={why}>
+            <span className="block truncate tabular-nums" data-tooltip={why}>
               {why}
             </span>
           )

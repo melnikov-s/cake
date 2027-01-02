@@ -11,6 +11,7 @@ import { StatusDot, type StatusDotProps } from "../ui/status-dot";
 import { MergeCheckFailure } from "./merge-check-failure";
 import { stepLabel } from "./merge-check-labels";
 import { MergeCheckLog } from "./merge-check-log";
+import { describedTooltip } from "../ui/tooltip";
 
 const stepDots = {
   waiting: "stopped",
@@ -47,7 +48,7 @@ const StepFindings = observer(function StepFindings({
             <Button
               size="sm"
               variant="outline"
-              title={link.url}
+              {...describedTooltip(link.url)}
               onClick={() => links?.openExternalUrl(link.url)}
             >
               {link.name}
@@ -89,7 +90,7 @@ export const MergeCheckSteps = observer(function MergeCheckSteps({
               variant="ghost"
               iconSize="inline"
               className="grid h-auto min-h-8 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 px-3 py-1 text-left font-normal whitespace-normal text-foreground @min-[30rem]:grid-cols-[minmax(0,1fr)_10rem_5rem]"
-              title={command}
+              data-tooltip={command}
               aria-expanded={open}
               aria-controls={open ? id : undefined}
               onClick={() => store.toggleStep(key)}

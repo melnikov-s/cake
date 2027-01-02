@@ -40,7 +40,7 @@ const statusDotVariants = cva("inline-block shrink-0 rounded-full", {
 });
 
 export interface StatusDotProps
-  extends ComponentProps<"span">, VariantProps<typeof statusDotVariants> {}
+  extends Omit<ComponentProps<"span">, "title">, VariantProps<typeof statusDotVariants> {}
 
 export function StatusDot({ status, size, halo, className, ...props }: StatusDotProps) {
   return (

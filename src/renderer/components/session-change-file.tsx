@@ -3,6 +3,7 @@ import { FileIcon } from "./ui/icons";
 import { ChangeStats } from "./ui/change-stats";
 import type { ChangedFile } from "../../contracts/worktrees/worktree-changes";
 import type { SessionChangesStore } from "../stores/SessionChangesStore";
+import { describedTooltip } from "./ui/tooltip";
 
 export function SessionChangeFile({
   file,
@@ -26,7 +27,7 @@ export function SessionChangeFile({
   // Only VS Code can show a file that is gone.
   if (!store.editorAvailable && !file.workingTreeExists)
     return (
-      <div className="flex items-center gap-2 px-4 py-1.5 text-xs" title={file.path}>
+      <div className="flex items-center gap-2 px-4 py-1.5 text-xs" data-tooltip={file.path}>
         {content}
       </div>
     );
@@ -35,9 +36,9 @@ export function SessionChangeFile({
       variant="ghost"
       size="sm"
       className="h-auto w-full justify-start gap-2 rounded-none px-4 py-1.5 text-xs font-normal text-foreground"
-      title={
-        store.editorAvailable ? `Open changes to ${file.path} in VS Code` : `Open ${file.path}`
-      }
+      {...describedTooltip(
+        store.editorAvailable ? `Open changes to ${file.path} in VS Code` : `Open ${file.path}`,
+      )}
       onClick={() => void store.openFile(file, committed)}
     >
       {content}

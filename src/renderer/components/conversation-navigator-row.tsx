@@ -215,7 +215,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
           label={
             <span
               className="flex min-w-0 items-center gap-1.5"
-              title={`${node.title} — ${relationship}`}
+              data-tooltip={`${node.title} — ${relationship}`}
             >
               {node.target.kind === "subagent" && <SessionPurposeIndicator purpose="subagent" />}
               <span className="truncate">{node.title}</span>
@@ -242,7 +242,10 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
           description={
             hideRunningSubtitle ? undefined : (
               <span className="flex min-w-0 items-center gap-1.5 text-xs leading-none">
-                <span className="min-w-0 flex-1 truncate" title={`${time} — ${relationship}`}>
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  data-tooltip={`${time} — ${relationship}`}
+                >
                   {time}
                 </span>
               </span>
@@ -254,7 +257,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
                 className="flex size-6 shrink-0 items-center justify-center"
                 data-slot="own-activity"
                 aria-label={activity ? undefined : "Idle"}
-                title={activity ? undefined : "Idle"}
+                data-tooltip={activity ? undefined : "Idle"}
               >
                 <SessionActivityIndicator activity={activity} />
               </span>

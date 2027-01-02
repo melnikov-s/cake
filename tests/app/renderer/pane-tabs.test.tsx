@@ -36,7 +36,7 @@ it("keeps a single tab labeled and associated with its panel", () => {
     />,
   );
   const tab = screen.getByRole("tab", { name: items[0]!.title.trim() });
-  expect(tab.title).toBe(items[0]!.title);
+  expect(tab.dataset.tooltip).toBe(items[0]!.title);
   expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(tab.getAttribute("aria-controls")).toBe("single-panel");
   expect(tab.tabIndex).toBe(0);

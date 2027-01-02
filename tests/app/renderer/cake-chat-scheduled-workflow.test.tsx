@@ -88,7 +88,7 @@ it("shows a Cake Chat's own recurring check-in in its pending list and cancels i
   const group = screen.getByRole("list", { name: "Scheduled messages" });
   const [row] = within(group).getAllByRole("listitem");
   expect(row?.textContent).toBe("Check the PR status and report progress.every 3min 3:00");
-  expect(row?.title).toBe(
+  expect(row?.dataset.tooltip).toBe(
     `Sends at ${new Date(checkIn.sendAt).toLocaleString()}, then every 3m until cancelled`,
   );
   await act(async () => vi.advanceTimersByTime(60_000));

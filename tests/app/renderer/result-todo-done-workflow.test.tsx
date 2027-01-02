@@ -549,7 +549,7 @@ it("shows Done after session-driven completion and clicking it reopens through t
   const group = f.completionGroupFor("session-reply")!;
   const done = within(group).getByRole("button", { name: `Done: ${linked.title}` });
   expect(done.textContent).toBe("Done");
-  expect(done.title).toBe(`Done: ${linked.title}`);
+  expect(done.dataset.tooltip).toBe(`Done: ${linked.title}`);
   expect(within(group).queryByRole("button", { name: /Re-?open/i })).toBeNull();
   await f.user.click(done);
   expect(f.mutateUser).toHaveBeenCalledExactlyOnceWith(

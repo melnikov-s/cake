@@ -2,6 +2,7 @@ import type { UiPart } from "../../contracts/conversations/session-contract";
 import { cn } from "../lib/utils";
 import { IconSizeProvider } from "./ui/icon-size";
 import { AttentionIcon, ChatIcon, TodoIcon } from "./ui/icons";
+import { describedTooltip } from "./ui/tooltip";
 
 /** The user opened a to-do from the chat. A title that does not fit beside the label starts below it. */
 export function OpenedTodoRow({
@@ -16,7 +17,7 @@ export function OpenedTodoRow({
     <div
       data-slot="task-discussion"
       className="flex w-fit max-w-full min-w-0 items-start gap-1 text-sm text-muted-foreground"
-      title={part.openedReason}
+      {...describedTooltip(part.openedReason)}
     >
       <span
         aria-hidden="true"

@@ -76,7 +76,7 @@ export function PaneTabs({
           aria-selected={item.id === value}
           aria-controls={panelId}
           tabIndex={item.id === value ? 0 : -1}
-          title={item.title}
+          data-tooltip={item.title}
           variant="ghost"
           size="sm"
           className={cn(

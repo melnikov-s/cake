@@ -59,7 +59,7 @@ export const ResultTodoDone = observer(function ResultTodoDone({
                 variant="ghost"
                 size="sm"
                 aria-label={`${action}: ${item.title}`}
-                title={`${action}: ${item.title}`}
+                data-tooltip={`${action}: ${item.title}`}
                 disabled={todos.busy}
                 className={cn(
                   "shrink-0 gap-1.5 [&_svg]:size-3",

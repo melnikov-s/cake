@@ -43,7 +43,7 @@ export function Message({
   );
 }
 
-export function MessageLabel({ className, ...props }: ComponentProps<"div">) {
+export function MessageLabel({ className, ...props }: Omit<ComponentProps<"div">, "title">) {
   return (
     <div
       data-slot="message-label"

@@ -87,7 +87,8 @@ function TabRow({
               type="button"
               aria-pressed={tab.active}
               aria-label={iconOnly ? (tab.ariaLabel ?? tab.label) : tab.ariaLabel}
-              title={iconOnly ? (tab.title ?? tab.ariaLabel ?? tab.label) : tab.title}
+              aria-description={tab.title === tab.ariaLabel ? undefined : tab.title}
+              data-tooltip={iconOnly ? (tab.title ?? tab.ariaLabel ?? tab.label) : tab.title}
               tabIndex={measure ? -1 : undefined}
               {...(!measure && selectOnPress(tab.onSelect))}
               className={cn(

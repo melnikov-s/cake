@@ -145,7 +145,7 @@ export function createConversationIdentityScenario(
       }
       if (state === "resolved") {
         await expect(identity).toBeVisible();
-        const title = await identity.locator('[aria-current="page"]').getAttribute("title");
+        const title = await identity.locator('[aria-current="page"]').getAttribute("data-tooltip");
         await page.getByRole("button", { name: "Search sessions", exact: true }).click();
         await page.getByRole("combobox").last().fill(title!);
         // Search populates the session catalog, but resolution is the normal Sessions action.
@@ -234,7 +234,9 @@ export function createConversationIdentityScenario(
         await button.click({ trial: true });
       await expect(input).toHaveValue("Keep this draft");
       if (state === "long-title" || state === "short-title") {
-        const current = await identity.locator('[aria-current="page"]').getAttribute("title");
+        const current = await identity
+          .locator('[aria-current="page"]')
+          .getAttribute("data-tooltip");
         await identity.getByRole("button", { name: "visual-capture-project", exact: true }).click();
         await expect(
           page.getByRole("combobox", { name: "Message Project Chat", exact: true }),

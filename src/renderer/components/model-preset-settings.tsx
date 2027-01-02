@@ -23,6 +23,7 @@ import type {
   ModelPresetResolutionStatus,
   ModelPresetSettingsStore,
 } from "../stores/ModelPresetSettingsStore";
+import { describedTooltip } from "./ui/tooltip";
 
 const emptyDraft = (): ModelPresetCreateInput => ({
   name: "",
@@ -224,7 +225,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                   {hasCustom && (
                     <small
                       className="block break-words text-xs text-muted-foreground"
-                      title={preset.integration}
+                      {...describedTooltip(preset.integration)}
                     >
                       {integrationName(settings.catalog, preset.integration)}
                     </small>
@@ -261,13 +262,13 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                   size="sm"
                   aria-pressed={isDefault}
                   disabled={disabled}
-                  title={
+                  {...describedTooltip(
                     !hasCustom
                       ? "Use for new conversations"
                       : (preset.integration ?? "pi") === "pi"
                         ? "Use for new sessions and permanent chats"
-                        : "Use for new sessions only"
-                  }
+                        : "Use for new sessions only",
+                  )}
                   onClick={() => void settings.setDefaultPreset(preset.id)}
                 >
                   {isDefault ? "Default" : isGoTo ? "Switch back" : "Set default"}
@@ -330,7 +331,10 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                 }}
               />
               {hasCustom && (
-                <small className="break-words text-xs text-muted-foreground" title={integration}>
+                <small
+                  className="break-words text-xs text-muted-foreground"
+                  {...describedTooltip(integration)}
+                >
                   {integrationName(settings.catalog, integration)}
                 </small>
               )}

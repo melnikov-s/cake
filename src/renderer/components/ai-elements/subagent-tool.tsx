@@ -168,7 +168,7 @@ export const SubagentTool = observer(function SubagentTool({
               />
               {parallel && <strong className="shrink-0 text-xs">Subagent</strong>}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs" title={run.task}>
+                <p className="truncate text-xs" data-tooltip={run.task}>
                   {run.task}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">

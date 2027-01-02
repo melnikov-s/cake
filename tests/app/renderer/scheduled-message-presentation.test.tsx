@@ -51,7 +51,7 @@ describe("scheduled message presentation", () => {
 
     const label = container.querySelector<HTMLElement>('[data-slot="message-label"]');
     expect(label?.textContent).toBe(`You, ${expected.summary}`);
-    expect(label?.title).toBe(expected.detail);
+    expect(label?.dataset.tooltip).toBe(expected.detail);
     expect(label?.querySelector("svg")).not.toBeNull();
     expect(expected.summary).toMatch(/^scheduled \d{1,2}:\d{2}.*, sent \d{1,2}:\d{2}/);
   });
@@ -81,7 +81,7 @@ describe("scheduled message presentation", () => {
 
     const label = container.querySelector<HTMLElement>('[data-slot="message-label"]');
     expect(label?.textContent).toBe("You");
-    expect(label?.title).toBe("");
+    expect(label?.dataset.tooltip).toBeUndefined();
     expect(label?.querySelector("svg")).toBeNull();
   });
 });

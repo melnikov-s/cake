@@ -149,7 +149,7 @@ function SessionLabelIndicator({
           className="col-start-2 row-start-1"
           resolved={resolved}
           labelColors={labels.map((label) => label.color)}
-          title={tooltip ? undefined : fallback}
+          data-tooltip={tooltip ? undefined : fallback}
         />
       ) : (
         primary && (
@@ -406,12 +406,12 @@ export const SessionListItem = observer(function SessionListItem({
           label={
             <span
               className="session-title flex min-w-0 items-center gap-1 truncate"
-              title={session.title}
+              data-tooltip={session.title}
             >
               {titleSource && (
                 <span
                   data-slot="session-source"
-                  title={titleSource.name}
+                  data-tooltip={titleSource.name}
                   aria-hidden="true"
                   className="flex shrink-0"
                 >
@@ -471,7 +471,7 @@ export const SessionListItem = observer(function SessionListItem({
                     <span
                       data-slot="session-task"
                       className="min-w-0 truncate text-xs text-muted-foreground"
-                      title={task}
+                      data-tooltip={task}
                     >
                       {task}
                     </span>
@@ -497,7 +497,7 @@ export const SessionListItem = observer(function SessionListItem({
                     <span
                       data-slot="session-worktree"
                       className="@container/branch inline-flex min-w-[min(23%,5rem)] flex-1 items-center gap-1"
-                      title={showBaseBranch ? `${branch} → ${baseBranch}` : branch}
+                      data-tooltip={showBaseBranch ? `${branch} → ${baseBranch}` : branch}
                     >
                       {managedWorktree && (
                         <WorktreeStatusIcon
@@ -520,7 +520,7 @@ export const SessionListItem = observer(function SessionListItem({
                     <span
                       data-slot="session-source"
                       className="flex min-w-0 items-center gap-1 overflow-hidden"
-                      title={source.name}
+                      data-tooltip={source.name}
                     >
                       {source.kind === "cake-chat" ? (
                         <CakeIcon />
@@ -538,7 +538,11 @@ export const SessionListItem = observer(function SessionListItem({
                   )}
                 </span>
                 {detail && (
-                  <span data-slot="session-detail" className="mt-0.5 block truncate" title={detail}>
+                  <span
+                    data-slot="session-detail"
+                    className="mt-0.5 block truncate"
+                    data-tooltip={detail}
+                  >
                     {detail}
                   </span>
                 )}
@@ -557,7 +561,7 @@ export const SessionListItem = observer(function SessionListItem({
                     )}
                     data-slot="own-activity"
                     aria-label={hasStatus ? undefined : "Idle"}
-                    title={hasStatus ? undefined : "Idle"}
+                    data-tooltip={hasStatus ? undefined : "Idle"}
                   >
                     {hasStatus && (
                       <span

@@ -598,7 +598,7 @@ it("counts down to the next batch, in seconds at the end, beside what is held", 
   expect(headline()).toBe("Next batch starts in 13 min");
   expect(facts()).toContain("2 sessions waiting 1 held");
   expect(rowText()).toBe("Merge queue2 in 13 min · 1 held");
-  expect(within(queueRow()).getByText(/1 held/).title).toBe("On hold: Waiting for main");
+  expect(within(queueRow()).getByText(/1 held/).dataset.tooltip).toBe("On hold: Waiting for main");
   pass(30);
   expect(rowText()).toBe("Merge queue2 in 12 min · 1 held");
   pass(11 * 60);
@@ -783,7 +783,9 @@ it("follows a running check, shows the log of a step on demand and stops it", as
     expect.stringMatching(/^pnpm lint.*Passed.*30s$/),
     expect.stringMatching(/^pnpm test.*Running.*1m/),
   ]);
-  expect(running.getByText("About 4 min left").title).toBe("Estimated from 3 earlier checks");
+  expect(running.getByText("About 4 min left").dataset.tooltip).toBe(
+    "Estimated from 3 earlier checks",
+  );
   expect(running.getByRole("progressbar", { name: "Estimated progress" })).toBeTruthy();
   expect(part("Next batch").getByRole("button", { name: "Check and merge all next" })).toBeTruthy();
 
@@ -957,7 +959,9 @@ it("shows steps that run beside each other, each with its own time, output and r
     expect.stringMatching(/^pnpm test.*Running.*1m 0?0s Live log$/),
   ]);
   // The slowest one decides when all are done.
-  expect(running.getByText("About 4 min left").title).toBe("Estimated from 3 earlier checks");
+  expect(running.getByText("About 4 min left").dataset.tooltip).toBe(
+    "Estimated from 3 earlier checks",
+  );
   // The log that was open before its step started now shows what the step prints.
   expect(fixture.print({ text: "3 tests " })).toEqual({ checkId: "pnpm test", step: 0 });
   fixture.print({ from: 8, text: "passed" });

@@ -9,6 +9,7 @@ import { ArtifactPage } from "./artifact-page";
 import { CakeChatOverlayApp } from "./cake-chat-overlay-app";
 import { NewSessionDialog } from "./new-session-dialog";
 import { IconButtonHotkeyProvider } from "./ui/icon-button";
+import { TooltipLayer } from "./ui/tooltip";
 import { MarkdownLinkProvider } from "./ai-elements/markdown";
 import { RendererErrorBoundary } from "./renderer-error-boundary";
 import { linkedItems } from "../lib/linked-items";
@@ -115,6 +116,7 @@ export const RendererRoot = observer(function RendererRoot({
   return (
     <RendererErrorBoundary>
       <StrictMode>
+        <TooltipLayer />
         <StoreProvider store={rootStore}>
           <StoreProvider store={rootStore.dictationStore}>
             <StoreProvider store={rootStore.fullscreenSurfaceStore}>

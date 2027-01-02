@@ -377,7 +377,6 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                 )}
                 seed={projects.nameForPath(path)}
                 customIcon={projects.find(path)?.settings?.icon}
-                title={projects.nameForPath(path)}
                 aria-hidden="true"
               />
               {!runningProjects.has(path) && unreadProjects.has(path) && (

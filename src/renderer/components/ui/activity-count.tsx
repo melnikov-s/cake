@@ -22,14 +22,14 @@ export function ActivityCount({
         tone={kind === "unread" ? "success" : "accent"}
         role="img"
         aria-label={label}
-        title={label}
+        data-tooltip={label}
       />
     );
   return (
     <span
       role="img"
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       className={cn(
         "inline-flex shrink-0 items-center gap-1 text-xs tabular-nums",
         kind === "unread" ? "text-success" : "text-accent",

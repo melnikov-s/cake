@@ -41,7 +41,7 @@ it.each([
     expect(row.textContent).toBe(`${label}: ${longTitle}`);
     // jsdom has no layout, so this only guards against the classes that cut text off.
     expect(row.outerHTML).not.toMatch(/truncate|line-clamp|nowrap/);
-    expect(row.getAttribute("title")).toBe("Choose a page");
+    expect(row.getAttribute("data-tooltip")).toBe("Choose a page");
     expect(row.querySelectorAll(".text-attention-ink svg")).toHaveLength(attentionIcons);
     // Nothing was typed, so there is no message to copy or edit.
     expect(row.closest('[data-slot="transcript-item"]')!.querySelector("button")).toBeNull();

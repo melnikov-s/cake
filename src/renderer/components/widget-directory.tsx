@@ -36,7 +36,7 @@ export const WidgetDirectory = observer(function WidgetDirectory() {
         ) : (
           <CakeIcon />
         )}
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={project?.name}>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" data-tooltip={project?.name}>
           {project?.name ?? (context?.session ? "Cake Chat" : "Widgets")}
         </h2>
         <IconButton tooltip="Add widget" onClick={() => browse("widget")}>

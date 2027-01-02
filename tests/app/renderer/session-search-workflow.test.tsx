@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { withTooltip } from "./tooltip-query";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -82,8 +83,8 @@ describe("Session search workflow", () => {
       ["Session search", "cake"],
       ["Session search elsewhere", "other"],
     ] as const) {
-      const option = dialog().getByTitle(title).closest<HTMLElement>('[role="option"]')!;
-      const source = within(option).getByTitle(project);
+      const option = withTooltip(title)[0]!.closest<HTMLElement>('[role="option"]')!;
+      const source = withTooltip(project, option)[0]!;
       expect(source.querySelector('[data-slot="avatar"]')).not.toBeNull();
     }
     expect(

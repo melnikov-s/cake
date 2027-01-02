@@ -170,7 +170,7 @@ it("shows the same jobs in the chat, its activity and the sidebar until the last
   expect(view.detail()?.textContent).toBe(
     "Run the full Electron suite; Capture the composer screenshots",
   );
-  expect(view.reason()?.title).toBe(
+  expect(view.reason()?.dataset.tooltip).toBe(
     "Run the full Electron suite, running 53 min\nCapture the composer screenshots, queued 26 min",
   );
 

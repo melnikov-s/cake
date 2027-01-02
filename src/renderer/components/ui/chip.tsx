@@ -1,7 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export interface ChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
   active?: boolean;
   icon?: ReactNode;
   trailing?: ReactNode;

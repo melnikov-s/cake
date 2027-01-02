@@ -297,7 +297,7 @@ it.each(["todos.promote-topic", "todos.create"])(
       if (!existing) expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull();
       else {
         expect(pill().getByRole("button", { name: "Suggested: Icons" })).toBeTruthy();
-        expect(pill().getByRole("button", { name: "Skip" }).title).toBe(
+        expect(pill().getByRole("button", { name: "Skip" }).dataset.tooltip).toBe(
           "There is no other to-do to suggest",
         );
       }

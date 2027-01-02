@@ -3,6 +3,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Button } from "./ui/button";
+import { describedTooltip } from "./ui/tooltip";
 import { CheckIcon, ChevronIcon, WidgetIcon } from "./ui/icons";
 import { selectOnPress } from "../lib/select-on-press";
 import { cn } from "../lib/utils";
@@ -34,7 +35,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
         variant="ghost"
         aria-pressed={active}
         aria-label="Widgets"
-        title="Widgets"
+        data-tooltip="Widgets"
         className={cn(
           "h-7 shrink-0 rounded-lg border text-xs",
           display !== "full" && "px-1",
@@ -65,7 +66,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
           aria-pressed={active}
           aria-label="Widgets"
           aria-description={title}
-          title={title ? `Widgets: ${title}` : "Widgets"}
+          data-tooltip={title ? `Widgets: ${title}` : "Widgets"}
           className={cn(
             "h-full min-w-0 shrink-0 rounded-l-lg rounded-r-none pr-0.5 text-xs hover:bg-transparent",
             display === "full" ? "pl-2" : "pl-1.5",
@@ -84,7 +85,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
           )}
           aria-label="Widget tabs"
           aria-haspopup="menu"
-          title="Choose widget"
+          data-tooltip="Choose widget"
         >
           <ChevronIcon />
         </Trigger>
@@ -102,7 +103,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
         )}
         aria-label="Widget tabs"
         aria-haspopup="menu"
-        title={title ? `Widgets: ${title}` : "Widgets"}
+        {...describedTooltip(title ? `Widgets: ${title}` : "Widgets")}
       >
         <ChevronIcon />
       </Trigger>
@@ -125,7 +126,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
             variant="ghost"
             size="sm"
             className="w-full min-w-0 justify-start gap-2 px-2 text-xs"
-            title={store.title(attachment)}
+            data-tooltip={store.title(attachment)}
             onClick={() => {
               navigator.showWidget(attachment.id);
               setOpen(false);

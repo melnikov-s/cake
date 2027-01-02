@@ -16,7 +16,7 @@ export function SessionPurposeIndicator({
     <span
       role="img"
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       data-slot="session-purpose"
       data-purpose={purpose}
       className={cn(

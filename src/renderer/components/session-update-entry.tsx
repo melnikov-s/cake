@@ -73,7 +73,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
               size="sm"
               className="min-w-0 flex-1 justify-start px-0 text-left hover:bg-transparent hover:text-foreground"
               aria-label={`View linked to-do: ${item.title}`}
-              title={title}
+              data-tooltip={title}
               onClick={() => todos.reveal(item)}
             >
               <span className="truncate">{title}</span>
@@ -89,7 +89,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
               {title}
             </MarkdownLink>
           ) : (
-            <span className="min-w-0 flex-1 truncate font-medium" title={title}>
+            <span className="min-w-0 flex-1 truncate font-medium" data-tooltip={title}>
               {title}
             </span>
           )}

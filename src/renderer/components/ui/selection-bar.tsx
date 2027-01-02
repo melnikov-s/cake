@@ -44,7 +44,7 @@ export function SelectionBar({
       <div className="contents phone:flex phone:min-w-0 phone:flex-1 phone:basis-56 phone:items-center phone:gap-2">
         <span className="shrink-0 text-muted-foreground">{label}</span>
         {status}
-        <span className="min-w-0 flex-1 basis-20 truncate" title={title}>
+        <span className="min-w-0 flex-1 basis-20 truncate" data-tooltip={title}>
           {title}
         </span>
         {action}

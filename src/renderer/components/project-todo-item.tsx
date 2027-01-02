@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import type { Project } from "../models/Project";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
+import { describedTooltip } from "./ui/tooltip";
 
 /** Chat Markdown, scaled to the card's caption text. */
 const descriptionClassName =
@@ -159,7 +160,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
     statusParts.push(
       <span key="snoozed" className="tabular-nums text-muted-foreground">
         Snoozed until{" "}
-        <time dateTime={item.snoozedUntil} title={snoozeTimeZone()}>
+        <time dateTime={item.snoozedUntil} {...describedTooltip(snoozeTimeZone())}>
           {formatSnoozeDeadline(item.snoozedUntil)}
         </time>
       </span>,
@@ -399,7 +400,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               iconSize="inline"
               aria-expanded={linksExpanded}
               aria-label={`${linksExpanded ? "Hide" : "Show"} ${totalLinks} ${totalLinks === 1 ? "link" : "links"} for ${item.title}`}
-              title={`${totalLinks} linked ${totalLinks === 1 ? "item" : "items"}`}
+              data-tooltip={`${totalLinks} linked ${totalLinks === 1 ? "item" : "items"}`}
               className={cn(
                 "h-5 shrink-0 gap-1 rounded-full px-1.5 text-xs font-normal tabular-nums text-muted-foreground touch:min-w-11",
                 linksExpanded && "bg-accent/15 text-accent hover:bg-accent/20 hover:text-accent",

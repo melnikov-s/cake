@@ -57,7 +57,7 @@ function WorkingRows({ items, close }: { items: readonly WorkingItem[]; close():
           className="h-auto min-h-7 w-full min-w-0 justify-start gap-2 rounded-[7px] px-2 py-1 text-left text-xs font-normal touch:min-h-11"
           aria-label={item.accessibleLabel}
           aria-description={`${item.iconLabel}, ${item.description}`}
-          title={`${item.iconLabel}: ${item.fullText ?? item.title} — ${item.description}`}
+          data-tooltip={`${item.iconLabel}: ${item.fullText ?? item.title} — ${item.description}`}
           onClick={() => {
             close();
             item.onSelect();
@@ -388,7 +388,7 @@ function HeaderActivity({
           iconSize="inline"
           className={className}
           aria-label={name}
-          title={title}
+          data-tooltip={title}
           onClick={() => {
             if (!open) onOpen?.();
           }}

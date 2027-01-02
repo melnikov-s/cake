@@ -118,7 +118,7 @@ it("maps a staged managed checkout to its owning project before any session cata
   });
   const nav = screen.getByRole("navigation", { name: "Conversation identity" });
   expect(nav.textContent).toBe("Project›New chat");
-  expect(within(nav).getByRole("button", { name: "Project" }).getAttribute("title")).toBe(
+  expect(within(nav).getByRole("button", { name: "Project" }).getAttribute("data-tooltip")).toBe(
     "/project",
   );
   expect(f.root.sessionCatalogStore.find("unsent")).toBeUndefined();

@@ -128,7 +128,7 @@ const JobRow = observer(function JobRow({
           iconSize="inline"
           aria-expanded={details !== undefined}
           aria-controls={details && detailsId}
-          title={name}
+          data-tooltip={name}
           className={cn(rowClassName, "hover:bg-foreground/[0.05]")}
           onClick={() => store.toggle(job.id)}
         >
@@ -141,7 +141,7 @@ const JobRow = observer(function JobRow({
           />
         </Button>
       ) : (
-        <div title={name} className={rowClassName}>
+        <div data-tooltip={name} className={rowClassName}>
           {line}
         </div>
       )}

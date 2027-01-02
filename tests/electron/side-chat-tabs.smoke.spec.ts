@@ -205,7 +205,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(merge).toBeEnabled();
       await layout.screenshot({ path: join(output, `side-chat-action-focus-${theme}.png`) });
       const first = tabs.first();
-      await expect(first).toHaveAttribute("title", sideChatTabTitles[0]);
+      await expect(first).toHaveAttribute("data-tooltip", sideChatTabTitles[0]);
       await expect(first).toHaveCSS("border-top-width", "1px");
       const activeBackground = await first.evaluate((el) => getComputedStyle(el).backgroundColor);
       await expect(tabs.nth(1)).not.toHaveCSS("background-color", activeBackground);

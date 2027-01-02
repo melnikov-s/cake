@@ -6,7 +6,7 @@ export function IconIndicator({ label, children }: { label: string; children: Re
     <span
       role="img"
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       className="grid size-7 shrink-0 place-items-center text-muted-foreground touch:min-h-11 touch:min-w-11"
     >
       {children}

@@ -4,6 +4,7 @@ import {
   modelReferenceLabel,
   serializeModelReference,
 } from "../../../contracts/model-presets/model-reference";
+import { describedTooltip } from "./tooltip";
 
 /** The fill and text color of anything that a message names, shared with links to Cake items. */
 export const modelReferenceColorClassName =
@@ -16,7 +17,7 @@ export function ModelReferenceChip({ model }: { model: ModelReferenceSelection }
   return (
     <span
       className={modelReferenceChipClassName}
-      title={modelReferenceDetails(model)}
+      {...describedTooltip(modelReferenceDetails(model))}
       data-slot="model-reference"
       data-message-reference={serializeModelReference(model)}
     >

@@ -13,6 +13,7 @@ import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
 import { ChatSubjects } from "./chat-subjects";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
+import { describedTooltip } from "./ui/tooltip";
 
 export const ContextInspector = observer(function ContextInspector({
   store,
@@ -77,11 +78,11 @@ export const ContextInspector = observer(function ContextInspector({
                 {!status && headerTokens !== undefined && (
                   <p
                     className="mt-0.5 text-xs tabular-nums text-muted-foreground"
-                    title={
+                    {...describedTooltip(
                       counted
                         ? "What the integration reports for this context, including instructions and tools."
-                        : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
-                    }
+                        : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage.",
+                    )}
                   >
                     {formatEstimatedContextTokens(headerTokens)} in{" "}
                     {counted ? "active context" : "current text"}

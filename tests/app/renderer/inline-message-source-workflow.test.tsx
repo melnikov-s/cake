@@ -523,28 +523,26 @@ describe("exact response presentation", () => {
           expect((await screen.findByRole("img", { name })).getAttribute("src")).toMatch(
             /^data:image\/png;base64,/,
           );
-        expect(await screen.findByText("Image not available: Missing")).toHaveProperty(
-          "title",
-          "Screenshot no longer exists",
-        );
-        expect(await screen.findByText("Image not available: Denied attachment")).toHaveProperty(
-          "title",
-          "Attachment unavailable or unauthorized",
-        );
-        expect(await screen.findByText("Image not available: Wrong session")).toHaveProperty(
-          "title",
-          "Image attachment must belong to the original session",
-        );
+        expect(
+          (await screen.findByText("Image not available: Missing")).parentElement?.textContent,
+        ).toContain("Screenshot no longer exists");
+        expect(
+          (await screen.findByText("Image not available: Denied attachment")).parentElement
+            ?.textContent,
+        ).toContain("Attachment unavailable or unauthorized");
+        expect(
+          (await screen.findByText("Image not available: Wrong session")).parentElement
+            ?.textContent,
+        ).toContain("Image attachment must belong to the original session");
         await user.click(disclosure);
         expect(screen.queryByRole("img", { name: "Screenshot" })).toBeNull();
       }
       const readsBeforeUnavailableSource = readImage.mock.calls.length;
       lookup.mockRejectedValue(new Error("Producer workspace unavailable"));
       await user.click(disclosure);
-      expect(await screen.findByText("Image not available: Screenshot")).toHaveProperty(
-        "title",
-        "Producer workspace unavailable",
-      );
+      expect(
+        (await screen.findByText("Image not available: Screenshot")).parentElement?.textContent,
+      ).toContain("Producer workspace unavailable");
       expect(readImage).toHaveBeenCalledTimes(readsBeforeUnavailableSource);
       expect(lookup).toHaveBeenCalledWith(
         { sessionId: source.getSessionId() },

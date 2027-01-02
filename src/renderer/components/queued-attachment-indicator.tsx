@@ -62,7 +62,7 @@ export function QueuedAttachmentIndicator({ attachments }: { attachments: readon
                   <ChatImage
                     src={`data:${attachment.mimeType};base64,${attachment.data}`}
                     alt={attachment.name}
-                    title={attachment.name}
+                    data-tooltip={attachment.name}
                     draggable={false}
                     className="h-full w-full rounded-md object-contain"
                     frameClassName="h-full w-full"

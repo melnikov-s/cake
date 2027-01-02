@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import type { TranscriptInteractionStore } from "../stores/TranscriptInteractionStore";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { TranscriptAttachmentImagesStore } from "../stores/TranscriptAttachmentImagesStore";
+import { describedTooltip } from "./ui/tooltip";
 
 /**
  * A user's image in the transcript. Pending, saved-with-pixels and vaulted-reference
@@ -73,7 +74,10 @@ export const TranscriptImageAttachment = observer(function TranscriptImageAttach
               imageClassName="max-h-full max-w-full object-contain"
             />
           ) : vaulted?.status === "unavailable" ? (
-            <span title={vaulted.error} className="px-3 text-xs text-muted-foreground">
+            <span
+              {...describedTooltip(vaulted.error)}
+              className="px-3 text-xs text-muted-foreground"
+            >
               Image not available
             </span>
           ) : (

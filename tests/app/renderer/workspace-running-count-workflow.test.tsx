@@ -74,7 +74,7 @@ function expectCount(count: number, visible = String(count), label = "Project Se
   const tab = sessionsTab();
   expect(tab.getAttribute("aria-label")).toBe(`${label}, ${count} running, 0 unread`);
   expect(tab.textContent).toBe(count > 0 ? `${label} ${visible}` : label);
-  expect(tab.getAttribute("title")).toContain(`${count} running,`);
+  expect(tab.getAttribute("data-tooltip")).toContain(`${count} running,`);
   if (count > 0) expect(within(tab).getByRole("img", { name: `${count} running` })).toBeTruthy();
   else expect(within(tab).queryByRole("img", { name: "0 running" })).toBeNull();
 }
@@ -85,7 +85,7 @@ describe("Workspace Sessions running count", () => {
     async (global) => {
       using fixture = renderWorkspace({ global });
       const runningLabel = sessionsTab().getAttribute("aria-label");
-      const runningTitle = sessionsTab().getAttribute("title");
+      const runningTitle = sessionsTab().getAttribute("data-tooltip");
       await fixture.user.click(sessionsTab());
       const panel = screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ });
       const search = within(panel).getByRole("searchbox", { name: "Search sessions" });
@@ -103,7 +103,7 @@ describe("Workspace Sessions running count", () => {
       expect(search).toHaveProperty("value", "");
       expect(within(list).queryByText("No matching conversations")).toBeNull();
       expect(sessionsTab().getAttribute("aria-label")).toBe(runningLabel);
-      expect(sessionsTab().getAttribute("title")).toBe(runningTitle);
+      expect(sessionsTab().getAttribute("data-tooltip")).toBe(runningTitle);
     },
   );
 
@@ -116,7 +116,7 @@ describe("Workspace Sessions running count", () => {
     const tree = fixture.root.conversationNavigatorStore.tree(navigatorProjectPath);
     expect(fixture.root.conversationNavigatorStore.effectiveWorking(tree.roots[0]!)).toBe(true);
     expect(sessionsTab().getAttribute("aria-pressed")).toBe("false");
-    expect(sessionsTab().getAttribute("title")).toContain("5 total in this project");
+    expect(sessionsTab().getAttribute("data-tooltip")).toContain("5 total in this project");
     await fixture.user.click(sessionsTab());
     expect(screen.queryByText("6 total")).toBeNull();
     expect(screen.queryByRole("button", { name: "Collapse cake" })).toBeNull();
@@ -194,21 +194,21 @@ describe("Workspace Sessions running count", () => {
     const navigator = fixture.root.conversationNavigatorStore;
     const tree = navigator.tree(undefined);
     expect(tree.roots.some((node) => navigator.effectiveWorking(node))).toBe(true);
-    expect(sessionsTab().getAttribute("title")).toContain("6 total in all projects");
+    expect(sessionsTab().getAttribute("data-tooltip")).toContain("6 total in all projects");
   });
 
   it("caps large activity and compact total counts without losing their exact accessible values", () => {
     using geometry = stubWorkspaceTabGeometry({ full: 400, "widget-icons": 400, icons: 200 });
     using fixture = renderWorkspace({ large: true });
     expectCount(100, "99+");
-    expect(sessionsTab().getAttribute("title")).toContain("105 total in this project");
+    expect(sessionsTab().getAttribute("data-tooltip")).toContain("105 total in this project");
     const totalLabel = "My Sessions, 103 total across all projects";
     const mine = () => screen.getByRole("button", { name: totalLabel });
     expect(mine().textContent).toBe("My Sessions 103");
 
     geometry.resize(300);
     expect(mine().textContent).toBe("99+");
-    expect(mine().title).toBe(totalLabel);
+    expect(mine().dataset.tooltip).toBe(totalLabel);
     expect(mine().querySelector("svg")).not.toBeNull();
   });
 });

@@ -63,7 +63,7 @@ export const WidgetDirectoryRow = observer(function WidgetDirectoryRow({
       <Button
         variant="ghost"
         className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left text-foreground hover:bg-transparent @max-[260px]:gap-2"
-        title={title}
+        data-tooltip={title}
         aria-label={title}
         onClick={() =>
           "slot" in item ? navigator.showWidget(item.id) : navigator.showWidgetDirectory(item)

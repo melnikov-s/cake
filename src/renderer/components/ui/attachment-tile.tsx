@@ -44,7 +44,7 @@ export function AttachmentTile({
       <img
         src={imageSrc}
         alt={name}
-        title={name}
+        data-tooltip={name}
         draggable={false}
         className="h-full w-full rounded-[7px] object-cover"
       />
@@ -53,7 +53,7 @@ export function AttachmentTile({
         <span
           className="min-w-0 line-clamp-2 whitespace-pre-line text-center [overflow-wrap:anywhere]"
           data-slot="attachment-label"
-          title={name}
+          data-tooltip={name}
         >
           {displayName}
         </span>

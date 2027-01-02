@@ -5,6 +5,7 @@ import {
   SessionListItem,
   type SessionListItemProps,
 } from "../../../src/renderer/components/ui/session-list-item";
+import { withTooltip } from "./tooltip-query";
 
 afterEach(cleanup);
 const props: SessionListItemProps = {
@@ -96,7 +97,7 @@ describe("session row metadata", () => {
     const description = container.querySelector('[data-slot="session-description"]')!;
     expect(container.querySelector('[data-slot="session-source"]')).toBeNull();
     expect(description.textContent).toBe("1 day ago+120−35long-branch-for-narrow-pane");
-    expect(screen.getByTitle("long-branch-for-narrow-pane")).toBeTruthy();
+    expect(withTooltip("long-branch-for-narrow-pane")).toHaveLength(1);
     expect(screen.getByRole("img", { name: "Contribution: +120 −35" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Ready, unread" })).toBeTruthy();
     rerender(<SessionListItem {...props} activityTime="" />);
@@ -110,7 +111,7 @@ describe("session row metadata", () => {
         managedWorktree={{ branch: "agent/task", baseBranch: "main", state: "active" }}
       />,
     );
-    expect(screen.getByTitle("task")).toBeDefined();
+    expect(withTooltip("task")).toHaveLength(1);
     expect(container.querySelector('[data-slot="contribution-stats"]')).toBeNull();
   });
 
@@ -154,7 +155,7 @@ describe("session row metadata", () => {
     const { container } = render(<SessionListItem {...props} activityTime={activityTime} />);
     expect(container.querySelector('[data-slot="session-description"]')).toBeNull();
     expect(container.querySelector("time")).toBeNull();
-    expect(screen.getByTitle(props.session.title)).toBeDefined();
+    expect(withTooltip(props.session.title)).toHaveLength(1);
   });
 
   it("shows the integration in the metadata line, never beside the project icon", () => {
@@ -204,7 +205,7 @@ describe("session row action track", () => {
   it("uses no trailing track for an idle destination without actions", () => {
     const { container } = render(<SessionListItem {...props} />);
     expect(container.querySelector('[data-slot="nav-trailing"]')).toBeNull();
-    expect(screen.getByTitle(props.session.title)).toBeDefined();
+    expect(withTooltip(props.session.title)).toHaveLength(1);
   });
 
   const activeStatuses = [

@@ -106,7 +106,9 @@ export function WorkspaceChatLayout({
           >
             <PopoverBoundaryContext.Provider value={popoverBoundary}>
               <TooltipPlacementContext value={onHeaderMenu && "above"}>
-                {workspaceHeader}
+                <div className="contents" data-tooltip-placement={onHeaderMenu && "above"}>
+                  {workspaceHeader}
+                </div>
               </TooltipPlacementContext>
             </PopoverBoundaryContext.Provider>
             <div className="min-h-0 flex-1">{workspace}</div>

@@ -62,7 +62,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
             image={
               <img
                 {...inlineImage}
-                title={alt}
+                data-tooltip={alt}
                 draggable={false}
                 className={cn("h-full w-full rounded-[7px] object-cover", blinders.className)}
               />
@@ -92,7 +92,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
                 className,
               )}
               aria-label={`View ${alt} enlarged`}
-              title="View enlarged"
+              data-tooltip="View enlarged"
               onClick={() => setOpen(true)}
             >
               <img {...inlineImage} className={cn(imageClassName, blinders.className)} />

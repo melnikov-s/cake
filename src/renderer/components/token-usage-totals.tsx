@@ -6,6 +6,7 @@ import type { UsageMetric } from "../stores/TokenUsageStore";
 import { HelpTip } from "./ui/help-tip";
 import { LoadingState } from "./ui/loading-state";
 import { PendingValue } from "./ui/pending-value";
+import { describedTooltip } from "./ui/tooltip";
 
 const time = new Intl.DateTimeFormat(undefined, {
   month: "short",
@@ -60,7 +61,7 @@ export function TokenUsageTotals({
             <div key={label} className="row-span-2 grid min-w-20 grid-rows-subgrid phone:min-w-0">
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd
-                title={title}
+                {...describedTooltip(title)}
                 className={cn(
                   "self-baseline font-semibold tracking-tight",
                   index === 0

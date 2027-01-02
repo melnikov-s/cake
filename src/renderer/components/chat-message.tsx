@@ -67,6 +67,7 @@ import type { ResultTodoLink } from "./result-todo-done";
 import { readAnswerTags } from "../../utils/message-answers";
 import { resultTodoOrigin } from "../../utils/result-todo-origin";
 import { canFullscreenText } from "../lib/text-fullscreen";
+import { describedTooltip } from "./ui/tooltip";
 
 export function chatWorkIsActive(
   parts: readonly UiPart[],
@@ -285,7 +286,7 @@ export const ChatTextMessage = forwardRef<
       )}
     >
       {colleague && (
-        <MessageLabel className="truncate" title={colleague}>
+        <MessageLabel className="truncate" data-tooltip={colleague}>
           {colleague}
         </MessageLabel>
       )}
@@ -295,7 +296,10 @@ export const ChatTextMessage = forwardRef<
         !part.crossSession &&
         !agentSource &&
         (scheduled ? (
-          <MessageLabel className="flex items-center justify-end gap-1" title={scheduled.detail}>
+          <MessageLabel
+            className="flex items-center justify-end gap-1"
+            {...describedTooltip(scheduled.detail)}
+          >
             <ClockIcon />
             <span>{userLabel}</span>
           </MessageLabel>

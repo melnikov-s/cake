@@ -185,7 +185,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               variant="ghost"
               size="sm"
               aria-label="Copy reference"
-              title="Copy reference"
+              data-tooltip="Copy reference"
               className="h-6 rounded-md px-2 text-xs font-medium text-foreground/85 hover:bg-card hover:text-foreground hover:shadow-2xs"
               onClick={() => copy("reference", lineage.stableRef)}
             >
@@ -196,7 +196,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
                 variant="ghost"
                 size="sm"
                 aria-label="Copy exact revision reference"
-                title="Copy exact revision reference"
+                data-tooltip="Copy exact revision reference"
                 className="h-6 rounded-md px-2 font-mono text-xs font-medium text-foreground/85 hover:bg-card hover:text-foreground hover:shadow-2xs"
                 onClick={() => copy("exact", exactRef)}
               >
@@ -208,7 +208,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
                 variant="ghost"
                 size="sm"
                 aria-label="Copy readable path"
-                title="Copy readable path"
+                data-tooltip="Copy readable path"
                 className="h-6 rounded-md px-2 text-xs font-medium text-foreground/85 hover:bg-card hover:text-foreground hover:shadow-2xs"
                 onClick={() =>
                   void referencePreviews
@@ -223,7 +223,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               variant="ghost"
               size="sm"
               aria-label="Copy ID"
-              title="Copy ID"
+              data-tooltip="Copy ID"
               className="h-6 rounded-md px-2 text-xs font-medium text-foreground/85 hover:bg-card hover:text-foreground hover:shadow-2xs"
               onClick={() => copy("id", lineage.id)}
             >

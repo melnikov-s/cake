@@ -108,7 +108,7 @@ function Resets({ limits, now }: { limits: readonly PlanLimit[]; now: number }) 
         return (
           <li
             key={index}
-            title={label}
+            data-tooltip={label}
             className={cn(
               "absolute top-1/2 left-(--at) -ml-1.5 flex max-w-(--room) -translate-y-1/2 items-center gap-1.5 motion-safe:animate-fade-in",
               last &&

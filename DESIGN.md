@@ -296,7 +296,10 @@ trackpad still counts, because it can be touched at any time.
   [slash-command-combobox.tsx](src/renderer/components/slash-command-combobox.tsx); ask for
   it with `ComposerDraftStore.requestFocus()`, not with `input.focus()`.
 - An Apple Pencil hovers, but Safari still matches no hover media query, so Tailwind's `hover:`
-  never applies. What hovering tells, such as a title, goes in the shared Tooltip.
+  never applies, and it never shows a native `title`. What hovering tells, such as a shortened
+  title, goes in the shared Tooltip: `data-tooltip` on any element, or
+  `{...describedTooltip(text)}` if neither the text nor the accessible name says it. It stays
+  away while the element shows the same words in full.
 - Tooltips and hints name a shortcut only once a key press proves that a keyboard is connected.
   Ask `showsShortcuts()` in [shortcut-hints.ts](src/renderer/lib/shortcut-hints.ts) wherever a
   key is shown. The shortcuts always work.
@@ -373,7 +376,8 @@ variants. Compose existing primitives before adding a genuinely new pattern.
   elevation on solid and outline variants) and `IconButton` (28px square toolbar
   target) for icon-only actions with an accessible name and tooltip. Destructive
   styling communicates a destructive operation, not general prominence. A native
-  browser page paints over HTML: beside one, set `tooltipPlacement="above"`, use
+  browser page paints over HTML: beside one, set `tooltipPlacement="above"` or, around `data-tooltip`,
+  `data-tooltip-placement="above"`, use
   native menus, and expand content in place rather than in a popover.
 - **Navigation:** Use `NavItem` and `SessionListItem` for macOS source-list rows
   with compact vertical rhythm, persistent selection fill (`sidebar-active`),

@@ -1111,8 +1111,9 @@ describe("Existing worktree picker", () => {
       titles: () =>
         within(screen.getByRole("listbox", { name: "Worktrees" }))
           .getAllByRole("option")
-          .map((option) => option.title.split("\n")[0]),
-      activeTitle: () => screen.getByRole("option", { selected: true }).title.split("\n")[0] ?? "",
+          .map((option) => option.dataset.tooltip?.split("\n")[0]),
+      activeTitle: () =>
+        screen.getByRole("option", { selected: true }).dataset.tooltip?.split("\n")[0] ?? "",
       [Symbol.dispose]() {
         view.unmount();
         fixture[Symbol.dispose]();
@@ -1128,7 +1129,7 @@ describe("Existing worktree picker", () => {
       "Team capacity",
       "Stats page whitespace",
     ]);
-    expect(screen.getByRole("option", { name: /Team capacity/ }).title).toBe(
+    expect(screen.getByRole("option", { name: /Team capacity/ }).dataset.tooltip).toBe(
       "Team capacity\nteam-capacity-c48410 → main",
     );
 

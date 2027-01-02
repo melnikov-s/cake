@@ -148,7 +148,7 @@ export function createSessionHeaderTitleScenario(
       await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
       const current = breadcrumb.getByRole("button", { name: title, exact: true });
       await expect(current).toHaveAttribute("aria-current", "page");
-      await expect(current).toHaveAttribute("title", projectChat ? /\/project$/ : title);
+      await expect(current).toHaveAttribute("data-tooltip", projectChat ? /\/project$/ : title);
       await page.waitForFunction(() => document.fonts.status === "loaded");
 
       const geometry = await current.evaluate((button) => {

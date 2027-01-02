@@ -119,7 +119,7 @@ function LimitBlock({
   const tone = limitTone(usedPercent);
   return (
     <li className="@container/limit grid min-w-0 grid-cols-1 content-start gap-2 text-xs">
-      <p className="min-w-0 truncate" title={[name, scope].filter(Boolean).join(" ")}>
+      <p className="min-w-0 truncate" data-tooltip={[name, scope].filter(Boolean).join(" ")}>
         <PendingValue className="w-24">
           {name && (
             <>

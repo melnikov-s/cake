@@ -30,7 +30,7 @@ export function SessionActivityIndicator({
       role="img"
       aria-hidden={undefined}
       aria-label={label}
-      title={label}
+      data-tooltip={label}
     />
   );
 }

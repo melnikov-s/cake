@@ -20,6 +20,7 @@ import { badgeVariants } from "./ui/badge";
 import { Button } from "./ui/button";
 import { ChevronIcon, LinkIcon } from "./ui/icons";
 import { FullscreenSurface } from "./fullscreen-surface";
+import { describedTooltip } from "./ui/tooltip";
 
 /** What a closed card shows of a longer title before its actions may take room beside it. */
 const shortestTitleWidth = 40;
@@ -204,6 +205,7 @@ export const SessionMessage = observer(function SessionMessage({
           >
             <div
               data-slot="response-header"
+              data-tooltip={title}
               className="relative flex h-full min-w-0 grow basis-12 items-center"
             >
               <Button
@@ -213,7 +215,6 @@ export const SessionMessage = observer(function SessionMessage({
                 aria-expanded={open}
                 aria-controls={open ? contentId : undefined}
                 aria-label={title}
-                title={title}
                 className="absolute inset-0 h-full w-full justify-start px-2 hover:bg-muted/60"
                 onClick={toggle}
               >
@@ -271,7 +272,7 @@ export const SessionMessage = observer(function SessionMessage({
               {badges.map((badge, index) => (
                 <span
                   key={badge.label}
-                  title={badge.description}
+                  {...describedTooltip(badge.description)}
                   className={cn(
                     badge.tone === "plain"
                       ? "px-2 text-xs text-muted-foreground"

@@ -54,9 +54,7 @@ export function MarkdownImage({
         role="note"
         className="inline-flex max-w-full flex-col gap-0.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
       >
-        <span title={error} className="font-medium text-foreground">
-          Image not available: {alt}
-        </span>
+        <span className="font-medium text-foreground">Image not available: {alt}</span>
         {caption && <span className="font-mono break-all">{caption}</span>}
         {/* Misses name each absolute path tried, one per line. */}
         <span className="whitespace-pre-line break-all">{error}</span>

@@ -50,7 +50,7 @@ function SourceDetail({ source }: Pick<AutomationOccurrence, "source">) {
     return <span className="block break-all font-mono">{source.deliveryId}</span>;
   if (source._tag === "Condition")
     return source.cause._tag === "Check" ? (
-      <span className="line-clamp-3 break-all font-mono" title={source.cause.output}>
+      <span className="line-clamp-3 break-all font-mono" data-tooltip={source.cause.output}>
         {source.cause.output}
       </span>
     ) : null;

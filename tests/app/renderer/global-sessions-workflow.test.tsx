@@ -15,6 +15,7 @@ import { Project } from "../../../src/renderer/models/Project";
 import { SessionSummary } from "../../../src/renderer/models/SessionSummary";
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 import { fixtureTimestamp, projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { withTooltip } from "./tooltip-query";
 
 const alpha = "/alpha";
 const beta = "/beta";
@@ -223,7 +224,7 @@ describe("Workspace session scopes", () => {
     expect(
       screen
         .getByRole("button", { name: /^Project Sessions, 0 running, 0 unread/ })
-        .getAttribute("title"),
+        .getAttribute("data-tooltip"),
     ).toContain("3 total in this project");
 
     // A delegated parent still belongs to the My sessions lane with its user child.
@@ -282,11 +283,11 @@ describe("Workspace session scopes", () => {
     expect(fixture.row(alphaChat).querySelector('[data-slot="avatar"]')).not.toBeNull();
     for (const id of ["alpha-session", "child"]) {
       expect(fixture.row(id).querySelector('[data-slot="session-source"]')).toBeNull();
-      expect(within(fixture.row(id)).queryByTitle("Alpha")).toBeNull();
+      expect(withTooltip("Alpha", fixture.row(id))).toEqual([]);
       const description = fixture.row(id).querySelector('[data-slot="session-description"]')!;
       expect(description.textContent).not.toMatch(/·$/);
     }
-    const betaSource = within(fixture.row("beta-session")).getByTitle("Beta");
+    const betaSource = withTooltip("Beta", fixture.row("beta-session"))[0]!;
     expect(betaSource.querySelector('[data-slot="avatar"]')).not.toBeNull();
     expect(fixture.row("alpha-session").querySelector('[data-slot="depth-rails"]')).toBeNull();
     expect(fixture.row("child").dataset.depth).toBe("2");
@@ -296,7 +297,8 @@ describe("Workspace session scopes", () => {
     expect(screen.queryByText("Unregistered project")).toBeNull();
     expect(screen.queryByText("Archived Alpha")).toBeNull();
     expect(
-      screen.getByRole("button", { name: /^(?:Project|All) Sessions, 1 running, 1 unread$/ }).title,
+      screen.getByRole("button", { name: /^(?:Project|All) Sessions, 1 running, 1 unread$/ })
+        .dataset.tooltip,
     ).toContain("4 total in all projects");
   });
 
@@ -540,7 +542,7 @@ describe("Workspace session scopes", () => {
 
   it("updates row identity when a containing project heading appears or disappears", () => {
     using fixture = renderSessions();
-    expect(within(fixture.row("beta-session")).getByTitle("Beta")).toBeTruthy();
+    expect(withTooltip("Beta", fixture.row("beta-session"))).toHaveLength(1);
     act(() =>
       fixture.models.cakeChatCatalog.sessions.push(
         CakeChatSummary.create({
@@ -561,7 +563,7 @@ describe("Workspace session scopes", () => {
     }
     expect(within(fixture.row("beta-session")).getByRole("img", { name: "Running" })).toBeTruthy();
     act(() => fixture.models.cakeChatCatalog.sessions.pop());
-    expect(within(fixture.row("beta-session")).getByTitle("Beta")).toBeTruthy();
+    expect(withTooltip("Beta", fixture.row("beta-session"))).toHaveLength(1);
     expect(fixture.row("beta-session").dataset.depth).toBe("0");
   });
 
@@ -573,7 +575,7 @@ describe("Workspace session scopes", () => {
       const name = "My Sessions, 42 total across all projects";
       const tab = screen.getByRole("button", { name });
       expect(tab.textContent).toBe("My Sessions 42");
-      expect(tab.title).toBe(name);
+      expect(tab.dataset.tooltip).toBe(name);
       return tab;
     };
     const time = (day: number) => Date.UTC(2026, 0, day);
@@ -622,7 +624,7 @@ describe("Workspace session scopes", () => {
       ["extra-0", "Beta", "0"],
       ["child", "Alpha", "1"],
     ] as const) {
-      const icon = within(fixture.row(id)).getByTitle(project);
+      const icon = withTooltip(project, fixture.row(id))[0]!;
       expect(icon.querySelector('[data-slot="avatar"]')).not.toBeNull();
       expect(fixture.row(id).dataset.depth).toBe(depth);
     }

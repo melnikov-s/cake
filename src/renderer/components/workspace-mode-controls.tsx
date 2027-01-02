@@ -55,7 +55,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
         variant="ghost"
         size="sm"
         iconSize="inline"
-        title="Main"
+        data-tooltip="Main"
         aria-label="Main"
         className={modeButtonClassName}
         aria-pressed={mode === "normal"}
@@ -69,7 +69,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
           variant="ghost"
           size="sm"
           iconSize="inline"
-          title="VS Code"
+          data-tooltip="VS Code"
           aria-label="VS Code"
           aria-pressed={mode === "vscode"}
           className={modeButtonClassName}
@@ -84,7 +84,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
           variant="ghost"
           size="sm"
           iconSize="inline"
-          title="Browser"
+          data-tooltip="Browser"
           aria-label="Browser"
           className={modeButtonClassName}
           aria-pressed={mode === "browser"}

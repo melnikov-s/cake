@@ -99,7 +99,7 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
       {!anchorRef && (
         <PopoverTrigger
           aria-label={ariaLabel}
-          title={label}
+          data-tooltip={label}
           disabled={disabled}
           variant="ghost"
           size="sm"

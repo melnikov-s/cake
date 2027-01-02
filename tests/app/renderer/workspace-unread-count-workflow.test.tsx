@@ -70,13 +70,13 @@ const tab = () => screen.getByRole("button", { name: /^(?:Project|All) Sessions,
 
 function expectCounts(running: number, unread: number, label = "Project Sessions") {
   expect(tab().getAttribute("aria-label")).toBe(`${label}, ${running} running, ${unread} unread`);
-  expect(tab().getAttribute("title")).toContain(`${running} running, ${unread} unread,`);
+  expect(tab().getAttribute("data-tooltip")).toContain(`${running} running, ${unread} unread,`);
   const runningBadge = within(tab()).queryByRole("img", { name: `${running} running` });
   if (running) expect(runningBadge).toBeTruthy();
   else expect(runningBadge).toBeNull();
   const unreadBadge = within(tab()).queryByRole("img", { name: `${unread} unread` });
   if (unread) {
-    expect(unreadBadge?.getAttribute("title")).toBe(`${unread} unread`);
+    expect(unreadBadge?.getAttribute("data-tooltip")).toBe(`${unread} unread`);
     expect(unreadBadge?.textContent).toBe(unread > 99 ? "99+" : String(unread));
     expect(unreadBadge?.className).toContain("text-success");
   } else expect(unreadBadge).toBeNull();
@@ -134,7 +134,9 @@ describe("Workspace Sessions running count", () => {
         publishSignals();
       });
       expectCounts(0, 0);
-      expect(tab().getAttribute("title")).toBe("0 running, 0 unread, 5 total in this project");
+      expect(tab().getAttribute("data-tooltip")).toBe(
+        "0 running, 0 unread, 5 total in this project",
+      );
       await userEvent.setup().click(tab());
       const homeRow = () =>
         document.querySelector<HTMLElement>(
@@ -171,7 +173,9 @@ describe("Workspace Sessions running count", () => {
         root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
       });
       expectCounts(3, 1, "All Sessions");
-      expect(tab().getAttribute("title")).toBe("3 running, 1 unread, 7 total in all projects");
+      expect(tab().getAttribute("data-tooltip")).toBe(
+        "3 running, 1 unread, 7 total in all projects",
+      );
       act(() => {
         models.sessionCatalog.find("elsewhere")!.running = true;
         publishSignals();
@@ -201,7 +205,7 @@ describe("Workspace Sessions unread count", () => {
     });
     expectCounts(Number(running), Number(unread));
     expect(tab().getAttribute("aria-pressed")).toBe("false");
-    expect(tab().getAttribute("title")).toContain("5 total in this project");
+    expect(tab().getAttribute("data-tooltip")).toContain("5 total in this project");
   });
 
   it("reacts to catalog read/new-message events without transcript reads or new session materialization", () => {
@@ -267,7 +271,7 @@ describe("Workspace Sessions unread count", () => {
     expectCounts(100, 100);
     act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
     expectCounts(101, 101, "All Sessions");
-    expect(tab().getAttribute("title")).toContain("106 total in all projects");
+    expect(tab().getAttribute("data-tooltip")).toContain("106 total in all projects");
   });
 
   it("ignores child-only unread, including collapsed descendants, without losing inherited running status", () => {
@@ -339,7 +343,7 @@ describe("Workspace tabs collapsed to icons", () => {
     const todos = screen.getByRole("button", { name: /^To-dos/ });
     const open = String(fixture.root.workspaceNavigatorStore.todos?.paneOpenCount ?? 0);
     expect(todos.getAttribute("aria-label")).toBe(`To-dos ${open}`);
-    expect(todos.title).toBe(`To-dos, ${open} open`);
+    expect(todos.dataset.tooltip).toBe(`To-dos, ${open} open`);
     expect(todos.textContent).toBe(open);
     expect(todos.getAttribute("aria-pressed")).toBe("true");
   });

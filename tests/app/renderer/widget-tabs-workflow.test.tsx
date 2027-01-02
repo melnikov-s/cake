@@ -381,7 +381,7 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
   await user.keyboard("{Home}{ArrowDown}{Enter}");
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("second");
   const title = f.records[1]!.revision.snapshot.title!;
-  expect(screen.getByRole("button", { name: "Widgets" }).title).toBe(`Widgets: ${title}`);
+  expect(screen.getByRole("button", { name: "Widgets" }).dataset.tooltip).toBe(`Widgets: ${title}`);
   const post = vi.spyOn(frames[1]!.contentWindow!, "postMessage");
   act(() => {
     fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
@@ -596,7 +596,7 @@ it("restores the picked widget after reload and falls back when it no longer exi
     act(() => f.publish([f.entries[0]!]));
     expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
     expect(pressed(/To-dos/)).toBe("true");
-    expect(screen.getByRole("button", { name: "Widgets" }).title).toBe("Widgets");
+    expect(screen.getByRole("button", { name: "Widgets" }).dataset.tooltip).toBe("Widgets");
     act(() => fixture.root.workspaceNavigatorStore.showWidget());
     expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
     // A returning widget is not shown again uninvited.
@@ -617,7 +617,7 @@ it("restores the picked widget after reload and falls back when it no longer exi
     using fixture = f.fixture;
     const view = renderNavigator(fixture);
     await screen.findByRole("button", { name: "Widget tabs" });
-    expect(screen.getByRole("button", { name: "Widgets" }).title).toBe("Widgets");
+    expect(screen.getByRole("button", { name: "Widgets" }).dataset.tooltip).toBe("Widgets");
     expect(fixture.root.workspaceNavigatorStore.selectedWidget).toBeUndefined();
     expect(pressed(/To-dos/)).toBe("true");
     view.unmount();
@@ -657,7 +657,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   geometry.resize(400);
   expect(strip().getAttribute("data-stage")).toBe("widget-icons");
   expect(widgetTab().textContent).toBe("");
-  expect(widgetTab().title).toBe("Widgets: Activity monitor");
+  expect(widgetTab().dataset.tooltip).toBe("Widgets: Activity monitor");
   expect(widgetTab().querySelector("svg")).not.toBeNull();
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   expect(todos().textContent).toMatch(/^To-dos/);
@@ -669,7 +669,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   for (const tab of [todos(), sessions(), mine()]) {
     expect(tab.textContent).not.toMatch(/To-dos|Sessions/);
     expect(tab.querySelector("svg")).not.toBeNull();
-    expect(tab.title).toMatch(/To-dos|running|total across all projects/);
+    expect(tab.dataset.tooltip).toMatch(/To-dos|running|total across all projects/);
   }
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   await user.click(todos());
@@ -683,7 +683,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(screen.queryByRole("button", { name: "Widgets" })).toBeNull();
   const menu = screen.getByRole("button", { name: "Widget tabs" });
   expect(menu.getAttribute("data-active")).toBe("true");
-  expect(menu.title).toContain("Activity monitor");
+  expect(menu.dataset.tooltip).toContain("Activity monitor");
   await user.click(menu);
   expect(
     screen.getByRole("menuitemradio", { name: "Activity monitor" }).getAttribute("aria-checked"),

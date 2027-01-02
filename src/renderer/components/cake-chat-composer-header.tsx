@@ -19,6 +19,7 @@ import {
   projectTodoAttentionDetail,
   type ProjectTodo,
 } from "../../contracts/projects/project-todos";
+import { describedTooltip } from "./ui/tooltip";
 
 /** Longer than the gap between the clicks of a double-click. */
 const NOTICE_MS = 400;
@@ -187,7 +188,7 @@ const NextLine = ({
       aria-busy={opening || undefined}
       // Unlike disabled, this keeps keyboard focus.
       aria-disabled={!ready || undefined}
-      title={description ? `${item.title} — ${description}` : item.title}
+      data-tooltip={description ? `${item.title} — ${description}` : item.title}
       onClick={() => {
         if (ready) onOpen();
       }}
@@ -341,7 +342,7 @@ const Suggested = observer(function Suggested({
     return (
       <div className={rowClassName}>
         <IconSizeProvider size="inline">
-          <div className={textClassName} title={item.title}>
+          <div className={textClassName} {...describedTooltip(item.title)}>
             <NextText title={title} details="Close it? You skipped it twice." question />
           </div>
         </IconSizeProvider>
@@ -389,13 +390,13 @@ const Suggested = observer(function Suggested({
         size="sm"
         className={cn("shrink-0 px-2 @max-[30rem]/next-todo:px-1.5", !canSkip && "opacity-45")}
         aria-disabled={!ready || !canSkip || undefined}
-        title={
+        {...describedTooltip(
           canSkip
             ? "Show it again after all others"
             : discussion
               ? "There is no other suggestion"
-              : "There is no other to-do to suggest"
-        }
+              : "There is no other to-do to suggest",
+        )}
         onClick={() => {
           if (!ready || !canSkip) return;
           void session.answerRecommendation(recommendation, "skip");

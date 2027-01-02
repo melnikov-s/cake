@@ -32,7 +32,8 @@ export function SessionWaitStatus({ wait, reason }: { wait: SessionWait; reason?
     <span
       data-slot="session-wait"
       className="flex h-[1lh] min-w-0 flex-wrap gap-x-1 overflow-hidden text-xs tabular-nums text-muted-foreground"
-      title={reason ?? (fullProgress ? `${label} · ${fullProgress}` : label)}
+      aria-description={reason ?? (fullProgress === progress ? undefined : fullProgress)}
+      data-tooltip={reason ?? (fullProgress ? `${label} · ${fullProgress}` : label)}
     >
       <span className="max-w-full truncate">{sessionHoldReason(wait) ? "On hold" : label}</span>
       {progress && <span> · {progress}</span>}
@@ -58,7 +59,8 @@ export function MergeQueueIndicator({ wait }: { wait: MergeQueueWait }) {
       data-running={activity ? "" : undefined}
       className={cn("relative flex", activity ? "text-accent" : "text-muted-foreground")}
       aria-label={label}
-      title={stopped ?? label}
+      aria-description={stopped}
+      data-tooltip={stopped ?? label}
     >
       <IconSizeProvider size="inline">
         <MergeIcon />

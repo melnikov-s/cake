@@ -236,7 +236,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(main).toBeFocused();
       // The keyboard ring must differ from the selected pill's existing shadow.
       await expect(main).not.toHaveCSS("box-shadow", restingShadow);
-      await expect(main).toHaveAttribute("title", "Main");
+      await expect(main).toHaveAttribute("data-tooltip", "Main");
       await page.screenshot({ path: testInfo.outputPath(`main-toolbar-${theme}.png`) });
       await page.keyboard.press("Shift+Tab");
       await page.mouse.move(1, 200);

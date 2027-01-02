@@ -90,7 +90,9 @@ export function SearchableChoiceList<Choice extends SearchableChoice>({
                 aria-checked={selected}
                 tabIndex={-1}
                 variant="ghost"
-                title={choice.description ? `${choice.label}\n${choice.description}` : choice.label}
+                data-tooltip={
+                  choice.description ? `${choice.label}\n${choice.description}` : choice.label
+                }
                 className={cn(
                   "h-auto w-full items-start justify-start gap-2 px-2 py-1.5 text-left font-normal hover:bg-transparent active:scale-100",
                   isActive && "bg-muted/80 text-foreground hover:bg-muted/80",

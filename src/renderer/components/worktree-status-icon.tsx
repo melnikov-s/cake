@@ -22,7 +22,7 @@ export function WorktreeStatusIcon({ state = "active", className }: WorktreeStat
       data-worktree-state={state}
       role={label ? "img" : undefined}
       aria-label={label}
-      title={label}
+      data-tooltip={label}
     >
       <PullRequestIcon />
     </span>

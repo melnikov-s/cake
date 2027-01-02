@@ -51,7 +51,10 @@ export const MergeQueueRepairAgent = observer(function MergeQueueRepairAgent({
             </span>
           </div>
           {run && (
-            <code className="line-clamp-2 font-mono text-xs wrap-anywhere" title={run.command}>
+            <code
+              className="line-clamp-2 font-mono text-xs wrap-anywhere"
+              data-tooltip={run.command}
+            >
               {run.command}
             </code>
           )}

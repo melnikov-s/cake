@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { phoneLayoutProblems, browserRail } from "./fixtures/browser-navigation";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { httpsProxy } from "./fixtures/https-proxy";
+import { pencil } from "./fixtures/pencil";
 import { iPhone, mac, signedInSharing } from "./fixtures/signed-in-sharing";
 
 it.live(
@@ -57,7 +58,7 @@ it.live(
       };
       yield* Effect.promise(async () => {
         const phone = await open(phoneCookie, devices["iPhone 15"]);
-        const laptop = await open(laptopCookie, {});
+        const laptop = await open(laptopCookie, { viewport: { width: 1194, height: 834 } });
         const onPhone = await openList(phone);
         await browserExpect(onPhone.getByText("Connected", { exact: true })).toHaveCount(2);
         await browserExpect(onPhone.getByText("This browser")).toHaveCount(1);
@@ -69,6 +70,17 @@ it.live(
         ).toEqual([]);
 
         const list = await openList(laptop);
+        const time = list.locator("time").first();
+        const exact = await time.evaluate((element) =>
+          new Date(element.getAttribute("datetime")!).toLocaleString(),
+        );
+        await pencil(laptop).hover(time);
+        await browserExpect(laptop.getByRole("tooltip")).toHaveText(exact);
+        // A screen reader says it after the short time.
+        await browserExpect(time).toHaveAttribute("aria-description", exact);
+        await laptop.screenshot({ path: ".visual-captures/ipad-hover-exact-time.png" });
+        await pencil(laptop).lift();
+
         await list.getByRole("button", { name: "Sign out Safari on iPhone" }).click();
         const question = laptop.getByRole("alertdialog", { name: "Sign out Safari on iPhone?" });
         await browserExpect(question).toContainText("can sign in again");

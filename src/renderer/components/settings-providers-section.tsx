@@ -6,6 +6,7 @@ import { Button } from "./ui/button";
 import { StatusDot } from "./ui/status-dot";
 import { ErrorNotice } from "./error-notice";
 import { RefreshModelsButton } from "./refresh-models-button";
+import { describedTooltip } from "./ui/tooltip";
 
 export const SettingsProvidersSection = observer(function SettingsProvidersSection({
   providers,
@@ -118,7 +119,9 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                     ) : (
                       <small
                         className="max-w-48 text-right text-xs text-muted-foreground phone:max-w-none phone:text-left"
-                        title="Remove this credential from its environment or configuration source, then restart Cake."
+                        {...describedTooltip(
+                          "Remove this credential from its environment or configuration source, then restart Cake.",
+                        )}
                       >
                         Remove externally, then restart
                       </small>

@@ -123,7 +123,7 @@ export function InsetSheet({
         )}
         aria-label={name}
         aria-description={description}
-        title={title}
+        data-tooltip={title}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onPointerDownCapture={markInside}

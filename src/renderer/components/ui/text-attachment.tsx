@@ -25,7 +25,7 @@ export function TextAttachment({
             variant="ghost"
             size="sm"
             className="min-w-0 justify-start gap-1.5 px-2"
-            title={messageReplyLabel(reply.preview)}
+            data-tooltip={messageReplyLabel(reply.preview)}
             aria-label={`Preview quoted message: ${messageReplyLabel(reply.preview)}`}
           >
             <MessageReplyLabel preview={reply.preview} />

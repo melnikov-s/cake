@@ -479,7 +479,7 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     );
     expect(responses.length).toBe(1);
     await expect(stopAndSend).toHaveText("Send now");
-    await expect(stopAndSend).toHaveAttribute("title", "Stop current response and send now");
+    await expect(stopAndSend).toHaveAttribute("data-tooltip", "Stop current response and send now");
     for (const list of [queue, messages])
       await expect(list.getByRole("group", { name: "Steering" }).getByRole("status")).toHaveText(
         "Waiting for agent",

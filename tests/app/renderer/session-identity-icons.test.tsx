@@ -15,6 +15,6 @@ it.each([
 ] as const)("reuses the established %s glyph and accessible identity", (purpose, label, Icon) => {
   const view = render(<SessionPurposeIndicator purpose={purpose} />);
   expect(sessionIdentityIcons[purpose]).toBe(Icon);
-  expect(screen.getByRole("img", { name: label }).getAttribute("title")).toBe(label);
+  expect(screen.getByRole("img", { name: label }).getAttribute("data-tooltip")).toBe(label);
   expect(view.container.querySelector("svg")?.outerHTML).toBe(renderToStaticMarkup(<Icon />));
 });

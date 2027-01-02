@@ -8,6 +8,7 @@ import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { Callout } from "./ui/callout";
 import { LoadingState } from "./ui/loading-state";
+import { describedTooltip } from "./ui/tooltip";
 
 /** The whole page of a window that shows one artifact, at the size of the window. */
 export const ArtifactPage = observer(function ArtifactPage() {
@@ -36,7 +37,7 @@ export const ArtifactPage = observer(function ArtifactPage() {
           </span>
           {widget && target?.chatTitle && (
             <span
-              title={`Opened from ${target.chatTitle}`}
+              {...describedTooltip(`Opened from ${target.chatTitle}`)}
               className="min-w-0 shrink-[9999] truncate text-xs text-muted-foreground/80"
             >
               {target.chatTitle}

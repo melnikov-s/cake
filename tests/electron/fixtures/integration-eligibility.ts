@@ -32,7 +32,7 @@ export async function plainSettings(page: Page, phase: "before" | "removed") {
   await expect(row.getByText(pi.name, { exact: true })).toBeVisible();
   await expect(row.getByText("fixture/fixture-model, Off", { exact: true })).toBeVisible();
   const active = row.getByRole("button", { name: "Default", exact: true });
-  await expect(active).toHaveAttribute("title", "Use for new conversations");
+  await expect(active).toHaveAttribute("data-tooltip", "Use for new conversations");
   await expect(active).toHaveAttribute("aria-pressed", "true");
   await expect(presets).not.toContainText(/permanent chat|sessions only|Durable|integration/i);
   await capture(page, `${phase}-models`);

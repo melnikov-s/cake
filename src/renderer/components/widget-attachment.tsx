@@ -96,7 +96,7 @@ export const WidgetAttachment = observer(function WidgetAttachment({
             "h-auto min-w-0 cursor-grab touch-none justify-start truncate p-0 text-left [app-region:no-drag]",
             attachment.slot === "tab" ? "size-6 shrink-0 justify-center" : "flex-1",
           )}
-          title={`${title} — drag to move, or press Enter for keyboard placement`}
+          data-tooltip={`${title} — drag to move, or press Enter for keyboard placement`}
           aria-label={`Move ${title}`}
           aria-description="Drag to a chat edge or Workspace. Press Enter for keyboard placement."
           disabled={pending}

@@ -13,6 +13,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
+import { withTooltip } from "./tooltip-query";
 
 const preset: ModelPreset = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -356,7 +357,7 @@ describe("Model preset settings workflow", () => {
     }));
     const remove = vi.fn<Client["modelPresets"]["remove"]>(async () => ({ presets: [] }));
     using fixture = await renderSettings({ modelPresets: { setDefault, remove } });
-    expect(row(preset.name).getByTitle("Use for new conversations")).toBeDefined();
+    expect(withTooltip("Use for new conversations")).not.toHaveLength(0);
     expect(screen.queryByText("Pi")).toBeNull();
     await fixture.user.click(row(preset.name).getByRole("button", { name: "Set default" }));
     expect(await screen.findByRole("button", { name: "Default", pressed: true })).toBeDefined();

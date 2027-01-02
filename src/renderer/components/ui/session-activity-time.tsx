@@ -6,6 +6,7 @@ import {
 } from "../../lib/session-activity";
 import { cn } from "../../lib/utils";
 import { formatElapsed } from "./loading-state";
+import { describedTooltip } from "./tooltip";
 
 /** Only this small time leaf ticks; the list and row never subscribe to a seconds clock. */
 export function SessionActivityTime({
@@ -47,7 +48,7 @@ export function SessionActivityTime({
             : new Date(startedAt).toISOString()
           : modifiedAt
       }
-      title={working ? undefined : new Date(modifiedAt).toLocaleString()}
+      {...describedTooltip(working ? undefined : new Date(modifiedAt).toLocaleString())}
     >
       {working
         ? childrenWorking

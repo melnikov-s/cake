@@ -46,13 +46,13 @@ function Tree({
         rows[0]!.key === prefix + name ? (
           <NavItem
             key={name}
-            title={rows[0]!.key}
+            data-tooltip={rows[0]!.key}
             label={<code>{name}</code>}
             active={selected === rows[0]!.key}
             trailing={
               <span
                 className="text-muted-foreground"
-                title={fileStatus[rows[0]!.status]}
+                data-tooltip={fileStatus[rows[0]!.status]}
                 aria-label={fileStatus[rows[0]!.status]}
               >
                 {rows[0]!.status}
@@ -206,7 +206,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
           {doc && stats && (
             <>
               <span aria-hidden="true">/</span>
-              <span className="min-w-0 flex-1 truncate" title={doc.title}>
+              <span className="min-w-0 flex-1 truncate" data-tooltip={doc.title}>
                 {doc.title}
               </span>
               <span className="flex shrink-0 items-baseline gap-2 whitespace-nowrap max-[480px]:hidden">

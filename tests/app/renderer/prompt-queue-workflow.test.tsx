@@ -370,7 +370,7 @@ describe("Prompt queue workflow", () => {
         const indicator = within(rows[index]!).getByRole("img", {
           name: "Agent-generated message",
         });
-        expect(indicator.title).toBe("Agent-generated message");
+        expect(indicator.dataset.tooltip).toBe("Agent-generated message");
         expect(indicator.closest("button")).toBeNull();
         expect(indicator.nextElementSibling?.getAttribute("aria-label")).toBe(
           `Cancel ${lane === "steering" ? "steering" : "queued message"}: ${[report, human, routed, update][index]!.text}`,
@@ -386,7 +386,7 @@ describe("Prompt queue workflow", () => {
       const automaticMarker = within(rows[4]!).getByRole("img", {
         name: "Automatic update from Cake",
       });
-      expect(automaticMarker.title).toBe("Automatic update from Cake");
+      expect(automaticMarker.dataset.tooltip).toBe("Automatic update from Cake");
       expect(within(rows[5]!).queryByRole("img", { name: "Agent-generated message" })).toBeNull();
       // An opened attention item names its to-do and is marked as attention, read-only.
       expect(
@@ -395,7 +395,7 @@ describe("Prompt queue workflow", () => {
         }),
       ).toBeDefined();
       const attentionMarker = within(rows[6]!).getByRole("img", { name: "Needs attention item" });
-      expect(attentionMarker.title).toBe("Needs attention item");
+      expect(attentionMarker.dataset.tooltip).toBe("Needs attention item");
       expect(attentionMarker.closest("button")).toBeNull();
       expect(within(rows[6]!).queryByRole("button", { name: /^Edit queued prompt:/ })).toBeNull();
       // Neither marker reuses the context meter's layered glyph.

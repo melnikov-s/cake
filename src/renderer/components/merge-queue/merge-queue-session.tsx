@@ -49,7 +49,7 @@ export const MergeQueueSession = observer(function MergeQueueSession({
           className="-mx-2 w-[calc(100%+1rem)] text-sm text-foreground"
           actionProps={{ "aria-label": name }}
           label={
-            <span className="wrap-anywhere" title={name}>
+            <span className="wrap-anywhere">
               {name}
               {(fastTrack || root.sessionMetadataStore.onFastTrack(sessionId)) && (
                 <FastTrackIndicator className="ml-1.5" />

@@ -30,7 +30,7 @@ export function IntegrationIcon({
       role={decorative ? undefined : "img"}
       aria-hidden={decorative || undefined}
       aria-label={decorative ? undefined : name}
-      title={name}
+      data-tooltip={name}
       className={cn(
         "inline-grid size-4 shrink-0 place-items-center overflow-hidden rounded-[4px] [&>svg]:size-3/4 [&>svg]:stroke-[2.4]",
         !image &&

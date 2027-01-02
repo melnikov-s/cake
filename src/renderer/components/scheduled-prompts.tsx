@@ -17,6 +17,7 @@ import {
   type WaitingMessage,
 } from "../lib/waiting-message";
 import { formatRepeatInterval, shortClock } from "../../utils/trigger-text";
+import { describedTooltip } from "./ui/tooltip";
 
 /** One row for each message that waits, for a time or an event. Each opens and can be cancelled. */
 export const ScheduledRows = observer(function ScheduledRows({
@@ -67,7 +68,7 @@ const ScheduledRow = observer(function ScheduledRow({
     <div
       className="flex items-start gap-1 rounded-md bg-muted/40 px-2 py-1.5 text-xs phone:items-center"
       role="listitem"
-      title={describeWaiting(message, store.now)}
+      {...describedTooltip(describeWaiting(message, store.now))}
     >
       <div className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
         <div className="flex min-h-6 flex-wrap items-center gap-y-0.5">
@@ -133,7 +134,7 @@ export function CheckFacts({
     <span className={cn("grid min-w-0 grid-cols-1 tabular-nums", className)}>
       <MetaList items={[`Runs ${check.every}`, check.status, check.last]} />
       {check.failure && (
-        <span className="line-clamp-2 break-words text-destructive" title={check.failure}>
+        <span className="line-clamp-2 break-words text-destructive" data-tooltip={check.failure}>
           Failing: {check.failure}
         </span>
       )}

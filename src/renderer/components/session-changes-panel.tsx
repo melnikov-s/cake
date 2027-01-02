@@ -39,7 +39,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             <span className="shrink-0">
               <BranchIcon />
             </span>
-            <span className="truncate font-medium text-foreground" title={data.branch}>
+            <span className="truncate font-medium text-foreground" data-tooltip={data.branch}>
               {data.branch}
             </span>
             <span className="shrink-0">→</span>
@@ -50,7 +50,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
                 size="sm"
                 aria-label="Compare with"
                 className="h-7 w-auto max-w-1/2 shrink-0 field-sizing-content truncate border-border/50 bg-muted/35 font-medium shadow-none enabled:hover:border-border enabled:hover:bg-muted/70"
-                title={data.base}
+                data-tooltip={data.base}
                 value={data.base}
                 onChange={(event) => store.selectBase(event.target.value)}
               >
@@ -64,7 +64,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
                 ))}
               </Select>
             ) : (
-              <span className="truncate" title={data.base}>
+              <span className="truncate" data-tooltip={data.base}>
                 {data.base}
               </span>
             )}

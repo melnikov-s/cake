@@ -11,7 +11,7 @@ export function projectComposerAccessory(sessionId: string) {
         className="size-7"
         role="img"
         aria-label="Resolved session"
-        title="Resolved session"
+        data-tooltip="Resolved session"
       />
     ),
   };

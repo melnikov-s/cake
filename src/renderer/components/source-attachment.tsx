@@ -34,10 +34,7 @@ export function SourceAttachment({
       : formatSourceLocation(attachment.location);
   const content = (
     <>
-      <span
-        className="block pr-8 font-mono text-xs font-medium [overflow-wrap:anywhere]"
-        title={label}
-      >
+      <span className="block pr-8 font-mono text-xs font-medium [overflow-wrap:anywhere]">
         {label}
       </span>
       {attachment.selectedText ? (

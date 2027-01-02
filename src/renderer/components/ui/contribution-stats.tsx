@@ -32,7 +32,8 @@ export function ContributionStatsText({
       )}
       role="img"
       aria-label={`Contribution: ${lines(stats)}${split ? ` (${split})` : ""}`}
-      title={`Lines this worktree changes, without binary files${split ? `: ${split}` : ""}`}
+      aria-description="Lines this worktree changes, without binary files"
+      data-tooltip={`Lines this worktree changes, without binary files${split ? `: ${split}` : ""}`}
     >
       <ChangeStats
         additions={stats.additions}

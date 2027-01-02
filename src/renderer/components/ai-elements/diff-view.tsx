@@ -127,13 +127,16 @@ export const DiffView = memo(function DiffView({
               variant="ghost"
               size="sm"
               className="h-auto min-w-0 px-1 py-0 font-mono text-xs font-semibold text-foreground"
-              title={filePath}
+              data-tooltip={filePath}
               onClick={() => void onOpenSourceLocation(location!)}
             >
               <span className="truncate">{filePath}</span>
             </Button>
           ) : (
-            <code className="truncate font-inherit font-semibold text-foreground" title={filePath}>
+            <code
+              className="truncate font-inherit font-semibold text-foreground"
+              data-tooltip={filePath}
+            >
               {filePath ?? label}
             </code>
           )}

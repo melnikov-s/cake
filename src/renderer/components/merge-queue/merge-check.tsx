@@ -13,6 +13,7 @@ import { MetaList } from "../ui/meta-list";
 import { ProgressBar } from "../ui/progress-bar";
 import { resultLabels } from "./merge-check-labels";
 import { MergeCheckSteps } from "./merge-check-steps";
+import { describedTooltip } from "../ui/tooltip";
 
 /** What is left of a check, by how long the same commands took before. */
 function estimateOf(runs: readonly MergeCheckRun[], now: number, elapsed: number) {
@@ -102,7 +103,7 @@ export const MergeCheck = observer(function MergeCheck({
             ),
             result && resultLabels[result],
             running ? `${formatElapsed(elapsed)} elapsed` : formatElapsed(elapsed),
-            estimate && <span title={estimate.source}>{estimate.text}</span>,
+            estimate && <span {...describedTooltip(estimate.source)}>{estimate.text}</span>,
             check.slept && `Mac slept ${formatElapsed(check.slept)}`,
             batch.projectPaths.length > 1 && projectCatalogStore.nameForPath(check.projectPath),
           ]}

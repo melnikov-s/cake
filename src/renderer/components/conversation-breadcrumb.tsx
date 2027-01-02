@@ -10,6 +10,7 @@ import { Avatar } from "./ui/avatar";
 import { Button } from "./ui/button";
 import { SessionPurposeIndicator } from "./ui/session-purpose-indicator";
 import { cn } from "../lib/utils";
+import { describedTooltip } from "./ui/tooltip";
 
 /** The project artwork and name always link back to Project Chat. */
 const ProjectConversationLink = observer(function ProjectConversationLink({
@@ -31,7 +32,7 @@ const ProjectConversationLink = observer(function ProjectConversationLink({
         "h-6 touch:min-h-11 justify-start gap-2 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
         className,
       )}
-      title={projectPath}
+      {...describedTooltip(projectPath)}
       aria-current={current ? "page" : undefined}
       onClick={() => void root.navigationStore.openProjectChat(projectPath)}
     >
@@ -149,7 +150,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
             <span
               aria-current="page"
               className="min-w-0 truncate px-1 font-medium text-foreground"
-              title={currentTitle}
+              data-tooltip={currentTitle}
             >
               {currentTitle}
             </span>
@@ -169,7 +170,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
                 "h-6 touch:min-h-11 min-w-0 max-w-fit flex-auto px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
                 index === lineage.length - 1 ? "font-medium text-foreground" : "shrink-[0.05]",
               )}
-              title={node.title}
+              data-tooltip={node.title}
               aria-current={index === lineage.length - 1 ? "page" : undefined}
               onClick={() => void navigator.open(node)}
             >

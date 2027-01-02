@@ -218,7 +218,9 @@ export const ChatSubjects = observer(function ChatSubjects({
                     <span className="flex min-w-0 items-start gap-2">
                       <span
                         className="mt-0.5 shrink-0 text-muted-foreground"
-                        title={subject.kind === "todo" ? "To-do" : "Topic"}
+                        role="img"
+                        aria-label={subject.kind === "todo" ? "To-do" : "Topic"}
+                        data-tooltip={subject.kind === "todo" ? "To-do" : "Topic"}
                       >
                         {subject.kind === "todo" ? <TodoIcon /> : <ChatIcon />}
                       </span>

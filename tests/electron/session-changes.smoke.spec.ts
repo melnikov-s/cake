@@ -156,7 +156,7 @@ for (const theme of ["dark", "light"] as const) {
         return geometry;
       };
       await assertContained();
-      await expect(picker).toHaveAttribute("title", sessionChangesComparisonBranch);
+      await expect(picker).toHaveAttribute("data-tooltip", sessionChangesComparisonBranch);
       // Reach the selector by keyboard (Cake reserves plain Tab for the composer).
       await panel.getByRole("button", { name: "Open in VS Code", exact: true }).focus();
       await page.keyboard.press("Shift+Tab");
@@ -171,7 +171,7 @@ for (const theme of ["dark", "light"] as const) {
         "none",
       );
       expect((await assertContained()).selectWidth).toBeLessThan(100);
-      await expect(picker).toHaveAttribute("title", "main");
+      await expect(picker).toHaveAttribute("data-tooltip", "main");
       await expect(
         panel.getByRole("button", { name: "Refresh changes", exact: true }),
       ).toBeEnabled();

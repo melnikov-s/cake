@@ -30,7 +30,7 @@ const styles = {
 
 const sessionBodyPlaceholder = "#abcdef";
 
-export interface AvatarProps extends HTMLAttributes<HTMLSpanElement> {
+export interface AvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, "title"> {
   kind: "project" | "session";
   seed: string;
   /** Session-only compact marker instead of character artwork; projects keep their icons. */

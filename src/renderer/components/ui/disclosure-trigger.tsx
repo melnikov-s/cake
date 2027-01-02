@@ -43,7 +43,7 @@ export const DisclosureTrigger = forwardRef<HTMLButtonElement, DisclosureTrigger
         disabled={disabled}
         aria-expanded={open}
         data-cake-hint="off"
-        title={title}
+        data-tooltip={title}
         className={cn(
           "flex w-full min-w-0 items-center justify-between gap-2 text-left text-xs font-medium text-foreground transition-colors select-none phone:min-h-10",
           disabled ? "opacity-40 cursor-default" : "cursor-pointer",

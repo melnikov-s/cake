@@ -231,7 +231,7 @@ it("adds the automatic date to a visible suggestion at 24 elapsed hours, not at 
   const button = window.ui.getByRole("button", { name: "Suggested: Icons" });
   const check = (details: string) => {
     expect(button.textContent).toBe(`SuggestedIcons${details}`);
-    expect(button.title).toBe(`Icons — ${details}`);
+    expect(button.dataset.tooltip).toBe(`Icons — ${details}`);
     expect(button.getAttribute("aria-description")).toBe(details);
   };
   check("Still to do: Check contrast.");
@@ -300,7 +300,7 @@ it("always recommends one, goes on with Skip, and shows the same in every window
     ),
   );
   expect(skip.ariaDisabled).toBe("true");
-  expect(skip.title).toBe("There is no other to-do to suggest");
+  expect(skip.dataset.tooltip).toBe("There is no other to-do to suggest");
   fireEvent.click(skip);
   expect(first.session.recommendationBusy).toBe(false);
   expect(first.fixture.models.projects.find(scope)?.todoRecommendations.skips).toEqual({});

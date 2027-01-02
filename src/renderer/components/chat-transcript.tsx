@@ -996,7 +996,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           label={
             <span
               className="grid size-6 shrink-0 place-items-center text-muted-foreground"
-              title={section.todoId ? "To-do" : "Topic"}
+              role="img"
+              aria-label={section.todoId ? "To-do" : "Topic"}
+              data-tooltip={section.todoId ? "To-do" : "Topic"}
             >
               {section.todoId ? <TodoIcon /> : <ChatIcon />}
             </span>

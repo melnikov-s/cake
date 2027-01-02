@@ -11,6 +11,7 @@ import {
   formatEstimatedContextTokens,
   formatTokenCount,
 } from "../lib/context-token-estimate";
+import { describedTooltip } from "./ui/tooltip";
 
 export const ContextInspectorNode = observer(function ContextInspectorNode({
   node,
@@ -29,8 +30,11 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
   const tokens = historical ? undefined : contextNodeTokens(node);
   if (node.kind === "original")
     return (
-      <figure className="my-2.5" title={node.source}>
-        <figcaption className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+      <figure className="my-2.5">
+        <figcaption
+          className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground"
+          {...describedTooltip(node.source)}
+        >
           {node.title}
           <span className="font-normal">Original</span>
           {tokens !== undefined && (
@@ -63,7 +67,8 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
       <DisclosureTrigger
         title={node.title}
         aria-label={node.title}
-        aria-description={size}
+        aria-description={[size, node.source].filter(Boolean).join(", ") || undefined}
+        data-tooltip={[node.title, node.source].filter(Boolean).join("\n")}
         open={open}
         chevronPosition="start"
         wrapTitle
@@ -87,7 +92,6 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
         <div
           id={contentId}
           className={page ? "pb-2" : "ml-3 border-l border-border/60 pb-2 pl-3.5"}
-          title={node.source}
         >
           {node.text && (
             <pre className="my-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground/90">

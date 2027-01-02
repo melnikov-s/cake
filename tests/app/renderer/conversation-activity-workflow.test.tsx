@@ -239,7 +239,7 @@ it("caps a long subagent prompt to a medium preview while keeping the full promp
   expect(preview.textContent!.length).toBeLessThanOrEqual(240);
   expect(preview.textContent!.endsWith("…")).toBe(true);
   // The full prompt stays in the hover title; the row still opens the subagent itself.
-  expect(row.getAttribute("title")).toContain("FINAL-SENTINEL");
+  expect(row.getAttribute("data-tooltip")).toContain("FINAL-SENTINEL");
   await view.user.click(row);
   expect(screen.getByRole("complementary", { name: "Subagent" })).toBeTruthy();
 });
@@ -262,7 +262,7 @@ it("labels a subagent row with its generated title once it arrives, keeping the 
   expect(within(row).getByText("Trace Activity row callers")).toBeTruthy();
   expect(within(row).queryByText(/^Read-only investigation/)).toBeNull();
   // The full prompt remains reachable from the hover title.
-  expect(row.getAttribute("title")).toContain("FINAL-SENTINEL");
+  expect(row.getAttribute("data-tooltip")).toContain("FINAL-SENTINEL");
   // Re-rendering with the same saved title keeps it; nothing reverts to the preview.
   view.publishWorkers([
     workerActivity({ ...running, revision: 3, title: "Trace Activity row callers" }),

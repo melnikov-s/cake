@@ -32,6 +32,7 @@ import { tabFocusClassName, tabSurfaceClassName } from "@/components/ui/tab-styl
 import { cn } from "@/lib/utils";
 import type { TerminalStore } from "../stores/TerminalStore";
 import type { WorkingDirectoryRetirementStore } from "../stores/WorkingDirectoryRetirementStore";
+import { describedTooltip } from "./ui/tooltip";
 
 const TerminalView = lazy(() =>
   import("@/components/ui/terminal-view").then((module) => ({ default: module.TerminalView })),
@@ -119,7 +120,7 @@ export const QuakeTerminal = observer(function QuakeTerminal({
           {target && (
             <span
               className="mr-2 max-w-52 shrink-0 truncate text-xs font-medium text-foreground phone:max-w-32"
-              title={target.workingDirectory}
+              {...describedTooltip(target.workingDirectory)}
             >
               Terminal: {target.label}
             </span>
@@ -150,7 +151,7 @@ export const QuakeTerminal = observer(function QuakeTerminal({
                     size="sm"
                     role="tab"
                     aria-selected={isActive}
-                    title={label}
+                    data-tooltip={label}
                     onClick={() => store.activate(entry.key)}
                   >
                     <span className="truncate">

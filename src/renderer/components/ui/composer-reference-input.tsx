@@ -124,7 +124,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
     const icon =
       sessionIcons.current?.children[purpose === "user" ? 1 : purpose === "delegated" ? 2 : 0];
     if (icon) chip.firstElementChild?.replaceWith(icon.cloneNode(true));
-    chip.title = [name, label, id].filter(Boolean).join("\n");
+    chip.dataset.tooltip = [name, label, id].filter(Boolean).join("\n");
     chip.setAttribute("aria-label", `Edit session reference: ${name}`);
     if (label) chip.setAttribute("aria-description", label);
     else chip.removeAttribute("aria-description");
@@ -159,7 +159,9 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
           chip.dataset.slot = "model-reference";
           chip.className = modelReferenceChipClassName;
           chip.textContent = modelReferenceLabel(segment.model);
-          chip.title = modelReferenceDetails(segment.model);
+          const details = modelReferenceDetails(segment.model);
+          chip.dataset.tooltip = details;
+          chip.setAttribute("aria-description", details);
           chip.setAttribute("aria-label", `Edit model reference: ${chip.textContent}`);
         }
         return chip;

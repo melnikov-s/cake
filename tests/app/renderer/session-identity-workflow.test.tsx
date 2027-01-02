@@ -6,6 +6,7 @@ import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { fixtureTimestamp } from "./fixtures/catalog-fixtures";
 import { identityProjectPath, renderSessionIdentity } from "./session-identity-workflow-fixture";
+import { withTooltip } from "./tooltip-query";
 
 beforeEach(() => {
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -131,15 +132,15 @@ describe("Session identity workflows", () => {
       }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect((await screen.findAllByTitle("Open worktree")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(withTooltip("Open worktree")).not.toHaveLength(0));
     // The start response is enough to bridge the icon before the worktree stream catches up.
     fixture.publishCreatedSession(record.worktreePath);
     fixture.publishWorktrees([{ ...record, state: "landed" }]);
-    expect(screen.getAllByTitle("Merged worktree").length).toBeGreaterThan(0);
-    expect(screen.queryByTitle("Open worktree")).toBeNull();
+    expect(withTooltip("Merged worktree")).not.toHaveLength(0);
+    expect(withTooltip("Open worktree")).toEqual([]);
     fixture.publishWorktrees([]);
-    expect(screen.queryByTitle("Merged worktree")).toBeNull();
-    expect(screen.queryByTitle("Open worktree")).toBeNull();
+    expect(withTooltip("Merged worktree")).toEqual([]);
+    expect(withTooltip("Open worktree")).toEqual([]);
     expect(screen.getByRole("combobox", { name: "Message" })).toBeDefined();
   });
 });

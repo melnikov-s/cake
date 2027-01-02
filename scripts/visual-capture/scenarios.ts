@@ -5884,7 +5884,7 @@ const reportHeadersScenario: VisualCaptureScenario = {
         { intervals: [50], timeout: 15_000 },
       )
       .toBe(true);
-    await expect(disclosure).toHaveAttribute("title", title);
+    await expect(disclosure).toHaveAttribute("data-tooltip", title);
     // Incoming subagent reports start collapsed (80b5ff44); the reader opens the others.
     if (!closed) await disclosure.click();
     await expect(disclosure).toHaveAttribute("aria-expanded", String(!closed));

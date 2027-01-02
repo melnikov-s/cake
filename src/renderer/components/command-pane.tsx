@@ -9,6 +9,7 @@ import { SessionTree } from "./session-tree";
 import type { CompatibilityResource } from "../../contracts/conversations/session-contract";
 import type { ProjectWorkbenchStore } from "../stores/ProjectWorkbenchStore";
 import type { ExtensionUiStore } from "../stores/ExtensionUiStore";
+import { describedTooltip } from "./ui/tooltip";
 
 const compatibilityResourceKinds: CompatibilityResource["kind"][] = [
   "extension",
@@ -154,7 +155,7 @@ export const CommandPane = observer(function CommandPane({
                           </p>
                         )}
                         <code
-                          title={resource.path}
+                          {...describedTooltip(resource.path)}
                           className="truncate font-mono text-xs text-muted-foreground"
                         >
                           {resource.source}

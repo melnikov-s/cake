@@ -212,7 +212,7 @@ for (const { mode, chatSidebarVisible, width } of [
       await expect(projectLink()).toBeVisible();
       const artwork = await projectLink().locator('[data-slot="avatar"] img').getAttribute("src");
       // The root names its Project's location on hover.
-      await expect(projectLink()).toHaveAttribute("title", project);
+      await expect(projectLink()).toHaveAttribute("data-tooltip", project);
       const bounds = await projectLink().boundingBox();
       expect(bounds!.x).toBeGreaterThanOrEqual(0);
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);

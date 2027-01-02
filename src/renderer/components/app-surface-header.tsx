@@ -47,7 +47,7 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
                 : undefined
             }
             className="size-5"
-            title={projectOpen.projectName}
+            data-tooltip={projectOpen.projectName}
             aria-hidden="true"
           />
         )}

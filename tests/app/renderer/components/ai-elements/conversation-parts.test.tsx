@@ -77,9 +77,9 @@ describe("Cake-owned conversation components", () => {
       />,
     );
 
-    expect(inside).toContain('title="read src/app.ts"');
+    expect(inside).toContain('data-tooltip="read src/app.ts"');
     expect(inside).not.toContain(workspacePath);
-    expect(outside).toContain('title="read /etc/hosts"');
+    expect(outside).toContain('data-tooltip="read /etc/hosts"');
   });
 
   it("shows aggregate work-log diff paths relative to the project root", () => {
@@ -215,8 +215,8 @@ describe("Cake-owned conversation components", () => {
         }}
       />,
     );
-    expect(topic).toContain('title="requests"');
-    expect(operation).toContain('title="interview.open"');
+    expect(topic).toContain('data-tooltip="requests"');
+    expect(operation).toContain('data-tooltip="interview.open"');
   });
 
   it("renders bash commands as highlighted shell code instead of JSON", () => {
@@ -232,7 +232,7 @@ describe("Cake-owned conversation components", () => {
         expansion={{ open: true, toggle: () => undefined }}
       />,
     );
-    expect(html).toContain('title="bash for file in *.ts; do echo &quot;$file&quot; done"');
+    expect(html).toContain('data-tooltip="bash for file in *.ts; do echo &quot;$file&quot; done"');
     expect(html).toContain("for file in *.ts; do");
     expect(html).toContain('data-language="bash"');
     expect(html).not.toContain("&quot;command&quot;");
@@ -251,7 +251,7 @@ describe("Cake-owned conversation components", () => {
         }}
       />,
     );
-    expect(included).toContain('title="! printf hello"');
+    expect(included).toContain('data-tooltip="! printf hello"');
     expect(included).not.toContain("Not in context");
 
     const hidden = renderToStaticMarkup(
@@ -285,7 +285,7 @@ describe("Cake-owned conversation components", () => {
         expansion={{ open: true, toggle: () => undefined }}
       />,
     );
-    expect(html).toContain('title="read src/app.ts"');
+    expect(html).toContain('data-tooltip="read src/app.ts"');
     expect(html).toContain('data-language="typescript"');
     expect(html).toContain("export const value: boolean = true;");
     expect(html).not.toContain("&quot;path&quot;");

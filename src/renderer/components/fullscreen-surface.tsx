@@ -116,7 +116,7 @@ export function FullscreenSurface({
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {showEyebrow && (
             <span
-              title={eyebrow}
+              data-tooltip={eyebrow}
               className="max-w-[26rem] shrink-0 truncate max-[720px]:hidden phone:inline rounded-sm border border-border/70 bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
             >
               {eyebrow}

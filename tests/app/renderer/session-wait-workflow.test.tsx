@@ -72,7 +72,7 @@ function setup(
     icon: (sessionId: string) =>
       row(sessionId).querySelector('[data-slot="merge-queue-indicator"]'),
     tooltip: (sessionId: string) =>
-      row(sessionId).querySelector('[data-slot="session-wait"]')?.getAttribute("title"),
+      row(sessionId).querySelector('[data-slot="session-wait"]')?.getAttribute("data-tooltip"),
     open: (sessionId: string) =>
       within(row(sessionId)).getByText(sessionId).closest<HTMLElement>("button")!,
     showTodos: (...items: ProjectTodo[]) =>
@@ -171,12 +171,12 @@ it("says what each delegated session waits for, and why the user is needed", () 
   ] as const) {
     expect(view.status(id)).toBe("Waiting on you");
     expect(view.open(id).getAttribute("aria-description")).toBe(why);
-    expect(within(view.open(id)).getByText("Waiting on you").closest("[title]")).toHaveProperty(
-      "title",
-      why,
-    );
+    expect(
+      within(view.open(id)).getByText("Waiting on you").closest<HTMLElement>("[data-tooltip]")
+        ?.dataset.tooltip,
+    ).toBe(why);
     expect(view.dot(id)?.getAttribute("aria-label")).toBe(why);
-    expect(view.dot(id)?.getAttribute("title")).toBe(why);
+    expect(view.dot(id)?.getAttribute("data-tooltip")).toBe(why);
     expect(view.dot(id)?.classList.contains("bg-attention")).toBe(true);
   }
   expect(view.status("queued")).toBe("In merge queue · 4 min");
@@ -266,7 +266,7 @@ it("marks only sessions of the running batch as active in the merge queue", () =
   using view = setup([session("one", "delegated"), session("two", "delegated")]);
   const icon = (id: string) => {
     const element = view.icon(id)!;
-    expect(element.getAttribute("title")).toBe(element.getAttribute("aria-label"));
+    expect(element.getAttribute("data-tooltip")).toBe(element.getAttribute("aria-label"));
     return [element.getAttribute("aria-label"), element.hasAttribute("data-running")];
   };
   const waiting = { sessionId: "one", inBatch: false };
@@ -349,7 +349,7 @@ it("says that the merge queue stopped, and why", () => {
     expect(view.tooltip("worker")).not.toContain("1 test failed");
     expect(view.open("worker").getAttribute("aria-description")).toContain(why);
     expect(view.icon("worker")?.getAttribute("aria-label")).toBe("In merge queue");
-    expect(view.icon("worker")?.getAttribute("title")).toContain(why);
+    expect(view.icon("worker")?.getAttribute("data-tooltip")).toContain(why);
   };
 
   view.showQueue({ ...waiting, problem });

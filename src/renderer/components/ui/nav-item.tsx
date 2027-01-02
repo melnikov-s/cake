@@ -14,7 +14,7 @@ import { viewFocusHighlightClassName } from "./view-focus";
 export const associationHighlightClassName =
   "bg-sidebar-hover/35 outline outline-1 -outline-offset-1 outline-dashed outline-accent/25";
 
-export interface NavItemProps extends Omit<HTMLAttributes<HTMLDivElement>, "onClick"> {
+export interface NavItemProps extends Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "title"> {
   icon?: ReactNode;
   label: ReactNode;
   description?: ReactNode;

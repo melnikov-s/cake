@@ -181,7 +181,7 @@ describe("WorktreePill", () => {
     ] as const) {
       using view = unmountOnDispose(render(pill({ ...props, integration: aquifer })));
       const icons = () => view.container.querySelectorAll('[data-slot="integration-icon"]');
-      expect([...icons()].map((icon) => icon.getAttribute("title"))).toEqual(["Aquifer"]);
+      expect([...icons()].map((icon) => icon.getAttribute("data-tooltip"))).toEqual(["Aquifer"]);
       view.rerender(pill(props));
       expect(icons()).toHaveLength(0);
     }

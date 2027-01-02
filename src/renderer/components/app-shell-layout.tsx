@@ -207,6 +207,7 @@ const AppShellPanes = observer(function AppShellPanes({
         {conversationPaneVisible && !tabs && (
           <div
             data-slot="workspace-native-header"
+            data-tooltip-placement={workspaceMode && "above"}
             // The mode switcher is centered on the window until a side needs the room.
             className={cn(
               "safe-x relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] phone:grid-cols-[minmax(0,1fr)_max-content_max-content] items-center border-b border-transparent [app-region:drag]",

@@ -59,6 +59,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "./ui/icons";
+import { describedTooltip } from "./ui/tooltip";
 
 const icons = {
   check: () => <CheckIcon />,
@@ -101,7 +102,7 @@ function ActionButton({
       size="sm"
       role={menu ? (pressed === undefined ? "menuitem" : "menuitemcheckbox") : undefined}
       variant={action.prominent && !menu ? "default" : "ghost"}
-      title={reason ?? action.description}
+      data-tooltip={reason ?? action.description}
       // Stays focusable, so that everyone can learn the reason.
       aria-disabled={disabled ? true : undefined}
       aria-description={reason ?? action.description}
@@ -220,7 +221,9 @@ const UpdateButton = observer(function UpdateButton({ view }: { view: WidgetView
       variant="outline"
       className="shrink-0 gap-1.5"
       aria-label={update.running ? `Updating ${view.title}` : `Update ${view.title}`}
-      title="This widget’s template has a newer version. Saved content stays; the widget reloads."
+      {...describedTooltip(
+        "This widget’s template has a newer version. Saved content stays; the widget reloads.",
+      )}
       disabled={update.running}
       onClick={() => void view.props.views.templateUpdates.update(view)}
     >

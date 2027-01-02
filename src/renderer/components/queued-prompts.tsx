@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import type { ChatStore, QueuedPrompt } from "../stores/ChatStore";
 import { describeScheduledOrigin } from "../../utils/scheduled-message-time";
 import { queuedPromptTitle } from "../lib/queued-prompts";
+import { describedTooltip } from "./ui/tooltip";
 
 const provenanceLabel = {
   agent: "Agent-generated message",
@@ -113,7 +114,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                       {entry.source && (
                         <span
                           className="shrink-0 text-muted-foreground"
-                          title={`Message from ${entry.source.sender.title}`}
+                          data-tooltip={`Message from ${entry.source.sender.title}`}
                           aria-label={`Message from ${entry.source.sender.title}`}
                         >
                           <ChatIcon size={13} />
@@ -122,7 +123,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                       {scheduled && (
                         <span
                           className="shrink-0 text-muted-foreground"
-                          title={scheduled.detail}
+                          {...describedTooltip(scheduled.detail)}
                           aria-label={`Scheduled message: ${scheduled.summary}`}
                         >
                           <ClockIcon />
@@ -192,7 +193,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                               size="sm"
                               className="h-7 px-2 font-normal"
                               disabled={entry.pending}
-                              title={
+                              data-tooltip={
                                 store.nativeControls
                                   ? "Stop current response and send now"
                                   : "Send now"
@@ -220,7 +221,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                               size="sm"
                               className="h-7 px-2 font-normal"
                               disabled={entry.pending}
-                              title="Send now as steering"
+                              data-tooltip="Send now as steering"
                               aria-label={`Send now as steering: ${label}`}
                               onClick={() => void store.steerQueuedPrompt(entry.id)}
                             >

@@ -206,7 +206,7 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
                         onCheckedChange={(checked) => void store.toggle(voice.id, checked)}
                       />
                     )}
-                    <span className="min-w-16 flex-1 truncate" title={voice.name}>
+                    <span className="min-w-16 flex-1 truncate" data-tooltip={voice.name}>
                       {voice.name}
                     </span>
                     {voice.id !== "me" && (

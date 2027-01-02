@@ -14,7 +14,7 @@ export function CountBadge({
   tone = "neutral",
   className,
   ...props
-}: { count: number; tone?: keyof typeof tones } & HTMLAttributes<HTMLSpanElement>) {
+}: { count: number; tone?: keyof typeof tones } & Omit<HTMLAttributes<HTMLSpanElement>, "title">) {
   return (
     <span
       {...props}

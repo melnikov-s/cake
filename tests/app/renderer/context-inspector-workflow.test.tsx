@@ -170,7 +170,7 @@ it("browses sources and nested source detail as literal, read-only detail", asyn
   try {
     await user.click(screen.getByRole("button", { name: "Browse context" }));
     await screen.findByRole("button", { name: "The current compressed summary" });
-    expect(screen.getByText("≈27 tokens in current text").getAttribute("title")).toContain(
+    expect(screen.getByText("≈27 tokens in current text").getAttribute("data-tooltip")).toContain(
       "Includes active summaries; excludes earlier detail",
     );
     expect(inspect).toHaveBeenCalledTimes(1);

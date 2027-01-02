@@ -68,7 +68,7 @@ export function ImageBlindersButton({
 }
 
 /** For native chat images without their own preview trigger. */
-type ChatImageProps = ComponentPropsWithoutRef<"img"> & { frameClassName?: string };
+type ChatImageProps = Omit<ComponentPropsWithoutRef<"img">, "title"> & { frameClassName?: string };
 
 export function ChatImage(props: ChatImageProps) {
   return <ChatImageSource key={props.src} {...props} />;

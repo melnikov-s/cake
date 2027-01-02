@@ -58,7 +58,6 @@ export const ConversationAttention = observer(function ConversationAttention({
                 variant="ghost"
                 disabled={todos.busy}
                 aria-label={`Open attention: ${item.title}`}
-                title={item.title}
                 className="h-auto min-h-9 min-w-0 flex-1 justify-start rounded-[7px] px-2 py-1.5 text-left text-xs font-medium text-foreground"
                 onClick={() => void activate(item)}
               >

@@ -128,7 +128,7 @@ it("shares live stats and shows known zero counts only in the session list", asy
   const parts = "+120 −35 committed, +14 −5 uncommitted";
   for (const place of [row, todo]) {
     const edited = within(place).getByRole("img", { name: `Contribution: +130 −36 (${parts})` });
-    expect(edited.title).toContain(parts);
+    expect(edited.dataset.tooltip).toContain(parts);
     expect(edited.textContent).toBe("+130−36");
     expect(place.querySelectorAll('[data-slot="uncommitted-marker"]')).toHaveLength(1);
   }

@@ -1,5 +1,5 @@
 import { createStore, mount } from "r-state-tree";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { CAKE_CHAT_OVERLAY_QUERY } from "../contracts/desktop/cake-chat-overlay-data";
 import { artifactWindowTarget } from "./bootstrap/start-artifact-window";
@@ -7,6 +7,7 @@ import { startDesktop } from "./bootstrap/start-desktop";
 import { makeClient } from "./client/ClientLive";
 import { ScreenCaptureOverlay } from "./components/screen-capture-overlay";
 import { StartupError } from "./components/startup-error";
+import { TooltipLayer } from "./components/ui/tooltip";
 import { observeWindowErrors, problemReports } from "./diagnostics/problem-reports";
 import { observeUserActions } from "./diagnostics/user-actions";
 import { microphone } from "./dictation/microphone";
@@ -52,7 +53,14 @@ else if (new URLSearchParams(window.location.search).get("screenCapture") === "1
       registerRoot("ScreenCaptureOverlay", store, store.signal),
     );
   const stopDictation = observeDictation(runtime, store.dictationStore);
-  root.render(createElement(ScreenCaptureOverlay, { store }));
+  root.render(
+    createElement(
+      Fragment,
+      null,
+      createElement(TooltipLayer),
+      createElement(ScreenCaptureOverlay, { store }),
+    ),
+  );
   void store.initialize();
   window.addEventListener(
     "pagehide",

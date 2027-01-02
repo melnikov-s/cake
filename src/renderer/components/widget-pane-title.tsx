@@ -35,7 +35,7 @@ export const WidgetPaneTitle = observer(function WidgetPaneTitle({
           size="sm"
           aria-label={`Choose widget: ${title}`}
           aria-haspopup="menu"
-          title={title}
+          data-tooltip={title}
           className="min-w-0 flex-1 justify-start gap-1 px-1 text-sm text-foreground [&_svg]:shrink-0"
         >
           <span className="truncate">{title}</span>
@@ -58,7 +58,7 @@ export const WidgetPaneTitle = observer(function WidgetPaneTitle({
                 variant="ghost"
                 size="sm"
                 className="w-full min-w-0 justify-start gap-2 px-2"
-                title={label}
+                data-tooltip={label}
                 onClick={() => {
                   if ("slot" in item) navigator.showWidget(item.id);
                   else navigator.showWidgetDirectory(item);

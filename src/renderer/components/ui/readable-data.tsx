@@ -44,7 +44,6 @@ export function ReadableData({
             <ChatImage
               src={image}
               alt="Context image"
-              title="Context image"
               draggable={false}
               className="h-full w-full rounded-md object-contain"
               frameClassName="h-full w-full"

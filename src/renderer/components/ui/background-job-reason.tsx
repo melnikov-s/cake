@@ -16,13 +16,16 @@ export function BackgroundJobReason({ jobs }: { jobs: readonly BackgroundJob[] }
   const single = jobs.length === 1 ? first : undefined;
   const known = jobs.flatMap(({ since }) => since ?? []);
   const longest = known.length ? shortDuration(now - Math.min(...known)) : undefined;
+  const details = jobs
+    .map((job) => `${backgroundJobName(job)}, ${backgroundJobTime(job, now).toLowerCase()}`)
+    .join("\n");
   return (
     <span
       data-slot="background-job-reason"
       className="flex h-[1lh] min-w-0 flex-wrap overflow-hidden text-xs tabular-nums"
-      title={jobs
-        .map((job) => `${backgroundJobName(job)}, ${backgroundJobTime(job, now).toLowerCase()}`)
-        .join("\n")}
+      // For one job the row says all of this itself.
+      aria-description={single ? undefined : details}
+      data-tooltip={details}
     >
       <span className="truncate">
         {single

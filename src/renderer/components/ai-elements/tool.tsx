@@ -314,7 +314,7 @@ export const Tool = observer(function Tool({
               variant="ghost"
               size="sm"
               className="h-auto min-w-0 px-0 py-0 font-mono text-xs font-normal text-muted-foreground select-text"
-              title={filePath}
+              data-tooltip={filePath}
               onClick={(event) => {
                 if (!selectingText(event)) void onOpenSourceLocation(location!);
               }}

@@ -119,7 +119,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
                 {mcpText(entry.config.description) && (
                   <span>{mcpText(entry.config.description)}</span>
                 )}
-                <code className="truncate" title={entry.source}>
+                <code className="truncate" data-tooltip={entry.source}>
                   {entry.source}
                 </code>
               </div>

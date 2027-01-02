@@ -119,7 +119,10 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   const workspace = (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Matches the 44px companion header beside it (c7c99e7f). */}
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border/65 bg-background/95 px-2.5">
+      <div
+        data-tooltip-placement="above"
+        className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border/65 bg-background/95 px-2.5"
+      >
         <div className="flex shrink-0 items-center gap-0.5">
           <IconButton
             tooltipPlacement="above"

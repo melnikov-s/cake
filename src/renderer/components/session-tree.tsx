@@ -1,6 +1,7 @@
 import type { SessionTreeEntry } from "../../contracts/conversations/session-contract";
 import { Button } from "./ui/button";
 import { NavItem } from "./ui/nav-item";
+import { describedTooltip } from "./ui/tooltip";
 
 interface SessionTreeRow {
   node: SessionTreeEntry;
@@ -86,11 +87,11 @@ export function SessionTree({
             <NavItem
               className="flex-1"
               active={node.active}
-              title={
+              {...describedTooltip(
                 node.messageRole === "user"
                   ? "Resume from this message"
-                  : "Resume from this response"
-              }
+                  : "Resume from this response",
+              )}
               onClick={() => onNavigate(node.id)}
               icon={
                 node.messageRole ? (
@@ -113,7 +114,7 @@ export function SessionTree({
                   size="sm"
                   className="h-6 px-1.5 py-0 text-xs text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 touch:opacity-100 hover:text-foreground"
                   aria-label={`Fork from ${node.preview}`}
-                  title="Fork from here"
+                  data-tooltip="Fork from here"
                   onClick={(event) => {
                     event.stopPropagation();
                     onFork(node.id);

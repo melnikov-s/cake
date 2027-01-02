@@ -20,7 +20,7 @@ const selectVariants = cva(
 
 export interface SelectProps
   extends
-    Omit<SelectHTMLAttributes<HTMLSelectElement>, "size">,
+    Omit<SelectHTMLAttributes<HTMLSelectElement>, "size" | "title">,
     VariantProps<typeof selectVariants> {}
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(

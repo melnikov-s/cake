@@ -26,7 +26,7 @@ export function ProjectTodoStatusIndicator({
       <span
         role="img"
         aria-label="Done"
-        title="Done"
+        data-tooltip="Done"
         className={cn(baseClassName, "bg-success/15 text-success [&>svg]:size-2.5")}
       >
         <CheckIcon />
@@ -35,7 +35,7 @@ export function ProjectTodoStatusIndicator({
   }
   if (item.snoozedUntil) {
     return (
-      <span role="img" aria-label="Snoozed" title="Snoozed" className={baseClassName}>
+      <span role="img" aria-label="Snoozed" data-tooltip="Snoozed" className={baseClassName}>
         <StatusDot status="stopped" />
       </span>
     );
@@ -45,7 +45,7 @@ export function ProjectTodoStatusIndicator({
       <span
         role="img"
         aria-label="Needs attention"
-        title="Needs attention"
+        data-tooltip="Needs attention"
         className={cn(baseClassName, "bg-attention/15")}
       >
         <StatusDot status="attention" />
@@ -58,7 +58,7 @@ export function ProjectTodoStatusIndicator({
       <span
         role="img"
         aria-label={label}
-        title={label}
+        data-tooltip={label}
         className={cn(baseClassName, "bg-destructive/15")}
       >
         <StatusDot status="error" />
@@ -78,7 +78,7 @@ export function ProjectTodoStatusIndicator({
       <span
         role="img"
         aria-label={label}
-        title={label}
+        data-tooltip={label}
         className={cn(baseClassName, "bg-success/15 text-success [&>svg]:size-2.5")}
       >
         <MergeIcon />
@@ -90,7 +90,7 @@ export function ProjectTodoStatusIndicator({
       <span
         role="img"
         aria-label="Running"
-        title="Running"
+        data-tooltip="Running"
         className={cn(baseClassName, "bg-accent/15")}
       >
         <StatusDot status="running" />
@@ -103,7 +103,7 @@ export function ProjectTodoStatusIndicator({
       <span
         role="img"
         aria-label={label}
-        title={label}
+        data-tooltip={label}
         className={cn(baseClassName, "bg-attention/15")}
       >
         <StatusDot status="attention" />
@@ -111,7 +111,7 @@ export function ProjectTodoStatusIndicator({
     );
   }
   return (
-    <span role="img" aria-label="Open" title="Open" className={baseClassName}>
+    <span role="img" aria-label="Open" data-tooltip="Open" className={baseClassName}>
       <StatusDot status="stopped" className="border-[1.5px] border-muted-foreground/75" />
     </span>
   );

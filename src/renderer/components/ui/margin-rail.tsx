@@ -38,7 +38,7 @@ export function MarginRail({
     >
       {topicTitle && (
         <h3
-          title={topicTitle}
+          data-tooltip={topicTitle}
           className="col-span-full min-w-0 truncate text-sm leading-snug font-semibold text-foreground"
         >
           {topicTitle}
@@ -53,7 +53,7 @@ export function MarginRail({
             event.stopPropagation();
             onOpen();
           }}
-          title={openLabel}
+          data-tooltip={openLabel}
           aria-label={openLabel}
           className={cn(
             "h-auto min-w-0 justify-start px-0 py-0.5 text-left text-xs font-medium leading-snug text-foreground/85 hover:bg-transparent hover:text-foreground hover:underline",
@@ -64,7 +64,7 @@ export function MarginRail({
         </Button>
       ) : (
         <h3
-          title={title}
+          data-tooltip={title}
           className="min-w-0 truncate text-xs leading-snug font-medium text-foreground/85"
         >
           {title}

@@ -48,7 +48,7 @@ export const EditorSelectionPills = observer(function EditorSelectionPills({
         return (
           <DismissibleChip
             key={id}
-            title={tooltip}
+            data-tooltip={tooltip}
             aria-label={`Reveal ${tooltip}`}
             removeLabel={`Remove ${tooltip}`}
             onClick={() => void store.reveal(id).catch(reportOpen(location.path))}

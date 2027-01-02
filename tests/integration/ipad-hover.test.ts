@@ -14,7 +14,10 @@ const shots = ".visual-captures/ipad-hover";
 const iPad = devices["iPad Pro 11 landscape"];
 const mac = { viewport: { width: 1194, height: 834 } };
 const longTitle = "Keep the reading position when a background report arrives";
-const todoTitle = (index: number) => (index === 11 ? longTitle : `To-do ${index}`);
+const shortenedTitle =
+  "Show the full text of a shortened title under an Apple Pencil, also in the lists of to-dos and sessions beside the chat";
+const todoTitle = (index: number) =>
+  index === 11 ? longTitle : index === 19 ? shortenedTitle : `To-do ${index}`;
 
 const inProjectChat =
   (device: typeof iPad | typeof mac, use: (page: Page) => Promise<void>) => () =>
@@ -67,6 +70,19 @@ const shot = (page: Page, name: string) =>
   page.screenshot({ path: `${shots}/${name}.png`, animations: "disabled" });
 const color = (page: Page, name: string) =>
   line(page, name).evaluate((element) => getComputedStyle(element).backgroundColor);
+
+/** Every tooltip from now on, also one that is soon gone. */
+const recordTooltips = (page: Page) =>
+  page.evaluate(() => {
+    const shown: string[] = [];
+    Object.assign(window, { shown });
+    new MutationObserver(() => {
+      for (const element of document.querySelectorAll("[role=tooltip]"))
+        shown.push(element.textContent ?? "");
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+const recordedTooltips = async (page: Page) =>
+  new Set(await page.evaluate(() => Reflect.get(window, "shown")));
 
 describe("Cake on an iPad", () => {
   beforeAll(async () => {
@@ -137,14 +153,7 @@ describe("Cake on an iPad", () => {
   it(
     "goes straight to the message under a finger and leaves no label",
     inProjectChat(iPad, async (page) => {
-      await page.evaluate(() => {
-        const shown: string[] = [];
-        Object.assign(window, { shown });
-        new MutationObserver(() => {
-          for (const element of document.querySelectorAll("[role=tooltip]"))
-            shown.push(element.textContent ?? "");
-        }).observe(document.body, { childList: true, subtree: true });
-      });
+      await recordTooltips(page);
       const target = mark(page, "To-do: To-do 9");
       await target.tap();
       await browserExpect(target).toHaveAttribute("aria-current", "location");
@@ -152,10 +161,39 @@ describe("Cake on an iPad", () => {
       // A label that the tap had started would come before this one.
       await pencil(page).hover(terminal(page));
       await browserExpect(tooltip(page)).toHaveText("Terminal");
-      expect(new Set(await page.evaluate(() => Reflect.get(window, "shown")))).toEqual(
-        new Set(["Terminal"]),
-      );
+      expect(await recordedTooltips(page)).toEqual(new Set(["Terminal"]));
       await browserExpect(page.locator("[data-pointed]")).toHaveCount(0);
+    }),
+    90_000,
+  );
+
+  it(
+    "says under the pencil what rows and icons leave out, and nothing to a finger",
+    inProjectChat(iPad, async (page) => {
+      const pen = pencil(page);
+      await browserExpect(page.locator("[title]:not(iframe)")).toHaveCount(0);
+
+      const heading = page.getByRole("button", { name: `Focus to-do: ${shortenedTitle}` });
+      const words = heading.getByText(shortenedTitle);
+      expect(await words.evaluate((text) => text.scrollWidth > text.clientWidth)).toBe(true);
+      const before = await heading.boundingBox();
+      await pen.hover(heading);
+      await browserExpect(tooltip(page)).toHaveText(`Focus to-do: ${shortenedTitle}`);
+      expect(await heading.boundingBox()).toEqual(before);
+      await shot(page, "shortened-title");
+
+      const status = page.getByRole("img", { name: "Open", exact: true }).first();
+      await pen.hover(status);
+      await browserExpect(tooltip(page)).toHaveText("Open");
+      await shot(page, "status-icon");
+      await pen.lift();
+      await browserExpect(tooltip(page)).toHaveCount(0);
+
+      await recordTooltips(page);
+      await page.getByRole("img", { name: "Topic", exact: true }).last().tap();
+      await pen.hover(terminal(page));
+      await browserExpect(tooltip(page)).toHaveText("Terminal");
+      expect(await recordedTooltips(page)).toEqual(new Set(["Terminal"]));
     }),
     90_000,
   );
