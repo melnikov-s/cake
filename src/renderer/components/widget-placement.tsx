@@ -18,6 +18,7 @@ import {
   type PlacementRect,
   type WidgetDropTarget,
 } from "../lib/widget-placement";
+import { showsShortcuts } from "../lib/shortcut-hints";
 import { cn } from "../lib/utils";
 
 const WidgetPlacementContext = createContext<{
@@ -327,7 +328,9 @@ export function WidgetPlacement({ children }: { children: ReactNode }) {
             >
               {preview.keyboard
                 ? `Move widget: ${preview.slot}, position ${(preview.order ?? 0) + 1}. Arrow keys choose an edge, W the Workspace, Page Up and Page Down the order. Enter places it and Escape cancels.`
-                : "Drop to place the widget, or press Escape to cancel."}
+                : showsShortcuts()
+                  ? "Drop to place the widget, or press Escape to cancel."
+                  : "Drop to place the widget."}
             </div>
           </div>,
           document.body,

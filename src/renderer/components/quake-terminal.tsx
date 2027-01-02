@@ -175,9 +175,11 @@ export const QuakeTerminal = observer(function QuakeTerminal({
               <PlusIcon size={18} />
             </IconButton>
           </div>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {store.toggleAcceleratorHint}
-          </span>
+          {store.toggleAcceleratorHint && (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {store.toggleAcceleratorHint}
+            </span>
+          )}
           {store.docked ? (
             <IconButton tooltip="Move terminal to top" onClick={() => store.moveToTop()}>
               <MoveTopIcon size={18} />

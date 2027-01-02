@@ -24,6 +24,8 @@ export function useTooltip(enabled = true) {
   }, [clear]);
 
   const show = (target: HTMLElement) => {
+    // One hook can serve a row of triggers. Between them an open tooltip moves without a delay.
+    const moves = anchor !== null && anchor !== target;
     hide();
     if (!enabled || !target.isConnected) return;
 
@@ -32,28 +34,34 @@ export function useTooltip(enabled = true) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") hide();
     };
+    const onScroll = ({ target: scrolled }: Event) => {
+      // Scrolling something beside the trigger, such as a streaming chat, doesn't move it.
+      if (!(scrolled instanceof Node) || scrolled.contains(target)) hide();
+    };
     const observer = new MutationObserver(() => {
       if (!target.isConnected) hide();
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener("scroll", hide, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
     document.addEventListener("keydown", onKeyDown, true);
     cleanup.current = () => {
       if (hideVisible === hide) hideVisible = undefined;
       observer.disconnect();
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", hide);
       window.removeEventListener("blur", hide);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-    timer.current = window.setTimeout(() => {
+    const reveal = () => {
       if (!target.isConnected) return hide();
       hideVisible?.();
       hideVisible = hide;
       setAnchor(target);
-    }, TOOLTIP_DELAY_MS);
+    };
+    if (moves) reveal();
+    else timer.current = window.setTimeout(reveal, TOOLTIP_DELAY_MS);
   };
 
   useLayoutEffect(() => {
@@ -74,7 +82,7 @@ export function TooltipBubble({
 }: {
   label: ReactNode;
   anchor: HTMLElement;
-  placement?: "above" | "below";
+  placement?: "above" | "below" | "left";
   wrap?: boolean;
   className?: string;
 }) {
@@ -85,6 +93,15 @@ export function TooltipBubble({
     const bubble = bubbleRef.current;
     const rect = anchor.getBoundingClientRect();
     if (!bubble) return;
+    if (placement === "left") {
+      const middle = rect.top + rect.height / 2 - bubble.offsetHeight / 2;
+      const before = rect.left - bubble.offsetWidth - 6;
+      setPosition({
+        top: Math.max(8, Math.min(middle, window.innerHeight - bubble.offsetHeight - 8)),
+        left: before >= 8 ? before : rect.right + 6,
+      });
+      return;
+    }
     const left = Math.min(
       Math.max(8, rect.left + rect.width / 2 - bubble.offsetWidth / 2),
       window.innerWidth - bubble.offsetWidth - 8,
@@ -108,7 +125,8 @@ export function TooltipBubble({
       ref={bubbleRef}
       role="tooltip"
       className={cn(
-        "pointer-events-none fixed z-[1000] max-w-[280px] overflow-hidden rounded-md border border-border/80 bg-popover/95 px-2 py-1 text-xs font-medium leading-tight text-popover-foreground shadow-md backdrop-blur-md select-none",
+        // A fixed width, or the place of the last trigger limits the next label.
+        "pointer-events-none fixed z-[1000] w-max max-w-[280px] overflow-hidden rounded-md border border-border/80 bg-popover/95 px-2 py-1 text-xs font-medium leading-tight text-popover-foreground shadow-md backdrop-blur-md select-none",
         wrap ? "whitespace-normal" : "truncate whitespace-nowrap",
         className,
       )}

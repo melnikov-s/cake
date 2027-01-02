@@ -292,6 +292,11 @@ trackpad still counts, because it can be touched at any time.
   automatic focus goes through `focusAutomatically` in
   [slash-command-combobox.tsx](src/renderer/components/slash-command-combobox.tsx); ask for
   it with `ComposerDraftStore.requestFocus()`, not with `input.focus()`.
+- An Apple Pencil hovers, but Safari still matches no hover media query, so Tailwind's `hover:`
+  never applies. What hovering tells, such as a title, goes in the shared Tooltip.
+- Tooltips and hints name a shortcut only once a key press proves that a keyboard is connected.
+  Ask `showsShortcuts()` in [shortcut-hints.ts](src/renderer/lib/shortcut-hints.ts) wherever a
+  key is shown. The shortcuts always work.
 
 ## Elevation & Depth
 

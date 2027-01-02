@@ -3,6 +3,7 @@ import { observer } from "r-state-tree/react";
 import { formatHotkey, hotkeyFromKeyboardEvent } from "../lib/hotkeys";
 import { nextFrame } from "../lib/next-frame";
 import { isTouchLayout } from "../lib/phone-layout";
+import { showsShortcuts } from "../lib/shortcut-hints";
 import { cn } from "../lib/utils";
 import type { HelperPlace } from "../settings-helper/places";
 import type { SettingsHelperStore } from "../stores/SettingsHelperStore";
@@ -166,7 +167,7 @@ export const SettingsHelper = observer(function SettingsHelper({
         home={home}
         expanded={shown}
         thinking={thinking && !shown}
-        shortcut={formatHotkey(shortcut)}
+        shortcut={showsShortcuts() ? formatHotkey(shortcut) : undefined}
         onClick={() => (helper.open ? closeConversation(false) : openConversation())}
       />
       {open && (

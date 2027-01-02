@@ -178,7 +178,7 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
     const linkedHeading = transcript.getByText(focusReturn, { exact: true });
     await first.click();
     await expect(transcript.getByText(toggleCopy, { exact: true })).toBeInViewport();
-    const reveal = linked.locator('[data-slot="scroll-navigator-label"]');
+    const reveal = page.getByRole("tooltip", { name: "Restore focus when Workspace closes" });
     const geometry = () =>
       transcript.evaluate((element) => [
         element.scrollTop,
@@ -207,7 +207,7 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
         await first.press("Tab");
         await expect(linked).toBeFocused();
       }
-      await expect(reveal).toHaveCSS("opacity", "1");
+      await expect(reveal).toBeVisible();
       expect(await geometry()).toEqual(before);
       await chat.screenshot({
         path: info.outputPath(`${name}-expanded.png`),
@@ -325,7 +325,7 @@ test("the Scroll Navigator moves the highlight in both directions before changin
     await checkPage(25, 20, 20);
     await mark(25).blur();
     await mark(26).hover();
-    await expect(navigator.locator('[data-slot="scroll-navigator-label"]:visible')).toHaveCount(1);
+    await expect(page.getByRole("tooltip")).toHaveCount(1);
     await page.mouse.move(400, 40);
     await expectEdges(navigator, true, true);
     await capture("scroll-navigator-middle");

@@ -10,6 +10,7 @@ import {
 import { observer } from "r-state-tree/react";
 import type { CakeHotkeyActionId } from "../../../contracts/application/cake-settings-data";
 import { formatHotkey } from "@/lib/hotkeys";
+import { showsShortcuts } from "@/lib/shortcut-hints";
 import { cn } from "@/lib/utils";
 import { TooltipBubble, useTooltip } from "./tooltip";
 import { NavigationRailLabelsContext } from "./navigation-rail-labels";
@@ -82,7 +83,7 @@ const ObservedIconButton = observer(function ObservedIconButton({
   const { anchor, hide, show } = useTooltip(!redundantTooltip);
   const hotkeyDescriptionId = useId();
   const bindingFor = useContext(HotkeyBindingsContext);
-  const binding = hotkey && bindingFor?.(hotkey);
+  const binding = hotkey && showsShortcuts() ? bindingFor?.(hotkey) : undefined;
   const label = tooltip && binding ? `${tooltip} (${formatHotkey(binding)})` : tooltip;
 
   return (

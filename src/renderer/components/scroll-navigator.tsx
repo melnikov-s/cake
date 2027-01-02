@@ -6,6 +6,7 @@ import { scrollNavigatorPageStart } from "../lib/scroll-navigator-page";
 import type { ProjectChatScrollNavigatorStore } from "../stores/ProjectChatScrollNavigatorStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { ChevronDownIcon } from "./ui/icons";
+import { TooltipBubble, useTooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 
 export interface ScrollNavigatorMark {
@@ -221,6 +222,11 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   useEffect(() => {
     if (seek && !seeking) setSeek(undefined);
   }, [seek, seeking]);
+  // An iPad matches no hover media query, also while its pencil hovers and sends pointer events.
+  const [pointed, setPointed] = useState<string>();
+  const tooltip = useTooltip();
+  // Another page puts other marks at the same places.
+  useLayoutEffect(tooltip.hide, [start, tooltip.hide]);
   const focusBrowse = useRef(false);
   const moveWindow = (next: number, focus: boolean) => {
     const position = Math.max(0, Math.min(travel, next));
@@ -248,6 +254,9 @@ export const ScrollNavigator = observer(function ScrollNavigator({
     todos,
     visible.flatMap((mark) => mark.todoId ?? []),
   );
+  const labelOf = (mark: ScrollNavigatorMark) =>
+    (mark.todoId && todos.transcriptTodos.get(mark.todoId)?.title) || mark.title;
+  const named = visible.find((mark) => mark.anchor === tooltip.anchor?.dataset.anchor);
   const button =
     "relative flex h-5 w-6 shrink-0 items-center justify-end pr-0.5 rounded-sm focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring";
   return (
@@ -300,11 +309,15 @@ export const ScrollNavigator = observer(function ScrollNavigator({
         data-slot="scroll-navigator-stops"
         // Reserve one cue slot without stretching the gap after the last mark.
         className="relative mb-4 flex min-h-0 flex-1 flex-col"
+        onPointerLeave={() => {
+          setPointed(undefined);
+          tooltip.hide();
+        }}
       >
         <span ref={measure} aria-hidden className="invisible absolute h-5" />
         {visible.map((mark, index) => {
           const todo = mark.todoId ? todos.transcriptTodos.get(mark.todoId) : undefined;
-          const label = todo?.title ?? mark.title;
+          const label = labelOf(mark);
           const isCurrent = start + index === current;
           const working =
             todo !== undefined &&
@@ -318,13 +331,26 @@ export const ScrollNavigator = observer(function ScrollNavigator({
               aria-label={`${mark.todoId ? "To-do" : "Topic"}: ${label}`}
               data-scroll-navigator-mark={mark.todoId ? "todo" : "topic"}
               data-scroll-navigator-index={start + index}
+              data-anchor={mark.anchor}
+              data-pointed={pointed === mark.anchor || undefined}
               aria-current={isCurrent ? "location" : undefined}
               aria-description={
                 [working && "Working", unseen && "New messages"].filter(Boolean).join(". ") ||
                 "Seen"
               }
               data-state={working ? "working" : unseen ? "unseen" : "seen"}
-              className={`${button} group pointer-events-auto hover:z-10`}
+              className={`${button} group pointer-events-auto`}
+              onPointerEnter={(event) => {
+                if (event.pointerType === "touch") return;
+                setPointed(mark.anchor);
+                tooltip.show(event.currentTarget);
+              }}
+              onPointerDown={tooltip.hide}
+              onFocus={(event) => {
+                if (event.currentTarget.matches(":focus-visible"))
+                  tooltip.show(event.currentTarget);
+              }}
+              onBlur={tooltip.hide}
               onClick={() => {
                 if (mark.cursor || keyboardBrowsing)
                   setSeek({ index: start + index, capacity, start });
@@ -338,7 +364,7 @@ export const ScrollNavigator = observer(function ScrollNavigator({
                   "rounded-full transition-[width,height,background-color,opacity] duration-150 ease-out motion-reduce:transition-none",
                   isCurrent
                     ? "h-[2.5px] w-4 opacity-100"
-                    : "h-[1.5px] w-2 group-hover:w-4 group-focus-visible:w-4",
+                    : "h-[1.5px] w-2 group-data-pointed:w-4 group-focus-visible:w-4",
                   // The same color and pulse as a running status dot.
                   working
                     ? "bg-accent motion-safe:animate-pulse"
@@ -346,20 +372,23 @@ export const ScrollNavigator = observer(function ScrollNavigator({
                       ? "bg-foreground"
                       : unseen
                         ? "bg-success"
-                        : "bg-muted-foreground/45 group-hover:bg-foreground/80 group-focus-visible:bg-foreground/80",
+                        : "bg-muted-foreground/45 group-data-pointed:bg-foreground/80 group-focus-visible:bg-foreground/80",
                 )}
-              />
-              <span
-                aria-hidden
-                data-slot="scroll-navigator-label"
-                data-label={label}
-                className="pointer-events-none invisible absolute end-full top-1/2 me-2 w-max max-w-52 origin-right -translate-y-1/2 scale-95 rounded-lg border border-hairline bg-popover/95 px-2.5 py-1.5 text-left text-xs leading-snug font-medium wrap-anywhere text-popover-foreground opacity-0 shadow-md backdrop-blur-md transition-[opacity,scale,visibility] duration-150 group-hover:visible group-hover:scale-100 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:scale-100 group-focus-visible:opacity-100 before:content-[attr(data-label)] motion-reduce:transition-none"
               />
             </button>
           );
         })}
         <ScrollNavigatorEdge side="bottom" more={moreBelow} />
       </div>
+      {tooltip.anchor && named && (
+        <TooltipBubble
+          label={labelOf(named)}
+          anchor={tooltip.anchor}
+          placement="left"
+          wrap
+          className="max-w-52 leading-snug wrap-anywhere"
+        />
+      )}
     </nav>
   );
 });

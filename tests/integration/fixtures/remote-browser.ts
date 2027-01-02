@@ -105,6 +105,7 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     readonly network?: PhoneNetwork;
     readonly engine?: "chromium" | "webkit";
     readonly earlierAnswer?: (turn: number) => string;
+    readonly todoTitle?: (index: number) => string;
     /** What the desktop app adds to the backend. */
     readonly dictation?: Layer.Layer<Dictation>;
     /** A WAV file that Chromium plays as the microphone, once from each start. */
@@ -163,7 +164,7 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     };
     const items = Array.from({ length: 40 }, (_, index) => ({
       id: todoId(index),
-      title: `To-do ${index}`,
+      title: setup.todoTitle?.(index) ?? `To-do ${index}`,
       description: "",
       status: "",
       state: "open" as const,

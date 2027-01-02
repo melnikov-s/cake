@@ -20,7 +20,8 @@ export interface TerminalEntry {
 export class TerminalStore extends Store<{
   activeTarget(): TerminalTarget | undefined;
   retirement(): WorkingDirectoryRetirementStore;
-  toggleAcceleratorHint(): string;
+  /** Nothing while shortcuts are not shown. */
+  toggleAcceleratorHint(): string | undefined;
   newTabHotkey(): string;
 }> {
   get terminals() {

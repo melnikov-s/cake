@@ -37,6 +37,14 @@ export function isTouchLayout() {
   );
 }
 
+/** The browser app on a device that can be touched, at any size. */
+export function hasTouchScreen() {
+  return (
+    document.documentElement.dataset.host === "browser" &&
+    window.matchMedia("(any-pointer: coarse)").matches
+  );
+}
+
 const subscribeTouch = subscribeTo(touchLayoutQuery);
 
 export function useTouchLayout() {

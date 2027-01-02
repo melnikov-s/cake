@@ -114,6 +114,7 @@ import { SessionLayoutStore } from "./SessionLayoutStore";
 import { resolveDraftUpdate } from "../../utils/resolve-draft-update";
 import type { RootProjection } from "../models/RootProjection";
 import { formatHotkey } from "../lib/hotkeys";
+import { showsShortcuts } from "../lib/shortcut-hints";
 import { UiHintModeStore } from "./UiHintModeStore";
 import { TriggerPlansStore } from "./TriggerPlansStore";
 import { PlanUsageStore } from "./PlanUsageStore";
@@ -1058,7 +1059,9 @@ export class RootStore extends Store<{
       activeTarget: () => this.activeTerminalTarget(),
       retirement: () => this.workingDirectoryRetirementStore,
       toggleAcceleratorHint: () =>
-        formatHotkey(this.settingsStore.hotkeys.bindingFor("toggle-terminal")),
+        showsShortcuts()
+          ? formatHotkey(this.settingsStore.hotkeys.bindingFor("toggle-terminal"))
+          : undefined,
       newTabHotkey: () => this.settingsStore.hotkeys.bindingFor("new-terminal-tab"),
     });
   }

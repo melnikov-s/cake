@@ -49,7 +49,8 @@ export function SettingsHelperCharacter({
   home: Spot;
   expanded: boolean;
   thinking: boolean;
-  shortcut: string;
+  /** Nothing while shortcuts are not shown. */
+  shortcut: string | undefined;
   onClick(): void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
@@ -169,7 +170,7 @@ export function SettingsHelperCharacter({
       aria-label="Ask about settings"
       aria-haspopup="dialog"
       aria-expanded={expanded}
-      aria-keyshortcuts="Meta+Shift+J"
+      aria-keyshortcuts={shortcut && "Meta+Shift+J"}
       className="pointer-events-auto absolute size-10 cursor-grab touch-none rounded-md outline-offset-2 select-none data-avatar-held:cursor-grabbing"
       onMouseEnter={(event) => tooltip.show(event.currentTarget)}
       onMouseLeave={tooltip.hide}
@@ -191,7 +192,7 @@ export function SettingsHelperCharacter({
       {thinking && <ThinkingBubble className="absolute bottom-[85%] left-[70%] animate-fade-in" />}
       {tooltip.anchor && !expanded && !thinking && (
         <TooltipBubble
-          label={`Ask about settings ${shortcut}`}
+          label={["Ask about settings", shortcut].filter(Boolean).join(" ")}
           anchor={tooltip.anchor}
           placement="above"
         />
