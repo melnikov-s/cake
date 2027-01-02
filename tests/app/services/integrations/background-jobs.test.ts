@@ -4,7 +4,7 @@ import { milestones } from "../../../helpers/milestones";
 import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Effect, Stream } from "effect";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { afterEach, expect, vi } from "vitest";
 import type { CakeIntegration, IntegrationSnapshot } from "../../../../src/integration-sdk";
 import {
@@ -61,8 +61,22 @@ const open = (waitsForBackground: boolean) =>
       status,
       jobs: Effect.map(status, (current) => current?.backgroundJobs),
       leave: Effect.fn("Test.leave")(function* (jobs: readonly object[]) {
+        // The turn can end before the prompt returns, so this listens first. A turn whose jobs the
+        // session waits for doesn't settle: its end is only a new runtime state.
+        const listening = yield* Deferred.make<void>();
+        const ended = yield* session.handle.lifecycle.pipe(
+          Stream.tap(() => Deferred.succeed(listening, undefined)),
+          Stream.drop(1),
+          Stream.filter(
+            (event) =>
+              event._tag === "TurnSettled" || (event._tag === "Runtime" && !event.streaming),
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(listening);
         yield* session.handle.prompt(`Leave jobs ${JSON.stringify(jobs)}`);
-        yield* observedSnapshot(session.handle, ({ streaming }) => streaming);
+        yield* Fiber.join(ended);
         yield* observedSnapshot(session.handle, ({ streaming }) => !streaming);
       }),
       write: (id: string, text: string) =>

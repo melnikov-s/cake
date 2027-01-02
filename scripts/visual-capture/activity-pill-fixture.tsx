@@ -44,7 +44,8 @@ const { root, models } = createRendererStoreFixture({
         for (let packet = 0; packet < 5; packet++)
           events.packet(new Uint8Array([0x48, 1]), performance.now());
       }, 100);
-      return { stop: async () => clearInterval(timer) };
+      const stop = async () => clearInterval(timer);
+      return { stop, pause: stop, resume: () => {} };
     },
   },
   speechPlayback: {

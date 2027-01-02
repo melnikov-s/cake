@@ -26,7 +26,7 @@ const inProjectChat =
           try {
             const chat = `/project-chat/${cake.projectChatId.split(":")[1]}`;
             await page.goto(new URL(chat, cake.origin).href);
-            await browserExpect(marks(page).first()).toBeVisible();
+            await allMarks(page);
             await use(page);
           } catch (error) {
             await page.screenshot({ path: `${shots}/failure.png` }).catch(() => undefined);
@@ -36,6 +36,29 @@ const inProjectChat =
       }).pipe(Effect.scoped),
     );
 const marks = (page: Page) => page.locator("[data-scroll-navigator-mark]");
+/**
+ * The marks of older messages come later, and the height of the message box decides how many marks
+ * fit. Both can come last. Each moves the marks, which hides an open label.
+ */
+const allMarks = async (page: Page) => {
+  const navigator = page.getByRole("navigation", { name: "Scroll Navigator" });
+  await browserExpect(marks(page).first()).toBeVisible();
+  await browserExpect(navigator).toHaveAttribute("data-scroll-navigator-count", "300");
+  await browserExpect
+    .poll(() =>
+      page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const stops = box('[data-slot="scroll-navigator-stops"]');
+        return {
+          aboveMessageBox: stops.bottom <= box('[data-slot="composer-dock"]').top,
+          spare:
+            Math.floor(stops.height / box("[data-scroll-navigator-mark]").height) -
+            document.querySelectorAll("[data-scroll-navigator-mark]").length,
+        };
+      }),
+    )
+    .toEqual({ aboveMessageBox: true, spare: 0 });
+};
 const mark = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const line = (page: Page, name: string) => mark(page, name).locator("> span");
 const tooltip = (page: Page) => page.getByRole("tooltip");
@@ -181,7 +204,7 @@ describe("Cake on an iPad", () => {
       await shows("Terminal (⌘J)");
 
       await page.reload();
-      await browserExpect(marks(page).first()).toBeVisible();
+      await allMarks(page);
       await shows("Terminal");
       // The first shortcut works, although nothing has named it.
       const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
