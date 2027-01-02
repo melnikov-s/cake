@@ -10,14 +10,19 @@ import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLan
 import {
   landingHoldReason,
   onFastTrack,
+  workTitle,
 } from "../../contracts/session-families/session-family-document";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import {
+  delegatorOf,
+  landsByProjectSettings,
+} from "../../contracts/worktrees/auto-merge-delegation";
 import { removeProject } from "../application/application";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { fastTrackProblem, joinsMergeQueue } from "./mergeQueuePolicy";
 import * as worktreeLifecycle from "./worktreeLifecycle";
+
+const mergingStatus = "Merging finished work of delegated sessions";
 
 /** Restore only the preference, after ApplicationState hydration and before workers/endpoints.
  * Run identity and epochs stay fresh: no previous-run readiness is authorized here.
@@ -31,9 +36,7 @@ export const initialize = Effect.fn("AutoMerge.initialize")(function* () {
       projectPath: project.path,
       enabled: project.autoMergeEnabled ?? false,
       epoch: crypto.randomUUID(),
-      status: project.autoMergeEnabled
-        ? "Merging validated work directly delegated by this project’s Project Chat"
-        : "Off",
+      status: project.autoMergeEnabled ? mergingStatus : "Off",
     })),
   }));
 });
@@ -117,13 +120,7 @@ export const setEnabled = Effect.fn("AutoMerge.setEnabled")(function* (
         enter("authorization");
         const epoch = crypto.randomUUID();
         const runId = current.autoMergeRunId ?? crypto.randomUUID();
-        if (enabled)
-          yield* storage.authorizeAutoMerge(
-            runId,
-            epoch,
-            projectPath,
-            projectChatSessionId(projectPath),
-          );
+        if (enabled) yield* storage.authorizeAutoMerge(runId, epoch, projectPath);
         // Commit the project preference before publishing success to any window. Once
         // persistence starts, finish publication together with it, even on interruption.
         yield* Effect.gen(function* () {
@@ -146,9 +143,7 @@ export const setEnabled = Effect.fn("AutoMerge.setEnabled")(function* (
                 projectPath,
                 enabled,
                 epoch,
-                status: enabled
-                  ? "Merging validated work directly delegated by this project’s Project Chat"
-                  : "Off",
+                status: enabled ? mergingStatus : "Off",
               },
             ],
           }));
@@ -213,6 +208,20 @@ export const inspectReadyHead = Effect.fn("AutoMerge.inspectReadyHead")(function
   return { head: state.head };
 });
 
+/** What the user sees as its title. */
+const titleOf = Effect.fn("AutoMerge.titleOf")(function* ({
+  sessionId,
+  workingDirectory,
+  sessionDirectory,
+}: Pick<SessionRuntimeTarget, "sessionId" | "workingDirectory" | "sessionDirectory">) {
+  return yield* (yield* CakeSessionRuntimes)
+    .catalogEntry({ workingDirectory, sessionDirectory }, sessionId)
+    .pipe(
+      Effect.map((entry) => entry?.title),
+      Effect.orElseSucceed(() => undefined),
+    );
+});
+
 /** A declaration is metadata for the executing turn, not a second completion report. */
 export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
   target: Pick<SessionRuntimeTarget, "sessionId" | "workingDirectory" | "sessionDirectory">,
@@ -253,15 +262,10 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
   // joins it whoever starts its batches.
   const checkedByQueue =
     joinsMergeQueue(owner, record) &&
-    isDirectProjectChatDelegation(
-      yield* storage.state(),
-      {
-        sessionId: target.sessionId,
-        projectPath: record.projectPath,
-        workspacePath: target.workingDirectory,
-      },
-      projectChatSessionId(record.projectPath),
-    );
+    landsByProjectSettings(yield* storage.state(), {
+      sessionId: target.sessionId,
+      projectPath: record.projectPath,
+    });
   if (!readiness.taskCompleted || !(readiness.validationPassed || checkedByQueue))
     return yield* new WorktreeLandingError({
       operation: "readiness",
@@ -299,6 +303,7 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
     });
   const application = yield* ApplicationState;
   const coordinator = yield* WorktreeLandingCoordinator;
+  const title = workTitle(yield* storage.state(), target.sessionId) ?? (yield* titleOf(target));
   return yield* storage.withCreationLock(
     projectLock(projectPath),
     Effect.gen(function* () {
@@ -336,9 +341,9 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
         readyToMerge: true,
         ...(readiness.validationPassed ? null : { needsQueueCheck: true as const }),
       };
-      const coordinatorSessionId = projectChatSessionId(projectPath);
-      if (isDirectProjectChatDelegation(document, request, coordinatorSessionId))
-        Object.assign(request, { coordinatorSessionId });
+      const coordinatorSessionId = delegatorOf(document, request);
+      if (coordinatorSessionId !== undefined) Object.assign(request, { coordinatorSessionId });
+      if (title !== undefined) Object.assign(request, { title });
       const operation = state.operations.get(target.workingDirectory);
       if (
         operation?.automatic &&

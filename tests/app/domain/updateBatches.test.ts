@@ -7,6 +7,7 @@ import { Context, Deferred, Effect, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe } from "vitest";
 import * as batches from "../../../src/domain/session-families/updateBatches";
+import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as chats from "../../../src/domain/conversations/sessionChats";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -850,6 +851,66 @@ describe("timed batch delivery", () => {
 });
 
 describe("resolved recipients", () => {
+  it.effect.each([
+    { name: "a merge", merged: true },
+    { name: "a failed merge", merged: false },
+  ])("tells Project Chat quietly of $name that an ended automation run delegated", ({ merged }) =>
+    Effect.gen(function* () {
+      const f = yield* fixture({ resolved: true });
+      const outcome = {
+        targetBranch: "main",
+        merged,
+        resolutionSucceeded: merged,
+        message: merged ? "Auto-merged and resolved" : "Target dirty",
+      };
+      yield* f.provide(
+        Effect.gen(function* () {
+          const storage = yield* SessionFamilyStorage;
+          yield* storage.registerPurpose({
+            sessionId: "worker",
+            projectPath: "/project",
+            purpose: "delegated",
+            createdPurpose: "delegated",
+          });
+          yield* storage.recordAutoMerge({
+            id: "turn",
+            sessionId: "worker",
+            workspacePath: "/worker",
+            projectPath: "/project",
+            commit: "a".repeat(40),
+            runId: "run",
+            epoch: "epoch",
+            state: "ready",
+            readyToMerge: true,
+            title: "Update the changelog",
+            coordinatorSessionId: "parent",
+          });
+          yield* storage.updateAutoMerge("turn", merged ? "landed" : "failed", "Done", outcome);
+        }),
+      );
+      yield* f.pass();
+      yield* advance(UPDATE_BATCH_WINDOW_MS);
+      yield* f.pass();
+      const state = yield* f.provide(Effect.flatMap(SessionFamilyStorage, (item) => item.state()));
+      assert.deepEqual(
+        state.coordinatorDigest?.map(({ coordinatorSessionId, title, userInputOnly }) => ({
+          coordinatorSessionId,
+          title,
+          userInputOnly,
+        })),
+        [
+          {
+            coordinatorSessionId: projectChatSessionId("/project"),
+            title: "Update the changelog",
+            userInputOnly: true,
+          },
+        ],
+      );
+      assert.deepEqual(f.admitted, []);
+      assert.deepEqual(state.updateBatches ?? [], []);
+    }),
+  );
+
   it.effect("drops a resolved conversation's waiting updates instead of holding them", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(START);

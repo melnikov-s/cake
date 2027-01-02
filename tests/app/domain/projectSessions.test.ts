@@ -551,6 +551,7 @@ const makeLayer = (
     Layer.succeed(SessionFamilyStorage, {
       changes: () => Stream.empty,
       authorizeAutoMerge: () => Effect.void,
+      redirectOutcomes: () => Effect.void,
       retireProjectAutoMerge: () => Effect.void,
       markNoticeFailure: () => Effect.void,
       retryNoticeDelivery: () => Effect.void,

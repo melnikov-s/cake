@@ -1,4 +1,5 @@
 import { Clock, Effect, Option, Struct, SubscriptionRef } from "effect";
+import { workTitle } from "../../contracts/session-families/session-family-document";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { isOpenWorktree } from "../../contracts/worktrees/managed-worktree-data";
 import type { MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
@@ -225,7 +226,7 @@ export const reviewPauses = Effect.fn("MergeQueue.reviewPauses")(function* <E, R
   const worktrees = yield* ManagedWorktrees;
   const records = yield* worktrees.records();
   const { projects } = (yield* ApplicationState).snapshot();
-  const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+  const families = yield* (yield* SessionFamilyStorage).state();
   const now = yield* Clock.currentTimeMillis;
   const known = (yield* batchOf(repository))?.idleRepairs;
   const idle = new Map<string, number>();
@@ -284,7 +285,7 @@ export const reviewPauses = Effect.fn("MergeQueue.reviewPauses")(function* <E, R
         ...over.map(({ worker: { sessionId }, reason }) => ({
           sessionId,
           reason,
-          title: spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
+          title: workTitle(families, sessionId) ?? "Session",
         })),
       ];
       const gone = new Set(over.map(({ worker }) => worker));

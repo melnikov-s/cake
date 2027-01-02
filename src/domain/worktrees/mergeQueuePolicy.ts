@@ -2,6 +2,10 @@ import type { ProjectRecord, ProjectSettings } from "../../contracts/application
 import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type { MergeStarter, WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 
+/** Why the project's settings do not land the work of this session. */
+export const notDelegatedReason =
+  "Manual landing only: no chat or other session delegated this work";
+
 /** The command that checks a project's finished work together, if it has one. */
 export const mergeCheckOf = (project: ProjectRecord | undefined) =>
   project?.settings?.worktreeLanding !== "pull-request" &&

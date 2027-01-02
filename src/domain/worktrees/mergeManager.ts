@@ -1,5 +1,5 @@
 import { Clock, DateTime, Effect, Struct, SubscriptionRef } from "effect";
-import { onFastTrack } from "../../contracts/session-families/session-family-document";
+import { onFastTrack, workTitle } from "../../contracts/session-families/session-family-document";
 import type { AutoMergeRequest, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type {
   InspectMergeQueueInput,
@@ -232,9 +232,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
     const notAdded = batch?.running?.notAdded?.get(operationId);
     sessions.push({
       sessionId: request.sessionId,
-      title:
-        document.spawnedSessions.find((item) => item.sessionId === request.sessionId)?.title ??
-        request.sessionId,
+      title: workTitle(document, request.sessionId) ?? request.sessionId,
       status,
       ...((reason ?? adding ?? notAdded)
         ? { reason: reason ?? adding ?? `Not added to the running batch: ${notAdded}` }

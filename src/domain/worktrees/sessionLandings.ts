@@ -4,8 +4,7 @@ import {
   landingHoldReason,
   type SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
-import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
 import { SessionLanding } from "../../contracts/worktrees/session-landing";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
@@ -13,18 +12,12 @@ import {
   WorktreeLandingCoordinator,
   type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { hasMergeQueue } from "./mergeQueuePolicy";
 
 interface LandingFacts {
   readonly document: SessionFamilyDocument;
   readonly landing: WorktreeLandingCoordinatorState;
 }
-
-/** Cake merges nothing else by itself. */
-const delegatedByProjectChat = (document: SessionFamilyDocument, request: AutoMergeRequest) =>
-  request.projectPath !== undefined &&
-  isDirectProjectChatDelegation(document, request, projectChatSessionId(request.projectPath));
 
 /** Cake lands it without another turn, or is at it. In the merge queue the user may have to start
  * the batch. */
@@ -53,7 +46,7 @@ export function landingPending(sessionId: string, { document, landing }: Landing
     (preference?.enabled === true &&
       preference.epoch === request.epoch &&
       landing.autoMergeRunId === request.runId &&
-      delegatedByProjectChat(document, request))
+      landsByProjectSettings(document, request))
   );
 }
 
@@ -90,7 +83,7 @@ function landingOf(
       return {
         state:
           // It is about to join the merge queue.
-          queueProjects.has(request.projectPath ?? "") && delegatedByProjectChat(document, request)
+          queueProjects.has(request.projectPath ?? "") && landsByProjectSettings(document, request)
             ? "underway"
             : "unmerged",
       };

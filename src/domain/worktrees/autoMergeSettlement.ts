@@ -4,6 +4,7 @@ import {
   type AutoMergeOutcome,
   type AutoMergeRequest,
 } from "../../contracts/worktrees/auto-merge";
+import { workTitle } from "../../contracts/session-families/session-family-document";
 import { hasLanded, type WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 import { ClientEvents } from "../../services/clients/ClientEvents";
@@ -229,13 +230,11 @@ export const announceMerged = Effect.fn("AutoMerge.announceMerged")(function* (
     projectChatSessionId(projectPath),
   );
   if (connectionId === undefined) return;
-  const spawn = (yield* (yield* SessionFamilyStorage).state()).spawnedSessions.find(
-    (item) => item.sessionId === request.sessionId,
-  );
+  const document = yield* (yield* SessionFamilyStorage).state();
   (yield* ClientEvents).sendTo(connectionId, {
     type: "auto-merge-landed",
     operationId: operationIdOf(request),
     sessionId: request.sessionId,
-    title: spawn?.title || `Session ${request.sessionId}`,
+    title: workTitle(document, request.sessionId) || `Session ${request.sessionId}`,
   });
 });

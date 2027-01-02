@@ -16,7 +16,7 @@ import {
   projectAutoMergeBlock,
   workerAutoMergePrompt,
 } from "../worktrees/autoMergeHandoff";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
 import { makeTurnLifecycle } from "./projectSessionTurnLifecycle";
 import type { invokeGlobalArtifactCommand } from "../artifacts/globalArtifacts";
 import type { AutomationRecords } from "../../services/automations/AutomationRecords";
@@ -506,15 +506,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           if (
             sideChatSessionId ||
             location.managedWorktree?.projectPath !== location.projectPath ||
-            !isDirectProjectChatDelegation(
-              state,
-              {
-                sessionId,
-                projectPath: location.projectPath,
-                workspacePath: location.workingDirectory,
-              },
-              projectChatSessionId(location.projectPath),
-            )
+            !landsByProjectSettings(state, { sessionId, projectPath: location.projectPath })
           )
             return relationship;
           if (

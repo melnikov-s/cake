@@ -2,6 +2,7 @@ import { DateTime, Effect, Option } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
+  isPermanentChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import {
   addReferenceNotifications,
@@ -27,7 +28,7 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
 import * as undeliveredResults from "./undeliveredResults";
-import { resolve as resolveChat } from "../cake-chats/cakeChatLocations";
+import { projectChatSessionId, resolve as resolveChat } from "../cake-chats/cakeChatLocations";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import { acquireOptions } from "../project-sessions/projectSessionRuntime";
@@ -216,6 +217,38 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
 });
 
 /**
+ * How delegated work merged goes to the session that delegated it. An automation run has ended by
+ * then, and another session can be resolved, so the Project Chat hears of it instead, like of its own
+ * work: beside the user's next message. Looks at each outcome once.
+ */
+const makeOutcomeRedirect = () => {
+  const seen = new Set<string>();
+  return Effect.fn("UpdateBatches.redirectOutcomes")(function* () {
+    const storage = yield* SessionFamilyStorage;
+    const { coordinatorDigest = [], sessionPurposes = [] } = yield* storage.state();
+    for (const { id, sessionId, autoMergeOutcome, coordinatorSessionId } of coordinatorDigest) {
+      if (!autoMergeOutcome || !coordinatorSessionId || seen.has(id)) continue;
+      if (isPermanentChatId(coordinatorSessionId)) continue;
+      const projectPath = sessionPurposes.find((item) => item.sessionId === sessionId)?.projectPath;
+      const gone = yield* undeliveredResults
+        .isGone(coordinatorSessionId)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.as(
+              Effect.logWarning("Could not find who delegated merged work", error),
+              undefined,
+            ),
+          ),
+        );
+      if (gone === undefined) continue;
+      seen.add(id);
+      if (gone && projectPath)
+        yield* storage.redirectOutcomes([id], projectChatSessionId(projectPath));
+    }
+  });
+};
+
+/**
  * One application-owned worker. Each pass opens a timer for each conversation whose batch just
  * received its first item, cancels timers whose items were carried by a user message, and
  * delivers due batches. Timer records are durable, so a restart resumes the original deadline.
@@ -223,9 +256,11 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
  */
 export const makePass = Effect.fn("UpdateBatches.makePass")(function* () {
   const storage = yield* SessionFamilyStorage;
+  const redirectOutcomes = makeOutcomeRedirect();
   const retryAt = new Map<string, number>();
 
   return Effect.fn("UpdateBatches.runPass")(function* () {
+    yield* redirectOutcomes();
     const state = yield* storage.state();
     const pending = pendingUpdateRecipients(state);
     const now = DateTime.toEpochMillis(yield* DateTime.now);

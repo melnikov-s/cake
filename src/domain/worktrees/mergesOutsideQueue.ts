@@ -3,7 +3,7 @@ import {
   mergedUnchecked,
   type MergeBatchRecord,
 } from "../../contracts/worktrees/merge-queue-history";
-import { onFastTrack } from "../../contracts/session-families/session-family-document";
+import { onFastTrack, workTitle } from "../../contracts/session-families/session-family-document";
 import type { UncheckedMerge } from "../../contracts/worktrees/fast-track";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -38,8 +38,7 @@ export const recordOutsideQueue = Effect.fn("MergesOutsideQueue.record")(
     const entry: UncheckedMerge = {
       ...merge,
       how: automatic ? "fast-track" : "manual",
-      title:
-        document.spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
+      title: workTitle(document, sessionId) ?? "Session",
       repository: yield* repositoryOf(projectPath),
       mergedAt: yield* Clock.currentTimeMillis,
     };

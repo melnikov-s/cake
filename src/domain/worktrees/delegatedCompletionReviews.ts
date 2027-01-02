@@ -13,7 +13,7 @@ import {
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
@@ -22,7 +22,6 @@ import {
   WorktreeLandingCoordinator,
   type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import {
   automaticReviews,
@@ -79,12 +78,8 @@ function decision(
     const declaration = requests.find((item) => item.id === taskCompletion.turnId);
     const block =
       projectAutoMergeBlock(project) ??
-      (!isDirectProjectChatDelegation(
-        document,
-        { sessionId, projectPath, workspacePath: taskCompletion.workspacePath },
-        projectChatSessionId(projectPath),
-      )
-        ? "this task was not directly delegated by the owning Project Chat"
+      (!landsByProjectSettings(document, { sessionId, projectPath })
+        ? "no chat or other session delegated this task"
         : undefined);
     const reason =
       declaration?.message ??
@@ -171,8 +166,7 @@ function decision(
     reason = `Review the worktree before proceeding. ${request.outcome?.message ?? request.message ?? "Automatic landing did not finish."}`;
   else if (project.settings?.worktreeLanding === "pull-request") reason = mergeReview.pullRequest;
   else if (request.runId !== landing.autoMergeRunId) reason = mergeReview.expired;
-  else if (!isDirectProjectChatDelegation(document, request, projectChatSessionId(projectPath)))
-    reason = mergeReview.indirect;
+  else if (!landsByProjectSettings(document, request)) reason = mergeReview.notDelegated;
   else if (hasMergeQueue(project)) {
     // It is about to join the queue.
     reason = mergeReview.waiting;

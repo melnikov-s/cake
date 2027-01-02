@@ -1,13 +1,13 @@
 import { Effect, SubscriptionRef } from "effect";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import type { MergeQueueWork, MergeQueueWorker } from "../../contracts/worktrees/merge-queue-work";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { workingDirectories } from "./workingDirectoryWork";
 import { hasMergeQueue } from "./mergeQueuePolicy";
 
@@ -27,6 +27,7 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
   const isOpen = (workspacePath: string) =>
     (records.get(workspacePath)?.state ?? "active") === "active" && records.has(workspacePath);
   const working = yield* workingDirectories();
+  const live = yield* (yield* CakeSessionRuntimes).liveSessions();
   const latest = new Map<string, AutoMergeRequest>();
   for (const request of document.autoMergeRequests ?? []) latest.set(request.sessionId, request);
 
@@ -74,21 +75,14 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
         ...(idleSince === undefined ? null : { idleSince }),
       });
     }
-    const chat = projectChatSessionId(project.path);
-    const unfinished = document.spawnedSessions.flatMap(
-      ({ sessionId, projectPath, workingDirectory }) =>
-        projectPath === project.path &&
-        working.has(workingDirectory) &&
-        isOpen(workingDirectory) &&
-        !workers.has(sessionId) &&
-        latest.get(sessionId)?.state !== "ready" &&
-        isDirectProjectChatDelegation(
-          document,
-          { sessionId, projectPath, workspacePath: workingDirectory },
-          chat,
-        )
-          ? [sessionId]
-          : [],
+    const unfinished = live.flatMap(({ sessionId, workingDirectory }) =>
+      working.has(workingDirectory) &&
+      isOpen(workingDirectory) &&
+      !workers.has(sessionId) &&
+      latest.get(sessionId)?.state !== "ready" &&
+      landsByProjectSettings(document, { sessionId, projectPath: project.path })
+        ? [sessionId]
+        : [],
     );
     return unfinished.length || workers.size || abandoned.length
       ? [

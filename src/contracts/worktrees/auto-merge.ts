@@ -68,6 +68,9 @@ export const AutoMergeRequest = Schema.Struct({
   id: Schema.String,
   sessionId: Schema.String,
   workspacePath: Schema.String,
+  /** Of a session that no permanent chat started. Theirs is in the launch record. */
+  title: Schema.optionalKey(Schema.String),
+  /** Who hears how it ends: whoever delegated the session. */
   coordinatorSessionId: Schema.optionalKey(Schema.String),
   outcome: Schema.optionalKey(AutoMergeOutcome),
   epoch: Schema.String,

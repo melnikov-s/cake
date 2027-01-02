@@ -20,7 +20,7 @@ import {
   type AutoMergeRequest,
   type MergeQueue,
 } from "../../contracts/worktrees/auto-merge";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { squashOntoMergeBase } from "../../contracts/worktrees/worktree-merge-data";
 import {
@@ -50,6 +50,7 @@ import {
   landingHeld,
   landingHoldReason,
   onFastTrack,
+  workTitle,
   type SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
@@ -126,6 +127,7 @@ import {
   mayGoOnWith,
   mayStartWith,
   mergeCheckOf,
+  notDelegatedReason,
   type BatchRules,
 } from "./mergeQueuePolicy";
 import {
@@ -168,14 +170,9 @@ const workersByRepository = Effect.fn("MergeQueue.workersByRepository")(function
       continue;
     const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
     if (
-      !spawn ||
-      spawn.landingHold ||
-      spawn.fastTrack ||
-      !isDirectProjectChatDelegation(
-        document,
-        { sessionId, projectPath, workspacePath: workingDirectory },
-        projectChatSessionId(projectPath),
-      )
+      spawn?.landingHold ||
+      spawn?.fastTrack ||
+      !landsByProjectSettings(document, { sessionId, projectPath })
     )
       continue;
     if (
@@ -194,10 +191,8 @@ const workersByRepository = Effect.fn("MergeQueue.workersByRepository")(function
 });
 
 const replacedByNewReadiness = "Replaced by new readiness";
-export const titleOf = (
-  spawned: ReadonlyArray<{ readonly sessionId: string; readonly title?: string | undefined }>,
-  sessionId: string,
-) => spawned.find((item) => item.sessionId === sessionId)?.title ?? sessionId;
+export const titleOf = (document: SessionFamilyDocument, sessionId: string) =>
+  workTitle(document, sessionId) ?? sessionId;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const noCheck = { script: "", timeoutSeconds: 0 };
@@ -305,11 +300,8 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
       reason: "This project merges outside Cake; auto-merge is unavailable.",
     };
   const document = yield* (yield* SessionFamilyStorage).state();
-  if (!isDirectProjectChatDelegation(document, request, projectChatSessionId(project.path)))
-    return {
-      status: "gone",
-      reason: "Manual landing only: not directly delegated by this project’s Project Chat",
-    };
+  if (!landsByProjectSettings(document, request))
+    return { status: "gone", reason: notDelegatedReason };
   yield* dropFinishedRebase(request.workspacePath);
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
   const { holds } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
@@ -683,7 +675,8 @@ const stopNoticeId = ({ projectPath, problem, target, paused }: Stop) =>
  */
 const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: ReadonlyArray<Stop>) {
   const storage = yield* SessionFamilyStorage;
-  const { coordinatorDigest = [], spawnedSessions } = yield* storage.state();
+  const document = yield* storage.state();
+  const { coordinatorDigest = [] } = document;
   const { projects } = (yield* ApplicationState).snapshot();
   const current = new Set(stops.map(stopNoticeId));
   const over = coordinatorDigest.flatMap(({ id }) =>
@@ -696,7 +689,7 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
     const coordinatorSessionId = projectChatSessionId(stop.projectPath);
     const sessions = stop.requests.map(({ sessionId }) => ({
       sessionId,
-      title: spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
+      title: workTitle(document, sessionId) ?? "Session",
     }));
     const { problem, restart } = stop;
     const { work, next } = mergeStopText(problem, {
@@ -1159,8 +1152,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const sortEarlierRepairs = Effect.fn("MergeQueue.sortEarlierRepairs")(function* (
     line: ReadonlyArray<LineItem>,
   ) {
-    const { spawnedSessions, autoMergeRequests: requests = [] } =
-      yield* (yield* SessionFamilyStorage).state();
+    const families = yield* (yield* SessionFamilyStorage).state();
+    const { autoMergeRequests: requests = [] } = families;
     const isCombined = (id: string) => line.some(({ member }) => member.request.sessionId === id);
     const decided = plan;
     /** The current agent went on without this work, and knew which repairs stay. */
@@ -1182,7 +1175,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       }
       const { sessionId, reason, commit, batchId: carriedFrom } = item;
       const redo = isInherited && item.sessionIds.some(isCombined);
-      const problem = needsMissingWork(missing.map((id) => titleOf(spawnedSessions, id)));
+      const problem = needsMissingWork(missing.map((id) => titleOf(families, id)));
       if (redo) lost.push(`- ${commit} of session ${sessionId}: ${reason}\n  ${problem}`);
       else waiting.push(item);
       if (waitingRepairs.includes(item)) continue;
@@ -1264,7 +1257,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     const first = line[0];
     if (!first) return;
     plan = undefined;
-    const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+    const families = yield* (yield* SessionFamilyStorage).state();
     const checked = checks.checked();
     const { promptContext } = yield* WorktreeLandingAgent;
     const isNew = Option.isNone(agent.session());
@@ -1278,7 +1271,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           Effect.option,
           Effect.map((context) => ({
             sessionId: request.sessionId,
-            title: titleOf(spawnedSessions, request.sessionId),
+            title: titleOf(families, request.sessionId),
             commit: request.commit,
             worktreePath: request.workspacePath,
             projectPath,
@@ -1521,7 +1514,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
               ),
           )
         : [];
-    const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+    const families = yield* (yield* SessionFamilyStorage).state();
     // Whoever holds, sends back or merges work waits for this, or this sees that.
     const taken = yield* whileSwitchHeld(
       joining.map(({ projectPath }) => projectPath),
@@ -1576,7 +1569,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
                 sessionId: request.sessionId,
                 projectPath,
                 commit: request.commit,
-                title: titleOf(spawnedSessions, request.sessionId),
+                title: titleOf(families, request.sessionId),
                 ...(added && addedBy ? { addedBy } : null),
               };
             }),
@@ -1807,8 +1800,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   /** Says of all work that is left in the batch why the user's merge does not have it. */
   const leftBehind = Effect.fn("MergeQueue.leftBehind")(function* (now: MergeNow) {
     if ((yield* batchOf(key))?.running?.stoppedBy) return [];
-    const { autoMergeRequests = [], spawnedSessions } =
-      yield* (yield* SessionFamilyStorage).state();
+    const families = yield* (yield* SessionFamilyStorage).state();
+    const { autoMergeRequests = [] } = families;
     const reasons: string[] = [];
     const ids = yield* memberIds;
     for (const request of autoMergeRequests) {
@@ -1819,7 +1812,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         (yield* obstacleOf(request, now))?.reason ??
         "It could not be combined with the rest, so it waits for the next batch.";
       yield* history.leave(repository, request.sessionId, { outcome: "left", reason });
-      reasons.push(`${titleOf(spawnedSessions, request.sessionId)}: ${reason}`);
+      reasons.push(`${titleOf(families, request.sessionId)}: ${reason}`);
     }
     return reasons;
   });
@@ -2713,7 +2706,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
   if (!mergeNow)
     yield* endPauses(repository, new Set(members.map((member) => member.record.baseBranch)));
   if (first) {
-    const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+    const families = yield* (yield* SessionFamilyStorage).state();
     yield* history.begin(
       {
         id: batchId,
@@ -2726,7 +2719,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
           sessionId,
           projectPath,
           commit,
-          title: spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
+          title: workTitle(families, sessionId) ?? "Session",
         })),
         checks: [],
         ...(carriedRepairs.length ? { carriedRepairs } : null),

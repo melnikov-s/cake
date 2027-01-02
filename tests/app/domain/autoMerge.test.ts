@@ -954,8 +954,8 @@ it.effect.each([false, true])(
 
 it.effect.each([
   {
-    options: { requester: "global-coordinator" },
-    reason: "not directly delegated",
+    options: { requester: null },
+    reason: "no chat or other session delegated",
     state: "ready",
   },
   { options: { failure: true }, reason: "Target dirty", state: "failed" },
@@ -1679,7 +1679,7 @@ it.effect(
       expect((yield* requests)[0]).toMatchObject({
         state: "ready",
         readyToMerge: true,
-        message: expect.stringContaining("not directly delegated"),
+        message: expect.stringContaining("no chat or other session delegated"),
       });
       expect((yield* requests)[0]?.coordinatorSessionId).toBeUndefined();
       expect(test.events).toEqual([]);
@@ -3590,12 +3590,148 @@ it.effect("correlates readiness with a consumed task plus steering and coordinat
 });
 
 it.effect.each([
-  { requester: null, origin: "human/unknown" },
-  { requester: "ca4ec4a7-0000-4000-8000-000000000001", origin: "global chat" },
+  { requester: "ca4ec4a7-0000-4000-8000-000000000001", origin: "the global chat" },
   { requester: projectChatSessionId("/other"), origin: "another project's chat" },
-  { requester: "ordinary-session", origin: "nested delegation" },
-])(
-  "retains manual readiness without authorizing automatic landing from $origin",
+])("lands what $origin delegated, and tells that chat", ({ requester }) => {
+  const test = fixture({ requester });
+  return Effect.gen(function* () {
+    yield* setEnabled("/project", true);
+    yield* ready;
+    yield* runPass();
+    yield* terminal;
+    yield* runPass();
+    expect(test.events).toEqual(["land", "intent:true", "resolve", "intent:false"]);
+    const { coordinatorDigest } = yield* (yield* SessionFamilyStorage).state();
+    expect(coordinatorDigest).toMatchObject([
+      { coordinatorSessionId: requester, status: "completed", userInputOnly: true },
+    ]);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect.each([
+  { name: "merges", failure: false },
+  { name: "cannot merge", failure: true },
+])("tells the session that delegated the work when it $name", ({ failure }) => {
+  const test = fixture({ requester: null, failure });
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    // Automations and ordinary sessions leave no launch record of a permanent chat.
+    yield* storage.registerParent({
+      sessionId: "owner",
+      parentSessionId: "delegating-session",
+      projectPath: "/project",
+    });
+    yield* setEnabled("/project", true);
+    yield* ready;
+    yield* runPass();
+    yield* terminal;
+    yield* runPass();
+    expect(test.events.includes("resolve")).toBe(!failure);
+    const [notice] = (yield* storage.state()).coordinatorDigest ?? [];
+    expect(notice).toMatchObject({
+      coordinatorSessionId: "delegating-session",
+      status: failure ? "blocked" : "completed",
+    });
+    // Only a failure wakes it.
+    expect(notice?.userInputOnly).toBe(failure ? undefined : true);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect.each([
+  { name: "it forked itself", setup: () => Effect.void },
+  {
+    name: "another ordinary session took it over",
+    setup: () =>
+      Effect.gen(function* () {
+        yield* setPurpose(target, "user", { kind: "user" });
+        yield* setPurpose(target, "delegated", { kind: "project-session", sessionId: "helper" });
+      }),
+  },
+  {
+    name: "it is a child in a Session Family",
+    setup: () =>
+      Effect.gen(function* () {
+        const storage = yield* SessionFamilyStorage;
+        yield* storage.registerParent({ sessionId: "owner", parentSessionId: "root" });
+        yield* storage.addChild({
+          familyId: "family",
+          parentSessionId: "root",
+          parentWorkingDirectory: "/root-tree",
+          childSessionId: "owner",
+          childWorkingDirectory: "/tree",
+          projectPath: "/project",
+          createdAt: record.createdAt,
+          requestId: "owner",
+          assignmentTopic: "owner",
+        });
+      }),
+  },
+])("does not land a delegated session by itself when $name", ({ setup }) => {
+  const test = fixture({ requester: null });
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    yield* setEnabled("/project", true);
+    yield* setup();
+    const { autoMergeRunId = "", autoMergeProjects = [] } = yield* SubscriptionRef.get(
+      (yield* WorktreeLandingCoordinator).state,
+    );
+    yield* storage.recordAutoMerge({
+      id: "turn",
+      sessionId: "owner",
+      projectPath: "/project",
+      workspacePath: "/tree",
+      commit,
+      runId: autoMergeRunId,
+      epoch: autoMergeProjects.find((item) => item.projectPath === "/project")?.epoch ?? "",
+      state: "ready",
+      readyToMerge: true,
+    });
+    yield* runPass();
+    expect(test.events).toEqual([]);
+    expect((yield* requests)[0]).toMatchObject({
+      state: "ready",
+      message: expect.stringContaining("Manual landing only"),
+    });
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("needs fresh readiness for work that was declared before an update", () => {
+  const test = fixture({
+    requester: "ca4ec4a7-0000-4000-8000-000000000001",
+    savedAutoMerge: true,
+  });
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    // What the version before wrote for work that was not its Project Chat's.
+    yield* storage.recordAutoMerge({
+      id: "before",
+      sessionId: "owner",
+      projectPath: "/project",
+      workspacePath: "/tree",
+      commit,
+      runId: "run-before-the-update",
+      epoch: "epoch-before-the-update",
+      state: "ready",
+      readyToMerge: true,
+      message: "Manual landing only: not directly delegated by this project’s Project Chat",
+    });
+    yield* initialize();
+    yield* runPass();
+    yield* setEnabled("/project", false);
+    yield* setEnabled("/project", true);
+    yield* runPass();
+    expect(test.events).toEqual([]);
+    expect((yield* requests)[0]).toMatchObject({ state: "canceled", readyToMerge: false });
+    yield* report(target, readiness);
+    yield* storage.updateAutoMerge("turn", "ready");
+    yield* runPass();
+    yield* terminal;
+    expect(test.events).toContain("land");
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect.each([{ requester: null, origin: "nobody" }])(
+  "retains manual readiness without authorizing automatic landing of work that $origin delegated",
   ({ requester }) => {
     const test = fixture({ requester });
     return Effect.gen(function* () {
@@ -4150,12 +4286,7 @@ it.effect("cancellation commits revocation before cleanup and toggle reauthoriza
       yield* Deferred.await(retiring);
       expect((yield* requests)[0]?.readyToMerge).toBe(false);
       const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
-      yield* storage.authorizeAutoMerge(
-        state.autoMergeRunId ?? "",
-        "racing-epoch",
-        "/project",
-        projectChatSessionId("/project"),
-      );
+      yield* storage.authorizeAutoMerge(state.autoMergeRunId ?? "", "racing-epoch", "/project");
       expect((yield* requests)[0]?.readyToMerge).toBe(false);
       yield* Deferred.succeed(finish, undefined);
       yield* Fiber.join(canceling);

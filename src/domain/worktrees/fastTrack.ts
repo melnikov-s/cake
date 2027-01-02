@@ -1,6 +1,6 @@
 import { Effect, Option, SubscriptionRef } from "effect";
 import type { FastTrackResult } from "../../contracts/worktrees/fast-track";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { isProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { isOpenWorktree } from "../../contracts/worktrees/managed-worktree-data";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import {
@@ -49,7 +49,7 @@ export const publish = Effect.fn("FastTrack.publish")(function* () {
         project &&
         isOpenWorktree(record) &&
         joinsMergeQueue(project, record) &&
-        isDirectProjectChatDelegation(
+        isProjectChatDelegation(
           document,
           { sessionId, projectPath, workspacePath: workingDirectory },
           projectChatSessionId(projectPath),

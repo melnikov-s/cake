@@ -1,4 +1,8 @@
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import {
+  isProjectChatDelegation,
+  landsByProjectSettings,
+} from "../../contracts/worktrees/auto-merge-delegation";
+import { isPermanentChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import {
   autoMergeOutcomeLabel,
   type AutoMergeOutcome,
@@ -67,6 +71,7 @@ import {
   isWithdrawableRequest,
   landingHoldReason,
   onFastTrack,
+  workTitle,
   DELETED_UNANSWERED,
   RESOLVED_UNANSWERED,
   STALL_PREFIX,
@@ -98,7 +103,6 @@ export class SessionFamilyStorage extends Context.Service<
       runId: string,
       epoch: string,
       projectPath: string,
-      projectChatId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly retireProjectAutoMerge: (
       projectPath: string,
@@ -348,6 +352,12 @@ export class SessionFamilyStorage extends Context.Service<
     /** Removes digest items once they were attached to an accepted Cake Chat message. */
     readonly removeDigest: (
       ids: ReadonlyArray<string>,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Hands merge outcomes on, because the session that should hear of them is gone. They wake
+     * nobody. */
+    readonly redirectOutcomes: (
+      ids: ReadonlyArray<string>,
+      coordinatorSessionId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** What a session without a result said last. The first reading is the one that is sent. */
     readonly recordLastMessage: (
@@ -917,7 +927,7 @@ export const makeSessionFamilyStorageLive = (
           })),
       );
       const authorizeAutoMerge = Effect.fn("SessionFamilyStorage.authorizeAutoMerge")(
-        (runId: string, epoch: string, projectPath: string, projectChatId: string) =>
+        (runId: string, epoch: string, projectPath: string) =>
           update((document) => ({
             ...document,
             autoMergeRequests: (document.autoMergeRequests ?? []).map((item) => {
@@ -925,7 +935,7 @@ export const makeSessionFamilyStorageLive = (
                 !item.readyToMerge ||
                 item.runId !== runId ||
                 item.projectPath !== projectPath ||
-                !isDirectProjectChatDelegation(document, item, projectChatId) ||
+                !landsByProjectSettings(document, item) ||
                 item.state === "landing" ||
                 item.state === "landed"
               )
@@ -1051,14 +1061,17 @@ export const makeSessionFamilyStorageLive = (
                   id: digestId,
                   coordinatorSessionId: request.coordinatorSessionId,
                   sessionId: request.sessionId,
-                  title:
-                    document.spawnedSessions.find((item) => item.sessionId === request.sessionId)
-                      ?.title ?? `Session ${request.sessionId}`,
+                  title: workTitle(document, request.sessionId) ?? `Session ${request.sessionId}`,
                   status: outcome.merged && outcome.resolutionSucceeded ? "completed" : "blocked",
                   summary: autoMergeOutcomeLabel(outcome),
                   autoMergeOutcome: outcome,
                   reportedAt,
-                  userInputOnly: true,
+                  // A permanent chat finds a failure in its to-dos. An ordinary session that
+                  // delegated the work has none, so a failure wakes it.
+                  ...(isPermanentChatId(request.coordinatorSessionId) ||
+                  (outcome.merged && outcome.resolutionSucceeded)
+                    ? { userInputOnly: true }
+                    : null),
                 },
               ];
           }
@@ -1507,7 +1520,7 @@ export const makeSessionFamilyStorageLive = (
         spawn: SpawnedSession,
         projectChatId: string,
       ) =>
-        isDirectProjectChatDelegation(
+        isProjectChatDelegation(
           document,
           {
             sessionId: spawn.sessionId,
@@ -2494,6 +2507,15 @@ export const makeSessionFamilyStorageLive = (
             spawnedSessions: withLaunchReport(document.spawnedSessions, sessionId, report),
           })),
       );
+      const redirectOutcomes = Effect.fn("SessionFamilyStorage.redirectOutcomes")(
+        (ids: ReadonlyArray<string>, coordinatorSessionId: string) =>
+          update((document) => ({
+            ...document,
+            coordinatorDigest: (document.coordinatorDigest ?? []).map((item) =>
+              ids.includes(item.id) ? { ...item, coordinatorSessionId, userInputOnly: true } : item,
+            ),
+          })),
+      );
       const removeDigest = Effect.fn("SessionFamilyStorage.removeDigest")(
         (ids: ReadonlyArray<string>) =>
           update((document) =>
@@ -2820,6 +2842,7 @@ export const makeSessionFamilyStorageLive = (
         acknowledgeReports,
         recordLaunchReport,
         removeDigest,
+        redirectOutcomes,
         saveUpdateBatch,
         closeUpdateBatch,
         discardUpdates,

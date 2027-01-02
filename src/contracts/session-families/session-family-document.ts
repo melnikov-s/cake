@@ -323,6 +323,14 @@ export function landingHoldReason(
   return hold && hold !== "agent-review" ? hold.reason : undefined;
 }
 
+/** What a session is called in the merge queue and in what Cake tells agents about it. */
+export const workTitle = (
+  { spawnedSessions, autoMergeRequests }: SessionFamilyDocument,
+  sessionId: string,
+) =>
+  spawnedSessions.find((item) => item.sessionId === sessionId)?.title ??
+  autoMergeRequests?.findLast((item) => item.sessionId === sessionId)?.title;
+
 /** What the user or Project Chat chose. Whether the project allows it is `fastTrackProblem`. */
 export const onFastTrack = (
   { spawnedSessions }: Pick<SessionFamilyDocument, "spawnedSessions">,

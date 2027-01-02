@@ -384,9 +384,9 @@ export const addToBatch = Effect.fn("MergeQueue.addToBatch")(function* (
         return yield* refuse(
           "Nothing was added: the merge manager repairs exactly the work of this batch.",
         );
-      const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+      const families = yield* (yield* SessionFamilyStorage).state();
       const nameOf = (sessionId: string) =>
-        decider.by === "user" ? `“${titleOf(spawnedSessions, sessionId)}”` : sessionId;
+        decider.by === "user" ? `“${titleOf(families, sessionId)}”` : sessionId;
       const problems: string[] = [];
       /** What the queue shows. A hold shows its own reason. */
       const reasons = new Map<string, string>();
@@ -741,9 +741,9 @@ const refuseObstacles = Effect.fn("MergeQueue.refuseObstacles")(function* (
   problems: ReadonlyArray<{ readonly sessionId: string; readonly reason: string }>,
 ) {
   if (!problems.length) return;
-  const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+  const families = yield* (yield* SessionFamilyStorage).state();
   const lines = problems.map(({ sessionId, reason }) => {
-    const title = titleOf(spawnedSessions, sessionId);
+    const title = titleOf(families, sessionId);
     return `“${title}”${decider.by === "user" || title === sessionId ? "" : ` (${sessionId})`}: ${reason}`;
   });
   return yield* refuse(`Nothing was merged. This is in the way:\n${lines.join("\n")}`);

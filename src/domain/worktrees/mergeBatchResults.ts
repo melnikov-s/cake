@@ -1,4 +1,5 @@
 import { Clock, Effect, FiberMap, SubscriptionRef } from "effect";
+import { workTitle } from "../../contracts/session-families/session-family-document";
 import type { MergeBatchResult } from "../../contracts/worktrees/merge-manager";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -44,7 +45,7 @@ export const resultOf = Effect.fn("MergeQueue.resultOf")(function* (
       .slice(0, 30)
       .map(
         (item) =>
-          `${document.spawnedSessions.find((s) => s.sessionId === item.sessionId)?.title ?? item.sessionId} (${item.sessionId}, ${item.commit}), waiting ${Math.floor((now - (item.queuedAt ?? now)) / 1000)} s`,
+          `${workTitle(document, item.sessionId) ?? item.sessionId} (${item.sessionId}, ${item.commit}), waiting ${Math.floor((now - (item.queuedAt ?? now)) / 1000)} s`,
       ),
   ].join("\n");
   const result: MergeBatchResult = {
@@ -55,9 +56,7 @@ export const resultOf = Effect.fn("MergeQueue.resultOf")(function* (
         const { sessionId, commit } = request;
         const session = {
           sessionId,
-          title:
-            document.spawnedSessions.find((item) => item.sessionId === sessionId)?.title ??
-            sessionId,
+          title: workTitle(document, sessionId) ?? sessionId,
           commit,
         };
         const record = records.find((item) => item.worktreePath === request.workspacePath);

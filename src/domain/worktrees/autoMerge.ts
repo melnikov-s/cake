@@ -1,7 +1,6 @@
 import { Clock, Effect, Option, Schedule, SubscriptionRef } from "effect";
 import { recordActivity } from "../../services/storage/ActivityHistory";
-import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
 import {
   landingHeld,
   landingHoldReason,
@@ -35,7 +34,7 @@ import { workIn } from "./workingDirectoryWork";
 import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import { isClosing, takesFastTrack } from "./mergeQueue";
-import { joinsMergeQueue } from "./mergeQueuePolicy";
+import { joinsMergeQueue, notDelegatedReason } from "./mergeQueuePolicy";
 
 const emptyRequests: ReadonlyArray<AutoMergeRequest> = [];
 const waitingForIdle = "Waiting for session to become idle";
@@ -272,7 +271,6 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       );
       continue;
     }
-    const owningProjectChatSessionId = projectChatSessionId(request.projectPath);
     const project = current.autoMergeProjects?.find(
       (item) => item.projectPath === request.projectPath,
     );
@@ -291,11 +289,8 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
         ? ["task-completion", "Waiting for task completion"]
         : sessionPurpose(document, request.sessionId) !== "delegated"
           ? ["manual-only", "Manual landing only: User Sessions (My sessions) never auto-merge"]
-          : !isDirectProjectChatDelegation(document, request, owningProjectChatSessionId)
-            ? [
-                "not-direct",
-                "Manual landing only: not directly delegated by this project’s Project Chat",
-              ]
+          : !landsByProjectSettings(document, request)
+            ? ["not-delegated", notDelegatedReason]
             : !project?.enabled && !queued
               ? ["disabled", "Auto-merge is off; ready for manual landing"]
               : (yield* workIn(request.workspacePath)) !== undefined
@@ -370,12 +365,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
           owner.state === "resolved" ||
           owner.state === "missing" ||
           owner.state === "discarded" ||
-          sessionPurpose(document, request.sessionId) !== "delegated" ||
-          !isDirectProjectChatDelegation(
-            document,
-            request,
-            projectChatSessionId(authorizedProject.projectPath),
-          ) ||
+          !landsByProjectSettings(document, request) ||
           !application
             .snapshot()
             .projects.some(
