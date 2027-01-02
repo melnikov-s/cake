@@ -1,7 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { Effect } from "effect";
+import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import {
   makeActivityHistoryLive,
   recordActivity,
@@ -18,7 +19,7 @@ import {
 } from "../../tests/fixtures/message-board";
 import { browserRail, showWorkspaceTab } from "../../tests/integration/fixtures/browser-navigation";
 import { createSessionInProject } from "../../tests/electron/fixtures/workspace-navigation";
-import { seedArtifact, type VisualCaptureScenario } from "./scenarios";
+import { retainArtifactBrowser, seedArtifact, type VisualCaptureScenario } from "./scenarios";
 
 const automationStates = [
   "closed",
@@ -133,8 +134,9 @@ const workboardListScenario: VisualCaptureScenario = {
 /** More artifacts than one page holds, with long titles and some without a description. */
 const artifactLibraryScenario: VisualCaptureScenario = {
   name: "artifact-library",
-  description: "The Artifacts library with long titles and a second page",
-  states: ["default", "end"],
+  description:
+    "The Artifacts library with long titles and a second page; running opens a widget whose scheduled handler never returns",
+  states: ["default", "end", "running"],
   async seed(paths, theme) {
     await seedMessageBoardFixture(paths, theme, { entries: 4 });
     const samples = [
@@ -165,6 +167,81 @@ const artifactLibraryScenario: VisualCaptureScenario = {
         new Date(Date.UTC(2026, 0, 2) - index * 3_600_000).toISOString(),
       );
     }
+    const html = "<p>Open pull requests</p>";
+    await seedArtifact(
+      paths,
+      {
+        protocol: "cake.artifact/v1",
+        id: "library-stuck-widget",
+        sessionId: "visual-workboard-member-1",
+        revision: 1,
+        kind: "widget",
+        title: "Pull request dashboard",
+        payload: {
+          language: "html",
+          brief: "Pull request dashboard",
+          source: html,
+          browser: await retainArtifactBrowser(paths, "html", html),
+          runtime: {
+            source: "return { tools: { refresh: () => { for (;;); } } };",
+            tools: [
+              { name: "refresh", description: "Refresh", inputSchema: true, outputSchema: true },
+            ],
+          },
+        },
+        fallback: { markdown: "Pull request dashboard" },
+      },
+      new Date(Date.UTC(2026, 0, 3)).toISOString(),
+    );
+    const applicationPath = join(paths.cakeHome, "state", "application.json");
+    const { projects } = JSON.parse(await readFile(applicationPath, "utf8"));
+    await writeFile(
+      applicationPath,
+      JSON.stringify({
+        version: 11,
+        data: {
+          ...defaultApplicationState(),
+          projects,
+          widgetAttachments: [
+            {
+              id: "library-stuck-widget",
+              lineageId: "library-stuck-widget",
+              target: { kind: "project-sessions" },
+              slot: "tab",
+              order: 0,
+              hidden: false,
+            },
+          ],
+        },
+      }),
+    );
+    await writeFile(
+      join(paths.cakeHome, "state", "automations.json"),
+      JSON.stringify({
+        version: 2,
+        data: {
+          automations: [],
+          occurrences: [],
+          runs: [],
+          pausedArtifactIds: [],
+          artifactSchedules: [
+            {
+              lineageId: "library-stuck-widget",
+              name: "refresh",
+              handler: "refresh",
+              input: null,
+              schedule: {
+                _tag: "Interval",
+                startsAt: "2026-01-01T00:00:00.000Z",
+                everySeconds: 300,
+              },
+              paused: false,
+              nextScheduledAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+      }),
+    );
   },
   async prepare(page, state) {
     await page
@@ -172,6 +249,12 @@ const artifactLibraryScenario: VisualCaptureScenario = {
       .getByRole("button", { name: "Artifacts", exact: true })
       .click();
     const list = page.getByRole("navigation", { name: "Artifacts", exact: true });
+    if (state === "running") {
+      await list.getByRole("button", { name: /Pull request dashboard/ }).click();
+      await expect(page.getByText(/Schedule “refresh” running since/)).toBeVisible();
+      await page.mouse.move(640, 450);
+      return;
+    }
     await list
       .getByRole("button", { name: /Queue wait times/ })
       .first()

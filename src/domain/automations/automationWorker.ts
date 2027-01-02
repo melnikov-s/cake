@@ -12,7 +12,11 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import { matchesEvent } from "./automationPolicy";
 import { acquireSession, drain, settle, startRun, trigger } from "./automationRuns";
 import type { ArtifactSchedule } from "../../contracts/artifacts/artifact-schedules";
-import { runArtifactSchedulePass } from "./artifactSchedules";
+import {
+  makeArtifactScheduleRuns,
+  runArtifactSchedulePass,
+  settleInterruptedArtifactSchedules,
+} from "./artifactSchedules";
 
 export const acceptEvent = Effect.fn("Automations.acceptEvent")(function* (
   event: AutomationSourceEvent,
@@ -202,19 +206,22 @@ const runWebhookPass = Effect.fn("Automations.runWebhookPass")(function* () {
 
 export const runWebhookWorker = runWebhookPass().pipe(Effect.repeat(Schedule.spaced("1 second")));
 
-/** One worker tick: gated artifact schedules first, then prompt automations. */
-export const runSchedulePasses = Effect.fn("Automations.runSchedulePasses")(function* <A, E, R>(
+/** Each second: start the due widget schedules, then the due prompt automations. */
+export const runScheduleWorker = Effect.fn("Automations.runScheduleWorker")(function* <A, E, R>(
   invokeArtifactSchedule: (schedule: ArtifactSchedule) => Effect.Effect<A, E, R>,
 ) {
-  yield* runArtifactSchedulePass(invokeArtifactSchedule).pipe(
-    Effect.tapError((error) => Effect.logError("Artifact schedule pass failed", error)),
+  yield* settleInterruptedArtifactSchedules().pipe(
+    Effect.tapError((error) =>
+      Effect.logError("Interrupted artifact schedules were not settled", error),
+    ),
     Effect.ignore,
   );
-  yield* runSchedulePass();
-});
-export const runScheduleWorker = <A, E, R>(
-  invokeArtifactSchedule: (schedule: ArtifactSchedule) => Effect.Effect<A, E, R>,
-) => runSchedulePasses(invokeArtifactSchedule).pipe(Effect.repeat(Schedule.spaced("1 second")));
+  const runs = yield* makeArtifactScheduleRuns();
+  yield* runArtifactSchedulePass(runs, invokeArtifactSchedule).pipe(
+    Effect.andThen(runSchedulePass()),
+    Effect.repeat(Schedule.spaced("1 second")),
+  );
+}, Effect.scoped);
 export const runEventWorker = Effect.gen(function* () {
   const events = yield* AutomationEvents;
   yield* events.events().pipe(Stream.runForEach(acceptEvent));

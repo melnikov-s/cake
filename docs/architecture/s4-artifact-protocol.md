@@ -203,7 +203,9 @@ already-committed revision failed to publish.
 Attachment is the single run gate (`WidgetRunGate`): a runtime worker starts,
 receives events and reaches the Cake bridge only while the widget has an attachment
 and only at the revision attachments render (its current revision). Every start,
-event and bridge call is re-checked; attachment changes stop gated workers at once.
+event and bridge call is re-checked. A detach stops the worker and aborts a handler that
+has not returned after 5 seconds; a superseding revision waits for the running call. Each
+widget follows its attachment on its own fiber, so a stuck one does not delay the others.
 Schedules of unattached widgets are skipped without being consumed.
 
 Named deterministic artifact schedules live in the existing automation ledger and
@@ -211,9 +213,12 @@ worker. `artifacts.schedules.configure/list/remove` manage them without an LLM,
 Pi session or scheduled conversation message. Due work resolves current source and
 advances directly past now, producing one catch-up after backend restart rather
 than replaying missed ticks. The backend must be running to execute. Latest
-success/failure receipts are persisted. A due occurrence is consumed only on its
-individual admission; a later due one-time handler paused by an earlier handler
-remains due until resume. Focused execution invalidations refresh selected runtime
+success/failure receipts are persisted. Each pass starts at most one fiber per widget
+and does not wait for it, so a long handler delays neither other widgets nor prompt
+automations. The fiber runs that widget's due schedules in turn. A due occurrence is
+consumed only on its individual admission; one whose widget is paused first remains due
+until resume. Admission stores `runningSince` and the receipt clears it; the next backend
+start records a run that was cut off as failed. Focused execution invalidations refresh selected runtime
 controls and errors after lifecycle/handler/schedule changes, without polling or
 remounting the view. Pause stops logic and durably pauses
 background work until explicit resume; opening, starting or restarting the view

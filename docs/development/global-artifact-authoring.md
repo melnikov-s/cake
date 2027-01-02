@@ -319,9 +319,13 @@ Schedule shapes reuse automation's interval/once/cron schemas; read operation he
 for the exact contract. The existing backend automation worker invokes handlers
 deterministically, without an LLM or conversation message. Reconfiguration replaces
 one stable artifact/name identity; opening multiple views creates no schedules.
-Each due occurrence is consumed only when its individual handler is admitted. If
-an earlier handler pauses a later due one-time schedule, that unadmitted occurrence
-remains due for explicit resume.
+Each due occurrence is consumed only when its individual handler is admitted. One
+widget's due schedules run in turn, and different widgets run side by side, so a long
+or stuck handler delays only its own widget. If the widget is paused before a later
+due one-time schedule is admitted, that occurrence remains due for explicit resume.
+A handler has no deadline. Its schedule reports `runningSince` until it returns;
+pausing, restarting, detaching or deleting the widget stops it after 5 seconds.
+If Cake stops first, the next start records the run as failed.
 After backend restart, overdue work catches up once instead of replaying missed
 ticks. No execution occurs while the backend is off.
 

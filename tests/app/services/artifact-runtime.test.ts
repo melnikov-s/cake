@@ -921,4 +921,50 @@ describe("Widget run gate: only the attached revision runs", () => {
       }).pipe(Effect.provide(f.layer));
     }),
   );
+
+  it.effect("detaching stops a handler that never returns, also beside another stuck widget", () =>
+    Effect.gen(function* () {
+      const otherId = decodeArtifactLineageId("other-dashboard");
+      const entered = {
+        [lineageId]: yield* Deferred.make<void>(),
+        [otherId]: yield* Deferred.make<void>(),
+      };
+      const f = fixture({
+        invokeCommand: (request) =>
+          Deferred.succeed(entered[request.lineageId]!, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+      });
+      f.gate.set(otherId, 1);
+      yield* Effect.gen(function* () {
+        const service = yield* ArtifactRuntime;
+        yield* service.setHost(f.host);
+        const stuck = (id: typeof lineageId): ArtifactRuntimeTarget => ({
+          lineageId: id,
+          revision: 1,
+          runtime: {
+            source: "return { tools: { wait: () => cake('test.wait') } };",
+            tools: [{ name: "wait", description: "Wait", inputSchema: true, outputSchema: true }],
+          },
+        });
+        const call = (id: typeof lineageId) =>
+          service.call({ target: stuck(id), name: "wait", input: {} }).pipe(Effect.forkScoped);
+        const superseded = yield* call(otherId);
+        yield* Deferred.await(entered[otherId]!);
+        const detached = yield* call(lineageId);
+        yield* Deferred.await(entered[lineageId]!);
+
+        // A newer revision lets the running call finish, so this one stays. It must not hold up others.
+        f.gate.set(otherId, 2);
+        f.gate.set(lineageId, undefined);
+        yield* TestClock.adjust("6 seconds");
+        expect((yield* Fiber.join(detached).pipe(Effect.flip)).message).toContain("stopped");
+        expect((yield* service.status(lineageId)).running).toBe(false);
+        expect(superseded.pollUnsafe()).toBeUndefined();
+        yield* service.stop(otherId).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("6 seconds");
+        yield* Fiber.await(superseded);
+      }).pipe(Effect.provide(f.layer));
+    }),
+  );
 });

@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
-import { Effect, Layer, ManagedRuntime, Queue, Schema } from "effect";
+import { Deferred, Effect, Layer, ManagedRuntime, Queue, Schema } from "effect";
 import { artifactEventSchema } from "../../../src/contracts/application/cake-rpc-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -33,6 +33,7 @@ import { ArtifactLibrary } from "../../../src/renderer/components/artifact-libra
 import { observeArtifactEvents } from "../../../src/renderer/observers/artifact-events";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { observerClient, observerRuntime } from "./observers/observer-test-runtime";
+import { settledSchedulePass } from "../helpers/artifactSchedulePass";
 import { widgetRunGateFake } from "../helpers/widgetRunGate";
 
 const lineageId = decodeArtifactLineageId("live-dashboard");
@@ -306,10 +307,11 @@ describe("Live artifact execution projection", () => {
         );
       }),
     );
-    await act(() =>
-      f.backend.runPromise(
-        schedules.runArtifactSchedulePass(() =>
-          Effect.fail(
+    const release = await Effect.runPromise(Deferred.make<void>());
+    const pass = f.backend.runPromise(
+      settledSchedulePass(() =>
+        Deferred.await(release).pipe(
+          Effect.andThen(
             new ArtifactRuntimeError({
               operation: "call-tool",
               message: "Scheduled refresh failed",
@@ -318,6 +320,12 @@ describe("Live artifact execution projection", () => {
         ),
       ),
     );
+    await screen.findByText(/Schedule “refresh” running since/);
+    await act(async () => {
+      await Effect.runPromise(Deferred.succeed(release, undefined));
+      await pass;
+    });
+    await waitFor(() => expect(screen.queryByText(/Schedule “refresh” running since/)).toBeNull());
     await waitFor(() =>
       expect(
         f.renderer.root.artifactLibraryStore.detailStore.execution?.schedules[0],

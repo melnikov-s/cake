@@ -11,7 +11,7 @@ Inspect with `artifacts.inspect`, discover typed handlers with `artifacts.tools`
 
 ## Attachment is the run gate
 
-Backend logic runs only for a widget attached to a slot (`widgets.attach`, any target/slot including `tab`), and only at the revision that attachment shows: the instance's current revision. Unattached instances, older revisions and freshly published or instantiated widgets that are not attached never start a runtime, run a schedule or reach the Cake bridge; `artifacts.call`/`artifacts.runtime.start` fail with a "not attached" error. Detach, delete or a newer revision stops the old worker immediately, without overlap. Schedule configuration of an unattached widget stays dormant until it is attached again. `artifacts.runtime.status` reports `attachedRevision` (`null` when unattached).
+Backend logic runs only for a widget attached to a slot (`widgets.attach`, any target/slot including `tab`), and only at the revision that attachment shows: the instance's current revision. Unattached instances, older revisions and freshly published or instantiated widgets that are not attached never start a runtime, run a schedule or reach the Cake bridge; `artifacts.call`/`artifacts.runtime.start` fail with a "not attached" error. Detach and delete stop the old worker, without overlap; a handler that is still running gets 5 seconds to finish. A newer revision replaces the worker once its running handler returns. Schedule configuration of an unattached widget stays dormant until it is attached again. `artifacts.runtime.status` reports `attachedRevision` (`null` when unattached).
 
 ## Runtime and command bridge
 
@@ -45,6 +45,7 @@ Use a timeout for shell work inside admitted semantic handlers. Discover the act
 ## Durable schedules and lifecycle
 
 `artifacts.schedules.configure/list/remove` uses the durable automation worker to invoke handlers without an LLM or conversation message. Overdue work of attached widgets catches up once after restart or re-attachment; backend-off means no execution.
+A handler may take as long as it needs; there is no deadline. It delays only the other schedules of its own widget, which stay due. A schedule never overlaps itself: occurrences missed meanwhile become one run. `runningSince` on a schedule means that its handler has not returned yet. Detach, runtime pause/restart and delete stop a running handler after a 5-second grace period; its receipt is then `failed`.
 Runtime pause stops logic and pauses background until explicit resume. Opening/start/restart does not silently resume schedules; tools remain discoverable.
 Inspect runtime/schedule receipts, not configuration alone. Deterministic examples with fake network/chat do not demonstrate a live PR integration.
 Exact operation help supplies schemas. Repository developers can consult docs/development/global-artifact-authoring.md for source/lifecycle/SDK/persistence/schedule examples; that repository path is not part of the installed guide bundle.

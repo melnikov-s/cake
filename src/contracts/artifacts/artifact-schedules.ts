@@ -32,6 +32,8 @@ export const ArtifactSchedule = Schema.Struct({
   ...ArtifactScheduleConfigureInput.fields,
   paused: Schema.Boolean,
   nextScheduledAt: Schema.optionalKey(Schema.String),
+  /** Set on admission and cleared with the receipt: its handler has not returned yet. */
+  runningSince: Schema.optionalKey(Schema.String),
   lastRunAt: Schema.optionalKey(Schema.String),
   lastOutcome: Schema.optionalKey(Schema.Literals(["completed", "failed"])),
   lastError: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),

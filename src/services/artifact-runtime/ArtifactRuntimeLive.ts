@@ -1,4 +1,15 @@
-import { Effect, Exit, Layer, Option, Schema, Scope, ScopedCache, Semaphore, Stream } from "effect";
+import {
+  Effect,
+  Exit,
+  FiberMap,
+  Layer,
+  Option,
+  Schema,
+  Scope,
+  ScopedCache,
+  Semaphore,
+  Stream,
+} from "effect";
 import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import {
   ArtifactRuntimeError,
@@ -148,7 +159,7 @@ export const ArtifactRuntimeLive = Layer.effect(
           ) {
             stopRequested = true;
             yield* Effect.gen(function* () {
-              // Only an explicit shutdown has a deadline. Let admitted work and the
+              // Only an explicit shutdown or a detach has a deadline. Let admitted work and the
               // lifecycle hook finish gracefully, then abort through the owning scope.
               // The fallback must not wait for the permit held by a stuck handler.
               const graceful = yield* stop(event, callingSessionId, windowConnectionId).pipe(
@@ -229,6 +240,7 @@ export const ArtifactRuntimeLive = Layer.effect(
           reconcile,
           record,
           peek: () => current,
+          hasWorker: () => workerScope !== undefined,
           lastError: () => current?.worker.lastError() ?? lastError,
         };
       }),
@@ -238,27 +250,32 @@ export const ArtifactRuntimeLive = Layer.effect(
       ScopedCache.get(controllers, lineageId).pipe(
         Effect.tap(() => Effect.sync(() => known.add(lineageId))),
       );
-    // Detach, delete or a superseding revision stops work now, not at the next admission.
+    // Detach stops a worker now, and aborts a handler that does not return. After a superseding
+    // revision the running call finishes first.
+    const followAttachment = Effect.fn("ArtifactRuntime.followAttachment")(
+      function* (lineageId: ArtifactLineageId) {
+        const cached = yield* ScopedCache.getOption(controllers, lineageId);
+        if (Option.isNone(cached) || !cached.value.hasWorker()) return;
+        const controller = cached.value;
+        const detached = (yield* gate.attachedRevision(lineageId)) === undefined;
+        yield* (
+          detached
+            ? controller.explicitStop("stop")
+            : controller
+                .reconcile()
+                .pipe(controller.record, Effect.uninterruptible, controller.semaphore.withPermit)
+        ).pipe(Effect.ensuring(invalidateExecution(lineageId)));
+      },
+      Effect.catch((error) => Effect.logWarning("Detached widget runtime stop failed", error)),
+    );
+    // Apart, because one widget's wait must not delay another. A later change replaces the wait.
+    const following = yield* FiberMap.make<ArtifactLineageId>();
     yield* gate.changes().pipe(
       Stream.runForEach(() =>
-        Effect.forEach(known, (lineageId) =>
-          ScopedCache.getOption(controllers, lineageId).pipe(
-            Effect.flatMap((cached) =>
-              Option.isNone(cached) || !cached.value.peek()
-                ? Effect.void
-                : cached.value
-                    .reconcile()
-                    .pipe(
-                      cached.value.record,
-                      Effect.uninterruptible,
-                      cached.value.semaphore.withPermit,
-                      Effect.ensuring(invalidateExecution(lineageId)),
-                    ),
-            ),
-            Effect.catch((error) =>
-              Effect.logWarning("Detached widget runtime stop failed", error),
-            ),
-          ),
+        Effect.forEach(
+          known,
+          (lineageId) => FiberMap.run(following, lineageId, followAttachment(lineageId)),
+          { discard: true },
         ),
       ),
       Effect.forkScoped,

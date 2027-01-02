@@ -1,13 +1,18 @@
+import {
+  makeArtifactScheduleRuns,
+  runArtifactSchedulePass,
+  settleInterruptedArtifactSchedules,
+} from "../../../src/domain/automations/artifactSchedules";
+import { settledSchedulePass } from "../helpers/artifactSchedulePass";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Fiber, FiberMap, Layer, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
-import { runArtifactSchedulePass } from "../../../src/domain/automations/artifactSchedules";
 import { ArtifactRuntimeHostLive } from "../../../src/layers/ArtifactRuntimeHostLive";
 import * as widgetAttachments from "../../../src/domain/widgets/widgetAttachments";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
@@ -190,8 +195,12 @@ const fixture = async () => {
       if (bindFakeHost)
         yield* (yield* ArtifactRuntime).setHost({
           invokeCommand: (request) =>
-            Effect.sync((): JsonValue => {
+            Effect.gen(function* (): Effect.fn.Return<JsonValue> {
               commands.push(request);
+              if (JSON.stringify(request.input).includes("unresponsive")) {
+                executionChanges.changed();
+                return yield* Effect.never;
+              }
               if (request.command === "network.request")
                 return {
                   ok: true,
@@ -641,7 +650,7 @@ describe("global artifact domain workflow", () => {
             schedule: { _tag: "Once", at: "2030-01-01T00:01:00.000Z" },
           });
           yield* TestClock.setTime(new Date("2030-01-01T00:01:00.000Z").getTime());
-          yield* runArtifactSchedulePass((schedule) =>
+          yield* settledSchedulePass((schedule) =>
             artifacts.callTool({
               lineageId: schedule.lineageId,
               name: schedule.handler,
@@ -987,7 +996,7 @@ describe("global artifact domain workflow", () => {
           expect((yield* refresh().pipe(Effect.flip)).message).toContain("is not attached");
           yield* configure();
           yield* TestClock.setTime(new Date("2030-01-01T00:01:00.000Z").getTime());
-          yield* runArtifactSchedulePass(invoke);
+          yield* settledSchedulePass(invoke);
           expect(yield* artifacts.executionStatus(lineageId)).toMatchObject({
             running: false,
             attachedRevision: null,
@@ -998,7 +1007,7 @@ describe("global artifact domain workflow", () => {
 
           // Attached: the dormant occurrence runs once, at the attached revision.
           yield* attachTab;
-          yield* runArtifactSchedulePass(invoke);
+          yield* settledSchedulePass(invoke);
           expect(f.persisted().artifactSchedules[0]).toMatchObject({ lastOutcome: "completed" });
           expect(yield* artifacts.executionStatus(lineageId)).toMatchObject({
             running: true,
@@ -1029,7 +1038,7 @@ describe("global artifact domain workflow", () => {
           yield* widgetAttachments.detach("dashboard-tab");
           yield* untilStopped();
           yield* TestClock.adjust("5 minutes");
-          yield* runArtifactSchedulePass(invoke);
+          yield* settledSchedulePass(invoke);
           expect(f.commands.map((command) => command.command)).toEqual(["network.request"]);
           expect(yield* artifacts.executionStatus(lineageId)).toMatchObject({
             running: false,
@@ -1040,7 +1049,7 @@ describe("global artifact domain workflow", () => {
         // Restart while detached: nothing comes back.
         yield* Effect.gen(function* () {
           yield* f.restart;
-          yield* runArtifactSchedulePass(invoke);
+          yield* settledSchedulePass(invoke);
           expect(f.commands.map((command) => command.command)).toEqual(["network.request"]);
           expect((yield* (yield* ArtifactRuntime).status(lineageId)).running).toBe(false);
           yield* attachTab;
@@ -1049,7 +1058,7 @@ describe("global artifact domain workflow", () => {
         // Restart while attached: the schedule rehydrates at the attached (current) revision.
         yield* Effect.gen(function* () {
           yield* f.restart;
-          yield* runArtifactSchedulePass(invoke);
+          yield* settledSchedulePass(invoke);
           expect(f.commands.map((command) => command.command)).toEqual([
             "network.request",
             "network.request",
@@ -1064,5 +1073,108 @@ describe("global artifact domain workflow", () => {
           ).toMatchObject({ version: "second" });
         }).pipe(Effect.provide(f.layer));
       }),
+  );
+
+  it.effect.each(["detach", "pause", "delete"] as const)(
+    "%s stops a scheduled handler that never returns, and its receipt says so",
+    (action) =>
+      Effect.gen(function* () {
+        const f = yield* Effect.promise(fixture);
+        yield* Effect.gen(function* () {
+          yield* f.initialize;
+          yield* artifacts.invokeGlobalArtifactCommand("artifacts.schedules.configure", {
+            lineageId,
+            name: "refresh-prs",
+            handler: "refresh",
+            input: { repo: "unresponsive" },
+            schedule: { _tag: "Interval", startsAt: "2030-01-01T00:01:00.000Z", everySeconds: 60 },
+          });
+          yield* TestClock.setTime(new Date("2030-01-01T00:01:00.000Z").getTime());
+          const runs = yield* makeArtifactScheduleRuns();
+          const pass = runArtifactSchedulePass(runs, (schedule) =>
+            artifacts.callTool({
+              lineageId: schedule.lineageId,
+              name: schedule.handler,
+              input: schedule.input,
+            }),
+          );
+          yield* pass;
+          yield* f.executionChanges.until(
+            Effect.sync(() => f.commands.length),
+            (count) => count === 1,
+          );
+          expect((yield* artifacts.executionStatus(lineageId)).schedules).toMatchObject([
+            { runningSince: "2030-01-01T00:01:00.000Z" },
+          ]);
+
+          const stopping = yield* (
+            action === "detach"
+              ? widgetAttachments.detach("dashboard-tab")
+              : action === "pause"
+                ? artifacts.controlRuntime(lineageId, "pause")
+                : artifacts.deleteArtifact(lineageId)
+          ).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          yield* Fiber.join(stopping);
+          yield* FiberMap.awaitEmpty(runs);
+          expect((yield* (yield* ArtifactRuntime).status(lineageId)).running).toBe(false);
+          const [receipt] = f.persisted().artifactSchedules;
+          if (action === "delete") expect(receipt).toBeUndefined();
+          else {
+            expect(receipt).toMatchObject({
+              lastRunAt: "2030-01-01T00:01:00.000Z",
+              lastOutcome: "failed",
+              lastError: expect.stringContaining("stopped"),
+            });
+            expect(receipt).not.toHaveProperty("runningSince");
+          }
+
+          yield* TestClock.adjust("5 minutes");
+          yield* pass;
+          yield* FiberMap.awaitEmpty(runs);
+          expect(f.commands).toHaveLength(1);
+        }).pipe(Effect.provide(f.layer));
+      }),
+  );
+
+  it.effect("a scheduled handler that never returns does not keep Cake from quitting", () =>
+    Effect.gen(function* () {
+      const f = yield* Effect.promise(fixture);
+      yield* Effect.gen(function* () {
+        yield* f.initialize;
+        yield* artifacts.invokeGlobalArtifactCommand("artifacts.schedules.configure", {
+          lineageId,
+          name: "refresh-prs",
+          handler: "refresh",
+          input: { repo: "unresponsive" },
+          schedule: { _tag: "Once", at: "2030-01-01T00:01:00.000Z" },
+        });
+        yield* TestClock.setTime(new Date("2030-01-01T00:01:00.000Z").getTime());
+        // The worker's scope closes before the runtime's.
+        yield* Effect.gen(function* () {
+          const runs = yield* makeArtifactScheduleRuns();
+          yield* runArtifactSchedulePass(runs, (schedule) =>
+            artifacts.callTool({
+              lineageId: schedule.lineageId,
+              name: schedule.handler,
+              input: schedule.input,
+            }),
+          );
+          yield* f.executionChanges.until(
+            Effect.sync(() => f.commands.length),
+            (count) => count === 1,
+          );
+        }).pipe(Effect.scoped);
+      }).pipe(Effect.provide(f.layer));
+
+      yield* Effect.gen(function* () {
+        yield* f.restart;
+        yield* settleInterruptedArtifactSchedules();
+        expect(f.persisted().artifactSchedules[0]).toMatchObject({
+          lastOutcome: "failed",
+          lastError: "Cake stopped before this handler finished.",
+        });
+      }).pipe(Effect.provide(f.layer));
+    }),
   );
 });
