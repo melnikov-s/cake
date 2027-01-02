@@ -1137,7 +1137,6 @@ test("typechecks and light checks have their own lanes; tests, builds and watche
   assert.deepEqual(inLane("light"), [
     "format",
     "format:check",
-    "check:changed",
     "lint",
     "lint:electron-specs",
     "lint:knip",
@@ -1165,6 +1164,9 @@ test("a command that includes a typecheck leaves it to the typecheck lane and ho
     combined.map(([name]) => name),
     ["check:merge", "check:main"],
   );
+  // `pnpm check` runs one only if TypeScript changed.
+  assert.equal(validationLane("check", []), undefined);
+  assert.equal(validationCommands.check.out, undefined);
   for (const [name, { out, steps }] of combined) {
     assert.equal(validationLane(name, []), undefined, name);
     // A build lock held while a step waits could block the job that has the slot.

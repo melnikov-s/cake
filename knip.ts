@@ -13,6 +13,8 @@ export default {
     "src/renderer/public/assets/first-paint-*.js",
     "src/assets/vscode-companion/extension.js",
     "src/server/main.ts",
+    // Started by `pnpm check`.
+    "scripts/check-files.mjs",
     "scripts/visual-capture/cli.ts",
     "scripts/visual-capture/activity-pill-fixture.tsx",
     "scripts/visual-capture/background-jobs-fixture.tsx",
@@ -59,7 +61,7 @@ export default {
     // Forked dynamically by the Node validation-queue suite.
     "tests/fixtures/validation-queue-client.mjs",
     "tests/fixtures/validation-queue-job.mjs",
-    "tests/tooling/check-changed.test.mjs",
+    "tests/tooling/check.test.mjs",
     "tests/tooling/effect-tooling.test.mjs",
     "tests/tooling/test-time.test.mjs",
     "tests/tooling/typecheck.test.mjs",

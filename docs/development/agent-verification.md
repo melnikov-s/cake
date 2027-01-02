@@ -314,21 +314,40 @@ A task branch checks only its own change. Many sessions work in parallel and sha
 validation queue, so a repo-wide check in each of them makes all of them wait. The type
 check is the one exception.
 
-| Change                                                              | Checks                                                                                                                             |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Every change                                                        | [Format and lint the changed files](#changed-files)                                                                                |
-| Code                                                                | The test files that cover the change, `pnpm test <files>` or `pnpm test:integration <files>`, and a screenshot if the look changed |
-| Any TypeScript change                                               | `pnpm typecheck`, once at the end                                                                                                  |
-| Styling and layout only                                             | One screenshot per changed screen instead of tests                                                                                 |
-| Docs and copy                                                       | Links, plus tests that read the text, such as those for `docs/agent` and prompts                                                   |
-| Security, permissions, stored data, message delivery or concurrency | Also tests of that specific risk, such as denied access, migration of old data, or competing operations                            |
+```sh
+pnpm check                                # once, when the work is finished
+pnpm check tests/app/example.test.ts      # also runs these tests, of any suite
+```
 
-- Run `pnpm typecheck` once, when the implementation is complete, just before declaring
-  readiness. Repeat it only after a fix that changes code, or after a rebase where the
-  new work touches the same files. Changes to only docs, copy or styling without
-  TypeScript changes don't need it. Fix every error your change causes, also in tests and
-  scripts. Report an error that `main` has by itself; don't fix it. It takes up to
-  40 seconds; finding the branch with a type error in the merge queue takes far longer.
+It covers everything since the branch left `main`: committed, uncommitted and new files. Each
+step waits in its own [lane](#shared-local-validation-lane). A later step also runs after one
+failed, and the last lines say what ran and what failed:
+
+1. **Format and lint.** Oxfmt formats the changed files; commit what it changes.
+   `scripts/test-time.mjs` looks for real waits and live clock assertions in all of `tests`.
+   Oxlint checks the changed files that `pnpm lint` gives it: those in `src` and three fixtures
+   in `tests`. The other tests and `scripts` have old Oxlint errors, so `pnpm lint` leaves them
+   out too.
+2. **Types**, if a TypeScript file, `tsconfig.json` or `pnpm-lock.yaml` changed. Fix every error
+   your change causes, also in tests and scripts. Report an error that `main` has by itself;
+   don't fix it. This takes up to 40 seconds; finding the branch with a type error in the merge
+   queue takes far longer.
+3. **Tests:** every test file that the branch added or changed, and those you name. Each runs
+   with the command of its suite. Changed Electron specs are listed but not run.
+
+If code changed and no test ran, the result is `Not tested` instead of `Passed`. While you work,
+use `pnpm test <files>`, `pnpm test:integration <files>` and `pnpm typecheck`.
+
+Name the tests that cover the change, and add what the change needs:
+
+| Change                                                              | Also                                                                                               |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| The look of a screen                                                | One screenshot per changed screen. It replaces tests if only styling or layout changed             |
+| Docs and copy                                                       | Links, and tests that read the text, such as those for `docs/agent` and prompts                    |
+| Security, permissions, stored data, message delivery or concurrency | Tests of that specific risk, such as denied access, migration of old data, or competing operations |
+
+- Run it again only after a fix that changes code, or after a rebase where the new work touches
+  the same files.
 - Do not run `pnpm test:affected`, repo-wide format or lint, whole suites or test
   directories, or Electron specs, unless the user asks or the assignment states a
   specific risk that needs it. This also applies to shared code.
@@ -346,22 +365,6 @@ check is the one exception.
   tests.
 - Repeat any unreliable test at most about five times, also when the assignment is
   about tests, unless it gives a number. Report how many of the runs failed.
-
-#### Changed files
-
-```sh
-pnpm check:changed
-```
-
-It covers everything since the branch left `main`: committed, uncommitted and new files. It
-always runs all three steps and fails if one of them fails:
-
-1. Oxfmt formats the changed files. Commit what it changes.
-2. `scripts/test-time.mjs` looks for real waits and live clock assertions in all of `tests`,
-   which takes 3 seconds.
-3. Oxlint checks the changed files that `pnpm lint` gives it: those in `src` and three
-   fixtures in `tests`. This takes about 10 seconds and is skipped if none of them changed.
-   The other tests and `scripts` have old Oxlint errors, so `pnpm lint` leaves them out too.
 
 These parts of `pnpm lint` run only in the merge check:
 

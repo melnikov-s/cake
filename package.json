@@ -45,7 +45,7 @@
     "build:start": "pnpm build && pnpm start",
     "build:start:slim": "pnpm build:slim && pnpm start",
     "test": "node scripts/validation-run.mjs test",
-    "check:changed": "node scripts/validation-run.mjs check:changed",
+    "check": "node scripts/validation-run.mjs check",
     "check:merge": "node scripts/validation-run.mjs check:merge",
     "check:github": "node scripts/github-check.ts",
     "check:main": "node scripts/validation-run.mjs check:main",

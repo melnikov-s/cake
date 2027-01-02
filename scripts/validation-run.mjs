@@ -6,7 +6,7 @@ import { lockCheckout } from "./checkout-lock.mjs";
 import { captureWork } from "./visual-capture/arguments.ts";
 import { isValidationRun, runInherited, runValidationCommand } from "./validation-queue.mjs";
 
-/** What `pnpm lint` gives to Oxlint. `pnpm check:changed` lints the changed files among these. */
+/** What `pnpm lint` gives to Oxlint. `pnpm check` lints the changed files among these. */
 export const oxlintPaths = [
   "src",
   "tests/fixtures/scripted-integration.ts",
@@ -52,11 +52,8 @@ export const validationCommands = {
   },
   format: { lane: "light", priority: 0, steps: [["oxfmt", "."]] },
   "format:check": { lane: "light", priority: 0, steps: [["oxfmt", "--check", "."]] },
-  "check:changed": {
-    lane: "light",
-    priority: 0,
-    steps: [["node", "scripts/check-changed.mjs"]],
-  },
+  // `split`: each of its steps waits in its own lane, as in `check:merge`.
+  check: { split: true, priority: 0, steps: [["node", "scripts/check.mjs"]] },
   lint: {
     lane: "light",
     priority: 1,
@@ -136,7 +133,7 @@ export const validationCommands = {
         "--test",
         "--test-concurrency=1",
         "tests/tooling/validation-queue.test.mjs",
-        "tests/tooling/check-changed.test.mjs",
+        "tests/tooling/check.test.mjs",
         "tests/tooling/effect-tooling.test.mjs",
         "tests/tooling/test-time.test.mjs",
         "tests/tooling/typecheck.test.mjs",
@@ -294,9 +291,13 @@ function vitestArguments(name, args) {
 const testSuites = [
   ["tests/integration", "pnpm test:integration"],
   ["tests/electron", "pnpm test:electron:run"],
-  ["tests/tooling", "pnpm validation:run -- node --test"],
+  ["tests/tooling", "pnpm validation:run -- node --test --test-concurrency=1"],
+  ["tests/fixtures", undefined],
   ["tests", "pnpm test"],
 ];
+/** The command that runs a test file, if one does. */
+export const testCommand = (path) =>
+  testSuites.find(([root]) => path === root || path.startsWith(`${root}/`))?.[1];
 
 /**
  * Vitest silently leaves out a named path that its configuration does not include, as long as
@@ -311,9 +312,9 @@ export function misplacedTests(name, args) {
   for (const file of testNames(vitestArgs)) {
     if (!existsSync(file)) continue;
     const path = relative("", file);
-    const suite = testSuites.find(([root]) => path === root || path.startsWith(`${root}/`));
-    if (!suite || path === "tests" || suite[1] === command) continue;
-    others.set(suite[1], [...(others.get(suite[1]) ?? []), path]);
+    const other = testCommand(path);
+    if (!other || path === "tests" || other === command) continue;
+    others.set(other, [...(others.get(other) ?? []), path]);
   }
   if (!others.size) return;
   return [

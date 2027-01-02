@@ -1,20 +1,10 @@
-/* global process, console */
-import { spawnSync } from "node:child_process";
+/* global process */
 import { join } from "node:path";
 import { runInherited } from "./validation-queue.mjs";
 import { oxlintPaths } from "./validation-run.mjs";
 
-function gitPaths(...args) {
-  const git = spawnSync("git", [...args, "-z"], { encoding: "utf8" });
-  if (git.status !== 0) throw new Error(git.stderr || String(git.error));
-  return git.stdout.split("\0").filter(Boolean);
-}
-
-// Everything since the branch left main: committed, uncommitted and not yet added.
-const changed = [
-  ...gitPaths("diff", "--name-only", "--diff-filter=d", "--merge-base", "main"),
-  ...gitPaths("ls-files", "--others", "--exclude-standard"),
-];
+// The part of `pnpm check` that takes one place in the light lane. Its arguments are the changed files.
+const changed = process.argv.slice(2);
 const linted = changed.filter((file) =>
   oxlintPaths.some((path) => file === path || file.startsWith(`${path}/`)),
 );
@@ -33,6 +23,3 @@ for (const step of steps) {
   // A later step also reports its errors when an earlier one fails.
   process.exitCode = (await runInherited(command, args)) || process.exitCode;
 }
-console.log(
-  `${process.exitCode ? "Failed" : "Passed"}: ${changed.length} changed files formatted, ${linted.length} linted with Oxlint, all tests checked for real waits`,
-);
