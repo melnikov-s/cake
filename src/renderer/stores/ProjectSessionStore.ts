@@ -156,7 +156,10 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     // unread session changes nothing; leaving it (depart) reads it.
     this.reaction(
       () => {
-        const draft = this.selected ? this.creation.request(this.sessionId) : undefined;
+        const draft =
+          this.selected && this.pending.isTemporary(this.sessionId)
+            ? this.creation.request(this.sessionId)
+            : undefined;
         return draft && !draft.needsModelSelection
           ? (draft.configuration?.integration ?? "pi")
           : undefined;

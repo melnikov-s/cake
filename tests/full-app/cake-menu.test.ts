@@ -9,16 +9,20 @@ const labels = Object.values(cakeMenuLabels);
 const pageTitles: Record<string, string> = {
   Settings: cakeMenuLabels.settings,
   "All artifacts": cakeMenuLabels.artifacts,
-  Automations: cakeMenuLabels.automations,
   Usage: cakeMenuLabels["plan-usage"],
 };
 
-/** Which item's page or dialog the user sees. */
+/** Automations opens as a tab of the Workspace, beside the conversation. */
+const automationsTabOpen = () =>
+  screen.queryByRole("button", { name: /^Automations/, pressed: true }) !== null;
+
+/** Which item's page, dialog or tab the user sees. */
 function shown() {
   for (const label of [cakeMenuLabels["activity-history"], cakeMenuLabels["browser-sharing"]])
     if (screen.queryByRole("dialog", { name: label })) return label;
   const title = document.querySelector('[data-slot="workspace-header"] strong')?.textContent;
-  return title ? pageTitles[title] : undefined;
+  if (title && pageTitles[title]) return pageTitles[title];
+  return automationsTabOpen() ? cakeMenuLabels.automations : undefined;
 }
 const shows = (label: string | undefined) => waitFor(() => expect(shown()).toBe(label));
 
@@ -37,6 +41,8 @@ const clickInLeftBar = async ({ user }: RunningCake, label: string) => {
 async function leave({ user }: RunningCake) {
   const back = screen.queryByRole("button", { name: /^(Back to chat|Close Activity history)$/ });
   if (back) await user.click(back);
+  else if (shown() === cakeMenuLabels.automations)
+    await user.click(screen.getByRole("button", { name: /^To-dos/, pressed: false }));
   else fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await shows(undefined);
 }
@@ -44,9 +50,12 @@ async function leave({ user }: RunningCake) {
 it("opens from the Cake menu what the left bar opens", async () => {
   const cake = await startCake();
   for (const label of labels) {
-    await clickInLeftBar(cake, label);
-    await shows(label);
-    await leave(cake);
+    // The left bar has no button for the Automations tab.
+    if (label !== cakeMenuLabels.automations) {
+      await clickInLeftBar(cake, label);
+      await shows(label);
+      await leave(cake);
+    }
     chooseFromMenuBar("Cake", label);
     await shows(label);
     await leave(cake);
@@ -63,7 +72,8 @@ it("opens from the Cake menu what the left bar opens", async () => {
   await shows(cakeMenuLabels.settings);
   await cake.user.click(screen.getByRole("button", { name: "Back to chat" }));
   await waitFor(() => expect(leftBar()).not.toBeNull());
-  await shows(undefined);
+  // The tab chosen above is still open beside the chat.
+  await shows(cakeMenuLabels.automations);
 });
 
 it("opens a window first when the Cake menu is used without one", async () => {

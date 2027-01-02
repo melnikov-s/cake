@@ -10,9 +10,7 @@ import { isRemoteWorkspace } from "../../services/integrations/remoteWorkspace";
 import { PiAgentResources } from "../../services/pi/PiAgentResources";
 
 /** The prompts and skills Pi would offer as commands in this folder, without a session there. */
-export const promptCommands = Effect.fn("Projects.promptCommands")(function* (
-  workingDirectory: string,
-) {
+const promptCommands = Effect.fn("Projects.promptCommands")(function* (workingDirectory: string) {
   const { skills, promptTemplates } = yield* (yield* PiAgentResources).loadPromptResources({
     workingDirectory,
   });

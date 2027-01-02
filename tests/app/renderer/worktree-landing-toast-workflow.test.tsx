@@ -63,10 +63,15 @@ const landed = (
  * unrelated standalone session in its own worktree. Each session's Worktree control is mounted to
  * exercise the shared backend operation independently of conversation selection.
  */
-function renderSessions(selectedSessionId = "parent", landing: "merge" | "pull-request" = "merge") {
+function renderSessions(
+  selectedSessionId = "parent",
+  landing: "merge" | "pull-request" = "merge",
+  parentPurpose: "user" | "delegated" = "user",
+) {
   const sessions = [
     sessionSummary({
       sessionId: "parent",
+      purpose: parentPurpose,
       title: "Fix the merge toast",
       projectPath: "/project",
       workingDirectory: "/family",
@@ -226,10 +231,15 @@ describe("Worktree landing completion toasts", () => {
       expect(f.toasts()).toHaveLength(0);
     },
   );
-  it.each(["event-first", "snapshot-first", "resolution-failed"] as const)(
-    "announces auto-merge with session identity once across family observers and event paths: %s",
-    async (order) => {
-      using fixture = renderSessions();
+  it.each([
+    ["event-first", "delegated", "Session auto-merged"],
+    ["snapshot-first", "delegated", "Session auto-merged"],
+    ["resolution-failed", "delegated", "Session auto-merged"],
+    ["event-first", "user", "Session merged"],
+  ] as const)(
+    "announces a landing with session identity once across family observers and event paths: %s, %s session",
+    async (order, purpose, title) => {
+      using fixture = renderSessions("parent", "merge", purpose);
       const events = Effect.runSync(Queue.unbounded<typeof applicationEventSchema.Type>());
       const runtime = observerRuntime(
         observerClient({ events: { application: () => Stream.fromQueue(events) } }),
@@ -284,7 +294,7 @@ describe("Worktree landing completion toasts", () => {
         }
         await emit();
         expect(screen.getAllByRole("status")).toHaveLength(1);
-        expect(screen.getByRole("status").textContent).toContain("Session auto-merged");
+        expect(screen.getByRole("status").textContent).toContain(title);
         expect(screen.getByRole("status").textContent).toContain(
           "“Fix the merge toast” was merged into the project.",
         );
