@@ -25,12 +25,15 @@ import {
   judge,
   machineError,
   macosJob,
+  quickChecks,
+  quickFinding,
   retryJob,
   timesIn,
   usefulOutput,
   workflowPath,
   type FailedFiles,
   type Finding,
+  type QuickCheck,
   type WorkflowJob,
   type WorkflowRun,
 } from "./github-check-plan.ts";
@@ -38,9 +41,10 @@ import { leastSavedSeconds } from "./test-shards.ts";
 
 const usage = `pnpm check:github
 Checks the current commit: format, lint, types and every app and integration test on GitHub, and at
-the same time the tests for macOS on this Mac. It pushes the commit to a temporary branch, which
-makes it public, and deletes the branch afterwards. In a worktree it installs the packages of the
-commit. Cake's merge queue can use it as its check command.
+the same time types, unused code and the tests for macOS on this Mac. An error in the types or
+unused code ends the check early. It pushes the commit to a temporary branch, which makes it
+public, and deletes the branch afterwards. In a worktree it installs the packages of the commit.
+Cake's merge queue can use it as its check command.
   --save-times RUN    Save how long the tests took in this finished run, to divide them evenly.
 On GitHub:
   --failed-files      Print the test files that the name of the branch asks for.`;
@@ -107,7 +111,7 @@ function run(
   });
 }
 
-/** What the two parts of this check do now. A retry can have only one of them. */
+/** What the parts of this check do now. A retry can have only one of them. */
 let told: { readonly github?: string; readonly mac?: string; readonly url?: string } = {};
 /** Shows it in Cake's merge queue beside the check. See `docs/agent/auto-merge.md`. */
 function tell(change: typeof told) {
@@ -304,6 +308,8 @@ async function waitForEnd(connection: Connection, { id }: WorkflowRun, attempt: 
   for (;;) {
     const run = await get<WorkflowRun>(connection, `actions/runs/${id}`);
     const jobs = await jobsOf(connection, id);
+    // Like `run`: nothing may take this for a result.
+    if (stopping) return new Promise<never>(() => {});
     const count = (status: string) => jobs.filter((job) => job.status === status).length;
     const done = count("completed");
     const running = count("in_progress");
@@ -444,6 +450,12 @@ async function installPackages(): Promise<Finding | undefined> {
   };
 }
 
+const showQueue = (line: string) => {
+  if (line.startsWith("[cake:validation]")) console.log(line);
+};
+const isStill = (commit: string) => git("rev-parse", "HEAD") === commit && !hasChanges();
+const changedMeanwhile = "gave no result: the checkout changed while they ran";
+
 async function runMacosTests(
   commit: string,
   retry: readonly string[] | undefined,
@@ -471,13 +483,10 @@ async function runMacosTests(
     {
       env: { CAKE_MERGE_CHECK_FAILURE: note, CAKE_MERGE_CHECK_RETRY: retry ? "1" : "" },
       // Says how long it waited for other work on this Mac.
-      onLine: (line) => {
-        if (line.startsWith("[cake:validation]")) console.log(line);
-      },
+      onLine: showQueue,
     },
   );
-  if (git("rev-parse", "HEAD") !== commit || hasChanges())
-    return { ...none, reason: "gave no result: the checkout changed while they ran" };
+  if (!isStill(commit)) return { ...none, reason: changedMeanwhile };
   if (code === 0) return;
   const output = usefulOutput(lines);
   if (code >= 129)
@@ -486,22 +495,109 @@ async function runMacosTests(
   return { job: macosJob, blame: "code", reason: "failed", output, failedFiles };
 }
 
-async function checkOnThisMac(
-  commit: string,
-  retry: readonly string[] | undefined,
-  install: boolean,
-): Promise<readonly Finding[]> {
-  const from = Date.now();
-  if (install) tell({ mac: "installing packages" });
-  const failedInstall = install ? await installPackages() : undefined;
-  const installed = Date.now();
-  if (!failedInstall) tell({ mac: "running the macOS tests" });
-  const finding = failedInstall ?? (await runMacosTests(commit, retry));
-  tell({ mac: !finding ? "passed" : finding.blame === "code" ? "failed" : "no result" });
-  console.log(
-    `${finding ? "✗" : "✓"} ${macosJob}: ${minutes(from, Date.now())}, of which ${minutes(from, installed)} to install the packages`,
+async function runQuickCheck(commit: string, check: QuickCheck): Promise<Finding | undefined> {
+  const { code, lines } = await run(
+    process.execPath,
+    ["scripts/validation-run.mjs", check.script],
+    { onLine: showQueue },
   );
-  return finding ? [finding] : [];
+  if (!isStill(commit)) return { job: check.job, blame: "none", reason: changedMeanwhile };
+  return quickFinding(check, code, lines);
+}
+
+type PartState = "running" | "passed" | "failed" | "no result";
+const stateAfter = (finding: Finding | undefined): PartState =>
+  !finding ? "passed" : finding.blame === "code" ? "failed" : "no result";
+
+/** What runs on this Mac, and how the parts ended that are over. */
+const here = new Map<string, PartState>();
+function tellHere(part: string, state: PartState | undefined) {
+  if (state) here.set(part, state);
+  else here.delete(part);
+  const partsThat = (wanted: PartState) =>
+    [...here].flatMap(([name, now]) => (now === wanted ? [name] : [])).join(", ");
+  const running = partsThat("running");
+  const failed = partsThat("failed");
+  const shown = [running && `running ${running}`, failed && `failed: ${failed}`].filter(Boolean);
+  tell({ mac: shown.join("; ") || (partsThat("no result") ? "no result" : "passed") });
+}
+
+/** The quick checks run beside the tests, which take no longer for it. */
+function checkOnThisMac(commit: string, retry: readonly string[] | undefined, install: boolean) {
+  const from = Date.now();
+  let installed = from;
+  const packages = (async () => {
+    if (install) tell({ mac: "installing packages" });
+    const failed = install ? await installPackages() : undefined;
+    installed = Date.now();
+    return failed;
+  })();
+  const tests = async (): Promise<readonly Finding[]> => {
+    const failedInstall = await packages;
+    const part = failedInstall ? "the packages" : "the macOS tests";
+    if (!failedInstall) tellHere(part, "running");
+    const finding = failedInstall ?? (await runMacosTests(commit, retry));
+    tellHere(part, stateAfter(finding));
+    console.log(
+      `${finding ? "✗" : "✓"} ${macosJob}: ${minutes(from, Date.now())}, of which ${minutes(from, installed)} to install the packages`,
+    );
+    return finding ? [finding] : [];
+  };
+  const quick = async (check: QuickCheck): Promise<readonly Finding[]> => {
+    if (await packages) return [];
+    tellHere(check.part, "running");
+    const finding = await runQuickCheck(commit, check);
+    // Without a result it does not count here.
+    tellHere(check.part, finding?.blame === "code" ? "failed" : "passed");
+    if (finding?.blame === "none") {
+      console.log(
+        `${finding.job} ${finding.reason}. GitHub checks it too.\n${finding.output ?? ""}`,
+      );
+      return [];
+    }
+    console.log(`${finding ? "✗" : "✓"} ${check.job}: ${minutes(installed, Date.now())}`);
+    return finding ? [finding] : [];
+  };
+  return {
+    tests: tests(),
+    // A retry is of a commit that passed them.
+    quick: Promise.all(retry ? [] : quickChecks.map(quick)).then((all) => all.flat()),
+  };
+}
+
+/**
+ * Waits for GitHub and the tests here. If a quick check fails, it waits only for what runs on this
+ * Mac, so that whoever repairs the commit gets all of its failures at once.
+ */
+async function allFindings(
+  github: Promise<readonly Finding[]>,
+  { tests, quick }: ReturnType<typeof checkOnThisMac>,
+) {
+  let quickFailures: readonly Finding[] = [];
+  let githubEnded = false;
+  const quickEnded = quick.then((failures) => (quickFailures = failures));
+  const complete = Promise.all([
+    github.then(async (found) => {
+      githubEnded = true;
+      // Without a run on GitHub only the quick checks can say something about the code.
+      if (found.some(({ job }) => job === "GitHub")) await quickEnded;
+      return found;
+    }),
+    tests,
+  ]).then((all) => [...quickFailures, ...all.flat()]);
+  const failedQuickly = Promise.all([quickEnded, tests]).then(async ([failures, others]) => {
+    if (failures.length === 0 || githubEnded) return complete;
+    await stopRunning();
+    tell({ github: "stopped" });
+    console.log(
+      "\nDid not wait for GitHub, because this commit already failed here. Its tests on Linux have no result.",
+    );
+    return [...failures, ...others];
+  });
+  const findings = await Promise.race([complete, failedQuickly]);
+  // GitHub had the result of a quick check that still runs, and this check ends now.
+  for (const { part } of quickChecks) if (here.get(part) === "running") tellHere(part, undefined);
+  return findings;
 }
 
 async function check() {
@@ -525,11 +621,12 @@ async function check() {
   const from = Date.now();
   console.log(`Checking ${commit}.`);
   if (retry) console.log(`Only these failed before: ${Object.values(retry).flat().join(", ")}`);
-  const parts = await Promise.all([
-    connection ? checkOnGitHub(connection, commit, retry?.linux) : [],
-    onThisMac ? checkOnThisMac(commit, retry?.macos, !isMain) : [],
-  ]);
-  const findings = parts.flat();
+  const findings = await allFindings(
+    connection ? checkOnGitHub(connection, commit, retry?.linux) : Promise.resolve([]),
+    onThisMac
+      ? checkOnThisMac(commit, retry?.macos, !isMain)
+      : { tests: Promise.resolve([]), quick: Promise.resolve([]) },
+  );
   const names = [
     ...(onGitHub ? [retry ? "1 job on GitHub" : `${completeJobs.length} jobs on GitHub`] : []),
     ...(onThisMac ? [macosJob] : []),
@@ -597,12 +694,18 @@ try {
     await check();
   }
 } catch (error) {
-  await stopRunning();
   if (error instanceof NoResult) {
     console.log(`\nNo result. This is not the fault of the checked code.\n${error.message}`);
     process.exitCode = noResultCode;
   } else if (error instanceof Failed) {
     console.log(`\n${error.message}`);
     process.exitCode = 1;
-  } else throw error;
+  } else {
+    console.error(error);
+    process.exitCode = 1;
+  }
 }
+// One part can still go on when the other one decided: the wait for GitHub after a quick failure, or
+// a quick check after GitHub passed. The clean-up on GitHub starts when this process is gone.
+await stopRunning();
+process.stdout.write("", () => process.exit());

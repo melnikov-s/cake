@@ -437,7 +437,8 @@ retry runs only the failed files of all of them.
 
 `pnpm check:github` runs format, lint, types and every app and integration test on GitHub's Linux
 machines. At the same time it runs the few tests for macOS on this Mac, because a free Mac on GitHub
-can take longer than all Linux jobs. As the project's check command it needs nothing before it, not
+can take longer than all Linux jobs, and [types and unused code](#quick-checks-on-this-mac), which end
+the check early if they fail. As the project's check command it needs nothing before it, not
 even installed packages. To check locally again, set the check command back to the local one:
 
 ```sh
@@ -452,7 +453,8 @@ It pushes the commit to a temporary branch `merge-check/…`, which starts
 the commit public.** GitHub refuses a push with a secret that it recognizes.
 
 - **It passes** only if every job in `completeJobs` in `scripts/github-check-plan.ts` and the tests
-  on this Mac succeeded for exactly this commit. If one part fails, the other still runs to its end.
+  on this Mac succeeded for exactly this commit. If a test fails, everything else still runs to its
+  end. If a quick check fails, GitHub stops.
 - **On this Mac** run the app and integration files in `macosTests` in `scripts/test-shards.ts`, which have parts that
   only macOS runs. They also run on Linux. They start at once in a merge check, and otherwise wait in
   the [validation queue](#shared-local-validation-lane). They need Homebrew's `code-server`.
@@ -468,13 +470,44 @@ the commit public.** GitHub refuses a push with a secret that it recognizes.
 - **A retry** runs only the failed files, where they failed. For those on GitHub it starts a run whose
   branch name says which. If only tests on this Mac failed, GitHub runs nothing. With more than 25
   failed files on GitHub, or any other failure, there is no retry.
-- **When it is stopped,** the tests on this Mac end, and a separate process cancels the run and
+- **When it is stopped,** everything that it runs on this Mac ends, and a separate process cancels the run and
   deletes the branch. If that is killed too, as in a restart of the Mac, the run ends by itself, and
   a later check deletes the branch.
 - **Even parts:** `scripts/test-times.json` says how long each slow test file takes. Renew it after
   a complete run with `pnpm check:github --save-times <run ID>` if some jobs take much longer than
   others. To change the number of parts, change the workflow and `completeJobs`.
 - **Storage:** it saves no artifacts, and only reads the package cache that CI saves on `main`.
+
+##### Quick checks on this Mac
+
+`pnpm typecheck` and `pnpm lint:knip` start as soon as the packages are installed, beside the tests for
+macOS and the run on GitHub. Work that passes alone can fail together here, and GitHub needs about 10
+minutes to say so.
+
+- **If one fails,** the check waits for the other one and for the tests on this Mac, prints all of
+  their failures, cancels the run on GitHub and ends with exit code 1. The tests on Linux then have no
+  result, so a failure there shows only in the next check. Nothing is retried.
+- **If they pass,** nothing changes. GitHub still runs everything, also these two, and the check never
+  waits for them: the typecheck can wait for its [lane](#the-merge-check-and-the-queue).
+- **Without a result,** for example after a crash, the check says so and GitHub decides. Only an error
+  that they name counts.
+- **A retry** leaves them out, because only a commit that passed them gets one.
+
+They run beside the other parts instead of before them, because before them every good check would take
+20 to 24 seconds longer. Measured in January 2027 on a Mac with 16 GB, three times each:
+
+| On this Mac                  | Alone      | All three together |
+| ---------------------------- | ---------- | ------------------ |
+| Tests for macOS              | 37 to 45 s | 37 to 46 s         |
+| Types, all files (1.3 GB)    | 20 s       | 19 to 24 s         |
+| Unused code with Knip (1 GB) | 5 s        | 5 to 7 s           |
+
+At least 53% of the memory stayed free. With a stand-in for GitHub, a commit with a type error and an
+unused export failed after 42 seconds, 5 of them to install the packages.
+
+Format, Oxlint and the list of Electron specs run only on GitHub. Of the six failures of "Format, lint
+and types" from December 31 to January 1, four were unused code, one was types and one both. To add
+another check, put it into `quickChecks` in `scripts/github-check-plan.ts`.
 
 #### Trying Electron shards without gating merges
 

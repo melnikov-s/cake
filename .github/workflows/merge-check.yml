@@ -1,5 +1,6 @@
 # The Linux part of the check of Cake's merge queue. scripts/github-check.ts starts it by pushing a
 # temporary branch, knows its jobs and steps by name, and runs the tests for macOS on the user's Mac.
+# It also runs types and Knip there, and cancels this run if they fail.
 name: Merge check
 
 on:

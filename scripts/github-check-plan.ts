@@ -19,6 +19,34 @@ export const retryJob = "Failed tests";
 /** What runs on this Mac at the same time. */
 export const macosJob = "macOS tests on this Mac";
 
+/**
+ * Parts of the first job on GitHub that also run here, because they end within a minute and were
+ * behind every failure of that job. `failure` is what they print about the code.
+ */
+export const quickChecks = [
+  { job: "Types on this Mac", part: "types", script: "typecheck", failure: /error TS\d+: / },
+  {
+    job: "Unused code on this Mac",
+    part: "unused code",
+    script: "lint:knip",
+    failure: /^[A-Z][A-Za-z ]+ \(\d+\)$/m,
+  },
+] as const;
+export type QuickCheck = (typeof quickChecks)[number];
+
+/** Without a result nothing is lost: GitHub checks the same. */
+export function quickFinding(
+  { job, failure }: QuickCheck,
+  code: number,
+  lines: readonly string[],
+): Finding | undefined {
+  if (code === 0) return;
+  const output = usefulOutput(lines);
+  return code < 129 && failure.test(output)
+    ? { job, blame: "code", reason: "failed", output }
+    : { job, blame: "none", reason: `ended with exit code ${code}, not with a result`, output };
+}
+
 const shortHash = (file: string) => createHash("sha256").update(file).digest("hex").slice(0, 6);
 
 /** Git allows 255 bytes for a branch name, which has to name the files for GitHub. */
@@ -166,7 +194,7 @@ const linesOf = (log: string) =>
 
 const timesPrefix = "Test times: ";
 const noise =
-  /^\(node:\d+\) |^\(Use `node --trace-warnings|^\[cake:validation\]|^> |^Test times: |^\s*ELIFECYCLE|^Full output: |^##\[|^\s*$/;
+  /^\(node:\d+\) |^\(Use `node --trace-warnings|^\[cake:(?:validation|typecheck)\]|^> |^Test times: |^\s*ELIFECYCLE|^Full output: |^##\[|^\s*$/;
 const maxLines = 300;
 
 /** Without what the package manager and the queue add. */

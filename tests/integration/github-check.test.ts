@@ -20,6 +20,7 @@ import { join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { completeJobs, filesInBranch, macosJob, retryJob } from "../../scripts/github-check-plan";
+import { writeWholeFile } from "../helpers/write-whole-file";
 
 interface FakeJob {
   readonly name: string;
@@ -43,6 +44,24 @@ const { output, code, waits } = JSON.parse(readFileSync(FAKE_MAC + "/tests", "ut
 if (waits) { log("waits " + process.pid); setInterval(() => {}, 1000); }
 else { console.log(output); process.exitCode = code; }
 `;
+
+/** Stands in for a quick check. It waits for as long as its file says so. */
+const fakeQuickCheck = (name: string) => `import { appendFileSync, readFileSync } from "node:fs";
+const read = () => JSON.parse(readFileSync(process.env.FAKE_MAC + "/${name}", "utf8"));
+appendFileSync(process.env.FAKE_MAC + "/quick-log", "${name} " + (read().waits ? "waits " + process.pid : "ran") + "\\n");
+const look = setInterval(() => {
+  const { output, code, waits } = read();
+  if (waits) return;
+  clearInterval(look);
+  console.log(output);
+  process.exitCode = code;
+}, 20);
+`;
+interface FakeResult {
+  readonly output?: string;
+  readonly code?: number;
+  readonly waits?: boolean;
+}
 
 /**
  * The real script, queue and Git, in a worktree whose packages are a link to the main checkout.
@@ -70,11 +89,15 @@ async function setup() {
     writeFileSync(join(root, "bin", name), program);
     chmodSync(join(root, "bin", name), 0o755);
   }
-  const setTests = (tests: { output?: string; code?: number; waits?: boolean }) =>
-    writeFileSync(join(mac, "tests"), JSON.stringify({ output: "", code: 0, ...tests }));
-  setTests({});
+  const setResult = (part: "tests" | "types" | "knip", result: FakeResult) =>
+    writeWholeFile(join(mac, part), JSON.stringify({ output: "", code: 0, ...result }));
+  const setTests = (tests: FakeResult) => setResult("tests", tests);
+  for (const part of ["tests", "types", "knip"] as const) setResult(part, {});
+  writeFileSync(join(root, "bin/knip"), `#!/usr/bin/env node\n${fakeQuickCheck("knip")}`);
+  chmodSync(join(root, "bin/knip"), 0o755);
   cpSync(resolve(import.meta.dirname, "../../scripts"), join(main, "scripts"), { recursive: true });
   writeFileSync(join(main, "scripts/merge-check.ts"), fakeTests);
+  writeFileSync(join(main, "scripts/typecheck.ts"), fakeQuickCheck("types"));
   writeFileSync(join(main, ".gitignore"), "node_modules\n");
   writeFileSync(join(main, "pnpm-lock.yaml"), "packages\n");
   mkdirSync(join(main, "node_modules"));
@@ -221,6 +244,13 @@ async function setup() {
     main,
     checkout,
     setTests,
+    setTypes: (types: FakeResult) => setResult("types", types),
+    setKnip: (knip: FakeResult) => setResult("knip", knip),
+    /** The quick checks that ran on this Mac. */
+    quickHere: () => {
+      const log = join(mac, "quick-log");
+      return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").sort() : [];
+    },
     failInstall: (output: string) => writeFileSync(join(mac, "install-fails"), output),
     /** What ran on this Mac since `forget`. */
     ranHere: () => {
@@ -317,7 +347,7 @@ it("names a test that failed on this Mac, and runs only its file again here", as
   seen.length = 0;
   expect(await check(true)).toMatchObject({ code: 1 });
   // Nothing runs on GitHub, so there is nothing to open.
-  expect(readStatus()).toEqual({ status: "This Mac: failed" });
+  expect(readStatus()).toEqual({ status: "This Mac: failed: the macOS tests" });
   setTests({});
   expect(await check(true)).toMatchObject({ code: 0 });
   expect(ranHere().filter((line) => line.startsWith("tests"))).toEqual([
@@ -336,6 +366,85 @@ it("names a test that failed on this Mac, and runs only its file again here", as
   expect(await check(true)).toMatchObject({ code: 0 });
   expect(filesInBranch(lastBranch(), ["tests/app/a.test.ts"])).toHaveLength(1);
   expect(ranHere()).toContain(`${macosTests} retry tests/app/a.test.ts`);
+});
+
+const wrongType = {
+  output: "src/a.ts(3,5): error TS2322: Type 'number' is not assignable to type 'string'.",
+  code: 2,
+};
+const unusedExport = { output: "Unused exports (1)\nunused  src/b.ts:1:14", code: 1 };
+
+it("names every error in types and unused code at once, and stops the run on GitHub", async () => {
+  const { github, seen, start, branches, readNote, readStatus, setTypes, setKnip, setTests } =
+    await setup();
+  // It would go on for as long as this test.
+  github.status = "in_progress";
+  setTypes({ waits: true });
+  setKnip(unusedExport);
+  setTests(failedHere);
+  const { end } = start();
+  // The run started before the quick checks ended, and one failure does not end the other check.
+  await vi.waitFor(
+    () => {
+      expect(seen).toContain("run");
+      expect(readStatus().status).toMatch(/This Mac: running types; failed: .*unused code/);
+    },
+    { timeout: 20_000 },
+  );
+  expect(github.cancelled).toBe(false);
+  setTypes(wrongType);
+  const { code, output } = await end();
+  expect(code).toBe(1);
+  expect(output).toContain(`\nTypes on this Mac failed.\n${wrongType.output}\n`);
+  expect(output).toContain(`\nUnused code on this Mac failed.\n${unusedExport.output}\n`);
+  expect(output).toContain(`\n${macosJob} failed.\nFAIL tests/app/a.test.ts > works on macOS\n`);
+  expect(output).toContain("Did not wait for GitHub");
+  // Without the tests on GitHub, a retry of the failed ones would prove too little.
+  expect(readNote()).toBe("");
+  expect(readStatus().status).toMatch(/^GitHub: stopped · This Mac: failed: /);
+  await vi.waitFor(() => expect(github.cancelled).toBe(true), { timeout: 20_000 });
+  await vi.waitFor(() => expect(branches()).toBe(""), { timeout: 20_000 });
+});
+
+it("starts the run on GitHub without waiting for the quick checks, and needs only GitHub to pass", async () => {
+  const { github, seen, start, branches, setTypes, setKnip, quickHere, readStatus } = await setup();
+  github.status = "in_progress";
+  setTypes({ waits: true });
+  setKnip({ output: "Error: out of memory", code: 2 });
+  const { end } = start();
+  await vi.waitFor(() => expect(seen).toContain("run"), { timeout: 20_000 });
+  await vi.waitFor(
+    () => {
+      expect(quickHere()).toEqual(["knip ran", expect.stringMatching(/^types waits \d+$/)]);
+      expect(readStatus().status).toContain("This Mac: running types");
+    },
+    { timeout: 20_000 },
+  );
+  github.status = "completed";
+  const { code, output } = await end();
+  expect(output).toContain("Unused code on this Mac ended with exit code 2, not with a result.");
+  expect(code).toBe(0);
+  expect(github.cancelled).toBe(false);
+  expect(branches()).toBe("");
+  expect(readStatus().status).toMatch(/ · This Mac: passed$/);
+  const pid = Number(/\d+$/.exec(quickHere().at(-1)!)![0]);
+  expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+});
+
+it("blames the code for a type error if GitHub gives no result", async () => {
+  const { github, start, setTypes, readStatus } = await setup();
+  github.down = true;
+  setTypes({ waits: true });
+  const { end } = start();
+  await vi.waitFor(
+    () => expect(readStatus().status).toBe("GitHub: no result · This Mac: running types"),
+    { timeout: 20_000 },
+  );
+  setTypes(wrongType);
+  const { code, output } = await end();
+  expect(code).toBe(1);
+  expect(output).toContain(`\nTypes on this Mac failed.\n${wrongType.output}\n`);
+  expect(output).toContain("\nGitHub gave no result: GitHub does not answer: HTTP 503.");
 });
 
 it("does not blame the code if this Mac cannot run the tests", async () => {
@@ -413,16 +522,28 @@ it("deletes the branch of an earlier check that could not clean up", async () =>
   expect(branches()).toBe("merge-check/active");
 });
 
-it.each(["SIGTERM", "SIGKILL"] as const)("stops both parts after %s", async (signal) => {
-  const { github, seen, start, branches, setTests, ranHere, readStatus } = await setup();
+it.each(["SIGTERM", "SIGKILL"] as const)("stops every part after %s", async (signal) => {
+  const {
+    github,
+    seen,
+    start,
+    branches,
+    setTests,
+    setTypes,
+    setKnip,
+    ranHere,
+    quickHere,
+    readStatus,
+  } = await setup();
   github.status = "in_progress";
-  setTests({ waits: true });
+  for (const wait of [setTests, setTypes, setKnip]) wait({ waits: true });
   const { child, end } = start();
-  const pid = await vi.waitFor(
+  const pids = await vi.waitFor(
     () => {
-      const found = /waits (\d+)/.exec(ranHere().join("\n"))?.[1];
-      expect(found).toBeDefined();
-      return Number(found);
+      const lines = [...ranHere(), ...quickHere()].join("\n");
+      const found = [...lines.matchAll(/waits (\d+)/g)].map((match) => Number(match[1]));
+      expect(found).toHaveLength(3);
+      return found;
     },
     { timeout: 20_000 },
   );
@@ -430,14 +551,19 @@ it.each(["SIGTERM", "SIGKILL"] as const)("stops both parts after %s", async (sig
   expect(branches()).not.toBe("");
   await vi.waitFor(() =>
     expect(readStatus()).toMatchObject({
-      status: `GitHub: 0 of ${completeJobs.length} jobs done · This Mac: running the macOS tests`,
+      status: expect.stringMatching(
+        `^GitHub: 0 of ${completeJobs.length} jobs done · This Mac: running the macOS tests, `,
+      ),
       url: "run",
     }),
   );
   // The merge queue asks the whole group to stop, somebody else perhaps only this process.
   process.kill(signal === "SIGTERM" ? child.pid! : -child.pid!, signal);
   await end();
-  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow("ESRCH"), { timeout: 20_000 });
+  for (const pid of pids)
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow("ESRCH"), {
+      timeout: 20_000,
+    });
   await vi.waitFor(() => expect(github.cancelled).toBe(true), { timeout: 20_000 });
   expect(seen).toContain("actions/runs/7/cancel");
   await vi.waitFor(() => expect(branches()).toBe(""), { timeout: 20_000 });

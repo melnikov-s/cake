@@ -11,6 +11,8 @@ import {
   filesToRetry,
   judge,
   macosJob,
+  quickChecks,
+  quickFinding,
   retryJob,
   timesIn,
   type WorkflowJob,
@@ -183,6 +185,26 @@ describe("the result of a run on GitHub", () => {
       "tests/app/a.test.ts": 1.5,
     });
   });
+});
+
+it("blames the code only for an error that a quick check names", () => {
+  const [types, knip] = quickChecks;
+  const typeError = "src/a.ts(1,1): error TS2322: no";
+  expect(quickFinding(types, 0, [])).toBeUndefined();
+  expect(
+    quickFinding(types, 2, [
+      "[cake:typecheck] full check",
+      typeError,
+      "[cake:validation] released",
+    ]),
+  ).toMatchObject({ blame: "code", output: typeError });
+  expect(quickFinding(knip, 1, ["Unused devDependencies (1)", "a  package.json"])?.blame).toBe(
+    "code",
+  );
+  // The queue could not start it, it crashed, or something ended it.
+  expect(quickFinding(types, 1, ["[cake:validation] database is locked"])?.blame).toBe("none");
+  expect(quickFinding(knip, 2, ["Error: ENOSPC"])?.blame).toBe("none");
+  expect(quickFinding(types, 137, [typeError])?.blame).toBe("none");
 });
 
 it("names the files of a retry in the branch", () => {
