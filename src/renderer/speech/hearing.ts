@@ -1,6 +1,6 @@
 import type {
+  DictationAudio,
   SpeechDetectionThresholds,
-  SpeechRecognitionSettings,
   TimedTranscript,
 } from "../../contracts/dictation/dictation-data";
 import type { Client, ClientCommandOptions } from "../client/Client";
@@ -46,14 +46,13 @@ export interface OpenHearing extends MicrophoneCapture {
   /** The `Hearing.voices` that it listens to. */
   readonly voices?: string;
 }
-interface HearingRequest {
+interface HearingRequest extends Required<Pick<DictationAudio, "settings" | "discardFilters">> {
   readonly utteranceId: string;
   /** What is new since the last request for this utterance. */
   readonly sound: readonly HeardSound[];
   readonly final: boolean;
   /** Decode all the sound so far before asking the end-of-speech model. */
   readonly flush?: boolean;
-  readonly settings: SpeechRecognitionSettings;
   readonly wordTimes: boolean;
 }
 
@@ -144,10 +143,18 @@ export const desktopHearing = ({
       return Object.assign(capture, { voices: opened });
     },
     release: () => recognition.release(),
-    async recognize({ utteranceId, sound, final, flush, settings }, options) {
+    async recognize({ utteranceId, sound, final, flush, settings, discardFilters }, options) {
       const pcm = encodePcm(sound.filter((part) => part instanceof Float32Array));
       return recognition.transcribeWords(
-        { utteranceId, pcm, final, ...(flush && { flush }), settings, ...prepared.filter },
+        {
+          utteranceId,
+          pcm,
+          final,
+          ...(flush && { flush }),
+          settings,
+          discardFilters,
+          ...prepared.filter,
+        },
         options,
       );
     },

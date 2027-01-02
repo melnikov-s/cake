@@ -10,10 +10,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
-import type {
-  DictationState,
-  SpeechRecognitionSettings,
-} from "../../contracts/dictation/dictation-data";
+import type { DictationAudio, DictationState } from "../../contracts/dictation/dictation-data";
 import {
   RecordedDictationError,
   type RecordedDictationAvailability,
@@ -83,6 +80,9 @@ export const engineError = (error: unknown) =>
         message: error instanceof Error ? error.message : String(error),
       });
 
+/** What the user set for all speech. It never leaves the Mac. */
+export type PageRecognition = Required<Pick<DictationAudio, "settings" | "discardFilters">>;
+
 /** What the process recognizes, compared by identity. */
 export interface FedSpeech {
   /** The samples it was given so far. */
@@ -100,8 +100,8 @@ export class PageSpeechEngine extends Context.Service<
     readonly observeAvailability: () => Stream.Stream<RecordedDictationAvailability>;
     readonly ready: () => boolean;
     /** How the desktop app is set to recognize speech. */
-    readonly recognition: () => SpeechRecognitionSettings;
-    readonly setRecognition: (settings: SpeechRecognitionSettings) => void;
+    readonly recognition: () => PageRecognition;
+    readonly setRecognition: (recognition: PageRecognition) => void;
     /** What the process recognizes now. It keeps one utterance; another one makes it forget. */
     readonly owner: () => FedSpeech | undefined;
     readonly setOwner: (owner: FedSpeech | undefined) => void;
@@ -135,7 +135,10 @@ export const makePageSpeechEngineLive = (
       let ready = false;
       let owner: FedSpeech | undefined;
       let usedAt = 0;
-      let recognition = speechRecognitionSettings(defaultSpeechInputPreferences);
+      let recognition: PageRecognition = {
+        settings: speechRecognitionSettings(defaultSpeechInputPreferences),
+        discardFilters: [],
+      };
       /** Pages that may start to listen. */
       let watching = 0;
       /** Loading ahead failed. The next use tries again and tells the person. */

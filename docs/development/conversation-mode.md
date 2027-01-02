@@ -313,7 +313,8 @@ unsent words in its composer and says where voice mode started. A device that co
 not take it back by itself. Every other device [shows who has it](#voice-mode-on-another-device).
 
 **Settings** are those of the desktop app: its windows share pauses, thresholds, short commands and
-text processing in memory with `voiceMode.share`. Without a desktop window, defaults apply. Models and
+text processing in memory with `voiceMode.share`. The discard filters go to the Mac with them, but not to
+pages. Without a desktop window, defaults apply. Models and
 voices can be changed only on the Mac, and the web app says so if one is missing.
 
 | What happens                                        | What Cake does                                                                                       |

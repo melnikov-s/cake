@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import type { DictationAudio, TimedTranscript } from "./dictation-data";
 
 /** Shared edge normalization. Preserve case and internal punctuation/spacing. */
 export function utteranceText(text: string): string {
@@ -20,6 +21,15 @@ export const DictationDiscardFilter = Schema.Struct({
 });
 export interface DictationDiscardFilter extends Schema.Schema.Type<typeof DictationDiscardFilter> {}
 export const DictationDiscardFilters = Schema.Array(DictationDiscardFilter);
+
+/** What was said, without a finished utterance that the user never wants written. */
+export const withoutDiscarded = <Heard extends TimedTranscript>(
+  heard: Heard,
+  { final, discardFilters = [] }: Pick<DictationAudio, "final" | "discardFilters">,
+): Heard =>
+  final && matchesDiscardFilter(heard.text, discardFilters)
+    ? { ...heard, text: "", discarded: true, ...(heard.words && { words: [] }) }
+    : heard;
 
 export function matchesDiscardFilter(
   text: string,

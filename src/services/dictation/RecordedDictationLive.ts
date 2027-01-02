@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Clock, Deferred, Effect, Layer, Option, Schedule, Scope } from "effect";
-import type {
-  SpeechRecognitionSettings,
-  TimedTranscript,
-} from "../../contracts/dictation/dictation-data";
+import type { TimedTranscript } from "../../contracts/dictation/dictation-data";
 import { framePackets, unframePackets } from "../../contracts/dictation/opus-packets";
 import {
   MAX_APPENDED_PACKETS,
@@ -13,7 +10,12 @@ import {
   type AppendRecording,
 } from "../../contracts/dictation/recorded-dictation";
 import type { SpeechEngine } from "./Dictation";
-import { engineError, PageSpeechEngine, type AllowedVoices } from "./PageSpeechEngine";
+import {
+  engineError,
+  PageSpeechEngine,
+  type AllowedVoices,
+  type PageRecognition,
+} from "./PageSpeechEngine";
 import { RecordedDictation } from "./RecordedDictation";
 
 /** A page that lost its connection keeps its audio, so forgetting a recording here loses nothing. */
@@ -41,7 +43,7 @@ interface Progress {
   readonly recording: Recording;
   readonly utteranceId: string;
   readonly vocabulary: SpeechEngine["vocabulary"];
-  readonly settings: SpeechRecognitionSettings;
+  readonly recognition: PageRecognition;
   readonly voices: AllowedVoices;
   fed: number;
 }
@@ -84,12 +86,11 @@ export const RecordedDictationLive = Layer.effect(
           const voices = yield* allowedVoices();
           let progress = progressNow();
           if (progress?.recording !== recording || progress.voices !== voices) {
-            const settings = engine.recognition();
             progress = {
               recording,
               utteranceId: randomUUID(),
               vocabulary,
-              settings,
+              recognition: engine.recognition(),
               voices,
               fed: 0,
             };
@@ -104,7 +105,7 @@ export const RecordedDictationLive = Layer.effect(
             );
             final = complete && progress.fed + batch.length === recording.packets.length;
             if (!batch.length && !final) break;
-            const { utteranceId, vocabulary: words, settings } = progress;
+            const { utteranceId, vocabulary: words, recognition } = progress;
             heard = yield* Effect.tryPromise({
               try: () =>
                 process.transcribe(
@@ -112,7 +113,7 @@ export const RecordedDictationLive = Layer.effect(
                     utteranceId,
                     opus: Buffer.from(framePackets(batch)).toString("base64"),
                     final,
-                    settings,
+                    ...recognition,
                     ...(voices && { speakerRoundId: utteranceId }),
                   },
                   words,

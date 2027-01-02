@@ -1529,6 +1529,10 @@ export class RootStore extends Store<{
       connection: this.props.connection,
       recorder: this.props.opusRecorder ?? opusRecorder,
       toasts: this.toastStore,
+      process: async (text, options) =>
+        this.remoteVoiceStore?.textProcessingMode === "utility"
+          ? this.client.workspaces.postProcessDictation(text, options)
+          : text,
       beforeCapture: () => {
         this.widgetViewsStore.stopRecordings("Dictation");
         void this.conversationModeStore.exit("dictation-started");

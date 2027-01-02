@@ -7,6 +7,10 @@ import type {
   SpokenWord,
   TimedTranscript,
 } from "../../../../src/contracts/dictation/dictation-data";
+import {
+  withoutDiscarded,
+  type DictationDiscardFilter,
+} from "../../../../src/contracts/dictation/discard-filters";
 import { unframePackets } from "../../../../src/contracts/dictation/opus-packets";
 import { RecordedDictationError } from "../../../../src/contracts/dictation/recorded-dictation";
 import {
@@ -93,14 +97,17 @@ export function liveMicrophone() {
       ...(doubted && { evidence: evidence.get(doubted.text)! }),
     };
   };
-  const transcribe = ({ utteranceId, pcm, voiceIds }: DictationAudio) => {
+  /** The discard filters that the Mac has for its browsers. */
+  const filters: { discard: DictationDiscardFilter[] } = { discard: [] };
+  const transcribe = (audio: DictationAudio) => {
+    const { utteranceId, pcm, voiceIds } = audio;
     const bytes = Uint8Array.from(atob(pcm), (character) => character.charCodeAt(0));
     const chunks = [...(heard.get(utteranceId) ?? []), new Float32Array(bytes.buffer)];
     heard.set(utteranceId, chunks);
     const samples = chunks.flatMap((chunk) => [...chunk]);
     const words = recognize(voiceIds ? unheardOf(samples) : samples);
     // The Mac drops what nobody said before any window gets it.
-    return withoutInvented(transcript(words));
+    return withoutDiscarded(withoutInvented(transcript(words)), audio);
   };
   const undecided = new Map<string, number[][]>();
   let prepared = 0;
@@ -260,7 +267,10 @@ export function liveMicrophone() {
           });
         const samples = samplesOf(sound).between(input.start, input.to);
         const words = recognize(voices.library.selection ? unheardOf(samples) : samples);
-        const { words: timed, ...said } = withoutInvented(transcript(words));
+        const { words: timed, ...said } = withoutDiscarded(withoutInvented(transcript(words)), {
+          final: input.final,
+          discardFilters: filters.discard,
+        });
         return { ...said, ...(input.wordTimes && timed && { words: timed }) };
       }),
     ),
@@ -294,6 +304,7 @@ export function liveMicrophone() {
   };
   return {
     voices,
+    filters,
     get prepared() {
       return prepared;
     },

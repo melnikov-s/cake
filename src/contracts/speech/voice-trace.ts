@@ -68,6 +68,8 @@ export const VoiceHeardOutcome = Schema.Literals([
   "empty",
   // A word or two that nobody said: the recognizer made them of a noise.
   "noise",
+  // A discard filter of the user dropped the words.
+  "discarded",
   // The microphone closed first.
   "stopped",
   // The user threw the words away.

@@ -28,7 +28,7 @@ export const SettingsDictationDiscardFilters = observer(function SettingsDictati
         <div className="grid gap-0.5">
           <h4 className="text-xs font-medium text-foreground">Discard standalone utterances</h4>
           <p className="text-xs text-muted-foreground">
-            Dictation ignores these phrases when you say nothing else.
+            Dictation, recordings and voice mode ignore these phrases when you say nothing else.
           </p>
         </div>
         <SettingsChangeMark targetId="setting-dictation-discard-filters" />

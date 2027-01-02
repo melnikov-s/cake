@@ -23,6 +23,7 @@ import {
 } from "../../contracts/dictation/vocabulary";
 import vadManifest from "../../../native/dictation/vad-manifest.json";
 import { VoiceEmbedding } from "./voice-profiles";
+import { withoutDiscarded } from "../../contracts/dictation/discard-filters";
 import { withoutInvented } from "../../utils/invented-words";
 import { trackNativeHelper } from "../diagnostics/native-helpers";
 import {
@@ -394,7 +395,7 @@ export class ParakeetWorker {
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");
-    return withoutInvented(reply);
+    return withoutDiscarded(withoutInvented(reply), audio);
   }
   /** The next packets of one stream as 32-bit PCM. The helper continues the stream it had before. */
   async decode(stream: { readonly streamId: string; readonly opus: string }) {

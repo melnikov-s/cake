@@ -9,6 +9,7 @@ import {
 } from "../../../src/contracts/dictation/recorded-dictation";
 import {
   DictationError,
+  type DictationAudio,
   type DictationState,
   type SpeechRecognitionSettings,
 } from "../../../src/contracts/dictation/dictation-data";
@@ -56,6 +57,7 @@ function fakeEngine() {
       heard: number[];
       final: boolean;
       settings: SpeechRecognitionSettings | undefined;
+      discardFilters: DictationAudio["discardFilters"];
       filtered: boolean;
     }[],
     /** Allowed voices on the Mac. */
@@ -85,6 +87,7 @@ function fakeEngine() {
               heard: [],
               final: false,
               settings: audio.settings,
+              discardFilters: audio.discardFilters,
               filtered: audio.speakerRoundId !== undefined,
             };
             engine.utterances.push(utterance);
@@ -260,6 +263,7 @@ it.effect("recognizes with the detection settings of the desktop app, as voice m
       interruptions: true,
       shortCommands: true,
       textProcessingMode: "raw",
+      discardFilters: [{ text: "Thank you", matchCase: false }],
     });
     yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 5) });
     yield* service.finish(whole(FIRST, 5));
@@ -267,6 +271,10 @@ it.effect("recognizes with the detection settings of the desktop app, as voice m
       thresholds: { start: 0.8, continuation: 0.4 },
       minimumSpeechMs: 400,
     });
+    expect(engine.utterances[0]!.discardFilters).toEqual([{ text: "Thank you", matchCase: false }]);
+    // They are the user's own words, so no page gets them.
+    const [known] = yield* Stream.runCollect(Stream.take(voice.observeSettings(), 1));
+    expect(known).not.toHaveProperty("discardFilters");
   }).pipe(Effect.provide(layer(engine)));
 });
 

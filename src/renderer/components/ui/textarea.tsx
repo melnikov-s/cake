@@ -146,7 +146,12 @@ export const Textarea = observer(function Textarea({
     >
       {field}
       {dictation && !recordingInToolbar && !props.disabled && !props.readOnly && (
-        <FieldRecording id={voice.id} form={voice.submissionOwner} insert={voice.insertRecording} />
+        <FieldRecording
+          id={voice.id}
+          form={voice.submissionOwner}
+          insert={voice.insertRecording}
+          recognitionOnly={recognitionOnly}
+        />
       )}
       {pending && (
         <TextareaProvisionalText anchor={input} span={pending} className={presentation} />

@@ -1,5 +1,5 @@
 import { child, createStore, snapshot, Store, untracked } from "r-state-tree";
-import { matchesDiscardFilter, utteranceText } from "../../contracts/dictation/discard-filters";
+import { utteranceText } from "../../contracts/dictation/discard-filters";
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS,
@@ -39,8 +39,8 @@ export interface DictationTarget {
   submissionOwner?(): string | undefined;
   submitted?(): void;
   begin(): void;
-  /** Restore the pre-utterance draft and selection when discarding recognition. */
-  replace(text: string, discard?: boolean): ProvisionalTextSpan | void;
+  /** Without words, the draft and selection from before the speech come back. */
+  replace(text: string): ProvisionalTextSpan | void;
   readonly submit?: () => void | Promise<void>;
   /** Chat accepts local recognition only; its whole prompt can be processed at delivery. */
   readonly recognitionOnly?: boolean;
@@ -1092,6 +1092,10 @@ export class DictationStore extends Store<{
         pcm: encodePcm(chunks),
         final,
         settings: run.settings,
+        // The submit phrase is a command first.
+        discardFilters: this.props.preferences.values.dictationDiscardFilters.filter(
+          ({ text }) => commandText(text) !== run.sendPhrase,
+        ),
       },
       { signal: this.signal },
     );
@@ -1128,17 +1132,7 @@ export class DictationStore extends Store<{
         });
       if (run.voiceCommand) {
         run.rawText = "";
-        run.target.replace("", true);
-        this.provisionalText = undefined;
-        return;
-      }
-      // Submit commands have precedence. Filtering sees final raw recognition only,
-      // before equality checks (an interim may already have inserted the same words).
-      if (final && matchesDiscardFilter(text, preferences.dictationDiscardFilters)) {
-        run.rawText = "";
-        run.cleanedRaw = undefined;
-        run.cleanedText = undefined;
-        run.target.replace("", true);
+        run.target.replace("");
         this.provisionalText = undefined;
         return;
       }

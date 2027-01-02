@@ -65,6 +65,32 @@ it("does not mistake a resolved startup promise for a healthy retained worker af
   await expect(active.prepare()).rejects.toMatchObject({ code: "engine-exit" });
 });
 
+it("drops a finished utterance that a discard filter names, for everyone who listens", async () => {
+  const active = await readyWorker();
+  const { stdout, requests } = native.processes[0]!;
+  const say = async (text: string, final: boolean) => {
+    const heard = active.transcribe(
+      {
+        utteranceId: "said",
+        pcm: "",
+        final,
+        discardFilters: [{ text: "Thank you.", matchCase: false }],
+      },
+      [],
+      true,
+    );
+    stdout.write(`${JSON.stringify({ text, words: [{ text, startMs: 0, endMs: 300 }] })}\n`);
+    return heard;
+  };
+  expect(await say("Thank you", false)).toMatchObject({ text: "Thank you" });
+  expect(await say("thank you!", true)).toEqual({ text: "", words: [], discarded: true });
+  expect(await say("Thank you, that works.", true)).toMatchObject({
+    text: "Thank you, that works.",
+  });
+  // The helper doesn't know these words.
+  expect(JSON.stringify(requests)).not.toContain("Thank");
+});
+
 it("enforces the existing 30-second inference deadline with a typed timeout and kills the worker", async () => {
   const active = await readyWorker();
   const result = expect(

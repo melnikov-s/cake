@@ -28,7 +28,7 @@ export const browserSpeechCapture = (
       sharesEngine: false,
       claim: () => dictation.yieldMicrophone("A widget"),
       prepare: async () => {},
-      clean: async () => undefined,
+      clean: (text) => dictation.props.process(text, { signal }),
       end: () => {
         for (const cancel of open) cancel();
       },

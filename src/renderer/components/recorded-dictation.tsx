@@ -173,10 +173,12 @@ export const FieldRecording = observer(function FieldRecording({
   id,
   form,
   insert,
+  recognitionOnly,
 }: {
   id: string;
   form(): string | undefined;
   insert(text: string): void;
+  recognitionOnly?: boolean | undefined;
 }) {
   const dictation = useOptionalStore(RootStore)?.recordedDictationStore;
   const controller = useRef<AbortController | null>(null);
@@ -196,7 +198,13 @@ export const FieldRecording = observer(function FieldRecording({
           onClick={() => {
             closeKeyboard();
             controller.current = new AbortController();
-            dictation.start({ id, signal: controller.current.signal, form: form(), insert });
+            dictation.start({
+              id,
+              signal: controller.current.signal,
+              form: form(),
+              insert,
+              recognitionOnly,
+            });
           }}
         >
           <MicrophoneIcon />

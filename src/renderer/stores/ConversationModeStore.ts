@@ -381,6 +381,7 @@ interface Utterance {
     readonly text: string;
     readonly final: boolean;
     readonly invented: boolean;
+    readonly discarded: boolean;
     readonly evidence?: SpeechEvidence;
   };
   draftInvalid: boolean;
@@ -851,12 +852,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.submitting?.stage("dispatched");
   }
   private heard(run: Utterance, outcome: VoiceHeardOutcome, reason?: VoiceKeptReason) {
-    const { evidence, invented } = run.heard ?? {};
-    const noise = invented && (outcome === "empty" || outcome === "ignored");
+    const { evidence, invented, discarded } = run.heard ?? {};
+    const unused = outcome === "empty" || outcome === "ignored";
+    const noise = invented && unused;
     this.trace((context) => ({
       ...context,
       step: "heard",
-      outcome: noise ? "noise" : outcome,
+      outcome: noise ? "noise" : discarded && unused ? "discarded" : outcome,
       ...(reason ? { reason } : null),
       recognized: run.draftText.trim().length > 0,
       durationMs: Math.round(run.duration / 16),
@@ -2123,11 +2125,18 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         ...(flush ? { flush } : null),
         settings: speechRecognitionSettings(this.preferences),
         wordTimes: run.timed,
+        discardFilters: this.props.preferences.values.dictationDiscardFilters,
       },
       { signal: this.signal },
     );
-    const { text, words, evidence } = heard;
-    run.heard = { text, final, invented: isInvented(evidence), ...(evidence && { evidence }) };
+    const { text, words, evidence, discarded = false } = heard;
+    run.heard = {
+      text,
+      final,
+      invented: isInvented(evidence),
+      discarded,
+      ...(evidence && { evidence }),
+    };
     return { text, words };
   }
   private async recognizeNext() {

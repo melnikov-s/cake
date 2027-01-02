@@ -12,6 +12,7 @@ import type {
   ListenAnswer,
   ListenInput,
   RecognizeInput,
+  SharedVoiceSettings,
   VoiceModeSettings,
 } from "../../contracts/speech/voice-mode-data";
 
@@ -26,7 +27,7 @@ export class VoiceMode extends Context.Service<
     readonly observeAvailability: () => Stream.Stream<RecordedDictationAvailability>;
     /** What a desktop window last told, so that every device follows the same settings. */
     readonly observeSettings: () => Stream.Stream<VoiceModeSettings | undefined>;
-    readonly setSettings: (settings: VoiceModeSettings) => Effect.Effect<void>;
+    readonly setSettings: (settings: SharedVoiceSettings) => Effect.Effect<void>;
     readonly listen: (input: ListenInput) => Effect.Effect<ListenAnswer, RecordedDictationError>;
     readonly recognize: (
       input: RecognizeInput,

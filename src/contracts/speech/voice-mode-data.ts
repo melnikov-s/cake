@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { DictationDiscardFilters } from "../dictation/discard-filters";
 import { MAX_APPENDED_PACKETS } from "../dictation/recorded-dictation";
 import { SpeechDetectionThresholds, TextProcessingMode } from "../dictation/dictation-data";
 import { SpeechOutputRequest, SpeechOutputSettings } from "./speech-output-data";
@@ -25,6 +26,13 @@ export const VoiceModeSettings = Schema.Struct({
   textProcessingMode: TextProcessingMode,
 });
 export interface VoiceModeSettings extends Schema.Schema.Type<typeof VoiceModeSettings> {}
+
+/** What a desktop window tells the Mac. Pages get no filters, because those are the user's words. */
+export const SharedVoiceSettings = Schema.Struct({
+  ...VoiceModeSettings.fields,
+  discardFilters: DictationDiscardFilters,
+});
+export interface SharedVoiceSettings extends Schema.Schema.Type<typeof SharedVoiceSettings> {}
 
 export const VoiceModeState = Schema.Struct({
   /** Why this Mac cannot listen or speak for a page. */

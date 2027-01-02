@@ -361,13 +361,12 @@ microphone and turns sound into words.
   no microphone permission. The click reaches the widget and comes back as messages. WebKit passes a
   user's tap on [with a message](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/LocalDOMWindow.cpp)
   and asks for one only [after a refusal](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp).
-- As in the message box, **Text processing** does not apply to recordings in the web app, and a reload of
-  the page loses the recording.
+- A reload of the page loses the recording.
 
 ## Text processing
 
 **Settings → Voice & Dictation → Text processing** applies to dictation outside chat, to
-voice mode, to capture notes and to recordings over a screenshot:
+voice mode, to capture notes and to all recordings, also in the web app:
 
 - **Recognition (default):** use Parakeet's local, revisable recognition directly,
   including its punctuation and capitalization. No provider or second text model.
@@ -393,6 +392,14 @@ Recognition itself can still revise recent text in either mode.
 Tune shared speech detection in **Speech input** settings; capture changes take effect
 on refocus or voice-mode re-entry. For microphone noise, output and diagnostic guidance,
 see [voice mode](conversation-mode.md#troubleshooting-and-diagnostics).
+
+## Discard filters
+
+`withoutDiscarded` drops a finished utterance that has no other words than a filter. It runs on the Mac
+beside the check for [words that nobody said](conversation-mode.md#words-that-nobody-said), in
+`ParakeetWorker.transcribe`, so it applies to dictation, recordings and voice mode on every device. A
+desktop window sends its filters with each request. Pages don't get them: the window tells them to the Mac
+with `voiceMode.share`. In a field, the draft and selection from before the speech come back.
 
 ## Dictation in the web app
 
@@ -441,8 +448,9 @@ minutes after the last page is gone.
 
 The custom vocabulary, **Allowed voices** and the speech-detection tuning of the desktop app apply. A
 change of the allowed voices during a recording starts its recognition again from the beginning, so that
-words of somebody who is no longer allowed don't stay. Discard filters and the spoken submit phrase
-belong to dictation in a desktop window and do not reach the phone.
+words of somebody who is no longer allowed don't stay. [Discard filters](#discard-filters) and
+[Text processing](#text-processing) apply too, as in the desktop app. The spoken submit phrase
+belongs to dictation in a desktop window.
 
 `RecordingTarget` is all the recorder knows about a field: an ID, how to insert text, how to send,
 and a signal for when the field is gone. A field other than a chat supplies its own.

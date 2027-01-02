@@ -264,7 +264,7 @@ export const VoiceModeLive = Layer.effect(
                     pcm: pcmOf(current, from, end),
                     final,
                     ...(input.flush && end >= to && !final ? { flush: true } : null),
-                    settings: recognition,
+                    ...recognition,
                     // Everybody else becomes silence, as in dictation.
                     ...(voices && { speakerRoundId: engineId }),
                   },
@@ -283,6 +283,7 @@ export const VoiceModeLive = Layer.effect(
             text: heard.text,
             ...(heard.words && { words: heard.words }),
             ...(heard.evidence && { evidence: heard.evidence }),
+            ...(heard.discarded && { discarded: true }),
           };
         }),
       );
@@ -297,11 +298,12 @@ export const VoiceModeLive = Layer.effect(
     return VoiceMode.of({
       observeAvailability: engine.observeAvailability,
       observeSettings: () => SubscriptionRef.changes(settings),
-      setSettings: (next) =>
+      setSettings: ({ discardFilters, ...next }) =>
         Effect.suspend(() => {
-          engine.setRecognition(
-            speechRecognitionSettings(normalizeSpeechInputPreferences(next.tuning)),
-          );
+          engine.setRecognition({
+            settings: speechRecognitionSettings(normalizeSpeechInputPreferences(next.tuning)),
+            discardFilters,
+          });
           return SubscriptionRef.set(settings, next);
         }),
       listen,

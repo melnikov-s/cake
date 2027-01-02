@@ -84,7 +84,7 @@ export function useDictationInput(
         caret: original.end,
       };
     },
-    replace(text, discard = false) {
+    replace(text) {
       const element = input.current;
       if (
         !enabledRef.current ||
@@ -113,9 +113,9 @@ export function useDictationInput(
         );
       const speech = words ? prefix + words + suffix : "";
       const caret = range.before.length + speech.length;
-      const next = discard
-        ? range.original
-        : { value: range.before + speech + range.after, start: caret, end: caret };
+      const next = speech
+        ? { value: range.before + speech + range.after, start: caret, end: caret }
+        : range.original;
       inserting.current = true;
       try {
         insertion.current = { ...range, value: next.value, start: next.start, caret: next.end };
@@ -127,9 +127,7 @@ export function useDictationInput(
       } finally {
         inserting.current = false;
       }
-      return !discard && speech
-        ? { value: next.value, start: range.before.length, end: caret }
-        : undefined;
+      return speech ? { value: next.value, start: range.before.length, end: caret } : undefined;
     },
   });
 

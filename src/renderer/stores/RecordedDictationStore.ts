@@ -5,7 +5,7 @@ import {
   type RecordedDictationAvailability,
   type RecordingReport,
 } from "../../contracts/dictation/recorded-dictation";
-import type { Client } from "../client/Client";
+import type { Client, ClientCommandOptions } from "../client/Client";
 import type { ActiveOpusRecorder, OpusRecorder } from "../dictation/opus-recorder";
 import type { RecordingTarget } from "../dictation/recording-target";
 import { RecordingUpload } from "../dictation/recording-upload";
@@ -56,6 +56,8 @@ export class RecordedDictationStore extends Store<{
   connection: HostConnection | undefined;
   recorder: OpusRecorder;
   toasts: Pick<ToastStore, "show">;
+  /** Applies the Text processing that the user chose on the Mac. */
+  process(text: string, options: ClientCommandOptions): Promise<string>;
   /** Whatever else listens on this page stops first. */
   beforeCapture(): void;
 }> {
@@ -289,7 +291,13 @@ export class RecordedDictationStore extends Store<{
       await recording.microphone?.stop();
       recording.microphone = undefined;
       const { text } = await recording.upload.finish();
-      if (!signal.aborted) await this.deliver(recording, text.trim());
+      const spoken = text.trim();
+      const processed =
+        spoken && !recording.target.recognitionOnly
+          ? // It must never lose what was said.
+            await this.props.process(spoken, { signal }).catch(() => spoken)
+          : spoken;
+      if (!signal.aborted) await this.deliver(recording, processed);
     } catch (error) {
       if (signal.aborted) return;
       recording.wait = this.currentWait(recording);

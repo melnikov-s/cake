@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { DictationDiscardFilters } from "./discard-filters";
 
 /** Total native preparation budget, including optional vocabulary warmup. */
 export const DICTATION_PREPARATION_TIMEOUT_MS = 180_000;
@@ -109,6 +110,8 @@ export const DictationAudio = Schema.Struct({
   speakerRoundId: Schema.optionalKey(SpeakerRoundId),
   voiceIds: Schema.optionalKey(DictationVoiceIds),
   settings: Schema.optionalKey(SpeechRecognitionSettings),
+  /** Dropped if the finished utterance has no other words. */
+  discardFilters: Schema.optionalKey(DictationDiscardFilters),
 }).check(
   Schema.makeFilter(
     (audio) => (audio.speakerRoundId === undefined) === (audio.voiceIds === undefined),
@@ -138,6 +141,8 @@ export const TimedTranscript = Schema.Struct({
   words: Schema.optionalKey(Schema.Array(SpokenWord)),
   /** Missing for more than three words, which the recognizer does not invent. */
   evidence: Schema.optionalKey(SpeechEvidence),
+  /** There were words, and a discard filter of the user dropped them. */
+  discarded: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface TimedTranscript extends Schema.Schema.Type<typeof TimedTranscript> {}
 

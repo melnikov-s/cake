@@ -1997,6 +1997,21 @@ describe.each(devices)("words that nobody said, in the microphone of the $name",
     expect(JSON.stringify(test.traced())).not.toMatch(/Yeah|Okay/);
   });
 
+  it("are not sent either when a discard filter names them", async () => {
+    using test = await setup(host);
+    const filter = { text: "Thank you", matchCase: false };
+    if (host.browserHost) test.user.filters.discard.push(filter);
+    else test.root.speechInputSettingsStore.setDiscardFilters([filter]);
+    await test.press("Voice mode");
+    await test.user.say("thank you");
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.prompt).not.toHaveBeenCalled();
+    expect(heard(test)).toMatchObject([{ outcome: "discarded" }]);
+    await test.user.say("thank you that works");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["thank you that works"]);
+  });
+
   it("don't reach the message that the user speaks after them", async () => {
     using test = await setup(host);
     await test.press("Voice mode");

@@ -41,6 +41,7 @@ import {
   emptyVocabulary,
   listVocabulary,
 } from "../../../src/contracts/dictation/vocabulary";
+import { withoutDiscarded } from "../../../src/contracts/dictation/discard-filters";
 import { installedDictationState } from "../../helpers/dictation";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -241,7 +242,6 @@ function renderDictation(
         trace,
         claim,
         setMuted,
-        transcribe,
         detectSpeech: detectFixtureSpeech,
         detectVoices: async (audio) => ({
           verdicts: [await detectFixtureSpeech(audio)],
@@ -249,6 +249,11 @@ function renderDictation(
           undecided: false,
         }),
         ...options.client?.dictation,
+        // The Mac drops these where every kind of speech gets its words.
+        transcribe: async (input, commandOptions) => {
+          const recognize = options.client?.dictation?.transcribe ?? transcribe;
+          return withoutDiscarded({ text: await recognize(input, commandOptions) }, input).text;
+        },
       },
       workspaces: { postProcessDictation: async (text) => text, ...options.client?.workspaces },
       sessionChats: { prompt, ...options.client?.sessionChats },

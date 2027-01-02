@@ -40,6 +40,7 @@ export const shareVoiceSettings = (client: Pick<Client, "voiceMode">, root: Root
         interruptions: values.interruptions,
         shortCommands: values.shortCommands,
         textProcessingMode: root.dictationStore.textProcessingMode,
+        discardFilters: values.dictationDiscardFilters,
       })
       .catch(() => undefined);
   });

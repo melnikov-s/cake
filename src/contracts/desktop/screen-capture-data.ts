@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { DictationDiscardFilters } from "../dictation/discard-filters";
 import {
   DictationVoiceIds,
   SpeechRecognitionSettings,
@@ -91,6 +92,7 @@ export const CapturePreferences = Schema.Struct({
     textProcessingMode: TextProcessingMode,
     recognition: SpeechRecognitionSettings,
     voiceIds: Schema.optionalKey(Schema.NullOr(DictationVoiceIds)),
+    discardFilters: Schema.optionalKey(DictationDiscardFilters),
   }),
   defaultDestination: Schema.optionalKey(CaptureDestination),
   autoOpenNote: Schema.optionalKey(Schema.Boolean),

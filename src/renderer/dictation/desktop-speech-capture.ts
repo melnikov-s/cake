@@ -101,7 +101,13 @@ export const desktopSpeechCapture = (
             const pcm = cut(chunks, sent, Math.min(MAXIMUM_BATCH_SAMPLES, samples - sent));
             const final = closed && sent + pcm.length === samples;
             const transcript = await speech.client.transcribeWords(
-              { ...recognition, utteranceId, pcm: encodePcm([pcm]), final },
+              {
+                ...recognition,
+                utteranceId,
+                pcm: encodePcm([pcm]),
+                final,
+                discardFilters: dictation().props.preferences.values.dictationDiscardFilters,
+              },
               { signal },
             );
             if (id !== utteranceId) return { final: false };

@@ -274,6 +274,46 @@ it("offers manual insertion for a model's question but never sign-in or secret f
   dialog.unmount();
 });
 
+it.each([
+  { name: "cleans up", utility: true, fails: false, text: "Hello, from the phone." },
+  { name: "keeps what was said if the clean-up fails", utility: true, fails: true },
+  { name: "adds plain words with Recognition", utility: false, fails: false },
+])("follows Text processing outside the chat: $name", async ({ utility, fails, text }) => {
+  const postProcessDictation = vi.fn(async () => {
+    if (fails) throw new Error("No model");
+    return "Hello, from the phone.";
+  });
+  using phone = openPhone({ client: { workspaces: { postProcessDictation } } });
+  act(() =>
+    phone.root.remoteVoiceStore!.applyState({
+      settings: {
+        enabled: true,
+        tuning: {},
+        interruptions: false,
+        shortCommands: true,
+        textProcessingMode: utility ? "utility" : "raw",
+      },
+    }),
+  );
+  // A chat message is cleaned up when it is sent, if the user wants that.
+  await phone.tap("Dictate");
+  await phone.recorder.speak(60);
+  await phone.tap(DONE);
+  await settle();
+  expect(message().value).toBe(phone.mac.text);
+  expect(postProcessDictation).not.toHaveBeenCalled();
+
+  phone.overlay(interviewForm(phone.root, FIRST, [{ id: "why", label: "Why", type: "textarea" }]));
+  const field = screen.getByLabelText<HTMLTextAreaElement>("Why");
+  const form = within(screen.getByRole("form", { name: "Interview" }));
+  await phone.user.click(form.getByRole("button", { name: "Dictate" }));
+  await phone.recorder.speak(60);
+  await phone.tap("Insert text");
+  await settle();
+  expect(field.value).toBe(text ?? phone.mac.text);
+  expect(postProcessDictation).toHaveBeenCalledTimes(utility ? 1 : 0);
+});
+
 it("records only after the button, uploads while talking, and adds the text to the draft on Done", async () => {
   using phone = openPhone();
   await phone.user.click(message());
