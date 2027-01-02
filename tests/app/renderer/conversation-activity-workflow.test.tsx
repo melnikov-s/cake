@@ -18,6 +18,7 @@ import {
   type SessionSummaryFixture,
 } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { withTooltip } from "./tooltip-query";
 import { workerActivity } from "./subagent-activity-workflow-fixture";
 import {
   SubagentHandleId,
@@ -290,7 +291,7 @@ it("counts sessions, subagents and background jobs on the pill, and lists them",
   const pill = screen.getByRole("button", { name: "1 working" });
   // One kind shows its icon beside the total, not the same number again.
   expect(pill.textContent).toBe("1working");
-  expect(within(pill).getByTitle("Subagent")).toBeTruthy();
+  expect(withTooltip("Subagent", pill)).toHaveLength(1);
   expect(pill.getAttribute("aria-description")).toBe("1 subagent");
 
   view.publishSessions([
@@ -311,7 +312,7 @@ it("counts sessions, subagents and background jobs on the pill, and lists them",
 
   view.publishWorkers([]);
   expect(pill.textContent).toBe("2working");
-  expect(within(pill).getByTitle("Delegated Session")).toBeTruthy();
+  expect(withTooltip("Delegated Session", pill)).toHaveLength(1);
   view.publishSessions([]);
   expect(document.querySelector('[data-slot="activity-pill"]')).toBeNull();
 });

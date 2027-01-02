@@ -47,7 +47,7 @@ describe("Tool", () => {
     const pathButton = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent === "~/outside/file.ts",
     )!;
-    expect(pathButton.title).toBe(path);
+    expect(pathButton.dataset.tooltip).toBe(path);
     act(() => pathButton.click());
     expect(onOpenSourceLocation).toHaveBeenCalledWith({ path });
     const disclosure = container.querySelector<HTMLButtonElement>("[aria-expanded]")!;

@@ -221,7 +221,7 @@ it("shows no remote picture, HTML, answer button or artifact that a widget wrote
   expect(
     within(body)
       .getAllByRole("button")
-      .map((button) => button.getAttribute("aria-label") ?? button.title),
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent),
   ).toEqual([`Open ${widget.title}`, "Copy code", "Footnote 1", "Show what the agent received"]);
   expect(body.textContent).toMatch(/remote other unknown path/);
   await test.user.click(within(body).getByRole("button", { name: "Footnote 1" }));

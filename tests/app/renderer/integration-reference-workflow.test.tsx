@@ -195,7 +195,9 @@ describe("references to integration models", () => {
     const chip = screen.getByRole("button", {
       name: "Edit model reference: Harbor · deep · high",
     });
-    expect(chip.title).toBe("Integration: Harbor\nModel: openai/deep\nregion: south\neffort: high");
+    expect(chip.dataset.tooltip).toBe(
+      "Integration: Harbor\nModel: openai/deep\nregion: south\neffort: high",
+    );
 
     // Editing changes only what the user touches.
     await fixture.user.click(chip);
@@ -325,7 +327,7 @@ describe("references to integration models", () => {
     expect(referencesIn(fixture.chatStore.draft)).toEqual([expected]);
     expect(fixture.chatStore.draft).not.toContain("do-not-share");
     const chip = screen.getByRole("button", { name: /Harbor · deep · high/ });
-    expect(chip.title).toContain("Preset: Fleet review");
+    expect(chip.dataset.tooltip).toContain("Preset: Fleet review");
     await fixture.user.click(chip);
     const edit = within(await screen.findByRole("dialog", { name: "Model reference" }));
     await fixture.user.selectOptions(edit.getByLabelText("Region"), "north");

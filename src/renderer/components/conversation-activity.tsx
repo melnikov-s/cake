@@ -219,7 +219,7 @@ const waitingIcons = {
 const kindIcons = {
   subagents: <SessionPurposeIndicator purpose="subagent" />,
   jobs: (
-    <span title="Background job" className="flex text-muted-foreground">
+    <span data-tooltip="Background job" className="flex text-muted-foreground">
       <TerminalIcon />
     </span>
   ),
