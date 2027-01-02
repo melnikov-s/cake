@@ -133,6 +133,7 @@ export const validationCommands = {
         "tests/tooling/effect-tooling.test.mjs",
         "tests/tooling/test-time.test.mjs",
         "tests/tooling/typecheck.test.mjs",
+        "tests/tooling/update-packages.test.mjs",
       ],
     ],
   },

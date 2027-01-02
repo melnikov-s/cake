@@ -124,6 +124,8 @@ export interface ProjectIcon extends Schema.Schema.Type<typeof ProjectIcon> {}
 export const MergeQueueSettings = {
   /** Checks finished work together before it merges. Empty merges each session on its own claim. */
   mergeCheckCommand: boundedString(16_384),
+  /** Runs in the project's own checkout, in the background, each time Cake merged work into it. */
+  afterMergeCommand: boundedString(16_384),
   /** Maximum wait from the oldest ready session while others are working. */
   mergeBatchMinutes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_440 })),
   /** So many waiting sessions start a batch before its time is up. 0 is off. Not a maximum. */
@@ -153,6 +155,9 @@ export const ProjectSettings = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed("merge" as const)),
   ),
   mergeCheckCommand: MergeQueueSettings.mergeCheckCommand.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("")),
+  ),
+  afterMergeCommand: MergeQueueSettings.afterMergeCommand.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
   ),
   mergeBatchMinutes: MergeQueueSettings.mergeBatchMinutes.pipe(
@@ -285,6 +290,7 @@ export const defaultProjectSettings = (): ProjectSettings => ({
   worktreeCommandTimeoutSeconds: 0,
   worktreeLanding: "merge",
   mergeCheckCommand: "",
+  afterMergeCommand: "",
   mergeBatchMinutes: 15,
   mergeBatchTriggerSessions: 5,
   mergeCheckTimeoutSeconds: 3_600,

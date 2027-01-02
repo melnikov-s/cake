@@ -1515,6 +1515,8 @@ test("all heavy package entrypoints are gated; defaults bound workers and preser
     "perf:accept",
     // Mostly waits for GitHub. Its tests on this Mac enter the queue by themselves.
     "check:github",
+    // Waits until all lanes are empty, so it cannot be in one of them.
+    "packages:update",
   ]);
   assert.deepEqual(
     Object.keys(manifest.scripts).filter((name) => !exempt.has(name) && !validationCommands[name]),

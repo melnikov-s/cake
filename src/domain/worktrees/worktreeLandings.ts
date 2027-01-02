@@ -13,6 +13,7 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { renderCakePrompt } from "../application/cake-prompts";
 import { mergeWaits } from "../triggers/mergeWaits";
+import * as afterMerge from "./afterMerge";
 import { recordOutsideQueue } from "./mergesOutsideQueue";
 import { whileSwitchHeld } from "./autoMergeReadiness";
 import * as worktreeLifecycle from "./worktreeLifecycle";
@@ -492,6 +493,7 @@ const performLanding: (
       sessionId: operation.sessionId,
       detail: `Landed on ${statusBeforeLanding.targetBranch}${commit ? ` · ${commit.slice(0, 12)}` : ""}${automatic && commit ? uncheckedRebaseNote(automatic.commit, commit) : ""}`,
     });
+    if (commit) yield* afterMerge.note(operation.workspacePath, commit);
     yield* recordOutsideQueue({
       operationId: operation.operationId,
       sessionId: operation.sessionId,

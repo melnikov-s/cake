@@ -176,6 +176,25 @@ Git common directories and are not coordinated.
 `pnpm test:validation` uses serial Node tests and fake jobs to verify the real
 cross-process boundary without compiling Cake or launching Electron.
 
+#### Packages of the main checkout
+
+Most worktrees link their `node_modules` to the main checkout. A merge changes the code there, but not
+its packages. `pnpm packages:update` ([`scripts/update-packages.mjs`](../../scripts/update-packages.mjs))
+in the main checkout runs `pnpm install --frozen-lockfile` if `pnpm-lock.yaml` is not the lockfile that
+pnpm installed last. It is meant as this project's
+[command after merging](../agent/auto-merge.md#command-after-merging), as
+`node scripts/update-packages.mjs`, so Cake runs it after each merge.
+
+- **It waits** for every running job in the lanes above and for screenshots. Meanwhile it is first in
+  line in one lane after the other, also before older scripts, so new jobs there wait until the install is
+  over. They say `the shared packages are updated first`. The merge check goes on, because it has packages
+  of its own. Only its typecheck can wait for the install.
+- **It does not see** raw tools outside the lanes, `pnpm dev`, and `electron:run`.
+- **It gives up**, with exit code 1 and nothing installed, if running jobs need more than an hour, if the
+  files that decide about packages have uncommitted changes, or if the checkout changes its branch meanwhile.
+- **It never rebuilds the whole folder.** If pnpm wants to delete `node_modules`, it stops instead, and the
+  user has to decide.
+
 #### The merge check and the queue
 
 The check command of Cake's merge queue doesn't wait in the main lane, and never stops a

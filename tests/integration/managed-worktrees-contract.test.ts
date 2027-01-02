@@ -606,6 +606,31 @@ describe.each([
     );
   });
 
+  it("runs the command after a merge in the project's checkout, and only on the target branch", async () => {
+    const { repository, run } = setup();
+    repository.commit("Add alpha", { "alpha.txt": "alpha\n" });
+    await run(
+      Effect.gen(function* () {
+        const worktrees = yield* ManagedWorktrees;
+        const after = (script: string, targetBranch = "main") =>
+          worktrees.runAfterMerge({
+            projectPath: repository.root,
+            targetBranch,
+            script,
+            timeoutSeconds: 20,
+          });
+        expect(yield* after(commands.readsAlpha)).toMatchObject({ passed: true });
+        expect(yield* after(commands.failsTests)).toMatchObject({
+          passed: false,
+          reason: "exit",
+          output: expect.stringContaining("failed with exit code"),
+        });
+        const refused = yield* Effect.flip(after(commands.readsAlpha, "release"));
+        expect(refused.message).toContain("is on main and not on release");
+      }),
+    );
+  });
+
   it("moves main to the checked commit, and saves what merged", async () => {
     const { repository, run, prepared } = setup();
     await run(

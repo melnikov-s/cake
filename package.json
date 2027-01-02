@@ -32,6 +32,7 @@
     "lint:oxlint": "node scripts/validation-run.mjs lint:oxlint",
     "lint:anti-slop:audit": "node scripts/validation-run.mjs lint:anti-slop:audit",
     "postinstall": "effect-tsgo patch --typescript && node scripts/prepare-node-pty.mjs && install-electron && node scripts/name-electron.mjs",
+    "packages:update": "node scripts/update-packages.mjs",
     "theme:build": "node scripts/validation-run.mjs theme:build",
     "start": "node scripts/start-snapshot.mjs",
     "start:direct": "node scripts/electron-run-queue.mjs --interactive electron-vite preview",

@@ -321,6 +321,7 @@ describe("Project settings workflow", () => {
     expect(field("Check time limit in minutes")).toHaveProperty("value", "60");
     expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
     await fixture.user.type(field("Check command"), "pnpm test");
+    await fixture.user.type(field("Command after merging"), " pnpm install ");
     // Auto-merge was off, so nothing starts by itself unless the user says so.
     expect(screen.getByRole("radio", { name: "When I start it" })).toHaveProperty("checked", true);
     expect(field("Maximum wait in minutes")).toHaveProperty("disabled", true);
@@ -353,6 +354,7 @@ describe("Project settings workflow", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(save.mock.calls[0]?.[1]).toMatchObject({
       mergeCheckCommand: "pnpm test",
+      afterMergeCommand: "pnpm install",
       mergeBatchMinutes: 10,
       mergeBatchTriggerSessions: 2,
       mergeCheckTimeoutSeconds: 900,

@@ -19,7 +19,7 @@ import { checkFailureIn } from "./check-failure";
 import { commandFailureMessage, crashSummary, readLogTail } from "./log-tail";
 import { MergeCheckProcesses, type MergeCheckProcess } from "./MergeCheckProcesses";
 import { matchesMerge, mergeCommitsIn } from "./merge-commit-changes";
-import { WorktreeCommands } from "./WorktreeCommands";
+import { WorktreeCommands, type WorktreeCommandRequest } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
 import { closedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
 import type { makeWorktreeLandingQueue } from "./WorktreeLandingQueue";
@@ -445,22 +445,10 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     );
   });
 
-  const runInBatch = Effect.fn("MergeBatches.runInBatch")(function* (
-    batchPath: string,
-    commit: string,
-    command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
-  ): Effect.fn.Return<CommandResult, unknown> {
-    const record = yield* find(batchPath);
-    yield* checkOut(cwdOf(record), commit);
-    const result = yield* commands
-      .run({
-        label: "check",
-        script: command.script,
-        workingDirectory: record.worktreePath,
-        logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
-        timeout: `${command.timeoutSeconds} seconds`,
-      })
-      .pipe(Effect.result);
+  const runCommand = Effect.fn("MergeBatches.runCommand")(function* (
+    request: WorktreeCommandRequest,
+  ): Effect.fn.Return<CommandResult> {
+    const result = yield* commands.run(request).pipe(Effect.result);
     if (result._tag === "Failure") {
       const { reason, message, logPath } = result.failure;
       const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
@@ -479,6 +467,41 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       Effect.orElseSucceed(() => ({ text: "Output unavailable" })),
     );
     return { passed: true, output: `Passed.\n${text}\nFull log: ${result.success}` };
+  });
+  const runInBatch = Effect.fn("MergeBatches.runInBatch")(function* (
+    batchPath: string,
+    commit: string,
+    command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
+  ) {
+    const record = yield* find(batchPath);
+    yield* checkOut(cwdOf(record), commit);
+    return yield* runCommand({
+      label: "check",
+      script: command.script,
+      workingDirectory: record.worktreePath,
+      logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
+      timeout: `${command.timeoutSeconds} seconds`,
+    });
+  });
+  const runAfterMerge = Effect.fn("MergeBatches.runAfterMerge")(function* ({
+    projectPath,
+    targetBranch,
+    script,
+    timeoutSeconds,
+  }: Parameters<ManagedWorktreesService["runAfterMerge"]>[0]) {
+    // Work on another branch has not merged, so none of its code may run here.
+    const head = yield* headBranch(projectPath);
+    if (head !== targetBranch)
+      return yield* internalError(
+        `${projectPath} is on ${head} and not on ${targetBranch}, so the command was not run.`,
+      );
+    return yield* runCommand({
+      label: "after-merge",
+      script,
+      workingDirectory: projectPath,
+      logName: `after-merge-${path.basename(projectPath)}`,
+      timeout: `${timeoutSeconds} seconds`,
+    });
   });
 
   const writeReceipts = Effect.fn("MergeBatches.writeReceipts")(function* (
@@ -797,6 +820,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     stopCheck: processes.stop,
     keepCheckLogs: processes.keepLogs,
     runInBatch,
+    runAfterMerge,
     publishBatch: publish,
     recoverBatch: recover,
     forget: (batchPath: string) =>

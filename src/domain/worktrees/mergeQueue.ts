@@ -112,6 +112,7 @@ import {
   type FailedChecks,
 } from "./mergeBatchChecks";
 import * as history from "./mergeBatchHistory";
+import * as afterMerge from "./afterMerge";
 import * as mergeBatchResults from "./mergeBatchResults";
 import { joiningPays, stepDurations } from "./mergeBatchJoining";
 import { batchOf, updateBatch, withoutMembers } from "./mergeBatchState";
@@ -2374,8 +2375,9 @@ const tellMerged = Effect.fn("MergeQueue.tellMerged")(function* (
   if (!recorded.size) return;
   // The target passed the check together with this work, so no repair of it goes on.
   yield* endRepairs(repository);
-  for (const { request } of merged) {
+  for (const { request, landedCommit } of merged) {
     if (!recorded.has(request.sessionId)) continue;
+    yield* afterMerge.note(request.workspacePath, landedCommit ?? request.commit);
     yield* recordMerge(request);
     yield* announceMerged(request, request.projectPath ?? request.workspacePath);
   }

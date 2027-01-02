@@ -475,6 +475,7 @@ describe("ApplicationStorage", () => {
               worktreeCommandTimeoutSeconds: 120,
               worktreeLanding: "pull-request",
               mergeCheckCommand: "pnpm test",
+              afterMergeCommand: "pnpm install",
               mergeBatchMinutes: 45,
               mergeBatchTriggerSessions: 6,
               mergeCheckTimeoutSeconds: 900,

@@ -182,6 +182,11 @@ function queueState(db) {
   return { capacity, running, queued };
 }
 
+/** Before every run, also before those of a merge check, which have 0. */
+const holdSortKey = -1;
+const isHeld = (db) =>
+  Boolean(db.prepare("SELECT 1 FROM validation_waiting WHERE sort_key = ?").get(holdSortKey));
+
 const mergeCheckRuns = (db) =>
   Boolean(db.prepare("SELECT 1 FROM merge_checks JOIN requests ON id = request_id").get());
 
@@ -234,6 +239,59 @@ export function holdMergeCheckPlace(path, owner) {
     }
   } finally {
     db.close();
+  }
+}
+
+/**
+ * Waits until nothing runs in this registry, and keeps everything else out until the returned
+ * function is called. It only stays first in line: no script lets a run start before the first one,
+ * also not an older script or a screenshot, which has no limit. Merge checks are not waited for.
+ */
+export async function holdQueue(path, { validation = false, capacity, deadline, onWait } = {}) {
+  const ownerIdentity = identity(process.pid);
+  if (!ownerIdentity) throw new Error("Cannot identify this process.");
+  const db = database(path, validation, capacity);
+  let id;
+  const release = () => {
+    db.exec("BEGIN IMMEDIATE");
+    if (validation) db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(id);
+    db.prepare("DELETE FROM requests WHERE id = ?").run(id);
+    db.exec("COMMIT");
+    db.close();
+  };
+  db.exec("BEGIN IMMEDIATE");
+  id = Number(
+    db
+      .prepare(
+        validation
+          ? "INSERT INTO requests(owner, identity) VALUES (?, ?)"
+          : "INSERT INTO requests(id, owner, identity) SELECT min(0, coalesce(min(id), 0)) - 1, ?, ? FROM requests",
+      )
+      .run(process.pid, ownerIdentity).lastInsertRowid,
+  );
+  if (validation)
+    db.prepare("INSERT INTO validation_waiting(request_id, sort_key) VALUES (?, ?)").run(
+      id,
+      holdSortKey,
+    );
+  db.exec("COMMIT");
+  try {
+    for (let told = false; ; told = true) {
+      pruneStaleRequests(db);
+      const running = db
+        .prepare(
+          `SELECT count(*) AS n FROM admissions WHERE request_id IN (SELECT id FROM requests)
+          ${validation ? "AND request_id NOT IN (SELECT request_id FROM merge_checks)" : ""}`,
+        )
+        .get().n;
+      if (!running) return release;
+      if (Date.now() >= deadline) throw new Error("Running checks did not end in time.");
+      if (!told) onWait?.(running);
+      await delay(1_000);
+    }
+  } catch (error) {
+    release();
+    throw error;
   }
 }
 
@@ -502,6 +560,7 @@ async function supervise() {
       let admitted = false;
       let restored = false;
       let merging;
+      let held;
       try {
         restored = keepTicket();
         state = queueState(db);
@@ -534,6 +593,7 @@ async function supervise() {
         }
         position = waiting.findIndex((row) => row.id === id) + 1;
         merging = validation && mergeCheckRuns(db);
+        held = validation && isHeld(db);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -545,10 +605,10 @@ async function supervise() {
         admittedAt = Date.now();
         break;
       }
-      const feedback = `${position}:${state.running}:${state.capacity}:${merging}`;
+      const feedback = `${position}:${state.running}:${state.capacity}:${merging}:${held}`;
       if (feedback !== previousFeedback) {
         console.error(
-          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running${merging ? ", one for a merge check" : ""}); Ctrl-C cancels`,
+          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running${merging ? ", one for a merge check" : ""}${held ? "; the shared packages are updated first" : ""}); Ctrl-C cancels`,
         );
         notify({ type: "queued", id, position, ...state });
         previousFeedback = feedback;

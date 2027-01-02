@@ -2313,6 +2313,10 @@ it.effect("reserves the check command of a managed project for the user", () =>
       ok: true,
       settings: { mergeBatchTriggerSessions: 2, mergeBatchMinutes: 5 },
     });
+    expect(yield* updates({ afterMergeCommand: "make packages" }).session).toMatchObject({
+      ok: true,
+      settings: { afterMergeCommand: "make packages", mergeCheckCommand: "pnpm test" },
+    });
     const changes = { mergeBatchMinimumSessions: 6 };
     yield* Effect.flip(f.direct("project.settings.update", { changes }));
     yield* Effect.flip(

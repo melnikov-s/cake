@@ -37,6 +37,8 @@ export const AutoMergeOutcome = Schema.Struct({
   message: Schema.String,
   /** What the agent that is told also needs to act. The user does not see it. */
   instructions: Schema.optionalKey(Schema.String),
+  /** What happened, if it is not about whether the work merged. */
+  label: Schema.optionalKey(Schema.String),
   /** Raw output behind the message. */
   output: Schema.optionalKey(Schema.String),
   /** The session that Cake gave the merge batch that this is about. */
@@ -46,6 +48,7 @@ export interface AutoMergeOutcome extends Schema.Schema.Type<typeof AutoMergeOut
 
 /** Presentation only: never grants landing or resolution authority. */
 export function autoMergeOutcomeLabel(outcome: AutoMergeOutcome): string {
+  if (outcome.label) return outcome.label;
   if (!outcome.merged) return "Merge blocked";
   return outcome.resolutionSucceeded ? "Merged and resolved" : "Merged, not resolved";
 }

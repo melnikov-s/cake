@@ -234,6 +234,13 @@ interface MergeBatchesService {
     commit: string,
     command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
   ) => Effect.Effect<CommandResult, ManagedWorktreeError>;
+  /** Runs a command in a project's own checkout, if it is on this branch. It ends with this. */
+  readonly runAfterMerge: (request: {
+    readonly projectPath: string;
+    readonly targetBranch: string;
+    readonly script: string;
+    readonly timeoutSeconds: number;
+  }) => Effect.Effect<CommandResult, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
    * A failure keeps the publication for `recoverBatch`. */
   readonly publishBatch: (

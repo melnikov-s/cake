@@ -558,6 +558,7 @@ const makeLayer = (
       updateAutoMerge: () => Effect.succeed(true),
       queueAutoMerge: () => Effect.void,
       recordMergeQueueStop: () => Effect.void,
+      recordNotice: () => Effect.void,
       clearMergeQueueStops: () => Effect.void,
       invalidateAutoMerge: () => Effect.void,
       deferPassiveNotice: () => Effect.void,

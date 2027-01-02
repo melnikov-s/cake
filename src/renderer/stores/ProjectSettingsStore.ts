@@ -43,6 +43,7 @@ export class ProjectSettingsStore extends Store<{
   worktreeCommandTimeout = "";
   worktreeLanding: ProjectSettings["worktreeLanding"] = "merge";
   mergeCheckCommand = "";
+  afterMergeCommand = "";
   mergeBatchTexts: MergeBatchTexts = mergeBatchTexts(defaultProjectSettings());
   /** Text-field draft in minutes. */
   mergeCheckTimeoutDraft = "";
@@ -199,6 +200,7 @@ export class ProjectSettingsStore extends Store<{
     this.worktreeSetupInstructions = settings.worktreeSetupInstructions;
     this.applyWorktreeLifecycle(settings);
     this.mergeCheckCommand = settings.mergeCheckCommand;
+    this.afterMergeCommand = settings.afterMergeCommand;
     this.mergeBatchTexts = mergeBatchTexts(settings);
     this.mergeBatchStart = this.savedBatchStart;
     this.mergeQueueModel = this.projects.find(projectPath)?.mergeQueueModel;
@@ -258,6 +260,10 @@ export class ProjectSettingsStore extends Store<{
 
   setMergeCheckCommand(command: string) {
     this.mergeCheckCommand = command;
+  }
+
+  setAfterMergeCommand(command: string) {
+    this.afterMergeCommand = command;
   }
 
   setMergeBatchText(field: MergeBatchField, text: string) {
@@ -388,6 +394,7 @@ export class ProjectSettingsStore extends Store<{
       worktreeCommandTimeoutSeconds: timeout,
       worktreeLanding: this.worktreeLanding,
       mergeCheckCommand: this.mergeCheckCommand.trim(),
+      afterMergeCommand: this.afterMergeCommand.trim(),
       mergeBatchMinutes: saved.mergeBatchMinutes,
       mergeBatchTriggerSessions: saved.mergeBatchTriggerSessions,
       ...readMergeBatchTexts(this.mergeBatchTexts).values,

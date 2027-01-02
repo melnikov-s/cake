@@ -7,8 +7,10 @@ import { constants } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { hasAncestor, mergeCheckProcess } from "./electron-process-cleanup.mjs";
 import {
+  electronCapturePath,
   electronQueueState,
   holdMergeCheckPlace,
+  holdQueue,
   mergeCheckHoldsPlace,
   setElectronQueueCapacity,
   runElectronCommand,
@@ -83,6 +85,42 @@ export function sideQueueState(lane, path = validationQueuePath()) {
 }
 export function mergeCheckState(path = validationQueuePath()) {
   return { holdsPlace: mergeCheckHoldsPlace(mainQueuePath(path)) };
+}
+/**
+ * Waits until no check, build, test or screenshot of this repository runs, and keeps new ones
+ * waiting until the returned function is called. A merge check has packages of its own, so it goes on.
+ * The order matters: a run in the main lane can start a screenshot, and a screenshot its build.
+ */
+export async function holdChecks({
+  path = validationQueuePath(),
+  capturePath = electronCapturePath(),
+  deadline = Infinity,
+  onWait,
+} = {}) {
+  if (isValidationRun(path)) throw new Error("This cannot run inside a check: it waits for all.");
+  const side = (lane) => [
+    sideQueuePath(lane, path),
+    { validation: true, capacity: sideLanes[lane].capacity },
+  ];
+  const held = [];
+  const release = () => {
+    for (const end of held.splice(0)) end();
+  };
+  try {
+    for (const [queue, options] of [
+      [mainQueuePath(path), { validation: true }],
+      side("typecheck"),
+      side("light"),
+      side("focused"),
+      [capturePath, {}],
+      side("captureBuild"),
+    ])
+      held.push(await holdQueue(queue, { ...options, deadline, onWait }));
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 export function setValidationQueueCapacity(capacity, path = validationQueuePath()) {
   return setElectronQueueCapacity(capacity, path, true);

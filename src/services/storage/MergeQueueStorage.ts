@@ -142,6 +142,14 @@ const PausedMergeBatch = Schema.Struct({
 });
 export interface PausedMergeBatch extends Schema.Schema.Type<typeof PausedMergeBatch> {}
 
+/** A merge into a project's own checkout after which its command has not finished yet. */
+const PendingAfterMerge = Schema.Struct({
+  projectPath: Schema.String,
+  targetBranch: Schema.String,
+  commit: Schema.String,
+});
+export interface PendingAfterMerge extends Schema.Schema.Type<typeof PendingAfterMerge> {}
+
 const MergeQueueDocument = Schema.Struct({
   /** Newest first. */
   batches: Schema.Array(MergeBatchRecord),
@@ -161,6 +169,10 @@ const MergeQueueDocument = Schema.Struct({
   paused: Schema.Array(PausedMergeBatch).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** What merged without the queue, newest first. */
   outside: Schema.Array(UncheckedMerge).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** One for each project at most, the latest merge. Absent in files of older versions. */
+  afterMerge: Schema.Array(PendingAfterMerge).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export interface MergeQueueDocument extends Schema.Schema.Type<typeof MergeQueueDocument> {}
 
@@ -268,6 +280,7 @@ export const makeMergeQueueStorageLive = (stateDirectory: string) =>
         running,
         paused: stored?.paused ?? [],
         outside: stored?.outside ?? [],
+        afterMerge: stored?.afterMerge ?? [],
       });
       const save = Effect.gen(function* () {
         const content = yield* Schema.encodeEffect(StoredDocument)({

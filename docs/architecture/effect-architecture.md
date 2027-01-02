@@ -1099,6 +1099,15 @@ user staged it, and Cake undoes nothing until that is committed or unstaged. The
 checkout is on another branch. The publication then stays, the queue shows why, and every pass tries
 again before anything else merges.
 
+#### The command after merging
+
+Every way to merge calls `afterMerge.note` once Git has moved the target. It saves the latest merge of
+the project in `merge-queue.json` and never fails the merge. `afterMerge.runWorker` runs the project's
+command for it, one at a time per project, and removes the entry afterwards if no newer merge has
+replaced it. So several merges share a run, and a restart runs what it interrupted. A failure goes to
+Project Chat as a saved notice (`SessionFamilyStorage.recordNotice`) before the entry goes. See
+[what it is for](../agent/auto-merge.md#command-after-merging).
+
 #### Checks that outlive Cake
 
 [`MergeCheckProcesses`](../../src/services/worktrees/MergeCheckProcesses.ts) runs only the checks of

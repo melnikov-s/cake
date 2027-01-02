@@ -655,6 +655,38 @@ export const memoryWorktrees = (
           };
         });
 
+      const runAfterMerge: Service["runAfterMerge"] = (request) =>
+        Effect.gen(function* () {
+          const head = repository.branchOf(repository.root);
+          if (head !== request.targetBranch)
+            return yield* refuse(
+              `${request.projectPath} is on ${head} and not on ${request.targetBranch}, so the command was not run.`,
+            );
+          const log = `/logs/after-merge-${crypto.randomUUID()}.log`;
+          const started = yield* checks.start({
+            directory: request.projectPath,
+            commit: repository.head(repository.root),
+            files: () => repository.filesIn(repository.root),
+            make: (files) => repository.write(repository.root, files),
+            commands: [request.script],
+            logs: [log],
+            timeoutSeconds: request.timeoutSeconds,
+            note: undefined,
+            retry: false,
+            save: () => Effect.void,
+          });
+          const end = yield* Deferred.await(started.ended).pipe(
+            Effect.onInterrupt(() => checks.kill(started.process)),
+          );
+          return end?.reason === "exit" && end.exitCode === 0
+            ? { passed: true, output: "Passed." }
+            : {
+                passed: false,
+                reason: end?.reason === "exit" ? "exit" : "timeout",
+                output: failureMessage(`failed with exit code ${end?.exitCode}`, log),
+              };
+        });
+
       const setPublishing = (batchPath: string, publishing: MergePublication | undefined) =>
         change(batchPath, (record) => ({
           ...record,
@@ -887,6 +919,7 @@ export const memoryWorktrees = (
         // The logs of a test go away with it.
         keepCheckLogs: () => Effect.void,
         runInBatch,
+        runAfterMerge,
         publishBatch,
         recoverBatch,
         discardBatch: (batchPath) =>

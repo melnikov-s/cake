@@ -109,6 +109,30 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     </span>
                   </label>
 
+                  <label className="grid gap-1.5 px-3.5 py-3">
+                    <span className="text-xs font-medium text-foreground">
+                      Command after merging
+                    </span>
+                    <Textarea
+                      font="mono"
+                      rows={2}
+                      maxLength={16_384}
+                      spellCheck={false}
+                      aria-label="Command after merging"
+                      placeholder="pnpm install"
+                      value={store.afterMergeCommand}
+                      onChange={(event) => store.setAfterMergeCommand(event.target.value)}
+                      aria-describedby="after-merge-help"
+                    />
+                    <span
+                      id="after-merge-help"
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      Runs in the project folder after each merge, in the background. Project Chat
+                      is told if it fails.
+                    </span>
+                  </label>
+
                   {store.hasMergeQueue && (
                     <div className="grid gap-2 px-3.5 py-3">
                       <RadioGroup

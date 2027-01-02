@@ -26,6 +26,16 @@ Cake lands a branch by replaying its commits onto the target, which drops merge 
 
 `worktrees.rebase {}` is the user's Rebase for the calling session's own managed worktree. Use it instead of `git merge` or `git rebase` when the branch needs newer work from its target. Commit first. On `conflicts` the rebase is paused in the worktree: resolve it in the same turn with `git rebase --continue`. While Git has the rebase in progress, no merge of the worktree starts; once it is finished or aborted, merging works again without another command. It is not available for another session's worktree, for a side chat or for a child that shares its parent's directory. It is refused while a landing of the worktree is in progress. It approves no merge or resolution, and readiness declared earlier does not cover the new HEAD.
 
+## Command after merging
+
+A project can have one shell command that runs each time Cake has merged work into its checkout, with or without a merge queue: `afterMergeCommand` in `project.settings.update` and `projects.settings.update`, or Project settings → Merge queue → Command after merging. An example is installing packages that the merged work changed, for a checkout whose packages its worktrees share.
+
+- **When:** after a batch, a [fast track](#fast-track) merge, any other automatic merge, `worktrees.merge` and the Merge button. Work that merges into a parent worktree does not count, and neither do commits or pulls that somebody makes without Cake. It never runs for work that has not merged: if the project folder is on another branch by then, it does not run and counts as failed.
+- **Beside the merge:** it runs in the background in the project folder. The merge and the next batches do not wait for it, and a failure undoes nothing.
+- **Once at a time:** one run covers everything that has merged by then. Merges during a run lead to one more run after it. If Cake closes meanwhile, it runs again after the restart.
+- **What the command has to do itself:** find out whether there is anything to do, because it runs after every merge, and wait for whatever must not run beside it. It has two hours, including such waits.
+- **If it fails:** Cake tells Project Chat with the output, and the activity history has it too. It runs again only after the next merge. Find the cause; nothing has to be merged or resolved again.
+
 ## Merge queue
 
 A project with a check command (project setting `mergeCheckCommand`) merges its delegated work in batches. Without a command, each session merges on its own as described above. `project.settings.update` and `projects.settings.update` set the command, [when a batch starts](#when-batches-start), `mergeCheckTimeoutSeconds` (1 to 86400, default 3600) and [the model of its agents](#the-model-of-these-sessions).
@@ -291,18 +301,18 @@ After such a repair merged, a stopped queue still waits for `worktrees.restartMe
 
 `worktrees.mergeQueue {}` returns what the queue does now, all of its work with full commit IDs, and the running batch, or else the last one, with its last check. `{history: true}` lists the last 10 batches in short, and `{batchId}` returns all of one batch, with every check. Project Chat can always read it. The commands beside it do what the user can do in the view, with the same checks. Project Chat can use them while the project has no [merge manager](merge-manager.md), and otherwise only the merge manager can.
 
-| In the view or Project settings                                | Command                                                                                                                               |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Start batches: Automatically or When I start it                | `worktrees.setMergeBatchStart`                                                                                                        |
-| Maximum wait, sessions to start early, time limit, agent model | `project.settings.update`                                                                                                             |
-| Check and merge all or the selection                           | `worktrees.startMergeBatch` with the sessions. While a batch runs, it chooses the next one, and calling it again replaces that choice |
-| Start again after a stop                                       | `worktrees.restartMergeQueue` for Project Chat, `worktrees.startMergeBatch` for a merge manager                                       |
-| Add to current batch                                           | `worktrees.addToMergeBatch`                                                                                                           |
-| Hold and Release                                               | `worktrees.holdMergeWork`; Project Chat releases its own landing hold with `sessions.set-landing-hold`                                |
-| Request changes                                                | `worktrees.requestCorrection`                                                                                                         |
-| Stop                                                           | `worktrees.stopMergeBatch`                                                                                                            |
-| Merge now                                                      | [`worktrees.mergeNow`](#merging-now-without-the-complete-check), only when the user asks for it                                       |
-| Fast Track in a session's menu                                 | `sessions.set-fast-track`, Project Chat only                                                                                          |
+| In the view or Project settings                                                       | Command                                                                                                                               |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Start batches: Automatically or When I start it                                       | `worktrees.setMergeBatchStart`                                                                                                        |
+| Maximum wait, sessions to start early, time limit, agent model, command after merging | `project.settings.update`                                                                                                             |
+| Check and merge all or the selection                                                  | `worktrees.startMergeBatch` with the sessions. While a batch runs, it chooses the next one, and calling it again replaces that choice |
+| Start again after a stop                                                              | `worktrees.restartMergeQueue` for Project Chat, `worktrees.startMergeBatch` for a merge manager                                       |
+| Add to current batch                                                                  | `worktrees.addToMergeBatch`                                                                                                           |
+| Hold and Release                                                                      | `worktrees.holdMergeWork`; Project Chat releases its own landing hold with `sessions.set-landing-hold`                                |
+| Request changes                                                                       | `worktrees.requestCorrection`                                                                                                         |
+| Stop                                                                                  | `worktrees.stopMergeBatch`                                                                                                            |
+| Merge now                                                                             | [`worktrees.mergeNow`](#merging-now-without-the-complete-check), only when the user asks for it                                       |
+| Fast Track in a session's menu                                                        | `sessions.set-fast-track`, Project Chat only                                                                                          |
 
 Only the user can do the rest:
 

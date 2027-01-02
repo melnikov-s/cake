@@ -996,6 +996,8 @@ export const ManagedWorktreesLive: Layer.Layer<
       keepCheckLogs: mergeBatches.keepCheckLogs,
       runInBatch: (...input) =>
         mapError("ManagedWorktrees.runInBatch", mergeBatches.runInBatch(...input)),
+      runAfterMerge: (...input) =>
+        mapError("ManagedWorktrees.runAfterMerge", mergeBatches.runAfterMerge(...input)),
       publishBatch: (...input) =>
         mapError("ManagedWorktrees.publishBatch", mergeBatches.publishBatch(...input)),
       recoverBatch: (...input) =>

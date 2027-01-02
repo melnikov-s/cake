@@ -131,6 +131,10 @@ export class SessionFamilyStorage extends Context.Service<
       requestIds: ReadonlyArray<string>,
       notice: CoordinatorDigestItem,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Tells a permanent chat something with its next updates. The same notice waits only once. */
+    readonly recordNotice: (
+      notice: CoordinatorDigestItem,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** Takes back notices that did not arrive yet, and lets the same stops be told again. */
     readonly clearMergeQueueStops: (
       noticeIds: ReadonlyArray<string>,
@@ -1137,6 +1141,15 @@ export const makeSessionFamilyStorageLive = (
                 ? null
                 : { coordinatorDigest: [...(document.coordinatorDigest ?? []), notice] }),
             };
+          }),
+      );
+      const recordNotice = Effect.fn("SessionFamilyStorage.recordNotice")(
+        (notice: CoordinatorDigestItem) =>
+          update((document) => {
+            const digest = document.coordinatorDigest ?? [];
+            return digest.some(({ id }) => id === notice.id)
+              ? document
+              : { ...document, coordinatorDigest: [...digest, notice] };
           }),
       );
       const clearMergeQueueStops = Effect.fn("SessionFamilyStorage.clearMergeQueueStops")(
@@ -2727,6 +2740,7 @@ export const makeSessionFamilyStorageLive = (
         queueAutoMerge,
         unqueueAutoMerge,
         recordMergeQueueStop,
+        recordNotice,
         clearMergeQueueStops,
         invalidateAutoMerge,
         recordCompletion,
