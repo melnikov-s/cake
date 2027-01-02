@@ -23,6 +23,7 @@ import { AudioClock } from "../dictation/audio-clock";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
 import { CLEAR_ECHO_WORDS, separateEcho, withoutVoice, type VoicedPhrase } from "../speech/echo";
 import type { HeardSound, Hearing, OpenHearing } from "../speech/hearing";
+import { readyToRecognize, samplesIn, SpeechStart } from "../speech/speech-start";
 import type { SpeechPlayback } from "../speech/playback";
 import { retimeWords } from "../screen-capture/capture-narration";
 import { speechProjection } from "../speech/speech-projection";
@@ -184,8 +185,6 @@ export interface ConversationModeStoreProps {
 }
 export const ConversationModeContext = createContext<ConversationModeStore | undefined>();
 // Microphone PCM is 16 kHz. Preferences are captured once per voice-mode entry.
-// Three 256 ms detector frames keep progressive recognition close to its existing 800 ms cadence.
-const RECOGNITION_BATCH_SAMPLES = 12_288;
 /** How much quiet is a pause worth judging: the first quiet frame of the detector. */
 const PAUSE_SAMPLES = 4_096;
 /** A cold local model needs most of a minute before its first sound. */
@@ -532,8 +531,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   /** When the microphone last heard it. */
   private echoedAt = Number.NEGATIVE_INFINITY;
   private readonly finalizing: Utterance[] = observable([]);
-  private readonly preroll: HeardSound[] = observable([]);
-  private onset = 0;
+  private readonly speechStart = new SpeechStart<HeardSound>(() => this.preferences);
   private cleanup: Promise<void> = Promise.resolve();
   // The owning root serves no child reads once its disposal begins, yet disposal still exits
   // voice mode. Keep the last live answer so that cleanup can decide without the root.
@@ -770,7 +768,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private get quietAround() {
     return (
       !this.muted &&
-      !this.onset &&
+      !this.speechStart.begun &&
       !this.utterance &&
       !this.speaking &&
       !this.outputRunning &&
@@ -780,7 +778,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private get clearForReport() {
     return (
       this.phase === "active" &&
-      !this.onset &&
+      !this.speechStart.begun &&
       !this.utterance &&
       !this.finalizing.length &&
       !this.recognitionRunning &&
@@ -800,7 +798,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     return (
       this.phase === "active" &&
       Boolean(
-        this.onset ||
+        this.speechStart.begun ||
         this.utterance ||
         this.finalizing.length ||
         this.recognitionRunning ||
@@ -1166,6 +1164,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           ? this.releaseRecognitionOnDisposal
           : this.props.canReleaseRecognition();
         if (releasable) return this.props.hearing.release();
+        this.props.hearing.forget?.();
       })
       .catch(() => {});
     await this.cleanup;
@@ -1240,8 +1239,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.utterance = undefined;
       this.finalizing.splice(0);
     }
-    this.preroll.splice(0);
-    this.onset = 0;
+    this.speechStart.clear();
     this.listening = false;
     this.level = 0;
     this.sendProgress = undefined;
@@ -1344,8 +1342,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     const runs = this.endStretches();
     if (!this.utterance) {
       this.clearedUntil = this.arrivedSamples;
-      this.preroll.splice(0);
-      this.onset = 0;
+      this.speechStart.clear();
     }
     for (const run of runs) {
       this.rejectInterruption(run);
@@ -1534,7 +1531,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     // checks the voice again.
     const missed =
       undecided || unheard.reduce((sum, { length }) => sum + length, 0) >= MISSED_SAMPLES;
-    const speech = missed || (this.utterance ? !this.utterance.quiet : this.onset > 0);
+    const speech = missed || (this.utterance ? !this.utterance.quiet : this.speechStart.begun);
     if (this.utterance || speech) for (const sound of unheard) this.audio(sound, speech);
     this.finishUtterance();
     // All the sound is here now.
@@ -1643,7 +1640,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (run.draftText) this.updateDraft(run, "", false);
     if (this.utterance !== run) return;
     this.finishUtterance();
-    this.preroll.push(...following);
+    this.speechStart.keep(following);
   }
   private rejectInterruption(run: Utterance) {
     if (run.interruption?.state !== "pending") return;
@@ -1909,7 +1906,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.sendRequest ||
       this.muted ||
       this.waiting ||
-      this.onset ||
+      this.speechStart.begun ||
       this.utterance ||
       this.finalizing.length
     )
@@ -1982,29 +1979,18 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     if (speech && this.utterance) this.speaksAfterVoice(this.utterance, samples);
     let run = this.utterance;
     if (!run) {
-      this.preroll.push(samples);
-      while (
-        this.preroll.reduce((sum, chunk) => sum + chunk.length, 0) >
-          Math.max(
-            this.preferences.prerollMs * 16,
-            Math.ceil((this.preferences.minimumSpeechMs * 16) / 4096) * 4096,
-          ) &&
-        this.preroll.length > 1
-      )
-        this.preroll.shift();
-      this.onset = speech ? this.onset + samples.length : 0;
       // Recognition now decides barge-in; a short spoken "stop" must reach it too.
-      if (this.onset < this.preferences.minimumSpeechMs * 16) return;
+      const beginning = this.speechStart.add(samples, speech);
+      if (!beginning) return;
       // Quiet input is not an interruption. Cancelling here would suppress an
       // upcoming reply (or its next sentence) even if recognition returns empty.
       // Only the transcript-confirmed barge-in path below suppresses output.
       const tentative = this.speaking && this.interruptible;
-      const prerollSamples = this.preroll.reduce((sum, chunk) => sum + chunk.length, 0);
+      const prerollSamples = samplesIn(beginning.sound);
       run = {
         trace: new VoiceTrace(),
         id: crypto.randomUUID(),
-        // The utterance owns these chunks after the reusable preroll is cleared.
-        chunks: observable(this.preroll.slice()),
+        chunks: observable([...beginning.sound]),
         samples: prerollSamples,
         turns: this.turns,
         // Only the times tell the user's words from those of the voice.
@@ -2015,7 +2001,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         muted: false,
         overVoice:
           this.speaking ||
-          this.clock.timeAt((this.capturedSamples - this.onset) / 16) <
+          this.clock.timeAt((this.capturedSamples - beginning.speechSamples) / 16) <
             this.audibleUntil + ECHO_TAIL_MS,
         afterEcho:
           this.clock.timeAt((this.capturedSamples - prerollSamples) / 16) <
@@ -2044,8 +2030,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           this.preferences.interruptionWindowMs,
         );
       }
-      this.preroll.splice(0);
-      this.onset = 0;
+      this.speechStart.clear();
       this.utterance = run;
       this.transcript = "";
     } else if (run.interruption?.state !== "rejected") {
@@ -2053,7 +2038,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       run.samples += samples.length;
     } else {
       // The detector notices speech late, so the next utterance needs the sound before it.
-      this.preroll.splice(0, this.preroll.length, samples);
+      this.speechStart.clear();
+      this.speechStart.keep([samples]);
     }
     run.duration += samples.length;
     if (speech) {
@@ -2151,7 +2137,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !run.finishing && this.pause?.needsWords && this.pause.utterance === run.id
         ? this.pause
         : undefined;
-    if (!run.finishing && !paused && run.samples < RECOGNITION_BATCH_SAMPLES) return;
+    // The first bit of an echo can read like a command of the user.
+    const early = !run.overVoice && !run.heard?.text.trim();
+    if (!run.finishing && !paused && !readyToRecognize(run.samples, early)) return;
     if (paused) paused.needsWords = false;
     const revision = this.revision;
     const signal = AbortSignal.any([this.controller.signal, this.recognizing.signal, this.signal]);

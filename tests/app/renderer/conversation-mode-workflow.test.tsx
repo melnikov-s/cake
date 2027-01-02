@@ -875,10 +875,10 @@ describe("Project Session voice mode", () => {
     expect(composer.value).toBe("Typed prefix yeah");
     expect(screen.getByRole("button", { name: "Cancel automatic send" })).toBeDefined();
     text = "";
-    await f.detectorFrames(0, 1);
+    await f.detectorFrames(0, 2);
     expect(composer.value).toBe("Typed prefix");
     expect(screen.queryByRole("button", { name: "Cancel automatic send" })).toBeNull();
-    await f.detectorFrames(0, 3);
+    await f.detectorFrames(0, 2);
     expect(f.prompt).not.toHaveBeenCalled();
   });
   it("live transcription replaces partial words in the composer; cancelling retains them and resumed speech rearms the countdown", async () => {
@@ -997,7 +997,7 @@ describe("Project Session voice mode", () => {
     const samples = Array.from({ length: pcm.byteLength / 4 }, (_, index) =>
       pcm.readFloatLE(index * 4),
     );
-    expect(samples).toHaveLength(12_288);
+    expect(samples).toHaveLength(2 * 4096);
     expect(samples.slice(0, 4096).every((value) => value === 0)).toBe(true);
     expect(samples.slice(4096).every((value) => value === Math.fround(0.03))).toBe(true);
     await f.detectorFrames(0, 12);

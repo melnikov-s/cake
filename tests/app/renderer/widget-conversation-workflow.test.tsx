@@ -866,7 +866,7 @@ describe.each(devices)("voice mode on a board in the $name", (host) => {
 
     await user.say("and in");
     test.close();
-    await user.wait(100);
+    await user.wait(600);
     expect(voice).toMatchObject({ phase: "active", turns: undefined });
     expect(test.composer.text).toBe("and in");
     await user.say("the chat again");

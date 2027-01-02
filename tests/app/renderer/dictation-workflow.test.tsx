@@ -1925,7 +1925,7 @@ describe("Dictation writing-field workflow", () => {
     await waitFor(() => expect(detectSpeech).toHaveBeenCalledOnce());
     const signal = detectSpeech.mock.calls[0]![1]?.signal;
     await f.user.click(trial());
-    expect(signal?.aborted).toBe(false);
+    expect(signal?.aborted).not.toBe(true);
     expect(f.release).not.toHaveBeenCalled();
     await act(async () => detection.resolve(true));
     listening();

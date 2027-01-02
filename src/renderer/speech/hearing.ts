@@ -46,19 +46,23 @@ export interface OpenHearing extends MicrophoneCapture {
   /** The `Hearing.voices` that it listens to. */
   readonly voices?: string;
 }
-interface HearingRequest extends Required<Pick<DictationAudio, "settings" | "discardFilters">> {
-  readonly utteranceId: string;
-  /** What is new since the last request for this utterance. */
-  readonly sound: readonly HeardSound[];
-  readonly final: boolean;
+interface HearingRequest extends Pick<
+  Required<DictationAudio>,
+  "utteranceId" | "final" | "settings" | "discardFilters"
+> {
   /** Decode all the sound so far before asking the end-of-speech model. */
   readonly flush?: boolean;
+  /** See `DictationAudio`. Only dictation goes on from an earlier utterance. */
+  readonly continues?: string;
+  readonly resumable?: boolean;
+  /** What is new since the last request for this utterance. */
+  readonly sound: readonly HeardSound[];
   readonly wordTimes: boolean;
 }
 
-/** The ears of voice mode. The rules of a conversation are the same for all of them. */
+/** The ears of dictation and voice mode. Their rules are the same whoever listens. */
 export interface Hearing {
-  /** Gets ready to listen. Voice mode calls it first of all, still in the user's tap. */
+  /** Gets ready to listen. It comes first of all, still in the user's tap. */
   prepare(options?: ClientCommandOptions): Promise<void>;
   open(
     events: HearingEvents,
@@ -67,6 +71,8 @@ export interface Hearing {
   ): Promise<OpenHearing>;
   recognize(request: HearingRequest, options?: ClientCommandOptions): Promise<TimedTranscript>;
   release(): Promise<void>;
+  /** Nothing more is recognized from what was heard so far, so the engine can drop it. */
+  forget?(): void;
   /** Closes the microphone also if it rests. Without this, none ever does. */
   closeMicrophone?(): void;
   /**
@@ -95,7 +101,7 @@ export const desktopHearing = ({
 }: {
   recognition: Pick<
     Client["dictation"],
-    "release" | "transcribe" | "detectSpeech" | "detectVoices"
+    "release" | "transcribe" | "endRound" | "detectSpeech" | "detectVoices"
   >;
   microphone: Microphone;
   deviceId(): string;
@@ -106,6 +112,8 @@ export const desktopHearing = ({
 }): Hearing => {
   const voices = () => JSON.stringify(allowedVoices());
   let prepared: Prepared;
+  /** The engine holds sound of it. */
+  let round: string | undefined;
 
   const prepare: Hearing["prepare"] = async (options) => {
     const { settings: _, ...filter } = await prepareRecognition(options?.signal);
@@ -121,6 +129,7 @@ export const desktopHearing = ({
         signal.throwIfAborted();
       }
       const { filter, voices: opened } = prepared;
+      const level = levelMeter((value) => events.level(value));
       const capture = await openSpeechCapture(
         microphone,
         // An answer that comes late is discarded. Cancelling it would stop the shared engine.
@@ -133,8 +142,7 @@ export const desktopHearing = ({
           delivered(samples) {
             events.delivered(samples);
             events.heard(samples.length, performance.now());
-            const energy = samples.reduce((sum, sample) => sum + sample * sample, 0);
-            events.level(Math.min(1, Math.sqrt(energy / samples.length) * 8));
+            level(samples);
           },
         },
         signal,
@@ -143,14 +151,26 @@ export const desktopHearing = ({
       return Object.assign(capture, { voices: opened });
     },
     release: () => recognition.release(),
-    async recognize({ utteranceId, sound, final, flush, settings, discardFilters }, options) {
+    forget() {
+      if (!round) return;
+      // The warm engine stays, and nobody waits for it.
+      void recognition.endRound({ speakerRoundId: round }).catch(() => undefined);
+      round = undefined;
+    },
+    async recognize(
+      { utteranceId, sound, final, flush, continues, resumable, settings, discardFilters },
+      options,
+    ) {
       const pcm = encodePcm(sound.filter((part) => part instanceof Float32Array));
+      round = prepared.filter.speakerRoundId;
       return recognition.transcribe(
         {
           utteranceId,
           pcm,
           final,
           ...(flush && { flush }),
+          ...(continues && { continues }),
+          ...(resumable && { resumable }),
           settings,
           discardFilters,
           ...prepared.filter,
@@ -160,3 +180,18 @@ export const desktopHearing = ({
     },
   };
 };
+
+/** Sound arrives every 8 ms. About 20 times a second is enough to draw it. */
+function levelMeter(publish: (level: number) => void) {
+  let energy = 0;
+  let samples = 0;
+  return (sound: Float32Array) => {
+    for (const sample of sound)
+      energy += Number.isFinite(sample) ? Math.min(1, sample * sample) : 0;
+    samples += sound.length;
+    if (samples < 800) return;
+    publish(Math.min(1, Math.sqrt(energy / samples) * 8));
+    energy = 0;
+    samples = 0;
+  };
+}

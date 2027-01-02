@@ -109,6 +109,23 @@ On macOS, microphone denial can be repaired in **System Settings → Privacy & S
 → Microphone**, then by toggling dictation off/on. Restoring the enabled preference
 does not restore a recording: capture prepares only in an eligible focused field.
 
+### One way to listen
+
+Dictation and voice mode listen with the same code. Change it there, not in one of them:
+
+- [`Hearing`](../../src/renderer/speech/hearing.ts) prepares the model and the voices, opens the
+  microphone, says for each frame of 256 ms whether somebody speaks, and turns sound into words.
+  `desktopHearing` does it in a window, `remoteHearing` in the web app.
+- [`SpeechStart`](../../src/renderer/speech/speech-start.ts) decides when an utterance begins, and how much
+  sound from before it belongs to it. `readyToRecognize` says when new sound is worth a request: after one
+  frame until there are words, then after three. Voice mode waits for three from the start while Cake itself
+  speaks, because the first bit of an echo can read like a command.
+- `ParakeetWorker.transcribe` is the one way from sound to words.
+
+What differs has a reason. Dictation ends an utterance after 1.5 seconds, and its words stay in the field.
+Voice mode waits for **Pause before automatic send**, because its end sends the message. Only voice mode
+removes Cake's own voice. Only dictation has a spoken submit phrase and goes on from an earlier utterance.
+
 ### One check for every microphone
 
 Dictation, recordings and voice mode use the same check, in a desktop window and in the web app.

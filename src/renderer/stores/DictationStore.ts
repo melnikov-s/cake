@@ -15,13 +15,9 @@ import {
 import type { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
 import { speechRecognitionSettings } from "../../utils/speech-input-settings";
 import { ClientError, type Client } from "../client/Client";
-import { encodePcm, type Microphone } from "../dictation/microphone";
-import {
-  openSpeechCapture,
-  SpeechCaptureBacklogError,
-  speechDetector,
-  type SpeechCapture,
-} from "../dictation/speech-capture";
+import type { Microphone } from "../dictation/microphone";
+import { SpeechCaptureBacklogError } from "../dictation/speech-capture";
+import { desktopHearing, type HeardSound, type Hearing, type OpenHearing } from "../speech/hearing";
 import {
   HEALTHY_LISTENING_MS,
   RECOVERY_DELAYS_MS,
@@ -57,7 +53,7 @@ export interface DictationSubmission {
 interface Stretch {
   readonly id: string;
   /** Not sent to the recognizer yet. */
-  sound: Float32Array[];
+  sound: HeardSound[];
   quietSamples: number;
   /** Nothing more is added to it. */
   finished: boolean;
@@ -69,21 +65,18 @@ interface Utterance {
   attempt: string;
   startedAt: number;
   settings: SpeechRecognitionSettings;
-  voiceIds: readonly string[] | null;
-  speakerRoundId?: string;
-  roundSent: boolean;
   target: DictationTarget;
   controller: AbortController;
-  capture?: SpeechCapture;
-  start: SpeechStart<Float32Array>;
+  /** Whom it listens to, as `Hearing.voices` names them. */
+  readonly voices: string | undefined;
+  capture?: OpenHearing;
+  start: SpeechStart<HeardSound>;
   /** Without their final words, in order. Only the last one can still be open. */
   stretches: Stretch[];
   /** What the finished stretches of this insertion say. */
   said: string;
   /** The last one of them that had words. */
   continues?: string;
-  meterEnergy: number;
-  meterSamples: number;
   pending?: Promise<void>;
   finishing: boolean;
   completion?: Promise<boolean>;
@@ -125,8 +118,6 @@ const CLEANUP_SILENCE_SAMPLES = 3 * 16_000;
 const PAUSE_SAMPLES = 1.5 * 16_000;
 // One deadline for the worklet fence, detection backlog, in-flight recognition and final RPC.
 const FINISH_TIMEOUT_MS = 30_000;
-/** More unrecognized sound than this means that recognition cannot keep up. */
-const MAX_PENDING_SAMPLES = 128_000;
 const MICROPHONE_HANDOFF_MS = 500;
 
 type FailureStage =
@@ -210,6 +201,7 @@ export class DictationStore extends Store<{
   private recoveryRevision = 0;
   private recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly microphone: ReturnType<typeof createReusableMicrophone>;
+  private readonly hearing: Hearing;
   /** This window's identity for the single cross-window capture. */
   private readonly captureOwner = crypto.randomUUID().slice(0, 8);
   /** This window's latest claim; Infinity while one is in flight so older claims never pause it. */
@@ -223,17 +215,24 @@ export class DictationStore extends Store<{
   constructor(props: DictationStore["props"]) {
     super(props);
     this.microphone = createReusableMicrophone(props.microphone);
+    this.hearing = desktopHearing({
+      recognition: props.client,
+      microphone: this.microphone,
+      deviceId: () => this.deviceId,
+      prepare: (signal) => this.prepareRecognition(signal),
+      allowedVoices: () => this.allowedVoices,
+    });
     this.effect(() => {
       const { dictationVoiceIds } = this.props.preferences.values;
-      const phase = this.phase;
+      const voices = this.hearing.voices?.();
+      const started = this.phase === "preparing" || this.phase === "listening";
       untracked(() => {
         if (this.speakerPreload && !sameVoices(dictationVoiceIds, this.speakerPreload.voiceIds))
           this.cancelSpeakerPreload();
         const run = this.utterance;
-        if (!run || run.finishing || (phase !== "preparing" && phase !== "listening")) return;
         // Seal only the visible draft. Do not flush old-policy audio or let a late
         // hypothesis revise the insertion after the new round starts.
-        if (!sameVoices(dictationVoiceIds, run.voiceIds))
+        if (started && run && (run.capture ?? run).voices !== voices)
           void this.start(run.target, "speaker-filter");
       });
     });
@@ -514,16 +513,9 @@ export class DictationStore extends Store<{
     run?.capture?.stop();
     if (!retainMicrophone) this.microphone.release();
     if (run) {
-      this.endSpeakerRound(run);
+      this.hearing.forget?.();
       run.stretches = [];
     }
-  }
-  private endSpeakerRound(run: Utterance) {
-    if (!run.roundSent || !run.speakerRoundId) return;
-    run.roundSent = false;
-    // Do not use the aborted microphone signal: this discards in-flight native state,
-    // without killing the warm recognizer or awaiting it on the capture path.
-    void this.props.client.endRound({ speakerRoundId: run.speakerRoundId }).catch(() => undefined);
   }
   /** Pause the current field without changing the user's dictation preference. */
   pauseCapture(reason = "paused"): void {
@@ -812,7 +804,7 @@ export class DictationStore extends Store<{
       run.rawText = "";
       run.cleanedRaw = undefined;
       run.cleanedText = undefined;
-      run.start = new SpeechStart(run.settings);
+      run.start.clear();
       run.stretches = [];
       run.said = "";
       run.continues = undefined;
@@ -862,18 +854,44 @@ export class DictationStore extends Store<{
       signal.removeEventListener("abort", abort);
     }
   }
-  /** Everything that voice mode or a recording outside a text field needs before it can be recognized:
-   * the model and the allowed voices. The user asked for it, so neither dictation being off nor mute
-   * matters. */
+  /** Everything that dictation, voice mode or a recording needs before it can be recognized: the
+   * model and the allowed voices. */
   async prepareRecognition(signal: AbortSignal = this.signal) {
+    const attempt = this.utterance?.attempt ?? attemptId();
+    const since = (from: number) => Math.round(performance.now() - from);
     const voiceIds = await this.loadAllowedVoices();
-    await this.loadModel();
+    const settings = speechRecognitionSettings(this.props.preferences.values);
+    const preloaded = () =>
+      voiceIds && this.speakerPreload && sameVoices(voiceIds, this.speakerPreload.voiceIds)
+        ? this.speakerPreload.promise
+        : undefined;
+    // A speaker preload already has a prepared recognizer. Don't queue a model check
+    // behind it. Otherwise prepare (idempotent when warm) in case voice mode released it.
+    if (!preloaded()) {
+      signal.throwIfAborted();
+      this.trace("model-load-requested", { attempt, ...(this.modelLoad && { reason: "joined" }) });
+      const loading = performance.now();
+      await this.loadModel();
+      // Logged even when superseded: a finished load with no later step pinpoints the stall.
+      this.trace("model-load-finished", { attempt, elapsedMs: since(loading) });
+    }
     signal.throwIfAborted();
-    if (voiceIds) await this.prepareSpeaker(voiceIds, signal);
-    return {
-      settings: speechRecognitionSettings(this.props.preferences.values),
-      ...(voiceIds && { voiceIds, speakerRoundId: crypto.randomUUID() }),
-    };
+    if (voiceIds) {
+      const joined = preloaded();
+      this.trace("speaker-prepare-requested", { attempt, ...(joined && { reason: "joined" }) });
+      const preparing = performance.now();
+      const speakerRoundId = crypto.randomUUID();
+      const { reused } = await (joined ?? this.prepareSpeaker(voiceIds, signal));
+      signal.throwIfAborted();
+      this.trace("speaker-prepare-finished", {
+        attempt,
+        elapsedMs: since(preparing),
+        reused,
+        speakerRound: speakerRoundId.slice(0, 8),
+      });
+      return { settings, voiceIds, speakerRoundId };
+    }
+    return { settings };
   }
   private async start(target: DictationTarget, reason: StartReason, recovering = false) {
     if (this.target !== target || !this.enabled || this.muted || this.busy || this.signal.aborted)
@@ -888,15 +906,12 @@ export class DictationStore extends Store<{
       attempt: attemptId(),
       startedAt: performance.now(),
       settings,
-      voiceIds: this.props.preferences.values.dictationVoiceIds,
-      roundSent: false,
+      voices: this.hearing.voices?.(),
       target,
       controller: new AbortController(),
-      start: new SpeechStart(settings),
+      start: new SpeechStart(() => settings),
       stretches: [],
       said: "",
-      meterEnergy: 0,
-      meterSamples: 0,
       finishing: false,
       rawText: "",
       cleanupController: new AbortController(),
@@ -915,70 +930,18 @@ export class DictationStore extends Store<{
       field: target.id,
       reason,
       voiceSubmit: !!this.submitPhrase(target),
-      speakerFilter: run.voiceIds !== null,
+      speakerFilter: this.allowedVoices !== null,
       retry: this.recoveryAttempt || undefined,
     });
     const since = (from: number) => Math.round(performance.now() - from);
     try {
       await this.props.beforeCapture?.();
       if (this.utterance !== run) return;
-      try {
-        const voiceIds = await this.loadAllowedVoices();
-        if (this.utterance !== run) return;
-        if (!sameVoices(run.voiceIds, voiceIds)) {
-          void this.start(target, "speaker-filter");
-          return;
-        }
-      } catch (error) {
-        if (this.utterance === run) this.reportError(error);
-        return;
-      }
-      let speakerPreload = run.voiceIds ? this.speakerPreload : undefined;
-      // A speaker preload already has a prepared recognizer. Don't queue a model check
-      // behind it. Otherwise prepare (idempotent when warm) in case voice mode released it.
-      if (!speakerPreload) {
-        this.trace("model-load-requested", this.modelLoad ? { reason: "joined" } : {});
-        const loading = performance.now();
-        await this.loadModel();
-        // Logged even when superseded: a finished load with no later step pinpoints the stall.
-        this.trace("model-load-finished", { attempt: run.attempt, elapsedMs: since(loading) });
-        if (this.utterance !== run) return;
-        if (run.voiceIds) speakerPreload = this.speakerPreload;
-      }
-      if (run.voiceIds) {
-        this.trace("speaker-prepare-requested", speakerPreload ? { reason: "joined" } : {});
-        const preparing = performance.now();
-        try {
-          const { reused } = await (speakerPreload?.promise ??
-            this.prepareSpeaker(run.voiceIds, run.controller.signal));
-          if (this.utterance !== run) return;
-          this.trace("speaker-prepare-finished", {
-            elapsedMs: since(preparing),
-            reused,
-          });
-        } catch (error) {
-          if (this.utterance === run)
-            this.captureFailed(
-              error,
-              "speaker-preparation",
-              recoveryCode(error),
-              run.attempt,
-              since(preparing),
-            );
-          return;
-        }
-        run.speakerRoundId = crypto.randomUUID();
-      }
-      this.trace("mic-open-requested", {
-        ...(run.speakerRoundId && { speakerRound: run.speakerRoundId.slice(0, 8) }),
-      });
+      await this.hearing.prepare({ signal: run.controller.signal });
+      if (this.utterance !== run) return;
+      this.trace("mic-open-requested");
       const opening = performance.now();
-      const capture = await openSpeechCapture(
-        this.microphone,
-        // Focus cancellation drops capture-local results, not the shared warm worker.
-        speechDetector(this.props.client, run.settings.thresholds, run.voiceIds, {
-          signal: this.signal,
-        }),
+      const capture = await this.hearing.open(
         {
           audio: (samples, speech) => {
             if (this.utterance !== run) return;
@@ -986,6 +949,11 @@ export class DictationStore extends Store<{
             this.hear(run, samples, speech);
           },
           others: (samples) => run.totals.others(samples),
+          heard: () => undefined,
+          level: (level) => {
+            if (this.utterance === run && !run.finishing)
+              this.audioLevel = Math.max(level, this.audioLevel * 0.65);
+          },
           failed: (error) => {
             if (this.utterance === run) this.captureFailed(error, "detection");
           },
@@ -997,25 +965,10 @@ export class DictationStore extends Store<{
                 "microphone-ended",
               );
           },
-          delivered: (samples) => {
-            if (this.utterance !== run) return;
-            run.totals.delivered(samples);
-            if (run.finishing) return;
-            for (const sample of samples) {
-              const bounded = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
-              run.meterEnergy += bounded * bounded;
-            }
-            run.meterSamples += samples.length;
-            // PCM arrives every ~8ms; publish at ~20Hz rather than rendering each worklet block.
-            if (run.meterSamples < 800) return;
-            const level = Math.min(1, Math.sqrt(run.meterEnergy / run.meterSamples) * 8);
-            this.audioLevel = Math.max(level, this.audioLevel * 0.65);
-            run.meterEnergy = 0;
-            run.meterSamples = 0;
-          },
+          delivered: (samples) => run.totals.delivered(samples),
         },
+        run.settings.thresholds,
         run.controller.signal,
-        this.deviceId,
       );
       this.trace("mic-opened", { attempt: run.attempt, elapsedMs: since(opening) });
       if (this.utterance !== run) {
@@ -1028,7 +981,10 @@ export class DictationStore extends Store<{
       this.trace("listening", { elapsedMs: since(run.startedAt) });
       recordVoiceDiagnostic("dictation-ready", { attempt: this.recoveryAttempt });
     } catch (error) {
-      if (this.utterance === run) this.captureFailed(error, "startup");
+      if (this.utterance !== run) return;
+      const code = recoveryCode(error);
+      const stage = code.startsWith("speaker-preparation") ? "speaker-preparation" : "startup";
+      this.captureFailed(error, stage, code, run.attempt, since(run.startedAt));
     }
   }
   /** What the user says to send the message, if the field can be sent that way. */
@@ -1039,7 +995,7 @@ export class DictationStore extends Store<{
       : undefined;
   }
   /** One frame of the detector. */
-  private hear(run: Utterance, sound: Float32Array, speech: boolean) {
+  private hear(run: Utterance, sound: HeardSound, speech: boolean) {
     // A warm microphone alone is no proof of recovery, but this frame went through the engine.
     if (this.recoveryAttempt && performance.now() - run.listeningSince >= HEALTHY_LISTENING_MS) {
       recordVoiceDiagnostic("dictation-recovered", { attempt: this.recoveryAttempt });
@@ -1053,7 +1009,7 @@ export class DictationStore extends Store<{
     const stretch = run.stretches.at(-1);
     if (!stretch || stretch.finished) {
       const beginning = run.start.add(sound, speech);
-      if (beginning) this.beginStretch(run, beginning);
+      if (beginning) this.beginStretch(run, beginning.sound);
     } else {
       stretch.sound.push(sound);
       if (speech && stretch.quietSamples >= 12_800)
@@ -1064,7 +1020,7 @@ export class DictationStore extends Store<{
       stretch.quietSamples = speech ? 0 : stretch.quietSamples + sound.length;
       stretch.finished = stretch.quietSamples >= PAUSE_SAMPLES;
     }
-    if (unrecognized(run) > MAX_PENDING_SAMPLES)
+    if (unrecognized(run) > this.hearing.backlogSamples)
       this.captureFailed(
         new SpeechCaptureBacklogError(unrecognized(run) / 16_000),
         "transcription",
@@ -1072,7 +1028,7 @@ export class DictationStore extends Store<{
     // The last words come in one piece.
     else if (!run.finishing) this.pump(run);
   }
-  private beginStretch(run: Utterance, sound: readonly Float32Array[], finished = false) {
+  private beginStretch(run: Utterance, sound: readonly HeardSound[], finished = false) {
     run.stretches.push({
       id: crypto.randomUUID(),
       sound: [...sound],
@@ -1099,20 +1055,18 @@ export class DictationStore extends Store<{
       const stretch = run.stretches[0];
       if (!stretch) return;
       const final = stretch.finished;
-      if (!final && !readyToRecognize(samplesIn(stretch.sound), stretch.text)) return;
+      if (!final && !readyToRecognize(samplesIn(stretch.sound), !stretch.text)) return;
       const phrase = this.submitPhrase(run.target);
-      if (run.speakerRoundId) run.roundSent = true;
-      const heard = await this.props.client
-        .transcribe(
+      const heard = await this.hearing
+        .recognize(
           {
             utteranceId: stretch.id,
             ...(run.continues && { continues: run.continues }),
             resumable: true,
-            ...(run.speakerRoundId &&
-              run.voiceIds && { speakerRoundId: run.speakerRoundId, voiceIds: run.voiceIds }),
-            pcm: encodePcm(stretch.sound.splice(0)),
+            sound: stretch.sound.splice(0),
             final,
             settings: run.settings,
+            wordTimes: false,
             // The submit phrase is a command first.
             discardFilters: this.props.preferences.values.dictationDiscardFilters.filter(
               ({ text }) => commandText(text) !== phrase,
@@ -1309,13 +1263,13 @@ export class DictationStore extends Store<{
     if (open && !open.finished) open.finished = true;
     else {
       const beginning = run.start.rest();
-      if (beginning) this.beginStretch(run, beginning, true);
+      if (beginning) this.beginStretch(run, beginning.sound, true);
     }
     await run.pending;
     this.pump(run);
     await run.pending;
     if (this.utterance !== run) return;
-    this.endSpeakerRound(run);
+    this.hearing.forget?.();
     if (!run.target.recognitionOnly) {
       await run.cleanupPending;
       if (this.utterance === run) await this.clean(run);
