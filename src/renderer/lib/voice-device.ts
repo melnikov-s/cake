@@ -8,7 +8,7 @@ export function voiceDevice(browserHost: boolean): VoiceDevice {
   return name === "This iPad" ? "ipad" : name === "This iPhone" ? "iphone" : "browser";
 }
 
-export const voiceDeviceNames = {
+const voiceDeviceNames = {
   mac: "on your Mac",
   ipad: "on your iPad",
   iphone: "on your iPhone",

@@ -160,7 +160,13 @@ async function openCake(cake: ReturnType<typeof startCake>, name: DeviceName, ch
   if (browserHost)
     root.remoteVoiceStore!.applyState({
       speech: speechOutputSettings(),
-      settings: { enabled: true, tuning: {}, shortCommands: true, textProcessingMode: "raw" },
+      settings: {
+        enabled: true,
+        tuning: {},
+        interruptions: true,
+        shortCommands: true,
+        textProcessingMode: "raw",
+      },
     });
   else root.speechSettingsStore.applySettings(speechOutputSettings());
   applySnapshot(fixture.models.cakeChatCatalog, {
