@@ -33,8 +33,11 @@ export interface HearingEvents {
 export interface OpenHearing extends MicrophoneCapture {
   /** How much sound has arrived that `audio` did not get yet, in samples. */
   readonly unheard: number;
-  /** Closes the microphone. Returns the sound that arrived and that `audio` did not get. */
-  takeUnheard(): readonly HeardSound[];
+  /**
+   * Ends the listening. Returns the sound that arrived and that `audio` did not get. With `rest` a
+   * device may keep its microphone on and deaf until the next `open`, if its speaker needs that.
+   */
+  takeUnheard(rest?: boolean): readonly HeardSound[];
 }
 interface HearingRequest {
   readonly utteranceId: string;
@@ -58,6 +61,8 @@ export interface Hearing {
   ): Promise<OpenHearing>;
   recognize(request: HearingRequest, options?: ClientCommandOptions): Promise<TimedTranscript>;
   release(): Promise<void>;
+  /** Closes the microphone also if it rests. Without this, none ever does. */
+  closeMicrophone?(): void;
   /** More unrecognized sound than this means that recognition cannot keep up. */
   readonly backlogSamples: number;
 }

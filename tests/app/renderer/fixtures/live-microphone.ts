@@ -95,7 +95,9 @@ export function liveMicrophone() {
     transcribeWords: async (audio) => transcribe(audio),
   };
   /** The microphone of the browser. Its compression holds the last sound back, as the real one. */
-  let recording: { events: OpusRecorderEvents; block: Uint8Array[]; arrival: number } | undefined;
+  let recording:
+    | { events: OpusRecorderEvents; block: Uint8Array[]; arrival: number; paused: boolean }
+    | undefined;
   const flush = (from: NonNullable<typeof recording>) => {
     for (const packet of from.block.splice(0)) from.events.packet(packet, from.arrival);
   };
@@ -104,7 +106,7 @@ export function liveMicrophone() {
     async start(events, signal) {
       await device.opening;
       signal.throwIfAborted();
-      const own = { events, block: [], arrival: 0 };
+      const own = { events, block: [], arrival: 0, paused: false };
       recording = own;
       opened++;
       const stop = async () => {
@@ -113,7 +115,17 @@ export function liveMicrophone() {
         flush(own);
       };
       signal.addEventListener("abort", () => void stop());
-      return { stop };
+      return {
+        stop,
+        async pause() {
+          own.paused = true;
+          await Promise.resolve();
+          flush(own);
+        },
+        resume() {
+          own.paused = false;
+        },
+      };
     },
   };
   /** The Mac as the browser reaches it. It knows only what it was sent. */
@@ -191,7 +203,7 @@ export function liveMicrophone() {
         const word = next.shift();
         const level = word ? 0.1 + vocabulary.indexOf(word) / 1_000 : 0;
         listen?.(new Float32Array(STEP_MS * SAMPLES_PER_MS).fill(level));
-        if (recording) {
+        if (recording && !recording.paused) {
           recording.events.delivered?.(new Float32Array(STEP_MS * SAMPLES_PER_MS).fill(level));
           flush(recording);
           recording.arrival = performance.now();
@@ -221,7 +233,11 @@ export function liveMicrophone() {
         await vi.advanceTimersByTimeAsync(0);
       }),
     get listening() {
-      return listen !== undefined || recording !== undefined;
+      return listen !== undefined || (recording !== undefined && !recording.paused);
+    },
+    /** The browser records, heard or not. An iPad plays the sound of a page only then. */
+    get recording() {
+      return recording !== undefined;
     },
     get opened() {
       return opened;

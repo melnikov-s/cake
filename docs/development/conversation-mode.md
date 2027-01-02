@@ -142,8 +142,10 @@ finished (`src/domain/dictation/speech-end.ts`). Both kinds give one of three ve
 ## Sending or clearing unsent words
 
 **Send now** and **Clear what you said** show while there are words that the user has said and not sent:
-beside the voice controls in the chat, and in the bottom right corner of a widget that has joined. They
-work while Cake listens, in a pause, while it waits for the rest of a sentence, and while muted.
+beside the voice controls in the chat, at the bottom right of a widget that has joined, and in the card
+that Cake shows at the top while that widget is covered or scrolled away. The chat has them also while a
+widget holds the words, because its message box can cover the widget. On a touch screen they stay out of
+the widget's corner, which iPadOS uses to resize the window and to open a note. They work while Cake listens, in a pause, while it waits for the rest of a sentence, and while muted.
 
 - `sendNow` notes how much sound has arrived. Once the detector has judged all of it, `closeForSend` ends
   the stretch of speech, and the message goes out when its last words are recognized. What the user says
@@ -174,8 +176,8 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
   speech. A stroke begun in the uncertain time counts as drawn after the word, so that it stays.
 - When a widget joins, Cake loads the local voice with a word that nobody hears. Otherwise the first
   answer waits 6 to 8 seconds for it.
-- **Mute** in the widget's toolbar and the ear in the chat change the same state. Muting closes the
-  microphone; the answer goes on, and the user can keep drawing. What was said before the mute is
+- **Mute** in the widget's toolbar and the ear in the chat change the same state. Muting turns
+  only the microphone off; the answer goes on, new answers are spoken, and the user can keep drawing. What was said before the mute is
   still recognized for the widget and waits, also through silence after **Unmute**, until the user says
   something new. Both go out as one turn, with the marks made meanwhile. Words recognized only after
   the mute don't interrupt the answer. In the chat, the words go to the composer, also those that are
@@ -245,6 +247,14 @@ connection asks for the rest of the phrase by its number of chunks. The sound is
 microphone before the speaker and keeps the speaker open between answers, because Safari allows
 sound without another tap only in a page that records.
 
+**Mute.** For the same reason, **Mute** doesn't close the microphone in the web app. `PageMicrophone`
+pauses the recorder: the track is disabled, so the browser delivers silence, and nothing is compressed or
+sent to the Mac. iPadOS goes on showing its microphone sign. **Unmute** hears again with the same
+microphone, as a new stream. The microphone closes when voice mode ends, and when the connection has been
+gone for 15 seconds. If a call takes it while muted, **Unmute** opens another. Before this, a mute closed the
+microphone, and the iPad stopped the voice until **Unmute**: a reply in the log that was muted for 1,098 ms
+has `heldMs: 1080`. On the Mac, a mute closes the microphone, which has no effect on the speaker there.
+
 **One device at a time.** Turning voice mode on takes it from every other device of this Cake
 (`voiceMode.hold`), whatever chat it was in. The other one stops listening and speaking, keeps
 unsent words in its composer and says where voice mode started. A device that comes back later does
@@ -258,7 +268,7 @@ voices can be changed only on the Mac, and the web app says so if one is missing
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | The connection drops for 15 seconds during startup  | Cancels startup and closes the microphone. Start voice mode again after reconnecting                |
 | The connection drops briefly while listening        | Keeps the microphone open and sends the turn after reconnecting and the usual pause                 |
-| The connection drops for 15 seconds while listening | Mutes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
+| The connection drops for 15 seconds while listening | Closes the microphone, says so and keeps the words. After **Unmute** they go out with the next words |
 | Cake hears nothing from the iPad for 90 seconds     | Voice mode is over and does not resume. The words stay in the message box                           |
 | A call, Siri or another app takes the microphone    | Opens it again with the retries above. If that fails, voice mode ends and the words stay            |
 | The page is in the background or the iPad is locked | iOS gives it no microphone. Cake opens it again if the page is visible within 90 seconds            |

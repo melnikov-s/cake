@@ -627,6 +627,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           return;
         }
         void this.setMuted(true);
+        this.props.hearing.closeMicrophone?.();
         this.props.onMicrophoneOff?.(
           "Cake can't reach your Mac, so the microphone is off. What you said is kept.",
         );
@@ -1155,6 +1156,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.capture?.stop();
     this.capture = undefined;
     if (!keepSpeech) {
+      this.props.hearing.closeMicrophone?.();
       this.recognizing.abort();
       this.recognizing = new AbortController();
       const runs = this.openRuns.slice();
@@ -1423,7 +1425,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.trace((context) => ({ ...context, step: muted ? "muted" : "unmuted" }));
     if (muted) {
       this.waiting ??= "muted";
-      this.endSpeech();
+      // Only the microphone is off. On an iPad the voice needs it to rest instead of closing.
+      this.endSpeech(true);
     }
     this.stopInput(true);
     this.captureAttempts = 0;
@@ -1442,8 +1445,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
    * Closes what the user is saying, with the sound that arrived until now. Nothing sends it.
    * Returns what still needs its words.
    */
-  private endSpeech(): readonly Utterance[] {
-    const unheard = this.capture?.takeUnheard() ?? [];
+  private endSpeech(rest = false): readonly Utterance[] {
+    const unheard = this.capture?.takeUnheard(rest) ?? [];
     // Without a connection nobody has judged the sound yet, and it may be speech.
     const missed = unheard.reduce((sum, { length }) => sum + length, 0) >= MISSED_SAMPLES;
     const speech = missed || (this.utterance ? !this.utterance.quiet : this.onset > 0);

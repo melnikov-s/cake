@@ -105,7 +105,7 @@ function fakeRecorder() {
       signal.addEventListener("abort", () => void stop());
       starts.push({ events, stop });
       await recorder.opening;
-      return { stop };
+      return { stop, pause: vi.fn(), resume: vi.fn() };
     }),
     speak: (packets: number) =>
       act(async () => {

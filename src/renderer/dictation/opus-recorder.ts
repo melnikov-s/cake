@@ -18,6 +18,12 @@ export interface OpusRecorderEvents {
 export interface ActiveOpusRecorder {
   /** Closes the microphone after delivering everything it heard. */
   stop(): Promise<void>;
+  /**
+   * Hears nothing until `resume`, after delivering everything it heard before. The microphone stays
+   * open: iOS lets a page play sound only while it records.
+   */
+  pause(): Promise<void>;
+  resume(): void;
 }
 export interface OpusRecorder {
   /** Why this browser cannot record. */
@@ -142,6 +148,7 @@ export const opusRecorder: OpusRecorder = {
       /** Blocks on their way through the compression, which answers late and in its own steps. */
       const blocks: { readonly end: number; readonly arrival: number }[] = [];
       let packedSamples = 0;
+      let paused = false;
       const firstSound = Promise.withResolvers<void>();
       const block = new Float32Array(LEVEL_SAMPLES);
       const encoder = new AudioEncoder({
@@ -174,6 +181,7 @@ export const opusRecorder: OpusRecorder = {
       };
       const hear = (samples: Float32Array) => {
         heardAt = performance.now();
+        if (paused) return;
         events.delivered?.(samples);
         firstSound.resolve();
         for (let read = 0; read < samples.length;) {
@@ -192,28 +200,53 @@ export const opusRecorder: OpusRecorder = {
       const processor = new AudioWorkletNode(context, "cake-dictation-pcm");
       const silent = context.createGain();
       silent.gain.value = 0;
-      let drained: (() => void) | undefined;
+      const drained = new Set<() => void>();
       processor.port.onmessage = ({ data }: MessageEvent<unknown>) => {
         if (data instanceof Float32Array) hear(data);
-        else if (data === "flushed") drained?.();
+        else if (data === "flushed") for (const resolve of drained) resolve();
+      };
+      /** Everything that the microphone heard until now has reached `hear`. */
+      const drain = () =>
+        new Promise<void>((resolve) => {
+          drained.add(resolve);
+          // A context that iOS interrupted may never answer.
+          setTimeout(resolve, 500);
+          processor.port.postMessage("flush");
+        });
+      const deliver = async () => {
+        if (collected) encode(block.slice(0, collected));
+        collected = 0;
+        if (encoder.state === "configured")
+          await within(ENCODER_FLUSH_MS, encoder.flush()).catch(() => undefined);
       };
 
       const stop = () =>
         (stopping ??= (async () => {
           track.stop();
           source.disconnect();
-          // A context that iOS interrupted may never answer.
-          await new Promise<void>((resolve) => {
-            drained = resolve;
-            setTimeout(resolve, 500);
-            processor.port.postMessage("flush");
-          });
+          await drain();
           processor.port.onmessage = null;
-          if (collected) encode(block.slice(0, collected));
-          if (encoder.state === "configured")
-            await within(ENCODER_FLUSH_MS, encoder.flush()).catch(() => undefined);
+          await deliver();
           release();
         })());
+      const pause = async () => {
+        track.enabled = false;
+        await drain();
+        if (stopping || paused) return;
+        paused = true;
+        await deliver();
+      };
+      const resume = () => {
+        if (stopping) return;
+        // What follows is a recording of its own, so it starts on a whole packet.
+        if (encoder.state === "configured") encoder.configure(config);
+        blocks.splice(0);
+        packedSamples = encodedSamples;
+        heardAt = performance.now();
+        paused = false;
+        track.enabled = true;
+        if (track.muted) waitForSound();
+      };
       const interrupt = (message: string) => {
         if (stopping) return;
         void stop().then(() => {
@@ -222,18 +255,20 @@ export const opusRecorder: OpusRecorder = {
       };
 
       let muted: ReturnType<typeof setTimeout> | undefined;
+      const waitForSound = () => {
+        clearTimeout(muted);
+        // A call that ends before the user wants to be heard again has taken nothing from them.
+        muted = setTimeout(() => !paused && interrupt(interruption.muted), MUTED_MS);
+      };
       const listeners = new AbortController();
       const listen = { signal: listeners.signal };
       track.addEventListener("ended", () => interrupt(interruption.ended), listen);
-      track.addEventListener(
-        "mute",
-        () => (muted = setTimeout(() => interrupt(interruption.muted), MUTED_MS)),
-        listen,
-      );
+      track.addEventListener("mute", waitForSound, listen);
       track.addEventListener("unmute", () => clearTimeout(muted), listen);
       // Timers sleep with a locked phone, so this also notices the gap right after waking up.
       const watch = setInterval(() => {
-        if (performance.now() - heardAt > SILENT_MICROPHONE_MS) interrupt(interruption.silent);
+        if (!paused && performance.now() - heardAt > SILENT_MICROPHONE_MS)
+          interrupt(interruption.silent);
       }, 500);
       signal.addEventListener("abort", () => void stop(), listen);
       cleanup.push(
@@ -248,7 +283,7 @@ export const opusRecorder: OpusRecorder = {
       await within(AUDIO_STEP_MS, Promise.race([context.resume(), firstSound.promise]));
       signal.throwIfAborted();
       heardAt = performance.now();
-      return { stop };
+      return { stop, pause, resume };
     } catch (error) {
       release();
       if (signal.aborted) throw signal.reason;

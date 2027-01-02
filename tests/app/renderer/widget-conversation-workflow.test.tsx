@@ -1098,10 +1098,71 @@ describe.each(devices)("mute on the board in the $name", (host) => {
     expect(test.sent()[1]).toBe("no[^1] I mean this one here");
   });
 
+  it("lets answers play without a gap while the microphone hears nothing", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("what is this");
+    await test.user.wait(PAUSE_MS + 500);
+    await test.answer("That is the public API.", 1);
+    test.stopPlayback.mockClear();
+    test.play.mockClear();
+    await click(test, "Mute");
+    await test.user.wait(500);
+    expect(test.user.listening).toBe(false);
+    // An iPad stops the sound of a page that no longer records. A Mac doesn't.
+    expect(test.user.recording).toBe(host.browserHost);
+    const uploads = test.user.voiceMode.listen.mock.calls.length;
+    await test.user.say("private words");
+    expect(test.user.voiceMode.listen).toHaveBeenCalledTimes(uploads);
+
+    expect(test.status()).toBe("Muted, answering");
+    await test.finishSpeaking();
+    await test.publish(true, {
+      id: "more",
+      renderKey: "more",
+      kind: "text",
+      role: "assistant",
+      text: "It has two methods.",
+      status: "complete",
+    });
+    await test.user.wait(100);
+    expect(test.spoken().at(-1)).toBe("It has two methods.");
+    expect(test.play).toHaveBeenCalled();
+    expect(test.stopPlayback).not.toHaveBeenCalled();
+    expect(test.status()).toBe("Muted, answering");
+    await test.finishSpeaking();
+    await test.done(1);
+    await test.user.wait(1_000);
+
+    await click(test, "Unmute");
+    expect(test.user.opened).toBe(host.browserHost ? 1 : 2);
+    await test.user.say("thank you");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["what is this", "thank you"]);
+  });
+
+  it("keeps the last words of a mute that follows an unmute at once", async () => {
+    using test = await setup(host);
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    for (const name of ["Mute", "Unmute", "Mute", "Unmute", "Mute"]) await click(test, name);
+    expect(test.user.listening).toBe(false);
+    expect(test.user.recording).toBe(host.browserHost);
+    await click(test, "Unmute");
+    await test.user.say("over there");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move this over there"]);
+    await click(test, "Mute");
+    await click(test, "End voice mode");
+    expect(test.user.recording).toBe(false);
+  });
+
   it("does not say that it listens before the microphone is open", async () => {
     using test = await setup(host);
     await test.press("Voice mode");
     await click(test, "Mute");
+    // While muted the browser keeps the microphone, unless a call takes it.
+    if (host.browserHost) await test.user.interrupt();
     const opening = Promise.withResolvers<void>();
     test.user.device.opening = opening.promise;
     await click(test, "Unmute");
@@ -1668,7 +1729,7 @@ describe("voice mode of the browser app", () => {
     await test.connect(false);
     await test.user.say("draw a queue");
     await test.user.wait(16_000);
-    expect(test.user.listening).toBe(false);
+    expect(test.user.recording).toBe(false);
     expect(test.status()).toBe("Muted");
     expect(document.body.textContent).toContain("Cake can't reach your Mac");
     await test.user.wait(5 * 60_000);
