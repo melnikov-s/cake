@@ -485,7 +485,7 @@ it("sends once for one click, however often the recording is stopped", async () 
   await test.press("Take minutes");
   await test.audio.wait(1_000);
   const heard = Promise.withResolvers<void>();
-  test.audio.transcribeWords.mockImplementation(async (input) => {
+  test.audio.transcribe.mockImplementation(async (input) => {
     await heard.promise;
     return test.audio.recognize(input);
   });
@@ -514,7 +514,7 @@ it("gives a click on Send more time while Cake writes down the last words", asyn
   await test.press("Take minutes");
   await test.audio.wait(1_000);
   const heard = Promise.withResolvers<void>();
-  test.audio.transcribeWords.mockImplementation(async (input) => {
+  test.audio.transcribe.mockImplementation(async (input) => {
     await heard.promise;
     return test.audio.recognize(input);
   });
@@ -779,7 +779,7 @@ it("keeps the sound of a closed widget until its words are written down", async 
   const view = await test.show();
   test.notifications();
   await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
-  test.audio.transcribeWords.mockRejectedValue(new Error("The engine crashed"));
+  test.audio.transcribe.mockRejectedValue(new Error("The engine crashed"));
   await test.press("Take minutes");
   await test.audio.wait(1_000);
   view.unmount();
@@ -792,7 +792,7 @@ it("keeps the sound of a closed widget until its words are written down", async 
   const kept = within(screen.getByRole("group", { name: "Recording in Minutes" }));
   await userEvent.click(kept.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(kept.getByText("Not written down")).toBeTruthy());
-  test.audio.transcribeWords.mockImplementation(test.audio.recognize);
+  test.audio.transcribe.mockImplementation(test.audio.recognize);
   await userEvent.click(
     within(screen.getByRole("group", { name: "Recording in Minutes" })).getByRole("button", {
       name: "Try again",

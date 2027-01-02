@@ -43,7 +43,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
   const heard = new Map<string, { take: number; samples: number }>();
   vi.spyOn(performance, "now").mockImplementation(() => now);
   const recognize: NonNullable<
-    NonNullable<CaptureSpeechFixture["dictation"]>["transcribeWords"]
+    NonNullable<CaptureSpeechFixture["dictation"]>["transcribe"]
   > = async ({ utteranceId, pcm }) => {
     const samples = samplesOf(pcm);
     const known = heard.get(utteranceId) ?? {
@@ -55,7 +55,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
     const words = (takes[take] ?? []).filter(({ endMs }) => endMs <= total / SAMPLES_PER_MS);
     return { text: words.map(({ text }) => text).join(" "), words };
   };
-  const transcribeWords = vi.fn(recognize);
+  const transcribe = vi.fn(recognize);
   const speech = {
     dictation: {
       listVoices: async () => ({ voices: [], selection: null }),
@@ -63,7 +63,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
       claim: async () => ({ claim: 1 }),
       endRound: async () => {},
       trace: async () => {},
-      transcribeWords,
+      transcribe,
     },
     microphone: {
       open: async (
@@ -164,7 +164,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
     recordedDictation,
     browser,
     recognize,
-    transcribeWords,
+    transcribe,
     wait,
     get listening() {
       return onAudio !== undefined || recording !== undefined;

@@ -192,7 +192,7 @@ describe("Talking while drawing on a screenshot", () => {
     expect(store.recording.elapsedMs).toBe(3_000);
     expect(store.recording.words).toEqual(words);
     expect(lines()).toEqual(["0:00Make this 1 wider and that 2 one red."]);
-    const batches = talk.transcribeWords.mock.calls.map(([audio]) => audio);
+    const batches = talk.transcribe.mock.calls.map(([audio]) => audio);
     expect(new Set(batches.map((audio) => audio.utteranceId)).size).toBe(1);
     expect(batches.filter((audio) => audio.final)).toHaveLength(1);
     expect(batches.reduce((bytes, audio) => bytes + atob(audio.pcm).length, 0)).toBe(
@@ -338,8 +338,8 @@ describe("Talking while drawing on a screenshot", () => {
 
   it("keeps what was said when recognition fails, and does not send it unseen", async () => {
     const talk = spokenCapture([spoken("This must go.", 500)]);
-    talk.transcribeWords.mockRejectedValue(
-      new ClientError("unexpected", "dictation.transcribeWords", "The speech engine failed.", "x"),
+    talk.transcribe.mockRejectedValue(
+      new ClientError("unexpected", "dictation.transcribe", "The speech engine failed.", "x"),
     );
     using fixture = capture(talk);
     await open(fixture);
@@ -357,7 +357,7 @@ describe("Talking while drawing on a screenshot", () => {
       ).textContent,
     ).toContain("Some words are missing");
     expect(draft(fixture).attachments).toEqual([]);
-    talk.transcribeWords.mockImplementation(talk.recognize);
+    talk.transcribe.mockImplementation(talk.recognize);
     await fixture.user.click(button("Try again"));
     await waitFor(() => expect(lines()).toEqual(["0:00This 1 must go."]));
     await fixture.user.click(button("Attach"));
@@ -370,7 +370,7 @@ describe("Talking while drawing on a screenshot", () => {
       [...spoken("Peter is here.", 500), ...spoken("Move this.", 3_000)],
     ]);
     const { dictation } = talk.speech;
-    dictation.transcribeWords.mockImplementation(async (audio) => {
+    dictation.transcribe.mockImplementation(async (audio) => {
       const heard = await talk.recognize(audio);
       if (!audio.voiceIds) return heard;
       const words = heard.words!.filter(({ startMs }) => startMs >= 3_000);
@@ -395,7 +395,7 @@ describe("Talking while drawing on a screenshot", () => {
 
   it("still sends the marks and the words when the engine gives no word times", async () => {
     const talk = spokenCapture([[]]);
-    talk.transcribeWords.mockResolvedValue({ text: "Move this down." });
+    talk.transcribe.mockResolvedValue({ text: "Move this down." });
     using fixture = capture(talk);
     await open(fixture);
     await record(fixture);

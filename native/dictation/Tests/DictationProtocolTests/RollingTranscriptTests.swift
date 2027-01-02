@@ -27,6 +27,48 @@ func doubtfulWordsTests() throws {
   try check(transcript.doubtful == nil, "A sentence is not doubted")
 }
 
+/// Dictation is cut at pauses. What was said before one can still change afterwards.
+func continuedTranscriptTests() throws {
+  var first = RollingTranscript()
+  try first.append(audio(2))
+  first.update([word("Is", 0, 0.4), word("this", 0.4, 0.8), word("correct?", 0.8, 1.5)], endpoint: true)
+  try check(first.earlier == nil, "Nothing comes before the first utterance")
+
+  var second = first
+  try check(second.beginUtterance() == 32_000, "The next utterance begins where the audio ends")
+  try check(second.text.isEmpty && second.earlier == "Is this correct?", "It has no words yet")
+  second.speechFollows(quiet: 4_800)
+  try second.append(audio(2))
+  // The recognizer stretches a word over the pause before it, and can end one a bit too late.
+  second.update([
+    word("Is", 0, 0.4), word("this", 0.4, 0.8), word("correct", 0.8, 2.1),
+    word("for", 1.4, 2.4), word("streaming?", 2.5, 3.2),
+  ])
+  try check(second.earlier == "Is this correct", "Later words can still change the earlier ones")
+  try check(second.text == "for streaming?", "Only its own words count as the new utterance")
+
+  var noise = first
+  _ = noise.beginUtterance()
+  noise.speechFollows(quiet: 0)
+  try noise.append([Float](repeating: 0.1, count: 8_000))
+  noise.update([
+    word("Is", 0, 0.4), word("this", 0.4, 0.8), word("correct?", 0.8, 1.5),
+    RecognizedWord(text: "Yeah.", startSample: 33_000, endSample: 38_000, confidence: 0.2),
+  ])
+  try check(noise.doubtful?.confidence == 0.2, "Words before a pause don't vouch for a noise after it")
+  try check(noise.doubtful?.audio.count == 8_000, "Only the sound of the noise is examined")
+  try check(first.text == "Is this correct?", "Leaving out the noise leaves the earlier words alone")
+
+  // A long utterance gives up its oldest audio, and has nothing but one late word to doubt.
+  var long = RollingTranscript()
+  for _ in 0..<2 {
+    try long.append([Float](repeating: 0.1, count: long.remainingSamples))
+    long.update([], atCapacity: true)
+  }
+  long.update([RecognizedWord(text: "Yeah.", startSample: long.startSample, endSample: long.startSample + 800)])
+  try check(long.doubtful?.audio.count == long.audio.count, "All that is left of its sound is examined")
+}
+
 func rollingTranscriptTests() throws {
   // A new hypothesis replaces the passage, including old false punctuation and capitalization.
   var passage = RollingTranscript()

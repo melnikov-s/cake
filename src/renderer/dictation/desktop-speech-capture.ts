@@ -100,7 +100,7 @@ export const desktopSpeechCapture = (
             const utteranceId = id;
             const pcm = cut(chunks, sent, Math.min(MAXIMUM_BATCH_SAMPLES, samples - sent));
             const final = closed && sent + pcm.length === samples;
-            const transcript = await speech.client.transcribeWords(
+            const transcript = await speech.client.transcribe(
               {
                 ...recognition,
                 utteranceId,

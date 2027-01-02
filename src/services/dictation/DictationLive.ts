@@ -298,10 +298,9 @@ export const makeDictationLive = (
         return publicVoices({ voices, selection });
       }, Effect.uninterruptible);
 
-      const recognize = Effect.fn("Dictation.recognize")(function* (
+      const transcribe = Effect.fn("Dictation.transcribe")(function* (
         audio: DictationAudio,
-        document: AbortSignal | undefined,
-        wordTimes: boolean,
+        document?: AbortSignal,
       ) {
         return yield* guarded(
           Effect.gen(function* () {
@@ -336,14 +335,15 @@ export const makeDictationLive = (
               const cancel = () => active.close();
               signal.addEventListener("abort", cancel, { once: true });
               return active
-                .transcribe(audio, installed && vocabulary ? vocabulary.entries : [], wordTimes)
+                .transcribe(audio, installed && vocabulary ? vocabulary.entries : [], true)
                 .finally(() => signal.removeEventListener("abort", cancel));
             });
             if (activeRound && round === activeRound && activeRound.passedSpeech !== true) {
               activeRound.passedSpeech = result.speakerPassedSpeech;
               if (result.speakerPassedSpeech) yield* reportSpeakerResult(activeRound.id, true);
             }
-            return result;
+            const { speakerPassedSpeech: _, ...heard } = result;
+            return heard;
           }),
         );
       });
@@ -645,14 +645,7 @@ export const makeDictationLive = (
             }),
           );
         }),
-        transcribe: (audio, document) =>
-          Effect.map(recognize(audio, document, false), ({ text }) => text),
-        transcribeWords: (audio, document) =>
-          Effect.map(recognize(audio, document, true), ({ text, words, evidence }) => ({
-            text,
-            ...(words && { words }),
-            ...(evidence && { evidence }),
-          })),
+        transcribe,
       });
     }),
   );

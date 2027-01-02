@@ -46,7 +46,6 @@ export const longOperations: ReadonlySet<string> = new Set([
   "widgetPackages.install",
   // A length that the caller chose.
   "dictation.transcribe",
-  "dictation.transcribeWords",
   "foundation.delay",
   "speechOutput.synthesize",
   "AgentControl.invoke",

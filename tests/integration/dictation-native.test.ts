@@ -783,6 +783,42 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       expect(final.match(/kitchen/gi)).toHaveLength(1);
     }, 90_000);
 
+    test("an utterance after a pause goes on from an earlier one, past a noise", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const say = async (utteranceId: string, pcm: Buffer, continues?: string) => {
+        const request = { utteranceId, resumable: true, ...(continues && { continues }) };
+        for (let offset = 0; offset < pcm.length; offset += 51_200)
+          await f.worker.transcribe({
+            ...request,
+            pcm: pcm.subarray(offset, offset + 51_200).toString("base64"),
+            final: false,
+          });
+        return f.worker.transcribe({ ...request, pcm: "", final: true });
+      };
+      // As Cake cuts it: the pause belongs to the utterance before it, except for its last moment.
+      const quiet = (samples: number) => generatedPcm(samples, () => 0);
+      const first = Buffer.concat([
+        await syntheticSpeech(f.root, "first", "Please move the table to"),
+        quiet(24_000),
+      ]);
+      const second = Buffer.concat([
+        quiet(4_096),
+        await syntheticSpeech(f.root, "second", "the kitchen after lunch"),
+      ]);
+      const before = await say("first", first);
+      expect(before.text).toMatch(/move the table to/i);
+      expect(before.earlier).toBeUndefined();
+      const noise = await say("noise", quiet(16_000), "first");
+      expect(noise).toMatchObject({ text: "", earlier: before.text });
+      const after = await say("second", second, "first");
+      // One sentence again: without the full stop that the pause had made.
+      expect(after.earlier).toMatch(/move the table to$/i);
+      expect(after.text).toMatch(/^the kitchen after lunch/i);
+      const unknown = await say("third", second, "gone");
+      expect(unknown.earlier).toBeUndefined();
+      expect(unknown.text).toMatch(/kitchen after lunch/i);
+    });
     test("a pause shows the last words at once and leaves the utterance open", async () => {
       await using f = await fixture();
       await f.worker.ready;

@@ -43,7 +43,7 @@ import {
 } from "../../../src/contracts/dictation/vocabulary";
 import { withoutDiscarded } from "../../../src/contracts/dictation/discard-filters";
 import { installedDictationState } from "../../helpers/dictation";
-import { detectFixtureSpeech } from "../../helpers/speech-detection";
+import { detectFixtureSpeech, recognizing, type SaysWords } from "../../helpers/speech-detection";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { dictatedForms, sentBy } from "./fixtures/dictated-forms";
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
@@ -175,7 +175,11 @@ function renderDictation(
     flushReady?: Promise<void>;
     snapshot?: StoreSnapshot;
     state?: DictationState;
-    client?: TestClientOverrides;
+    client?: Omit<TestClientOverrides, "dictation"> & {
+      readonly dictation?: Omit<Partial<Client["dictation"]>, "transcribe"> & {
+        readonly transcribe?: SaysWords;
+      };
+    };
   } = {},
 ) {
   const audio = browserAudio(options);
@@ -207,7 +211,7 @@ function renderDictation(
   const setMuted = vi.fn<Client["dictation"]["setMuted"]>(async ({ muted }) => shared({ muted }));
   const release = vi.fn<Client["dictation"]["release"]>(async () => undefined);
   const trace = vi.fn<Client["dictation"]["trace"]>(async () => undefined);
-  const transcribe = vi.fn<Client["dictation"]["transcribe"]>((input) => {
+  const transcribe = vi.fn<SaysWords>((input) => {
     const reply = deferred<string>();
     requests.push({ audio: input, reply });
     return reply.promise;
@@ -252,7 +256,7 @@ function renderDictation(
         // The Mac drops these where every kind of speech gets its words.
         transcribe: async (input, commandOptions) => {
           const recognize = options.client?.dictation?.transcribe ?? transcribe;
-          return withoutDiscarded({ text: await recognize(input, commandOptions) }, input).text;
+          return withoutDiscarded(await recognizing(recognize)(input, commandOptions), input);
         },
       },
       workspaces: { postProcessDictation: async (text) => text, ...options.client?.workspaces },
@@ -384,6 +388,15 @@ function renderDictation(
     requestFocus() {
       act(() => session.conversationSessionStore.composerStore.draftStore.requestFocus());
     },
+    /** The recognizer has heard nothing yet, and then these last words. */
+    async recognizeLast(text: string) {
+      while (!requests.at(-1)!.audio.final) {
+        const { length } = requests;
+        await act(async () => requests.at(-1)!.reply.resolve(""));
+        await waitFor(() => expect(requests).toHaveLength(length + 1));
+      }
+      await act(async () => requests.at(-1)!.reply.resolve(text));
+    },
     async recognize(index: number, text: string) {
       await act(async () => {
         requests[index]!.reply.resolve(text);
@@ -450,7 +463,7 @@ describe("Dictation writing-field workflow", () => {
     "filters finalized whole utterances in %s, preserving typed text, lowercase and successive sentences",
     async (processing) => {
       let text = "";
-      const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async () => text);
+      const transcribe = vi.fn<SaysWords>(async () => text);
       using f = renderDictation({ client: { dictation: { transcribe } } });
       await f.user.selectOptions(
         screen.getByRole("combobox", { name: "Text processing" }),
@@ -558,7 +571,7 @@ describe("Dictation writing-field workflow", () => {
 
   it("does not let a stale finalized filter callback erase a subsequent manual edit", async () => {
     const finalReply = deferred<string>();
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async ({ final }) =>
+    const transcribe = vi.fn<SaysWords>(async ({ final }) =>
       final ? finalReply.promise : "Yeah.",
     );
     using f = renderDictation({ client: { dictation: { transcribe } } });
@@ -694,7 +707,7 @@ describe("Dictation writing-field workflow", () => {
     "sends only the isolated finalized command $command in $processing, retaining prior speech after blur",
     async ({ command, processing }) => {
       let text = "";
-      const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async () => text);
+      const transcribe = vi.fn<SaysWords>(async () => text);
       using f = renderDictation({ client: { dictation: { transcribe } } });
       await f.user.selectOptions(
         screen.getByRole("combobox", { name: "Text processing" }),
@@ -754,7 +767,7 @@ describe("Dictation writing-field workflow", () => {
     let nextSpeech = "";
     let transcript = "";
     let id = "";
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) => {
+    const transcribe = vi.fn<SaysWords>(async (input) => {
       if (input.utteranceId !== id) {
         id = input.utteranceId;
         transcript = "";
@@ -842,7 +855,7 @@ describe("Dictation writing-field workflow", () => {
     "uses consecutive classified quiet, with resumed speech=%s, and records content-free decisions",
     async (resumed) => {
       let text = "";
-      const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async () => text);
+      const transcribe = vi.fn<SaysWords>(async () => text);
       using f = renderDictation({ client: { dictation: { transcribe } } });
       await voiceSend(f);
       await f.user.type(message(), "Private existing draft.");
@@ -982,7 +995,7 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(49_152));
     expect(message().value).toBe("send it");
     expect(f.prompt).not.toHaveBeenCalled();
-    text = "send it again";
+    text = "again";
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.audio.push(new Float32Array(49_152));
     expect(f.prompt).not.toHaveBeenCalled();
@@ -995,9 +1008,7 @@ describe("Dictation writing-field workflow", () => {
   )("cancels an isolated command during $stage after $action", async ({ action, stage }) => {
     let text = "";
     const final = deferred<string>();
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) =>
-      input.final ? final.promise : text,
-    );
+    const transcribe = vi.fn<SaysWords>(async (input) => (input.final ? final.promise : text));
     using f = renderDictation({ client: { dictation: { transcribe } } });
     await voiceSend(f);
     text = "send it";
@@ -1177,12 +1188,9 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.recognize(f.requests.length - 1, "and send it");
     // Save waits for words that were spoken but not recognized yet.
-    const finished = f.requests.length;
     await f.user.click(within(popup).getByRole("button", { name: "Save" }));
     expect(updateQueuedMessage).not.toHaveBeenCalled();
-    await waitFor(() => expect(f.requests).toHaveLength(finished + 1));
-    expect(f.requests.at(-1)!.audio.final).toBe(true);
-    await f.recognize(finished, "and send it to Anna.");
+    await f.recognizeLast("and send it to Anna.");
     const saved = "Check the build on Linux and send it to Anna.";
     await waitFor(() =>
       expect(updateQueuedMessage).toHaveBeenCalledExactlyOnceWith(
@@ -1316,9 +1324,8 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.recognize(0, "Blue");
     await f.user.keyboard("{Enter}");
-    await waitFor(() => expect(f.requests).toHaveLength(2));
     expect(respondToUi).not.toHaveBeenCalled();
-    await f.recognize(1, "Blue green.");
+    await f.recognizeLast("Blue green.");
     await waitFor(() =>
       expect(respondToUi).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ value: "Blue green" }),
@@ -1359,10 +1366,9 @@ describe("Dictation writing-field workflow", () => {
       await f.audio.push(new Float32Array(16_384).fill(0.1));
       await f.recognize(f.requests.length - 1, "Spoken words");
       expect(field.value).toContain("Spoken words");
-      const recognized = f.requests.length;
       await f.user.click(screen.getAllByRole("button", { name: form.submit }).at(-1)!);
       // The queued message also waits for what was said last.
-      if (f.requests.length > recognized) await f.recognize(recognized, "Spoken words");
+      if (f.root.dictationStore.phase === "finishing") await f.recognizeLast("Spoken words");
       await waitFor(() => expect(form.sent).toHaveBeenCalledOnce());
       expect(sentBy(form)).toContain("Spoken words");
     },
@@ -1456,7 +1462,7 @@ describe("Dictation writing-field workflow", () => {
           await f.user.click(mode());
           await f.user.click(composer());
           await waitFor(listening);
-          await f.audio.push(new Float32Array(12_800));
+          await f.audio.push(new Float32Array(12_800).fill(0.1));
           expect(f.requests).toHaveLength(1);
 
           fireEvent.change(composer(), { target: { value: "/" } });
@@ -1488,7 +1494,7 @@ describe("Dictation writing-field workflow", () => {
           await waitFor(listening);
           if (delivery === "after dismissal") await f.recognize(0, "Discard the old generation");
           expect(composer().value).toBe("/");
-          await f.audio.push(new Float32Array(12_800));
+          await f.audio.push(new Float32Array(12_800).fill(0.1));
           await f.recognize(1, "Fresh words");
           expect(composer().value).toBe("/ Fresh words");
           await f.user.type(composer(), " typed too");
@@ -1519,9 +1525,8 @@ describe("Dictation writing-field workflow", () => {
           await f.audio.push(new Float32Array(4096).fill(0.1));
           await f.user.keyboard("{Enter}");
           await waitFor(() => expect(f.requests).toHaveLength(1));
-          expect(f.requests[0]!.audio.final).toBe(true);
           if (stage === "cleanup") {
-            await f.recognize(0, "Raw words");
+            await f.recognizeLast("Raw words");
             expect(postProcessPrompt).toHaveBeenCalledOnce();
             expect(composer().value).toBe("");
             // The accepted send parked focus. Intentionally start the next draft.
@@ -1705,8 +1710,6 @@ describe("Dictation writing-field workflow", () => {
         );
       await f.user.type(message(), "Send this request");
       await f.user.keyboard("{Enter}");
-      await waitFor(() => expect(f.requests).toHaveLength(1));
-      await f.recognize(0, "");
       await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
       await act(async () => submission.resolve());
       await waitFor(() =>
@@ -1719,8 +1722,8 @@ describe("Dictation writing-field workflow", () => {
         await f.user.tab();
       }
       await waitFor(listening);
-      await f.audio.push(new Float32Array(12_800));
-      await f.recognize(1, "Next request");
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
+      await f.recognize(0, "Next request");
       expect(message().value).toBe("Next request");
       expect(document.activeElement).toBe(message());
     },
@@ -1795,8 +1798,6 @@ describe("Dictation writing-field workflow", () => {
       await f.user.click(mode());
       await f.user.type(message(), "Same text");
       await f.user.keyboard("{Enter}");
-      await waitFor(() => expect(f.requests).toHaveLength(1));
-      await f.recognize(0, "");
       await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
       await f.user.keyboard("{Enter}{Enter}");
       expect(steerQueuedMessage).not.toHaveBeenCalled();
@@ -1847,8 +1848,6 @@ describe("Dictation writing-field workflow", () => {
       await f.user.click(mode());
       await f.user.type(message(), "Delayed");
       await f.user.keyboard("{Enter}");
-      await waitFor(() => expect(f.requests).toHaveLength(1));
-      await f.recognize(0, "");
       await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
       await f.user.keyboard("{Enter}");
       if (action === "other key") await f.user.keyboard("{ArrowDown}");
@@ -1888,7 +1887,7 @@ describe("Dictation writing-field workflow", () => {
     },
   );
 
-  it("empty Enter keeps listening without reopening capture, including pending noise-only recognition", async () => {
+  it("empty Enter keeps listening without reopening capture, including after quiet", async () => {
     using f = renderDictation();
     await f.user.click(mode());
     await f.user.click(message());
@@ -1899,9 +1898,7 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(12_800));
     await f.user.keyboard("{Enter}");
     listening();
-    expect(f.requests).toHaveLength(1);
-    expect(f.requests[0]!.audio.final).toBe(false);
-    await f.recognize(0, "");
+    expect(f.requests).toHaveLength(0);
     expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
     expect(f.audio.tracks[0]!.stop).not.toHaveBeenCalled();
     expect(f.prepare).toHaveBeenCalledTimes(preparations);
@@ -1911,8 +1908,7 @@ describe("Dictation writing-field workflow", () => {
     // Detected speech awaiting its first words must still be finalized from an empty field.
     await f.audio.push(new Float32Array(4096).fill(0.1));
     await f.user.keyboard("{Enter}");
-    expect(f.requests[1]!.audio.final).toBe(true);
-    await f.recognize(1, "Spoken request");
+    await f.recognizeLast("Spoken request");
     await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
   });
 
@@ -1943,7 +1939,7 @@ describe("Dictation writing-field workflow", () => {
 
   it("shared speech controls reach dictation detection and recognition, freeze per capture and exclude voice-only policy", async () => {
     const detect = vi.fn<Client["dictation"]["detectSpeech"]>(
-      async (input) => 0.7 >= (input.thresholds?.start ?? 0.6),
+      async (input) => 0.9 >= (input.thresholds?.start ?? 0.6),
     );
     using f = renderDictation({ client: { dictation: { detectSpeech: detect } } });
     render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
@@ -1993,7 +1989,7 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(mode());
     await f.user.click(message());
     listening();
-    await f.audio.push(new Float32Array(12_800).fill(0.1));
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
     const shared = {
       thresholds: { start: 0.85, continuation: 0.5 },
       minimumSpeechMs: 1000,
@@ -2003,13 +1999,13 @@ describe("Dictation writing-field workflow", () => {
     expect(f.requests[0]!.audio.settings).toEqual(shared);
     await waitFor(() => expect(detect).toHaveBeenCalled());
     expect(detect.mock.calls[0]![0].thresholds).toEqual(shared.thresholds);
-    await f.recognize(0, "");
+    await f.recognize(0, "First words");
     fireEvent.change(sensitivity, { target: { value: "0.6" } });
     await f.audio.push(new Float32Array(12_800).fill(0.1));
     expect(f.requests[1]!.audio.settings).toEqual(shared);
-    await f.recognize(1, "");
+    await f.recognize(1, "First words again");
     await f.user.click(trial());
-    await f.audio.push(new Float32Array(12_800).fill(0.1));
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
     expect(f.requests[2]!.audio.settings).toEqual({
       ...shared,
       thresholds: { start: 0.6, continuation: 0.5 },
@@ -2020,11 +2016,13 @@ describe("Dictation writing-field workflow", () => {
     expect(f.prompt).not.toHaveBeenCalled();
   });
   it("revises recognition across a thinking pause and drains final words before Enter without utility work", async () => {
-    let text = "Is this a question that I should?";
+    const before = "Is this a question that I should?";
     const final = deferred<string>();
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>((input) =>
-      input.final ? final.promise : Promise.resolve(text),
-    );
+    const transcribe = vi.fn<SaysWords>(async (input) => {
+      if (!input.continues) return before;
+      const text = input.final ? await final.promise : "be asking?";
+      return { text, earlier: "Is this a question that I should" };
+    });
     const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>();
     using f = renderDictation({
       client: { dictation: { transcribe }, workspaces: { postProcessDictation } },
@@ -2037,17 +2035,22 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(mode());
     await f.user.click(message());
     await f.audio.push(new Float32Array(16_384).fill(0.1));
-    await waitFor(() => expect(message().value).toBe("Typed: " + text));
+    await waitFor(() => expect(message().value).toBe("Typed: " + before));
     for (let i = 0; i < 16; i++) await f.audio.push(new Float32Array(4096));
-    expect(message().value).toBe("Typed: " + text);
-    text = "Is this a question that I should be asking?";
+    expect(message().value).toBe("Typed: " + before);
+    const text = "Is this a question that I should be asking?";
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await waitFor(() => expect(message().value).toBe("Typed: " + text));
-    expect(new Set(transcribe.mock.calls.map(([input]) => input.utteranceId)).size).toBe(1);
+    const [first, second] = new Set(transcribe.mock.calls.map(([input]) => input.utteranceId));
+    expect(transcribe.mock.calls.at(-1)![0]).toMatchObject({
+      utteranceId: second,
+      continues: first,
+      resumable: true,
+    });
     await f.user.keyboard("{Enter}");
     await waitFor(() => expect(transcribe.mock.calls.at(-1)?.[0].final).toBe(true));
     expect(f.prompt).not.toHaveBeenCalled();
-    await act(async () => final.resolve(text + " Please explain."));
+    await act(async () => final.resolve("be asking? Please explain."));
     await waitFor(() =>
       expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ text: "Typed: " + text + " Please explain." }),
@@ -2277,7 +2280,7 @@ describe("Dictation writing-field workflow", () => {
     expect(control.getAttribute("aria-busy")).toBe("false");
     expect(control.querySelector('[data-slot="voice-meter"]')).not.toBeNull();
     expect(control.closest('[data-slot="composer-dictation"]')).not.toBeNull();
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Latest field receives speech");
     expect(message().value).toBe("Latest field receives speech");
     expect(trial().value).toBe("");
@@ -2303,7 +2306,7 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.audio.tracks[0]!.stop).not.toHaveBeenCalled();
     await act(async () => {});
     expect(fixture.trace.mock.calls.map(([entry]) => entry.step)).not.toContain("cancelled");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "there");
     expect(message().value).toBe("Hello there world");
   });
@@ -2323,7 +2326,7 @@ describe("Dictation writing-field workflow", () => {
     fixture.remountComposer();
     await act(async () => model.resolve());
     await waitFor(listening);
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Speech reaches the replacement composer");
     expect(message().value).toBe("Speech reaches the replacement composer");
     expect(mode().getAttribute("aria-checked")).toBe("true");
@@ -2494,7 +2497,7 @@ describe("Dictation writing-field workflow", () => {
       expect(document.activeElement).toBe(message());
       expect(control().getAttribute("aria-busy")).toBe("false");
       expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
-      await f.audio.push(new Float32Array(12_800));
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
       await f.recognize(0, "Ready after first load");
       expect(message().value).toBe("Ready after first load");
       const lines = await clickAttempt(f);
@@ -2576,7 +2579,7 @@ describe("Dictation writing-field workflow", () => {
       await waitFor(listening);
       expect(document.activeElement).not.toBe(message());
       expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
-      await f.audio.push(new Float32Array(12_800));
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
       await f.recognize(0, "Loaded while unfocused");
       expect(message().value).toBe("Loaded while unfocused");
       const lines = await clickAttempt(f);
@@ -2649,7 +2652,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(mode());
     await fixture.user.click(message());
     listening();
-    const samples = new Float32Array(12_800);
+    const samples = new Float32Array(12_800).fill(0.1);
     samples.set([1.5, -1.5, Number.POSITIVE_INFINITY, Number.NaN, 0.25]);
     await fixture.audio.push(samples);
     const bytes = Uint8Array.from(atob(fixture.requests[0]!.audio.pcm), (character) =>
@@ -2661,10 +2664,10 @@ describe("Dictation writing-field workflow", () => {
     ]);
     await fixture.recognize(0, "Keep this");
     expect(message().value).toBe("Keep this");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(1, "Keep this sentence");
     expect(message().value).toBe("Keep this sentence");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.user.click(trial());
     expect(fixture.audio.getUserMedia).toHaveBeenCalledOnce();
     expect(fixture.audio.processors).toHaveLength(1);
@@ -2672,7 +2675,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.recognize(2, "Old unfinished tail");
     expect(message().value).toBe("Keep this sentence");
     expect(trial().value).toBe("");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(3, "New field");
     expect(trial().value).toBe("New field");
     expect(fixture.requests[3]!.audio.utteranceId).not.toBe(fixture.requests[0]!.audio.utteranceId);
@@ -2688,7 +2691,7 @@ describe("Dictation writing-field workflow", () => {
         client: {
           dictation: {
             detectSpeech:
-              kind === "pending detection" ? () => detection.promise : async () => false,
+              kind === "pending detection" ? () => detection.promise : detectFixtureSpeech,
           },
         },
       });
@@ -2697,7 +2700,7 @@ describe("Dictation writing-field workflow", () => {
       if (kind === "preparing") {
         await waitFor(() => expect(fixture.audio.getUserMedia).toHaveBeenCalledOnce());
       } else {
-        await fixture.audio.push(new Float32Array(12_800));
+        await fixture.audio.push(new Float32Array(12_800).fill(kind === "silence" ? 0 : 0.1));
         if (kind === "empty transcription") await fixture.recognize(0, " \n ");
       }
       await fixture.user.click(screen.getByRole("button", { name: "Refresh microphones" }));
@@ -2707,7 +2710,7 @@ describe("Dictation writing-field workflow", () => {
         detection.resolve(true);
       });
       await waitFor(listening);
-      if (kind === "preparing" || kind === "empty transcription")
+      if (kind === "preparing" || kind === "silence")
         await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await fixture.recognize(fixture.requests.length - 1, "Speech after blur");
       expect(message().value).toBe("Speech after blur");
@@ -2741,7 +2744,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(message());
     await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "First speech");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.user.click(trial());
     // A late blur from the predecessor must not stop the new target.
     fireEvent.blur(message());
@@ -2751,7 +2754,7 @@ describe("Dictation writing-field workflow", () => {
     listening();
     expect(trial().value).toBe("");
     expect(message().value).toBe("First speech");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(2, "Trial speech");
     expect(trial().value).toBe("Trial speech");
     expect(message().value).toBe("First speech");
@@ -2766,7 +2769,7 @@ describe("Dictation writing-field workflow", () => {
       await fixture.user.click(mode());
       await fixture.user.click(message());
       listening();
-      await fixture.audio.push(new Float32Array(12_800).fill(kind === "detected speech" ? 0.1 : 0));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       if (kind === "transcription") await fixture.recognize(0, "Spoken");
       await fixture.user.click(screen.getByRole("button", { name: "Refresh microphones" }));
       if (kind === "detected speech") await fixture.recognize(0, "Spoken");
@@ -2778,13 +2781,13 @@ describe("Dictation writing-field workflow", () => {
       // Keyboard navigation away from the indicator must also retain the writing target.
       act(() => screen.getByRole<HTMLButtonElement>("button", { name: "Mute dictation" }).focus());
       await fixture.user.tab();
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await fixture.recognize(1, "Spoken revision");
       expect(message().value).toBe("Existing draft Spoken revision");
       // Returning to the field is not a restart: no audio is dropped and no new device opens.
       await act(async () => message().focus());
       listening();
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await fixture.recognize(2, "Spoken revision continued");
       expect(message().value).toBe("Existing draft Spoken revision continued");
       expect(fixture.requests[2]!.audio.utteranceId).toBe(fixture.requests[0]!.audio.utteranceId);
@@ -2797,19 +2800,19 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.type(message(), "Retained draft");
     await fixture.user.click(mode());
     await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     fixture.remountComposer();
     await fixture.recognize(0, "Late unmounted speech");
     expect(message().value).toBe("Retained draft");
     expect(fixture.root.dictationStore.activeTargetId).toBeUndefined();
 
     await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.user.type(trial(), "Other draft");
     fixture.remountComposer();
     listening();
     await fixture.recognize(1, "Late predecessor speech");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(2, "Fresh speech");
     expect(message().value).toBe("Retained draft");
     expect(trial().value).toBe("Other draft Fresh speech");
@@ -2821,7 +2824,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(message());
     await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Original session draft");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     act(() => fixture.switchProjectSession());
     expect(fixture.root.dictationStore.activeTargetId).toBeUndefined();
     await fixture.user.click(message());
@@ -2830,7 +2833,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Refresh microphones" }));
     listening();
     await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(2, "New session speech");
     expect(message().value).toBe("New session speech");
   });
@@ -3085,7 +3088,7 @@ describe("Dictation writing-field workflow", () => {
       const edit = screen.getByRole<HTMLTextAreaElement>("textbox", {
         name: "Edit annotation comment",
       });
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await act(async () =>
         screen.getByRole<HTMLButtonElement>("button", { name: "Save annotation" }).focus(),
       );
@@ -3129,7 +3132,7 @@ describe("Dictation writing-field workflow", () => {
       act(() => screen.getByRole<HTMLButtonElement>("button", { name: "Save annotation" }).focus());
       await fixture.recognize(0, "Visible first speech");
       expect(edit().value).toBe("First note Visible first speech");
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
 
       // A different annotation has a different insertion and generation, even at the same UI location.
       view.rerender(annotation(2, "Second note"));
@@ -3140,17 +3143,17 @@ describe("Dictation writing-field workflow", () => {
       });
       await fixture.recognize(1, "Late first annotation tail");
       expect(edit().value).toBe("Second note");
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await fixture.recognize(2, "Second speech");
       expect(edit().value).toBe("Second note Second speech");
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       // Forced parent teardown is distinct from a user dismissal, which is now guarded.
       view.unmount();
       await fixture.user.click(message());
       await fixture.recognize(3, "Late second annotation tail");
       expect(message().value).toBe("Composer draft");
       listening();
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await fixture.recognize(4, "Composer speech");
       expect(message().value).toBe("Composer draft Composer speech");
     } finally {
@@ -3170,7 +3173,7 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.requests).toHaveLength(0);
     await act(async () => flush.resolve());
     listening();
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "After the fence");
     expect(message().value).toBe("After the fence");
     expect(trial().value).toBe("");
@@ -3190,7 +3193,7 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.audio.tracks[0]!.stop).toHaveBeenCalledOnce();
     expect(fixture.audio.getUserMedia).toHaveBeenCalledTimes(2);
     await act(async () => flush.resolve());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Fresh field speech");
     expect(message().value).toBe("Keep draft");
     expect(trial().value).toBe("Fresh field speech");
@@ -3314,6 +3317,57 @@ describe("Dictation writing-field workflow", () => {
     }
   });
 
+  it("drops a noise after a pause, and what follows goes on from the words before it", async () => {
+    const said = ["We could ship it.", "", "on Monday."];
+    const calls: DictationAudio[] = [];
+    using f = renderDictation({
+      client: {
+        dictation: {
+          transcribe: async (input) => {
+            calls.push(input);
+            const stretch = new Set(calls.map(({ utteranceId }) => utteranceId)).size;
+            return {
+              text: said[stretch - 1]!,
+              ...(stretch > 1 && { earlier: "We could ship it" }),
+            };
+          },
+        },
+      },
+    });
+    await f.user.click(mode());
+    await f.user.click(message());
+    const say = async () => {
+      await f.audio.push(new Float32Array(16_384).fill(0.1));
+      await f.audio.push(new Float32Array(24_576));
+    };
+    await say();
+    await say();
+    // The noise does not change the words before it either.
+    expect(message().value).toBe("We could ship it.");
+    await say();
+    expect(message().value).toBe("We could ship it on Monday.");
+    const [first, noise, last] = [...new Set(calls.map(({ utteranceId }) => utteranceId))];
+    const continued = (id?: string) =>
+      calls.find(({ utteranceId }) => utteranceId === id)?.continues;
+    expect([first, noise, last].map(continued)).toEqual([undefined, first, first]);
+  });
+
+  it("keeps the words before a pause when the recognizer no longer has them", async () => {
+    using f = renderDictation({
+      client: { dictation: { transcribe: async ({ continues }) => (continues ? "Two." : "One.") } },
+    });
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.audio.push(new Float32Array(24_576));
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    expect(message().value).toBe("One. Two.");
+    // What is said after an edit has nothing to go on from.
+    fireEvent.change(message(), { target: { value: "One. Three." } });
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    expect(message().value).toBe("One. Three. One.");
+  });
+
   it("replaces punctuation revisions without duplicating or stripping recognizer punctuation", async () => {
     using fixture = renderDictation();
     await fixture.user.click(mode());
@@ -3327,7 +3381,7 @@ describe("Dictation writing-field workflow", () => {
       "Why does this happen? Next phrase.",
     ];
     for (const [index, text] of revisions.entries()) {
-      await fixture.audio.push(new Float32Array(12_800));
+      await fixture.audio.push(new Float32Array(12_800).fill(0.1));
       await fixture.recognize(index, text);
       expect(message().value).toBe(`Typed prefix: ${text}`);
     }
@@ -3336,15 +3390,15 @@ describe("Dictation writing-field workflow", () => {
     using fixture = renderDictation();
     await fixture.user.click(mode());
     await fixture.user.click(trial());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Visible speech");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.user.type(trial(), " edited");
     await fixture.recognize(1, "Must not overwrite typing");
     expect(trial().value).toBe("Visible speech edited");
     expect(fixture.audio.getUserMedia).toHaveBeenCalledOnce();
     expect(fixture.audio.tracks[0]!.stop).not.toHaveBeenCalled();
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(2, "Speech after typing");
     expect(trial().value).toBe("Visible speech edited Speech after typing");
     expect(fixture.requests[2]!.audio.utteranceId).not.toBe(fixture.requests[1]!.audio.utteranceId);
@@ -3354,9 +3408,9 @@ describe("Dictation writing-field workflow", () => {
     using fixture = renderDictation();
     await fixture.user.click(mode());
     await fixture.user.click(trial());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Keep this");
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.user.click(screen.getByRole("button", { name: "Mute dictation" }));
     expect(mode().getAttribute("aria-checked")).toBe("true");
     expect(
@@ -3377,7 +3431,7 @@ describe("Dictation writing-field workflow", () => {
       screen.getByRole("button", { name: "Mute dictation" }).getAttribute("aria-pressed"),
     ).toBe("false");
     expect(fixture.audio.getUserMedia).toHaveBeenCalledTimes(2);
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(2, "Resumed");
     expect(trial().value).toBe("Keep this kept Resumed");
   });
@@ -3395,7 +3449,7 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.root.dictationStore.muted).toBe(false);
     await fixture.user.click(trial());
     listening();
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Keep this");
     tap("AltLeft");
     expect(fixture.root.dictationStore.muted).toBe(false);
@@ -3460,7 +3514,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Unmute dictation" }));
     listening();
     expect(fixture.audio.getUserMedia).toHaveBeenCalledTimes(2);
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "Fresh speech");
     expect(trial().value).toBe("Fresh speech");
   });
@@ -3516,7 +3570,7 @@ describe("Dictation writing-field workflow", () => {
       await fixture.user.click(message());
       await fixture.audio.push(new Float32Array(4096).fill(0.1));
       await fixture.user.keyboard("{Enter}");
-      await fixture.recognize(0, "Um use JSON.");
+      await fixture.recognizeLast("Um use JSON.");
       const raw = "Export request: Um use JSON.";
       expect(postProcessPrompt).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ text: raw }),
@@ -3654,7 +3708,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(message());
     await fixture.audio.push(new Float32Array(4096).fill(0.1));
     await fixture.user.keyboard("{Enter}");
-    await fixture.recognize(0, "Some raw. Words.");
+    await fixture.recognizeLast("Some raw. Words.");
     expect(postProcessPrompt).toHaveBeenCalledOnce();
     act(() => fixture.switchProjectSession());
     await fixture.user.type(message(), "Different conversation");
@@ -3679,7 +3733,7 @@ describe("Dictation writing-field workflow", () => {
         // when the first part wasn't finalized under a different utterance ID.
         const heardOpening = new Set<string>();
         const heardContinuation = new Set<string>();
-        const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) => {
+        const transcribe = vi.fn<SaysWords>(async (input) => {
           const pcm = Buffer.from(input.pcm, "base64");
           for (let i = 0; i < pcm.length; i += 4) {
             const sample = pcm.readFloatLE(i);
@@ -3761,13 +3815,16 @@ describe("Dictation writing-field workflow", () => {
   });
 
   it("rejects outdated pause cleanup when more words arrive", async () => {
-    let raw = "We need to. Do that.";
+    const raw = "We need to. Do that.";
     const result = deferred<string>();
     const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
       () => result.promise,
     );
     using fixture = renderDictation({
-      client: { dictation: { transcribe: async () => raw }, workspaces: { postProcessDictation } },
+      client: {
+        dictation: { transcribe: async ({ continues }) => (continues ? "Next question?" : raw) },
+        workspaces: { postProcessDictation },
+      },
     });
     await fixture.user.selectOptions(
       screen.getByRole("combobox", { name: "Text processing" }),
@@ -3778,10 +3835,9 @@ describe("Dictation writing-field workflow", () => {
     await fixture.audio.push(new Float32Array(16_384).fill(0.1));
     for (let i = 0; i < 12; i++) await fixture.audio.push(new Float32Array(4096));
     await waitFor(() => expect(postProcessDictation).toHaveBeenCalledOnce());
-    raw += " Next question?";
     await fixture.audio.push(new Float32Array(16_384).fill(0.1));
     await act(async () => result.resolve("We need to do that."));
-    expect(trial().value).toBe(raw);
+    expect(trial().value).toBe(raw + " Next question?");
     expect(postProcessDictation).toHaveBeenCalledOnce();
   });
 
@@ -3829,7 +3885,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(message());
     await fixture.audio.push(new Float32Array(4096).fill(0.1));
     await fixture.user.keyboard("{Enter}");
-    await fixture.recognize(0, "Um raw. Speech.");
+    await fixture.recognizeLast("Um raw. Speech.");
     await waitFor(() =>
       expect(fixture.prompt).toHaveBeenCalledWith(
         expect.objectContaining({ text: "Um raw. Speech." }),
@@ -3894,15 +3950,13 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(mode());
     await f.user.click(message());
     await f.user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(f.requests).toHaveLength(1));
-    await f.recognize(0, "");
     await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
     await f.user.click(message());
     await act(async () => admitted.resolve());
     await waitFor(listening);
     expect(document.activeElement).toBe(message());
     await f.audio.push(new Float32Array(12_800).fill(0.1));
-    await f.recognize(1, "Second message");
+    await f.recognize(0, "Second message");
     expect(message().value).toBe("Second message");
     expect(f.prompt).toHaveBeenCalledOnce();
   });
@@ -3914,8 +3968,6 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(mode());
     await f.user.click(message());
     await f.user.keyboard("{Enter}");
-    await waitFor(() => expect(f.requests).toHaveLength(1));
-    await f.recognize(0, "");
     await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
     expect(f.root.dictationStore.phase).toBe("paused");
     expect(screen.queryByRole("button", { name: "Mute dictation" })).toBeNull();
@@ -4020,7 +4072,7 @@ describe("Dictation writing-field workflow", () => {
     await waitFor(listening);
     expect(message().value).toBe("Preserved final speech");
     expect(f.root.dictationStore.activeTargetId).toBeDefined();
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     await f.recognize(2, "Retry draft");
     expect(message().value).toBe("Preserved final speech Retry draft");
   });
@@ -4297,9 +4349,7 @@ describe("Dictation writing-field workflow", () => {
   });
 
   it("passes the same selected voices for interim speech and the final submit command", async () => {
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) =>
-      input.final ? "send it" : "",
-    );
+    const transcribe = vi.fn<SaysWords>(async (input) => (input.final ? "send it" : ""));
     using f = renderDictation({ client: { dictation: { transcribe } } });
     const voiceIds = ["me", crypto.randomUUID()];
     act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(voiceIds));
@@ -4336,9 +4386,7 @@ describe("Dictation writing-field workflow", () => {
     f.audio.push(new Float32Array(seconds * 16_384).fill(loudness));
 
   it("submits what the user said although somebody else goes on talking", async () => {
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) =>
-      input.final ? "send it" : "",
-    );
+    const transcribe = vi.fn<SaysWords>(async (input) => (input.final ? "send it" : ""));
     using f = renderDictation({
       client: { dictation: { transcribe, detectVoices: voicesFixture() } },
     });
@@ -4651,7 +4699,7 @@ describe("Dictation writing-field workflow", () => {
         voiceIds: ["me"],
         speakerRoundId: f.requests[0]!.audio.speakerRoundId,
       });
-      expect(atob(final.pcm)).toHaveLength(26_113 * 4);
+      expect(atob(final.pcm)).toHaveLength((12_800 - 4096 + 26_113) * 4);
       expect(pending.parentElement?.textContent).toContain("Beginning");
       expect(f.prompt).not.toHaveBeenCalled();
       await f.recognize(1, "Beginning through the last word.");
@@ -4671,13 +4719,13 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(message());
     for (let i = 0; i < 6; i++) {
       await f.audio.push(new Float32Array(12_800).fill(0.1));
-      await f.recognize(i, i === 0 ? "" : "Visible words");
+      await f.recognize(f.requests.length - 1, i === 0 ? "" : "Visible words");
     }
     await f.audio.push(new Float32Array(513).fill(0.1));
     await f.user.keyboard("{Enter}");
-    expect(f.requests[6]!.audio.final).toBe(true);
-    expect(atob(f.requests[6]!.audio.pcm)).toHaveLength(513 * 4);
-    await f.recognize(6, "Visible words and the ending");
+    await f.recognizeLast("Visible words and the ending");
+    const sent = f.requests.reduce((sum, { audio }) => sum + atob(audio.pcm).length / 4, 0);
+    expect(sent).toBe(6 * 12_800 + 513);
     expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ text: "Visible words and the ending" }),
       expect.any(Object),
@@ -4722,7 +4770,8 @@ describe("Dictation writing-field workflow", () => {
       await f.user.click(mode());
       await f.user.click(message());
       await f.audio.push(new Float32Array(12_800).fill(0.1));
-      if (stage !== "interim") await f.recognize(0, "partial");
+      const recognized = stage === "worklet" || stage === "final";
+      if (recognized) await f.recognize(0, "partial");
       vi.useFakeTimers();
       fireEvent.keyDown(message(), { key: "Enter" });
       await advanceRecovery(1);
@@ -4731,7 +4780,7 @@ describe("Dictation writing-field workflow", () => {
       expect(screen.getByText(/Not sent. Dictation didn’t finish/)).toBeTruthy();
       expect(f.chat.submittingLocally).toBe(false);
       expect(f.chat.attachments).toMatchObject([{ name: "context.txt" }]);
-      expect(message().value).toBe(stage === "interim" ? "Review this" : "Review this partial");
+      expect(message().value).toBe(recognized ? "Review this partial" : "Review this");
       expect(f.audio.tracks[0]!.stop).toHaveBeenCalledOnce();
       fireEvent.change(message(), { target: { value: "Next draft" } });
       await act(async () => {
@@ -4739,7 +4788,7 @@ describe("Dictation writing-field workflow", () => {
         detection.resolve(true);
         for (const request of f.requests) request.reply.resolve("Stale text");
       });
-      expect(f.requests).toHaveLength(stage === "final" ? 2 : 1);
+      expect(f.requests).toHaveLength({ worklet: 1, detection: 0, interim: 1, final: 2 }[stage]!);
       expect(f.prompt).not.toHaveBeenCalled();
       expect(message().value).toBe("Next draft");
     },
@@ -4755,12 +4804,11 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(4096).fill(0.1));
     await f.user.keyboard("{Enter}");
     await f.audio.push(new Float32Array(913).fill(0.2));
-    expect(f.requests).toHaveLength(0);
+    expect(f.requests).toHaveLength(1);
     await act(async () => flush.resolve());
     await f.audio.push(new Float32Array(512).fill(0.3));
-    expect(f.requests[0]!.audio.final).toBe(true);
-    expect(atob(f.requests[0]!.audio.pcm)).toHaveLength((4096 + 913) * 4);
-    await f.recognize(0, "Through the fence");
+    await f.recognizeLast("Through the fence");
+    expect(f.requests.map(({ audio }) => atob(audio.pcm).length / 4)).toEqual([4096, 913]);
     expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ text: "Through the fence" }),
       expect.any(Object),
@@ -4796,8 +4844,7 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(message());
     await f.audio.push(new Float32Array(4096).fill(0.1));
     await f.user.keyboard("{Enter}{Enter}");
-    expect(f.requests[0]!.audio.final).toBe(true);
-    await f.recognize(0, "");
+    await f.recognizeLast("");
     expect(steer).not.toHaveBeenCalled();
     expect(f.prompt).toHaveBeenCalledOnce();
     expect(message().value).toBe("");
@@ -4809,9 +4856,10 @@ describe("Dictation writing-field workflow", () => {
     await f.user.type(message(), "Typed");
     await f.user.click(mode());
     await f.user.click(message());
+    await f.audio.push(new Float32Array(4096).fill(0.1));
     await f.user.keyboard("{Enter}");
     act(() => f.chat.addReplyContext("next.txt", "For the next draft"));
-    await f.recognize(0, "final speech");
+    await f.recognizeLast("final speech");
     expect(f.prompt).not.toHaveBeenCalled();
     expect(message().value).toBe("Typed final speech");
     expect(f.chat.attachments).toMatchObject([{ name: "next.txt" }]);
@@ -4822,7 +4870,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.click(mode());
     await fixture.user.click(message());
     await fixture.audio.push(new Float32Array(12_800).fill(0.1));
-    await fixture.audio.push(new Float32Array(3200));
+    await fixture.audio.push(new Float32Array(3200).fill(0.1));
     await fixture.user.keyboard("{Enter}{Enter}");
     expect(screen.getByText("Finishing…", { selector: "span" }).classList.contains("sr-only")).toBe(
       true,
@@ -4839,7 +4887,7 @@ describe("Dictation writing-field workflow", () => {
       final: true,
       utteranceId: fixture.requests[0]!.audio.utteranceId,
     });
-    expect(atob(fixture.requests[1]!.audio.pcm)).toHaveLength(3200 * 4);
+    expect(atob(fixture.requests[1]!.audio.pcm)).toHaveLength((12_800 - 4096 + 3200) * 4);
     expect(fixture.prompt).not.toHaveBeenCalled();
     await fixture.recognize(1, "Beginning and last words");
     await waitFor(() =>
@@ -4865,8 +4913,8 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.type(message(), "Keep draft");
     await fixture.user.click(mode());
     await fixture.user.click(message());
+    await fixture.audio.push(new Float32Array(4096).fill(0.1));
     await fixture.user.keyboard("{Enter}");
-    await waitFor(() => expect(fixture.requests).toHaveLength(1));
     await fixture.user.click(trial());
     await fixture.recognize(0, "Do not send");
     expect(fixture.prompt).not.toHaveBeenCalled();
@@ -4888,7 +4936,7 @@ describe("Dictation writing-field workflow", () => {
     listening();
     expect(fixture.audio.tracks[0]!.stop).toHaveBeenCalledOnce();
     expect(fixture.audio.tracks[1]!.stop).not.toHaveBeenCalled();
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(0, "After permission");
     expect(message().value).toBe("After permission");
     expect(trial().value).toBe("");
@@ -5007,11 +5055,11 @@ describe("Dictation writing-field workflow", () => {
     await f.user.type(message(), "Typed draft");
     await f.user.click(mode());
     await f.user.click(message());
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     await f.recognize(0, "visible speech");
     const owner = f.root.dictationStore.activeTargetId;
     const oldTrack = f.audio.tracks[0]!;
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     vi.useFakeTimers();
     await act(async () => {
       f.requests[1]!.reply.reject(engineFailure());
@@ -5023,13 +5071,13 @@ describe("Dictation writing-field workflow", () => {
       oldTrack.dispatchEvent(new Event("ended"));
       oldTrack.dispatchEvent(new Event("ended"));
     });
-    await f.audio.push(new Float32Array(12_800), 0);
+    await f.audio.push(new Float32Array(12_800).fill(0.1), 0);
     await advanceRecovery(499);
     expect(f.audio.getUserMedia).toHaveBeenCalledTimes(1);
     await advanceRecovery(1);
     listening();
     expect(f.audio.getUserMedia).toHaveBeenCalledTimes(2);
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     expect(f.requests[2]!.audio.utteranceId).not.toBe(f.requests[1]!.audio.utteranceId);
     await f.recognize(2, "new speech");
     expect(message().value).toBe("Typed draft visible speech new speech");
@@ -5092,13 +5140,13 @@ describe("Dictation writing-field workflow", () => {
     await f.user.click(mode());
     await f.user.click(message());
     vi.useFakeTimers();
-    await f.audio.push(new Float32Array(128_001));
+    await f.audio.push(new Float32Array(131_072).fill(0.1));
     expect(screen.getByText("Reconnecting dictation… (1/3)")).toBeDefined();
     await advanceRecovery(500);
     listening();
     expect(f.requests).toHaveLength(0);
     expect(message().value).toBe("Keep text");
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     await f.recognize(0, "Fresh speech");
     expect(message().value).toBe("Keep text Fresh speech");
   });
@@ -5121,7 +5169,7 @@ describe("Dictation writing-field workflow", () => {
     expect(f.audio.getUserMedia).toHaveBeenCalledTimes(2);
   });
 
-  it("resets the retry budget only after 30 seconds of listening and a successful decode", async () => {
+  it("resets the retry budget only after 30 seconds of listening, also in silence", async () => {
     using f = renderDictation();
     await f.user.click(mode());
     await f.user.click(message());
@@ -5129,7 +5177,7 @@ describe("Dictation writing-field workflow", () => {
     await endMicrophone(f);
     await advanceRecovery(500);
     await advanceRecovery(30_000);
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     await f.recognize(0, "Healthy speech");
     await endMicrophone(f);
     await advanceRecovery(500);
@@ -5183,7 +5231,7 @@ describe("Dictation writing-field workflow", () => {
     using f = renderDictation();
     await f.user.click(mode());
     await f.user.click(message());
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     vi.useFakeTimers();
     await endMicrophone(f);
     await act(async () => {
@@ -5194,7 +5242,7 @@ describe("Dictation writing-field workflow", () => {
     expect(f.audio.getUserMedia).toHaveBeenCalledTimes(2);
     expect(message().value).toBe("");
     expect(trial().value).toBe("");
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     await f.recognize(1, "Correct field");
     expect(trial().value).toBe("Correct field");
   });
@@ -5203,7 +5251,7 @@ describe("Dictation writing-field workflow", () => {
     using f = renderDictation();
     await f.user.click(mode());
     await f.user.click(message());
-    await f.audio.push(new Float32Array(12_800));
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
     await f.user.type(message(), "Manual edit");
     await act(async () => {
       f.requests[0]!.reply.reject(engineFailure());
@@ -5218,6 +5266,7 @@ describe("Dictation writing-field workflow", () => {
     await f.user.type(message(), "Keep draft");
     await f.user.click(mode());
     await f.user.click(message());
+    await f.audio.push(new Float32Array(4096).fill(0.1));
     await f.user.keyboard("{Enter}");
     vi.useFakeTimers();
     await act(async () => {
@@ -5236,7 +5285,7 @@ describe("Dictation writing-field workflow", () => {
       using f = renderDictation();
       await f.user.click(mode());
       await f.user.click(message());
-      await f.audio.push(new Float32Array(12_800));
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
       vi.useFakeTimers();
       await act(async () => {
         f.requests[0]!.reply.reject(engineFailure(code));
@@ -5295,9 +5344,9 @@ describe("Dictation writing-field workflow", () => {
     try {
       await f.user.click(mode());
       await f.user.click(message());
-      await f.audio.push(new Float32Array(12_800));
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
       await f.recognize(0, "SECRET DICTATED SENTENCE");
-      await f.audio.push(new Float32Array(12_800));
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
       vi.useFakeTimers();
       await act(async () => {
         f.requests[1]!.reply.reject(
@@ -5323,8 +5372,8 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.type(message(), "Keep draft");
     await fixture.user.click(mode());
     await fixture.user.click(message());
+    await fixture.audio.push(new Float32Array(4096).fill(0.1));
     await fixture.user.keyboard("{Enter}");
-    await waitFor(() => expect(fixture.requests).toHaveLength(1));
     await act(async () => {
       fixture.requests[0]!.reply.reject(new Error("Engine stopped"));
       await fixture.requests[0]!.reply.promise.catch(() => undefined);
@@ -5347,7 +5396,7 @@ describe("Dictation writing-field workflow", () => {
     expect(message().value).toBe("Keep draft");
     await fixture.user.click(screen.getByRole("button", { name: "Retry dictation" }));
     listening();
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(12_800).fill(0.1));
     await fixture.recognize(1, "Recovered speech");
     expect(message().value).toBe("Keep draft Recovered speech");
   });

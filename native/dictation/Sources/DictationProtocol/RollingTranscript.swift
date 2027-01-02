@@ -37,21 +37,53 @@ public struct RollingTranscript: Sendable {
   private var boundary = 0
   private var previous: [RecognizedWord] = []
   private var pending: [RecognizedWord] = []
+  /// Where the newest utterance begins. The ones before it stay open to revision.
+  private var utteranceStart = 0
+  /// Where somebody starts to talk in it. Missing until then.
+  private var voiceStart: Int? = 0
   /// End of the audio behind `pending` that can't be withdrawn, unlike provisional audio.
   private var settled = 0
 
   public init() {}
   public var remainingSamples: Int { Self.maximumSamples - audio.count }
   public var words: [RecognizedWord] { confirmed + pending }
-  public var text: String {
+  /// What the newest utterance says.
+  public var spoken: [RecognizedWord] { words.filter(isNew) }
+  public var text: String { Self.text(of: spoken) }
+  /// What the utterances before it say, as they read now. Missing if there are none.
+  public var earlier: String? {
+    utteranceStart == 0 ? nil : Self.text(of: words.filter { !isNew($0) })
+  }
+
+  /// The recognizer stretches a word over silence before it, so only its end tells where it belongs.
+  private func isNew(_ word: RecognizedWord) -> Bool {
+    voiceStart.map { word.endSample >= $0 } ?? false
+  }
+
+  private static func text(of words: [RecognizedWord]) -> String {
     words.map(\.text).filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  /// Another utterance goes on from here. What was said before a pause is then recognized together
+  /// with what comes after it, because a pause inside a sentence changes its punctuation and words.
+  public mutating func beginUtterance() -> Int {
+    utteranceStart = startSample + audio.count
+    voiceStart = nil
+    return utteranceStart
+  }
+
+  /// The next audio is speech after this much quiet.
+  public mutating func speechFollows(quiet samples: Int) {
+    voiceStart = voiceStart ?? startSample + audio.count + samples
   }
 
   /// What to look at before believing these words: the recognizer invents a word or two for a noise,
   /// but not a sentence, and not beside real words. Missing for anything longer.
   public var doubtful: (confidence: Float, audio: [Float])? {
-    guard (1...Self.doubtfulWords).contains(words.count), !audio.isEmpty else { return nil }
-    return (words.reduce(1) { min($0, $1.confidence) }, audio)
+    let spoken = spoken
+    let heard = audio.dropFirst(max(0, utteranceStart - startSample))
+    guard (1...Self.doubtfulWords).contains(spoken.count), !heard.isEmpty else { return nil }
+    return (spoken.reduce(1) { min($0, $1.confidence) }, Array(heard))
   }
 
   public mutating func append(_ samples: [Float]) throws {

@@ -149,8 +149,7 @@ export function liveMicrophone() {
       undecided.set(captureId, frames.slice(detection.verdicts.length));
       return detection;
     },
-    transcribe: async (audio) => transcribe(audio).text,
-    transcribeWords: async (audio) => transcribe(audio),
+    transcribe: async (audio) => transcribe(audio),
   };
   /** The microphone of the browser. Its compression holds the last sound back, as the real one. */
   let recording:

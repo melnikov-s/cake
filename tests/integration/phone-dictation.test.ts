@@ -707,11 +707,11 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
               const texts: string[] = [];
               for (let offset = 0; offset < pcm.length; offset += 51_200) {
                 texts.push(
-                  yield* dictation.value.transcribe({
+                  (yield* dictation.value.transcribe({
                     utteranceId: "desktop",
                     pcm: pcm.subarray(offset, offset + 51_200).toString("base64"),
                     final: offset + 51_200 >= pcm.length,
-                  }),
+                  })).text,
                 );
                 // test-time: measurement — Pace traffic during a real speech capture throughput measurement.
                 yield* Effect.sleep("800 millis");

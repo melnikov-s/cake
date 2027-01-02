@@ -19,7 +19,7 @@ import { automation, automationDefinition } from "./automation-fixtures";
 interface DictatedForm {
   /** What the form sends out, as the service gets it. */
   readonly sent: ReturnType<typeof vi.fn>;
-  readonly client?: TestClientOverrides;
+  readonly client?: Omit<TestClientOverrides, "dictation">;
   readonly parts?: UiPart[];
   /** Shows the form. Returns what it is rendered with, unless the chat has it. */
   open(root: RootStore, sessionId: string): ReactElement | undefined;

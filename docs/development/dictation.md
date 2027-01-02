@@ -78,10 +78,15 @@ Recent words and punctuation can change as more speech arrives, including across
 thinking pauses. Older words settle after two matching hypotheses and at least six
 seconds of following audio. A fourteen-second audio budget forces old text to settle
 if agreement never arrives, retaining two seconds of left context and a revisable
-recent tail. Pauses stop feeding room noise but do not seal the recognition text;
-Enter explicitly finalizes it. An empty endpoint decode does not erase the last
-recognized text. Audio stays in memory and is released on finalization
-or when a new insertion starts.
+recent tail. An empty endpoint decode does not erase the last recognized text.
+Audio stays in memory.
+
+A pause of 1.5 seconds ends an utterance, as in voice mode, so a noise after it is judged by itself and
+[dropped](conversation-mode.md#words-that-nobody-said) however much was said before. The text before the
+pause can still change: the next utterance names the last one that had words (`continues`), and the helper
+recognizes it with the audio of that one. Its reply holds its own words and, as `earlier`, the text before
+it. If the helper restarted in the pause, `earlier` is missing and the text stays as it is. The helper
+keeps the last two finished utterances that are `resumable`, until an utterance that continues none.
 
 Focusing a field chooses the destination. Dictation then stays with that field until
 an explicit end: Escape, mute, disabling dictation, sending, focusing another dictation
@@ -310,7 +315,7 @@ Widgets record with the same store, in the desktop app and in the web app. See
 - `CaptureRecordingStore` keeps the sound in memory until it is recognized, so the microphone never
   waits for the engine. After an engine failure it reads the audio again once by itself, and then on
   **Try again**. A recording stops after 10 minutes, and **Record more** continues the same timeline.
-- `dictation.transcribeWords` returns each word with its start and end in the audio that was sent.
+- `dictation.transcribe` returns each word with its start and end in the audio that was sent.
   The native gate drops silence, so `SpeechTimeline` maps the recognizer's positions back. The
   recognizer stretches a first word over the quiet audio before it, so that word starts where the
   voice does. Measured on generated speech (3 voices, 40 runs), 90 % of word starts are within

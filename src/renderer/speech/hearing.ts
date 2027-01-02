@@ -95,7 +95,7 @@ export const desktopHearing = ({
 }: {
   recognition: Pick<
     Client["dictation"],
-    "release" | "transcribeWords" | "detectSpeech" | "detectVoices"
+    "release" | "transcribe" | "detectSpeech" | "detectVoices"
   >;
   microphone: Microphone;
   deviceId(): string;
@@ -145,7 +145,7 @@ export const desktopHearing = ({
     release: () => recognition.release(),
     async recognize({ utteranceId, sound, final, flush, settings, discardFilters }, options) {
       const pcm = encodePcm(sound.filter((part) => part instanceof Float32Array));
-      return recognition.transcribeWords(
+      return recognition.transcribe(
         {
           utteranceId,
           pcm,

@@ -223,10 +223,10 @@ const fixture = createRendererStoreFixture({
       detectSpeech: async () => true,
       transcribe: async ({ final }) =>
         final
-          ? new Promise<string>((resolve) => {
-              releaseRecognition = resolve;
+          ? new Promise((resolve) => {
+              releaseRecognition = (text) => resolve({ text });
             })
-          : "Dictated message. ".repeat(25),
+          : { text: "Dictated message. ".repeat(25) },
     },
     workspaces: { postProcessDictation: async (text) => text },
     ...client,

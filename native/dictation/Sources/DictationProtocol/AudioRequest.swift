@@ -17,6 +17,10 @@ public struct AudioRequest: Decodable, Sendable {
   public let final: Bool
   /// The speaker has paused: recognize everything heard so far now, and keep the utterance open.
   public let flush: Bool?
+  /// A finished utterance from which this one goes on, so that its words can still change.
+  public let continues: String?
+  /// Keep this finished utterance, because another one may go on from it.
+  public let resumable: Bool?
   public let settings: SpeechRecognitionSettings?
   public let vocabulary: [VocabularyEntry]?
   public let speakerRoundId: String?
@@ -34,6 +38,7 @@ public struct AudioRequest: Decodable, Sendable {
     let request = try JSONDecoder().decode(AudioRequest.self, from: Data(line.utf8))
     try validateID(request.utteranceId)
     if let roundID = request.speakerRoundId { try validateID(roundID) }
+    if let id = request.continues { try validateID(id) }
     guard request.pcm.utf8.count <= 854_000, request.opus == nil || request.pcm.isEmpty else {
       throw ProtocolError.invalidRequest
     }

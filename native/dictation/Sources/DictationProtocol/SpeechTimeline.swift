@@ -7,9 +7,10 @@ public struct SpeechTimeline: Sendable {
     let voice: Int
   }
   private var segments: [Segment] = []
-  private var length = 0
+  private var length: Int
 
-  public init() {}
+  /// `speech` is how much of it earlier utterances have.
+  public init(speech: Int = 0) { length = speech }
 
   public mutating func append(count: Int, source: Int, voice: Int) {
     guard count > 0 else { return }

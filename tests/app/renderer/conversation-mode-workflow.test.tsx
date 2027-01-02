@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { installedDictationState } from "../../helpers/dictation";
-import { detectFixtureSpeech } from "../../helpers/speech-detection";
+import { detectFixtureSpeech, recognizing, type SaysWords } from "../../helpers/speech-detection";
 import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VoiceTraceEvent } from "../../../src/contracts/speech/voice-trace";
@@ -83,7 +83,7 @@ const consumed = (id = "input"): Extract<UiPart, { kind: "text" }> => ({
 function fixture(
   options: {
     prepare?: Client["dictation"]["prepare"];
-    transcribe?: Client["dictation"]["transcribe"];
+    transcribe?: SaysWords;
     postProcess?: Client["workspaces"]["postProcessDictation"];
     speechEnd?: ReturnType<typeof speechEndFixture>;
     detectSpeech?: Client["dictation"]["detectSpeech"];
@@ -126,9 +126,7 @@ function fixture(
     TurnId.make("10000000-0000-4000-8000-000000000001"),
   );
   const abort = vi.fn<Client["sessionChats"]["abort"]>(async () => {});
-  const transcribe = vi.fn<Client["dictation"]["transcribe"]>(
-    options.transcribe ?? (async () => "Recognized speech"),
-  );
+  const transcribe = vi.fn<SaysWords>(options.transcribe ?? (async () => "Recognized speech"));
   const synthesize = vi.fn<Client["speechOutput"]["synthesize"]>(
     options.synthesize ??
       (async (_request, consume) =>
@@ -153,7 +151,7 @@ function fixture(
         listVoices: async () => ({ voices: [] }),
         prepareSpeaker: async () => ({ reused: false }),
         release,
-        transcribeWords: async (input, settings) => ({ text: await transcribe(input, settings) }),
+        transcribe: recognizing(transcribe),
         detectSpeech: options.detectSpeech ?? detectFixtureSpeech,
         detectVoices: async (audio) => ({
           verdicts: [await detectFixtureSpeech(audio)],
@@ -1986,7 +1984,7 @@ describe("Project Session voice mode", () => {
   it("mute drains in-flight recognition without aborting the warm worker and keeps its words for the next message", async () => {
     const result = deferred<string>();
     const transcribe = vi
-      .fn<Client["dictation"]["transcribe"]>()
+      .fn<SaysWords>()
       .mockImplementationOnce(() => result.promise)
       .mockImplementationOnce(async () => "Words before mute.")
       .mockImplementation(async (request) =>
@@ -2331,7 +2329,8 @@ describe("taking turns with the agent", () => {
       interruptions: false,
       openMicrophone: mic.microphone.open,
       // A hiss sounds like speech to the detector, but it has no words.
-      transcribe: async (audio) => (await mic.dictation.transcribe!(audio)).replace("hiss", ""),
+      transcribe: async (audio) =>
+        (await mic.dictation.transcribe!(audio)).text.replace("hiss", ""),
       drain: async (signal) => Promise.race([output.promise, untilAborted(signal)]),
       ...options,
     });
@@ -2523,7 +2522,7 @@ describe("Send and Clear for what was said", () => {
     const mic = liveMicrophone();
     const f = fixture({
       openMicrophone: mic.microphone.open,
-      transcribe: mic.dictation.transcribe!,
+      transcribe: async (audio) => (await mic.dictation.transcribe!(audio)).text,
       ...options,
     });
     await f.enter();
@@ -2600,7 +2599,7 @@ describe("Send and Clear for what was said", () => {
     using f = await enter({
       openMicrophone: mic.microphone.open,
       transcribe: async (audio, settings) => {
-        const text = await mic.dictation.transcribe!(audio, settings);
+        const { text } = await mic.dictation.transcribe!(audio, settings);
         if (audio.final) await last.promise;
         return text;
       },
@@ -2621,7 +2620,7 @@ describe("Send and Clear for what was said", () => {
     using f = await enter({
       openMicrophone: mic.microphone.open,
       transcribe: async (audio, settings) => {
-        const text = await mic.dictation.transcribe!(audio, settings);
+        const { text } = await mic.dictation.transcribe!(audio, settings);
         if (audio.final) await last.promise;
         return text;
       },
@@ -3193,7 +3192,7 @@ describe("end-of-speech model", () => {
   const judged = (f: ReturnType<typeof fixture>) =>
     f.traced().filter((event) => event.step === "speech-end");
   /** Until a pause makes it look at everything, recognition is behind by the last word. */
-  const transcribe: Client["dictation"]["transcribe"] = async ({ final, flush }) =>
+  const transcribe: SaysWords = async ({ final, flush }) =>
     final || flush ? "Put it in the kitchen" : "Put it in the";
   /** Quiet for a pause: still open one frame before its end, and over with the last one. */
   async function expectSentAfter(f: ReturnType<typeof fixture>, frames: number) {

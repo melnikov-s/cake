@@ -107,7 +107,7 @@ function cakeChatVoiceFixture(
         prepare: async () => {},
         listVoices: async () => ({ voices: [], selection: null }),
         release: async () => {},
-        transcribeWords: async () => ({ text: "What is running right now" }),
+        transcribe: async () => ({ text: "What is running right now" }),
         detectSpeech: detectFixtureSpeech,
       },
       ...(options.voiceMode ? { voiceMode: options.voiceMode } : null),

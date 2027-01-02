@@ -107,6 +107,12 @@ export const DictationAudio = Schema.Struct({
   final: Schema.Boolean,
   /** The user has paused: include their last words in this result, and keep the utterance open. */
   flush: Schema.optionalKey(Schema.Boolean),
+  /** The finished utterance that this one goes on from: its words can still change. */
+  continues: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  ),
+  /** Another utterance may go on from this one. */
+  resumable: Schema.optionalKey(Schema.Boolean),
   speakerRoundId: Schema.optionalKey(SpeakerRoundId),
   voiceIds: Schema.optionalKey(DictationVoiceIds),
   settings: Schema.optionalKey(SpeechRecognitionSettings),
@@ -138,6 +144,8 @@ export interface SpeechEvidence extends Schema.Schema.Type<typeof SpeechEvidence
 /** `words` is missing when the engine could not time them; `text` is always complete. */
 export const TimedTranscript = Schema.Struct({
   text: Schema.String,
+  /** What the utterances before it say as of now. Missing if the recognizer no longer has them. */
+  earlier: Schema.optionalKey(Schema.String),
   words: Schema.optionalKey(Schema.Array(SpokenWord)),
   /** Missing for more than three words, which the recognizer does not invent. */
   evidence: Schema.optionalKey(SpeechEvidence),

@@ -53,7 +53,9 @@ function captureDictation(
     finish: async () => {},
     discardPending: async () => {},
   }));
-  const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async () => "Annotation");
+  const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async () => ({
+    text: "Annotation",
+  }));
   const client = createTestClient({
     dictation: {
       transcribe,
@@ -62,6 +64,7 @@ function captureDictation(
         ...(savedSelection !== undefined && { selection: savedSelection }),
       }),
       detectSpeech: async () => true,
+      detectVoices: async () => ({ verdicts: [true], others: 0, undecided: false }),
       endRound: async () => {},
       prepare: async () => {},
       prepareSpeaker: async () => ({ reused: false }),
@@ -252,7 +255,7 @@ describe("Capture dictation mute", () => {
       await overlay.initialize();
       await overlay.annotate();
       await act(async () => overlay.open.mock.lastCall?.[0](new Float32Array(12_800).fill(0.1)));
-      expect(overlay.transcribe).toHaveBeenCalledOnce();
+      await waitFor(() => expect(overlay.transcribe).toHaveBeenCalled());
       const audio = overlay.transcribe.mock.lastCall?.[0];
       if (filtered) {
         expect(audio?.speakerRoundId).toBeTruthy();

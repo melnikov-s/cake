@@ -114,7 +114,7 @@ const { root } = createRendererStoreFixture({
       listVoices: async () => ({ voices: [] }),
       detectSpeech: async ({ pcm }) =>
         new Float32Array(Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0)).buffer)[0]! > 0,
-      transcribeWords: async ({ utteranceId, pcm }) => {
+      transcribe: async ({ utteranceId, pcm }) => {
         const seconds = (heard.get(utteranceId) ?? 0) + (pcm.length * 3) / 4 / 64_000;
         heard.set(utteranceId, seconds);
         return {

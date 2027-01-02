@@ -75,11 +75,6 @@ export class Dictation extends Context.Service<
     readonly transcribe: (
       audio: DictationAudio,
       document?: AbortSignal,
-    ) => Effect.Effect<string, DictationError>;
-    /** The same recognition, with the moment each word was spoken. */
-    readonly transcribeWords: (
-      audio: DictationAudio,
-      document?: AbortSignal,
     ) => Effect.Effect<TimedTranscript, DictationError>;
     readonly detectSpeech: (audio: SpeechDetectionAudio) => Effect.Effect<boolean, DictationError>;
     /** Speech of these voices only, which `prepareSpeaker` must know. */

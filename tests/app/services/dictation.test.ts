@@ -325,7 +325,7 @@ it.effect("adds, renames and disables individual samples without changing existi
         speakerRoundId: "round",
         ...selection,
       }),
-    ).toBe("hello");
+    ).toEqual({ text: "hello" });
   }).pipe(Effect.provide(live())),
 );
 
@@ -410,9 +410,8 @@ it.effect(
       expect((yield* Fiber.join(filtered)).code).toBe("stopped");
       expect(native.close).toHaveBeenCalledOnce();
       yield* service.prepare();
-      expect(yield* service.transcribe({ utteranceId: "unfiltered", pcm: "", final: false })).toBe(
-        "hello",
-      );
+      const unfiltered = { utteranceId: "unfiltered", pcm: "", final: false };
+      expect(yield* service.transcribe(unfiltered)).toEqual({ text: "hello" });
       expect(native.constructed).toHaveBeenCalledTimes(2);
       expect(native.prepareSpeaker).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(live())),
@@ -507,7 +506,7 @@ it.effect(
       yield* service.prepare();
       const audio = { utteranceId: "raw", pcm: "", final: true };
       yield* service.transcribe(audio);
-      expect(native.transcribe).toHaveBeenLastCalledWith(audio, [], false);
+      expect(native.transcribe).toHaveBeenLastCalledWith(audio, [], true);
       expect(native.install).not.toHaveBeenCalled();
       expect(native.prepareVocabulary).not.toHaveBeenCalled();
       yield* service.installVocabulary();
@@ -520,7 +519,7 @@ it.effect(
       expect(native.prepareVocabulary).toHaveBeenCalledTimes(1);
       expect(native.availableChecks).toHaveBeenCalledTimes(checks);
       yield* service.transcribe(audio);
-      expect(native.transcribe).toHaveBeenLastCalledWith(audio, native.vocabulary.entries, false);
+      expect(native.transcribe).toHaveBeenLastCalledWith(audio, native.vocabulary.entries, true);
       const saved = yield* service.listVocabulary({});
       yield* service.changeVocabulary({
         action: "remove",
@@ -528,7 +527,7 @@ it.effect(
         id: saved.entries[0]!.id,
       });
       yield* service.transcribe(audio);
-      expect(native.transcribe).toHaveBeenLastCalledWith(audio, [], false);
+      expect(native.transcribe).toHaveBeenLastCalledWith(audio, [], true);
       yield* service.remove();
       expect(native.remove).not.toHaveBeenCalledWith("/fixture/vocabulary.json", expect.anything());
       expect(yield* service.listVocabulary({})).toMatchObject({ revision: 2, entries: [] });
@@ -577,9 +576,8 @@ it.effect("concurrent prepare calls acquire one bundled worker and wait for warm
       "/fixture/ctc",
     );
     expect((yield* state(service)).status).toBe("ready");
-    expect(yield* service.transcribe({ utteranceId: "focus-1", pcm: "", final: true })).toBe(
-      "hello",
-    );
+    const focused = { utteranceId: "focus-1", pcm: "", final: true };
+    expect(yield* service.transcribe(focused)).toEqual({ text: "hello" });
     expect(yield* service.detectSpeech({ captureId: "capture-1", pcm: "AAAAAA==" })).toBe(true);
     expect(native.detectSpeech).toHaveBeenLastCalledWith({
       captureId: "capture-1",
@@ -603,21 +601,22 @@ it.effect("concurrent prepare calls acquire one bundled worker and wait for warm
         maximumUtteranceSeconds: 5,
       },
     };
-    expect(yield* service.transcribe(configuredAudio)).toBe("hello");
-    expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, [], false);
     const words = [{ text: "hello", startMs: 40, endMs: 380 }];
     native.transcribe.mockResolvedValueOnce({ text: "hello", words, speakerPassedSpeech: true });
-    expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello", words });
+    expect(yield* service.transcribe(configuredAudio)).toEqual({ text: "hello", words });
     expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, [], true);
-    const evidence = { confidence: 0.2, speech: 0.01 };
-    native.transcribe.mockResolvedValueOnce({ text: "hello", words, evidence });
-    expect(yield* service.transcribeWords(configuredAudio)).toEqual({
+    // All that is known about the words reaches the page, except what is only for the log.
+    const heard = {
       text: "hello",
+      earlier: "Well,",
       words,
-      evidence,
-    });
+      evidence: { confidence: 0.2, speech: 0.01 },
+      discarded: true as const,
+    };
+    native.transcribe.mockResolvedValueOnce({ ...heard, speakerPassedSpeech: false });
+    expect(yield* service.transcribe(configuredAudio)).toEqual(heard);
     // An engine that can't time words still gives the text.
-    expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello" });
+    expect(yield* service.transcribe(configuredAudio)).toEqual({ text: "hello" });
     yield* service.release();
     expect(native.close).toHaveBeenCalledTimes(1);
     expect((yield* state(service)).status).toBe("installed");
@@ -868,7 +867,7 @@ it.effect("speech detection and recognition share the serialized worker", () =>
       .pipe(Effect.forkChild);
     yield* Deferred.succeed(finish, undefined);
     expect(yield* Fiber.join(detection)).toBe(false);
-    expect(yield* Fiber.join(transcription)).toBe("Quiet speech");
+    expect(yield* Fiber.join(transcription)).toEqual({ text: "Quiet speech" });
     expect(native.constructed).toHaveBeenCalledTimes(1);
   }).pipe(Effect.provide(live())),
 );

@@ -44,6 +44,9 @@ private final class Recognition {
   private var newSamples = 0
   private var decodeDue = false
   private var utteranceId: String?
+  /// The last utterances that another one may go on from: the newest one, and the one before it in
+  /// case the newest was only a noise.
+  private var resumable: [(id: String, transcript: RollingTranscript)] = []
   private var opus: OpusDecoder?
   /// The open microphone of a page, and the one before it, whose last sound can still arrive.
   private var streams: [(id: String, decoder: OpusDecoder)] = []
@@ -59,6 +62,8 @@ private final class Recognition {
   private var captureFollowed = FollowedStream()
   private var captureVerdicts = VoiceVerdicts()
   private let lookaheadSamples = 6_400
+  /// New speech that is worth reading everything again. The first words show as soon as they can.
+  private var readableSamples: Int { SpeechGate.frameSamples * (transcript.text.isEmpty ? 1 : 3) }
   /// Filtered speech without a word in it (800 ms) after which only that part is read again.
   private let unheardSamples = 12_800
 
@@ -192,6 +197,7 @@ private final class Recognition {
       switch event {
       case .audio(let samples, let source, let voice):
         timeline.append(count: samples.count, source: source, voice: voice)
+        transcript.speechFollows(quiet: max(0, voice - source))
         var offset = 0
         while offset < samples.count {
           if transcript.remainingSamples == 0 {
@@ -238,6 +244,7 @@ private final class Recognition {
     try AudioRequest.validateID(id)
     guard speakerRoundId == id else { return }
     speakerRoundId = nil
+    resumable = []
     resetSpan()
   }
 
@@ -337,7 +344,7 @@ private final class Recognition {
   }
 
   private var spokenWords: [[String: Any]] {
-    transcript.words.compactMap { word in
+    transcript.spoken.compactMap { word in
       timeline.source(of: word).map {
         ["text": word.text, "startMs": $0.lowerBound / 16, "endMs": $0.upperBound / 16]
       }
@@ -348,6 +355,7 @@ private final class Recognition {
     let requestedSettings = request.settings ?? .standard
     if speakerRoundId != request.speakerRoundId {
       speakerRoundId = request.speakerRoundId
+      resumable = []
       resetSpan()
     }
     if utteranceId != request.utteranceId {
@@ -357,6 +365,12 @@ private final class Recognition {
       settings = requestedSettings
       resetSpan()
       utteranceId = request.utteranceId
+      if let before = resumable.first(where: { $0.id == request.continues }) {
+        transcript = before.transcript
+        timeline = SpeechTimeline(speech: transcript.beginUtterance())
+      } else {
+        resumable = []
+      }
     } else if requestedSettings != settings {
       throw ProtocolError.invalidRequest
     }
@@ -382,12 +396,13 @@ private final class Recognition {
     if !provisional.isEmpty { speakerPassedSpeech = true }
     let ends = request.final || decodeDue
     let paused = request.flush == true && !ends
-    if ends || paused || newSamples >= 12_800 || decodedProvisional || !provisional.isEmpty {
+    if ends || paused || newSamples >= readableSamples || decodedProvisional || !provisional.isEmpty {
       try await decode(endpoint: ends, keepsWords: paused, provisional: provisional)
       // The lookahead of an endpoint can hide a single short word, or be what reveals it.
       if paused && transcript.text.isEmpty { try await decode(endpoint: true, provisional: provisional) }
     }
     var response: [String: Any] = ["text": transcript.text]
+    if let earlier = transcript.earlier { response["earlier"] = earlier }
     if let speakerPassedSpeech { response["speakerPassedSpeech"] = speakerPassedSpeech }
     if request.wordTimes == true { response["words"] = spokenWords }
     if request.evidence == true, let doubtful = transcript.doubtful,
@@ -396,7 +411,12 @@ private final class Recognition {
       response["evidence"] = ["confidence": doubtful.confidence, "speech": speech]
     }
     if request.final {
-      // Explicit finalization releases capture-local audio, including the retained overlap.
+      if request.resumable == true {
+        resumable = resumable.suffix(1) + [(request.utteranceId, transcript)]
+      } else {
+        // Explicit finalization releases capture-local audio, including the retained overlap.
+        resumable = []
+      }
       resetSpan()
     }
     // Every result is a full replacement. The renderer owns and protects the spoken insertion.
