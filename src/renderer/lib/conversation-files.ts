@@ -20,7 +20,7 @@ import {
 import { toolImageCaption } from "../../utils/cake-tool";
 
 /** Where the content of a file is. Nothing is read until the file is shown. */
-export type FileSource =
+type FileSource =
   | { readonly kind: "address"; readonly src: string }
   | { readonly kind: "path"; readonly path: string }
   | { readonly kind: "attachment-link"; readonly path: string }
