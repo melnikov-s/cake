@@ -97,7 +97,7 @@ function streamingQueue() {
       beforeIdleTurn: async () => undefined,
       withResponseRetries: (operation) => operation(),
       cancelResponseRetries: vi.fn(),
-      recovery: { onUserInput: vi.fn(), onAbort: vi.fn() },
+      recovery: { onUserInput: vi.fn(), onAbort: vi.fn(), awaitsContinuation: () => false },
       deliverTrackedUserMessage: (_content, _markdown, deliver) => deliver(),
       syncQueuedParts: vi.fn(),
       emitPart: vi.fn(),

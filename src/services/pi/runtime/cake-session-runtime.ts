@@ -885,6 +885,7 @@ export async function createCakeSessionRuntime(
     turnController,
     projection,
     continuations,
+    recovery,
     isDisposed: () => disposed,
     abortPresentation,
     emitSnapshotInBackground,

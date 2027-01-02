@@ -51,6 +51,7 @@ function fixture() {
     internalInput: vi.fn(),
     consumeUserMessage: vi.fn(() => "turn-1"),
     cancellationPending: vi.fn(() => false),
+    stopRequested: () => false,
     settleTurn: vi.fn(() => order.push("settle")),
     compactionEnded: vi.fn(() => order.push("compaction-ended")),
   } as unknown as CakeSessionRuntimeTurnController;
@@ -60,6 +61,7 @@ function fixture() {
   } as unknown as RuntimeEventProjection;
   const continuations = {
     initializeSessionFromFirstMessage: vi.fn(async () => undefined),
+    leavesOnSettle: () => false,
     finishSettledTurn: vi.fn(async () => {
       order.push("finish");
     }),
@@ -72,6 +74,7 @@ function fixture() {
     turnController,
     projection,
     continuations,
+    recovery: { holdForContinuation: () => false },
     abortPresentation: () => abortPresentation,
     isDisposed: () => disposed,
     emitSnapshotInBackground,

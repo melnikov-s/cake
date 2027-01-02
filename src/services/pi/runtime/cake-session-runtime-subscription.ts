@@ -1,4 +1,4 @@
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
 import type { CakeSessionRuntimeTurnController } from "./cake-session-runtime-turn-controller";
@@ -7,6 +7,8 @@ import type { RuntimeEventProjection } from "./cake-session-runtime-event-projec
 import { isCanceledAssistantRequest, type AbortPresentation } from "./message-projection";
 import { internalInputEntryType } from "./internal-input-projection";
 import { createTurnResultCapture } from "./turn-result-capture";
+import type { CakeSessionRuntimeRecovery } from "./cake-session-runtime-recovery";
+import { turnRecoveryMessageType } from "./turn-recovery";
 import { reportSlowCakeToolExecution } from "../../agent/runtime/cake-tool-timing";
 import {
   turnHandoffEntryType,
@@ -29,6 +31,7 @@ export function createCakeSessionRuntimeSubscription(input: {
   turnController: CakeSessionRuntimeTurnController;
   projection: RuntimeEventProjection;
   continuations: CakeSessionRuntimeContinuations;
+  recovery: Pick<CakeSessionRuntimeRecovery, "holdForContinuation">;
   topics?: ReturnType<typeof installPiTranscriptTopics>;
   isDisposed(): boolean;
   abortPresentation(): AbortPresentation;
@@ -40,6 +43,7 @@ export function createCakeSessionRuntimeSubscription(input: {
     turnController,
     projection,
     continuations,
+    recovery,
     abortPresentation,
     emitSnapshotInBackground,
   } = input;
@@ -57,9 +61,34 @@ export function createCakeSessionRuntimeSubscription(input: {
   );
   let dialogueTurnId: string | undefined;
   let origin: ReturnType<typeof turnController.internalInput>;
+  // The end of a run whose inputs stay open, because Cake is about to continue it.
+  let heldSettlement: AgentSessionEvent | undefined;
+  const settleHeld = (event: AgentSessionEvent) => {
+    heldSettlement = undefined;
+    captureTurnResult(event);
+    turnController.settleTurn();
+  };
   const unsubscribe = session.subscribe((event) => {
     if (input.isDisposed()) return;
-    captureTurnResult(event);
+    if (heldSettlement && event.type === "message_end") {
+      // The continuation has started, so the end of its run settles the inputs. A user message
+      // that came first replaces the continuation: its answer is not theirs.
+      if (event.message.role === "user") settleHeld(heldSettlement);
+      else if (
+        event.message.role === "custom" &&
+        event.message.customType === turnRecoveryMessageType
+      )
+        heldSettlement = undefined;
+    }
+    if (event.type === "agent_settled")
+      heldSettlement =
+        !turnController.cancellationPending() &&
+        !turnController.stopRequested() &&
+        !continuations.leavesOnSettle() &&
+        recovery.holdForContinuation()
+          ? event
+          : undefined;
+    if (heldSettlement !== event) captureTurnResult(event);
     if (event.type === "tool_execution_end") reportSlowCakeToolExecution(event);
     if (
       event.type === "message_end" &&
@@ -152,8 +181,11 @@ export function createCakeSessionRuntimeSubscription(input: {
       input.topics?.settled();
     }
     if (event.type === "agent_settled" && !turnController.cancellationPending()) {
-      turnController.settleTurn();
-      void continuations.finishSettledTurn();
+      if (heldSettlement !== event) turnController.settleTurn();
+      void continuations.finishSettledTurn().finally(() => {
+        // The continuation did not start.
+        if (heldSettlement === event && !input.isDisposed()) settleHeld(event);
+      });
     }
   });
 

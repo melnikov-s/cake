@@ -196,7 +196,11 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
     beforeIdleTurn: async () => undefined,
     withResponseRetries: (operation) => operation(),
     cancelResponseRetries: () => undefined,
-    recovery: { onUserInput: () => undefined, onAbort: () => undefined },
+    recovery: {
+      onUserInput: () => undefined,
+      onAbort: () => undefined,
+      awaitsContinuation: () => false,
+    },
     deliverTrackedUserMessage: (_content, _markdown, deliver) => deliver(),
     syncQueuedParts: () => undefined,
     emitPart: () => undefined,

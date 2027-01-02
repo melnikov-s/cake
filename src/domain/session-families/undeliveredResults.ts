@@ -12,6 +12,7 @@ import * as discussionSessionReferences from "../discussion-sessions/discussionS
 import { archiveLocation, findLocation } from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import * as todos from "../projects/projectTodos";
+import { respondentTitle } from "./respondentTitle";
 
 /** Whether a conversation is resolved or deleted, so that nobody reads what it receives. */
 export const isGone = Effect.fn("UndeliveredResults.isGone")(function* (sessionId: string) {
@@ -50,7 +51,7 @@ export const surface = Effect.fn("UndeliveredResults.surface")(function* (
   const { sessionId, callerSessionId, resultMessageRef } = result;
   const state = yield* (yield* SessionFamilyStorage).state();
   const spawn = state.spawnedSessions.find((item) => item.sessionId === sessionId);
-  const title = result.title ?? spawn?.title ?? `Session ${sessionId}`;
+  const title = result.title ?? (yield* respondentTitle(sessionId, spawn));
   const report = {
     sessionIds: [sessionId, callerSessionId],
     id: result.id,

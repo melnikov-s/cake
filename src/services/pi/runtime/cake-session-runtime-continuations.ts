@@ -52,6 +52,8 @@ export interface CakeSessionRuntimeContinuations {
   toolPrune(entryId: string): Promise<{ sessionId: string; sessionFile: string }>;
   scheduleFork(input: PendingSessionFork): Promise<JsonValue>;
   setResolved(resolved: boolean): Promise<JsonValue>;
+  /** Whether the session forks or resolves as this turn settles, so nothing continues it here. */
+  leavesOnSettle(): boolean;
   finishSettledTurn(): Promise<void>;
   dispose(): void;
 }
@@ -264,6 +266,7 @@ export function createCakeSessionRuntimeContinuations(input: {
         ...(cleanupFailures ? { cleanupFailures } : null),
       };
     },
+    leavesOnSettle: () => forkOnSettle !== undefined || resolveOnSettle,
     async finishSettledTurn() {
       if (forkOnSettle) {
         await emitSnapshot().catch(() => undefined);

@@ -38,6 +38,8 @@ import type { RuntimeRecoveryInput } from "../../storage/RuntimeRecoveryStorage"
 interface TurnRecoveryHooks {
   readonly onUserInput: () => void;
   readonly onAbort: () => void;
+  /** The run has ended, but the turn goes on in a continuation that has yet to start. */
+  readonly awaitsContinuation: () => boolean;
 }
 
 export interface CakeSessionRuntimeTurnController {
@@ -124,6 +126,8 @@ export interface CakeSessionRuntimeTurnController {
   /** Undefined unless a run goes on that could stop between two steps. */
   readonly stopsAfterStep: () => boolean | undefined;
   readonly stopAfterStep: (stop: boolean) => Promise<void>;
+  /** Whether the user has asked for that, until the turn settles. */
+  readonly stopRequested: () => boolean;
   /** Called when a response and all its tools are saved. True ends the run there. Pi can still
    * retry a `failed` response, but goes on with nothing else. */
   readonly endStep: (step: "tools" | "answer" | "failed") => boolean;
@@ -406,6 +410,7 @@ export function createCakeSessionRuntimeTurnController(input: {
           reconcileQueue();
           if (
             item.turnId &&
+            !input.recovery.awaitsContinuation() &&
             !session.isStreaming &&
             !isCompacting() &&
             session.getSteeringMessages().length === 0 &&
@@ -601,6 +606,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       // Pi extensions may handle input without creating a user message or run.
       if (
         turnId &&
+        !input.recovery.awaitsContinuation() &&
         !compactionQueue.some((item) => item.turnId === turnId) &&
         !claimedInputs.some((item) => item.turnId === turnId) &&
         !session.isStreaming &&
@@ -1594,6 +1600,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     },
     stopsAfterStep: () =>
       session.isStreaming && abortCleanup === undefined ? stopRequested : undefined,
+    stopRequested: () => stopRequested,
     async stopAfterStep(stop) {
       assertActive();
       if (stepEnded) {

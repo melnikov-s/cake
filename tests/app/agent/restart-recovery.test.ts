@@ -11,6 +11,7 @@ import {
   restartResumePrompt,
   unfinishedTools,
 } from "../../../src/services/pi/runtime/restart-recovery";
+import { turnRecoveryMessageType } from "../../../src/services/pi/runtime/turn-recovery";
 
 type Message = Extract<SessionEntry, { type: "message" }>["message"];
 let id = 0;
@@ -100,6 +101,26 @@ describe("restart transcript reconciliation", () => {
     expect(
       restartDecision([marker(), user(), assistant({ stopReason: "aborted" })], "turn").kind,
     ).toBe("resume");
+  });
+  it("waits for the answer that Cake asked for again after an empty one", () => {
+    const empty = assistant({ content: [] });
+    const again: SessionEntry = {
+      ...base(),
+      type: "custom_message",
+      customType: turnRecoveryMessageType,
+      content: "Continue",
+      display: false,
+    };
+    const branch = [marker(), user(), empty, again];
+    expect(restartDecision(branch, "turn").kind).toBe("resume");
+    expect(restartDecision([...branch, assistant()], "turn")).toMatchObject({
+      kind: "settled",
+      result: { text: "Done" },
+    });
+    expect(restartDecision([...branch, empty], "turn")).toMatchObject({
+      kind: "settled",
+      result: { text: "" },
+    });
   });
   it("reconciles an already completed reply idempotently instead of generating it again", () => {
     const branch = [marker(), user(), assistant()];

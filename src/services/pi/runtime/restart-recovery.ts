@@ -4,6 +4,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import type { PiTurnResult } from "../../../contracts/pi/turn-result-data";
 import { parseCrossSessionMessage } from "../../../contracts/conversations/cross-session-message";
 import { textFromContent } from "./tool-projection";
+import { turnRecoveryMessageType } from "./turn-recovery";
 
 export const recoveryInputEntryType = "cake.recovery-input";
 const recoveryInputEntry = Schema.Struct({
@@ -107,6 +108,9 @@ export function restartDecision(entries: readonly SessionEntry[], turnId: string
   let answered = false;
   let failedReplyId: string | undefined;
   for (const entry of entries.slice(marker + 1)) {
+    // Cake asked again, because that answer was empty or cut off.
+    if (entry.type === "custom_message" && entry.customType === turnRecoveryMessageType)
+      answered = false;
     // Steering can add several inputs before the same answer. A new input
     // after a terminal answer belongs to a different run, even if Cake had not
     // yet removed this input's recovery intent when the process stopped.

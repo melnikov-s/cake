@@ -28,6 +28,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { CakeSessionRuntimeOptions } from "../../src/services/pi/runtime/cake-session-runtime";
 import type { UiPart } from "../../src/contracts/conversations/session-contract";
+import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
+import { implicitTurnResultFor } from "../../src/contracts/pi/turn-result-data";
 
 const temporaryDirectories: string[] = [];
 const servers: Server[] = [];
@@ -67,7 +69,7 @@ interface FixtureProvider {
 
 async function registerFixtureProvider(
   cwd: string,
-  respond: (requestIndex: number, response: ServerResponse) => void | Promise<void>,
+  respond: (requestIndex: number, response: ServerResponse, body: string) => void | Promise<void>,
 ): Promise<FixtureProvider> {
   let requests = 0;
   const bodies: string[] = [];
@@ -79,7 +81,7 @@ async function registerFixtureProvider(
     request.on("end", () => {
       bodies.push(body);
       requests += 1;
-      void respond(requests, response);
+      void respond(requests, response, body);
     });
   });
   servers.push(server);
@@ -1641,6 +1643,164 @@ describe("response retry and recovery", () => {
           event?.type === "part-updated" && event.part?.id === TURN_RECOVERY_NOTICE_PART_ID,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("a request whose first response is empty", () => {
+  const requester = "10000000-0000-4000-8000-000000000001";
+  const answer = "The installer now keeps special characters, and its test passes.";
+  const toUser = "The icon for your project is ready in the assets folder.";
+  // Whitespace is output, so Cake's request retries let it through, as with hidden reasoning.
+  const empty = " ";
+
+  /** `respond` gives the text of each response; one that it holds back arrives when it resolves. */
+  const setup = async (respond: (request: number, body: string) => string | Promise<string>) => {
+    const cwd = await createTemporaryDirectory();
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
+    const provider = await registerFixtureProvider(cwd, async (request, response, body) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(sseChunk({ role: "assistant", content: await respond(request, body) }));
+      response.write(sseChunk({}, "stop"));
+      response.end("data: [DONE]\n\n");
+    });
+    const settled: Settled[] = [];
+    const messageId = crypto.randomUUID();
+    return {
+      provider,
+      settled,
+      messageId,
+      cake: cakeLifetimes(cwd, crypto.randomUUID(), settled),
+      request: encodeCrossSessionMessage("Fix the installer and tell me the result.", {
+        version: 1,
+        messageId,
+        threadId: messageId,
+        sequence: 1,
+        expectsResponse: true,
+        resultDelivery: "reply",
+        sender: { sessionId: requester, title: "Project Chat", kind: "cake-chat" },
+      }),
+      /** What the requester gets for each time that its request settled. */
+      replies: () =>
+        settled
+          .filter((event) => event.turnId === messageId)
+          .map((event) => implicitTurnResultFor(event.result, requester)),
+    };
+  };
+  const waitForRequest = (provider: FixtureProvider, count: number) =>
+    Effect.promise(() => vi.waitFor(() => expect(provider.requestCount()).toBe(count)));
+
+  it("settles once, with the recovered answer", async () => {
+    const { cake, request, messageId, settled, replies, provider } = await setup((index) =>
+      index === 1 ? empty : answer,
+    );
+    await cake((handle) =>
+      Effect.gen(function* () {
+        yield* handle.prompt(request);
+        yield* settles(settled, messageId);
+        yield* waitForRequest(provider, 2);
+        // A later turn shows that the recovery run settled nothing more.
+        yield* settles(settled, yield* handle.prompt("Thanks"));
+      }),
+    );
+    expect(replies()).toEqual([answer]);
+  });
+
+  it("settles once without a result when the recovery is empty too", async () => {
+    const { cake, request, messageId, settled, replies, provider } = await setup((index) =>
+      index <= 2 ? empty : answer,
+    );
+    await cake((handle) =>
+      Effect.gen(function* () {
+        yield* handle.prompt(request);
+        expect(yield* settles(settled, messageId)).toMatchObject({ outcome: "complete" });
+        expect(provider.requestCount()).toBe(2);
+        yield* settles(settled, yield* handle.prompt("Thanks"));
+      }),
+    );
+    expect(replies()).toEqual([undefined]);
+  });
+
+  it("keeps the answer to a user who writes during the recovery from the requester", async () => {
+    const recovery = Promise.withResolvers<string>();
+    cleanupReleases.push(() => recovery.resolve(empty));
+    const { cake, request, messageId, settled, replies, provider } = await setup((index) =>
+      index === 1 ? empty : index === 2 ? recovery.promise : toUser,
+    );
+    await cake((handle) =>
+      Effect.gen(function* () {
+        yield* handle.prompt(request);
+        yield* waitForRequest(provider, 2);
+        expect(settled).toEqual([]);
+        const fromUser = yield* handle.followUp("Give the project an icon.");
+        recovery.resolve(empty);
+        expect(yield* settles(settled, fromUser)).toMatchObject({ result: { text: toUser } });
+        yield* settles(settled, messageId);
+      }),
+    );
+    expect(replies()).toEqual([undefined]);
+  });
+
+  it("keeps the answer to a user who writes just before the recovery from the requester", async () => {
+    const fromUser = "Give the project an icon.";
+    const { cake, request, messageId, settled, replies } = await setup((index, body) =>
+      index === 1 || !body.includes(fromUser) ? empty : toUser,
+    );
+    await cake((handle) =>
+      Effect.gen(function* () {
+        const sent = yield* handle.updates.pipe(
+          Stream.filter(
+            (update) =>
+              update._tag === "Event" &&
+              update.event.type === "streaming" &&
+              !update.event.streaming,
+          ),
+          Stream.take(1),
+          Stream.mapEffect(() => handle.prompt(fromUser)),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* handle.prompt(request);
+        const turnId = yield* Fiber.join(sent);
+        expect(yield* settles(settled, turnId)).toMatchObject({ result: { text: toUser } });
+        yield* settles(settled, messageId);
+      }),
+    );
+    expect(replies()).toEqual([undefined]);
+  });
+
+  it("ends as stopped when the user stops the recovery", async () => {
+    const recovery = Promise.withResolvers<string>();
+    cleanupReleases.push(() => recovery.resolve(answer));
+    const { cake, request, messageId, settled, replies, provider } = await setup((index) =>
+      index === 1 ? empty : recovery.promise,
+    );
+    await cake((handle) =>
+      Effect.gen(function* () {
+        yield* handle.prompt(request);
+        yield* waitForRequest(provider, 2);
+        yield* handle.abort({ by: "user" });
+        expect(yield* settles(settled, messageId)).toMatchObject({ outcome: "aborted" });
+      }),
+    );
+    expect(replies()).toEqual([undefined]);
+  });
+
+  it("gives the answer after a restart during the recovery", async () => {
+    const recovery = Promise.withResolvers<string>();
+    cleanupReleases.push(() => recovery.resolve(empty));
+    const { cake, request, messageId, settled, replies, provider } = await setup((index) =>
+      index === 1 ? empty : index === 2 ? recovery.promise : answer,
+    );
+    await cake((handle) =>
+      Effect.gen(function* () {
+        yield* handle.prompt(request);
+        yield* waitForRequest(provider, 2);
+      }),
+    );
+    expect(settled).toEqual([]);
+    await cake(() => settles(settled, messageId));
+    expect(replies()).toEqual([answer]);
   });
 });
 

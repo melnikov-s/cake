@@ -7,6 +7,7 @@ import {
   TURN_RECOVERY_MAX_AUTO_CONTINUATIONS,
   TURN_RECOVERY_NOTICE_PART_ID,
   classifyTurnFailure,
+  turnRecoveryMessageType,
   turnRecoveryPrompt,
 } from "./turn-recovery";
 
@@ -16,6 +17,13 @@ export interface CakeSessionRuntimeRecovery {
   readonly cancelResponseRetries: () => void;
   readonly onUserInput: () => void;
   readonly onAbort: () => void;
+  /**
+   * Decides, as a run settles, whether its silent failure will be continued. The inputs of the
+   * run then stay open, because the continuation answers them.
+   */
+  readonly holdForContinuation: () => boolean;
+  /** Until the continuation starts, or something takes its place. */
+  readonly awaitsContinuation: () => boolean;
   readonly handleSettledTurn: () => Promise<void>;
   readonly dispose: () => void;
 }
@@ -32,6 +40,7 @@ export function createCakeSessionRuntimeRecovery(input: {
   let responseRetryTurnDepth = 0;
   let userAbortRequested = false;
   let turnRecoveryContinuations = 0;
+  let awaitsContinuation = false;
   let failureDetail: string | undefined;
 
   const responseRetries = new ResponseRetryController({
@@ -74,7 +83,7 @@ export function createCakeSessionRuntimeRecovery(input: {
       await withResponseRetries(() =>
         session.sendCustomMessage(
           {
-            customType: "cake.turn-recovery",
+            customType: turnRecoveryMessageType,
             content,
             display: false,
           },
@@ -89,6 +98,13 @@ export function createCakeSessionRuntimeRecovery(input: {
     }
   };
 
+  const currentFailure = () => {
+    const last = session.messages.at(-1);
+    return classifyTurnFailure(last?.role === "assistant" ? last : undefined, userAbortRequested);
+  };
+  const mayContinue = () =>
+    input.retryEnabled() && turnRecoveryContinuations < TURN_RECOVERY_MAX_AUTO_CONTINUATIONS;
+
   return {
     transientParts: () => (failureDetail ? [recoveryFailureNotice(failureDetail)] : []),
     withResponseRetries,
@@ -101,17 +117,21 @@ export function createCakeSessionRuntimeRecovery(input: {
     onAbort() {
       userAbortRequested = true;
       turnRecoveryContinuations = 0;
+      awaitsContinuation = false;
       removeRecoveryNotice();
     },
+    holdForContinuation() {
+      awaitsContinuation = mayContinue() && currentFailure() !== undefined;
+      return awaitsContinuation;
+    },
+    awaitsContinuation: () => awaitsContinuation,
     async handleSettledTurn() {
       // A user prompt or another run may have started while the settled snapshot
       // was being assembled. It supersedes recovery of the previous turn.
+      const continues = awaitsContinuation;
+      awaitsContinuation = false;
       if (input.isDisposed() || session.isStreaming) return;
-      const last = session.messages.at(-1);
-      const failure = classifyTurnFailure(
-        last?.role === "assistant" ? last : undefined,
-        userAbortRequested,
-      );
+      const failure = currentFailure();
       if (!failure) {
         if (turnRecoveryContinuations > 0) {
           turnRecoveryContinuations = 0;
@@ -119,13 +139,12 @@ export function createCakeSessionRuntimeRecovery(input: {
         }
         return;
       }
-      if (
-        !input.retryEnabled() ||
-        turnRecoveryContinuations >= TURN_RECOVERY_MAX_AUTO_CONTINUATIONS
-      ) {
+      if (!mayContinue()) {
         emitRecoveryFailure(failure.detail);
         return;
       }
+      // The run has settled for good, e.g. because the user stopped it.
+      if (!continues) return;
       turnRecoveryContinuations += 1;
       await continueTurnHidden(turnRecoveryPrompt(failure.kind));
     },

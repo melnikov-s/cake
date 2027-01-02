@@ -31,6 +31,7 @@ import {
   type SpawnedSession,
 } from "../../contracts/session-families/session-family-document";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
+import { respondentTitle } from "./respondentTitle";
 import * as undeliveredResults from "./undeliveredResults";
 import { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -454,7 +455,7 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
     id: turn.turnId,
     coordinatorSessionId: turn.senderSessionId,
     sessionId: turn.sessionId,
-    title: (title ?? spawn?.title ?? `Session ${turn.sessionId}`).slice(0, 500),
+    title: (title ?? (yield* respondentTitle(turn.sessionId, spawn))).slice(0, 500),
     summary: digestSummary(turn, report).slice(0, 500),
     notify: notify ?? (turn.resultDelivery === "notification" && report?.outcome !== "blocked"),
     ...(report?.resultMessageRef
@@ -496,7 +497,7 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
     id: turn.turnId,
     coordinatorSessionId: turn.senderSessionId,
     sessionId: turn.sessionId,
-    title: (spawn?.title ?? `Session ${turn.sessionId}`).slice(0, 500),
+    title: (yield* respondentTitle(turn.sessionId, spawn)).slice(0, 500),
     status: launchStatus(turn, report),
     summary: digestSummary(turn, report),
     reportedAt: DateTime.formatIso(yield* DateTime.now),
@@ -568,7 +569,7 @@ const deliverRequesterNotice = Effect.fn("SessionFamilies.deliverRequesterNotice
       ...(report ? { replyToMessageId: reportCorrelationId(turn.requestMessageId) } : null),
       sender: {
         sessionId: turn.sessionId,
-        title: spawn?.title ?? `Session ${turn.sessionId}`,
+        title: yield* respondentTitle(turn.sessionId, spawn),
         kind: isCakeChatSessionId(turn.sessionId) ? "cake-chat" : "project-session",
         ...(spawn ? { workingDirectory: spawn.workingDirectory } : null),
       },

@@ -2667,6 +2667,50 @@ describe("automatic spawned-session reporting", () => {
       }),
   );
 
+  it.effect.each([
+    { respondent: CAKE_CHAT_SESSION_ID, requester: projectChatSessionId("/project") },
+    { respondent: projectChatSessionId("/project"), requester: CAKE_CHAT_SESSION_ID },
+  ])("names permanent chat $respondent once in a result and in a notice", (chats) =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.run(
+        Effect.gen(function* () {
+          const { respondent, requester } = chats;
+          const title =
+            respondent === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project / Project Chat";
+          yield* assembleCoordinator(requester);
+          for (const [index, text] of ["The project is registered.", undefined].entries()) {
+            const turnId = crypto.randomUUID();
+            yield* f.storage.recordTurn({
+              turnId,
+              sessionId: respondent,
+              senderSessionId: requester,
+              requestMessageId: turnId,
+              threadId: turnId,
+              reported: false,
+              outcome: "complete",
+              resultDelivery: "reply",
+              ...(text ? { report: { outcome: "result" as const, text } } : null),
+            });
+            const turn = (yield* f.storage.state()).turns.find((item) => item.turnId === turnId);
+            assert.ok(turn);
+            yield* sessionFamilyCompletion.deliver(turn);
+            while ((f.chatTranscripts.get(requester)?.length ?? 0) <= index)
+              yield* Queue.take(f.changes);
+            yield* sessionFamilyCompletion.deliver(turn);
+            const messages = f.chatTranscripts.get(requester)!;
+            assert.equal(messages.length, index + 1);
+            const message = parseCrossSessionMessage(messages[index]!);
+            assert.equal(message?.metadata.generatedNotice, text === undefined);
+            assert.equal(message?.metadata.sender.title, title);
+            const inbox = (yield* f.storage.state()).completionInbox ?? [];
+            assert.equal(inbox.find((item) => item.id === turnId)?.title, title);
+          }
+        }),
+      );
+    }),
+  );
+
   it.effect("isolates Project Chat digests and immediate reports from global Cake Chat", () =>
     Effect.gen(function* () {
       const f = yield* fixture();

@@ -3,6 +3,9 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 /** Cake makes at most one hidden continuation for a silently failed turn. */
 export const TURN_RECOVERY_MAX_AUTO_CONTINUATIONS = 1;
 
+/** Marks the hidden message that continues a silently failed turn. */
+export const turnRecoveryMessageType = "cake.turn-recovery";
+
 /** Notice part id used when bounded silent-turn recovery gives up. */
 export const TURN_RECOVERY_NOTICE_PART_ID = "turn-recovery";
 
