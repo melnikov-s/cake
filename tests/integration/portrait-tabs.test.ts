@@ -50,26 +50,31 @@ async function readEarlier(page: Page) {
     .toBe(true);
 }
 
-/** Every tab and button of the bar is a target of 44px inside the screen, side by side. */
+/**
+ * Every tab and button of the bar is a target of 44px inside the screen that nothing covers. Tabs
+ * that don't fit can be scrolled to.
+ */
 async function expectTappableBar(page: Page) {
-  const boxes = await page
-    .locator(
-      '[data-slot="workspace-native-header"] button:not([inert] *), [data-slot="shell-navigation-toggle"]',
-    )
-    .evaluateAll((elements) =>
-      elements
-        .map((element) => element.getBoundingClientRect())
-        .map(({ left, right, top, bottom }) => ({ left, right, top, bottom }))
-        .sort((a, b) => a.left - b.left),
-    );
-  const width = page.viewportSize()!.width;
-  for (const [index, box] of boxes.entries()) {
-    expect(box.right - box.left).toBeGreaterThanOrEqual(44);
-    expect(box.bottom - box.top).toBeGreaterThanOrEqual(44);
-    expect(box.left).toBeGreaterThanOrEqual(boxes[index - 1]?.right ?? 0);
-    expect(box.right).toBeLessThanOrEqual(width);
-  }
-  return boxes.length;
+  const buttons = page.locator(
+    '[data-slot="workspace-native-header"] button:not([inert] *), [data-slot="shell-navigation-toggle"]',
+  );
+  const problems = await buttons.evaluateAll((elements) =>
+    elements.flatMap((element) => {
+      element.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
+      const covered = [left + 1, right - 1].some(
+        (x) => !element.contains(document.elementFromPoint(x, (top + bottom) / 2)),
+      );
+      return width >= 44 && height >= 44 && left >= 0 && right <= innerWidth && !covered
+        ? []
+        : [`${element.getAttribute("aria-label") ?? element.textContent}: ${left} to ${right}`];
+    }),
+  );
+  expect(problems).toEqual([]);
+  return {
+    count: await buttons.count(),
+    fits: await viewTabs(page).evaluate((row) => row.scrollWidth <= row.clientWidth),
+  };
 }
 
 type Cake = Effect.Success<ReturnType<typeof remoteBrowser>>;
@@ -149,7 +154,9 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
       await browserExpect(panel(page)).toHaveCount(0);
       await browserExpect(page.locator('[data-slot="shell-workspace-toggle"]')).toHaveCount(0);
       // Menu, five tabs, Terminal and side chats.
-      expect(await expectTappableBar(page)).toBeGreaterThanOrEqual(7);
+      const bar = await expectTappableBar(page);
+      expect(bar.count).toBeGreaterThanOrEqual(8);
+      expect(bar.fits).toBe(true);
       // The project is named in the chat's own row, in line with the current to-do.
       await browserExpect(
         page
@@ -214,7 +221,7 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
   it(
     "opens a to-do and a session from their tabs, and goes back",
     inSafari({ ...phone, viewport: { width: 390, height: 844 } }, async (page) => {
-      await expectTappableBar(page);
+      expect((await expectTappableBar(page)).fits).toBe(true);
       await tab(page, /^To-dos/).tap();
       const todos = page.locator('[data-slot="todo-scroll-pane"]');
       const chosen = panel(page).getByRole("button", { name: "To-do 25", exact: true });

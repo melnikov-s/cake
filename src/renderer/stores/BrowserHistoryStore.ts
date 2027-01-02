@@ -11,6 +11,8 @@ import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { AutomationId } from "../../contracts/automations/automation-data";
+import type { WorkspaceNavigatorMode } from "../../contracts/application/workspace-navigator-mode";
 import { describeError } from "../lib/error-details";
 import type { PlaceMemory, Visit } from "../persistence/place-memory";
 import type { ConnectionStore } from "./ConnectionStore";
@@ -58,6 +60,7 @@ const uncovers = (from: Place, next: Place) => {
     ...(place.subagent ? [place.subagent] : []),
     ...(place.todo ? [place.todo] : []),
     ...(place.panel ? [place.panel] : []),
+    ...(place.automation ? [place.automation] : []),
   ];
   const under = layers(from);
   return layers(next).every((layer) => under.includes(layer));
@@ -116,9 +119,9 @@ export class BrowserHistoryStore extends Store<{
     if (shell.workspace === "settings")
       return { page: "settings", section: this.root.settingsStore.activePage };
     if (shell.workspace === "artifact-library") return { page: "artifacts" };
-    if (shell.workspace === "automations") {
-      const automationId = this.root.automationsStore.selectedId;
-      return { page: "automations", ...(automationId ? { automationId } : null) };
+    if (shell.workspace === "automation-form") {
+      const automationId = this.root.automationsStore.editor.automation?.id;
+      return { page: "automation-form", ...(automationId ? { automationId } : null) };
     }
     const active = shell.activeConversation;
     if (!active) return shell.workspace === "cake-chat" ? GLOBAL_CHAT_PLACE : { page: "start" };
@@ -132,9 +135,14 @@ export class BrowserHistoryStore extends Store<{
       ...this.layers(sessionId),
       ...(todo && !others.length ? { todo } : null),
       ...(panel.visible && !panel.inCompanion && !panel.showingWidget && panel.coversChat
-        ? { panel: panel.mode }
+        ? this.panel(panel.mode)
         : null),
     };
+  }
+
+  private panel(mode: WorkspaceNavigatorMode): Pick<ConversationPlace, "panel" | "automation"> {
+    const automation = mode === "automations" ? this.root.automationsStore.openedId : undefined;
+    return { panel: mode, ...(automation ? { automation } : null) };
   }
 
   private layers(sessionId: string): Pick<ConversationPlace, "sideChats" | "subagent"> {
@@ -203,8 +211,9 @@ export class BrowserHistoryStore extends Store<{
       this.root.appShellStore.showSettings();
     } else if (place.page === "usage") this.root.appShellStore.showUsage();
     else if (place.page === "artifacts") this.root.appShellStore.showArtifactLibrary();
+    else if (place.page === "automation-form") this.root.appShellStore.showAutomationForm();
     else if (place.page === "automations" || place.page === "automation-run")
-      this.root.appShellStore.showAutomations();
+      navigation.selectCakeChat(CAKE_CHAT_SESSION_ID);
     else if (place.page === "start") navigation.showEmptyWorkbench();
     else if (isCakeChatSessionId(place.sessionId)) {
       this.root.cakeChatCollectionStore.registry.load(place.sessionId);
@@ -285,10 +294,17 @@ export class BrowserHistoryStore extends Store<{
     const { entry } = this;
     const opening = parsePageAddress(entry.address);
     if (place.page !== "conversation" || opening?.page !== "conversation") return;
-    const { panel: before, ...chat } = opening;
-    const address = pageAddress({ ...chat, ...(place.panel ? { panel: place.panel } : null) });
+    const { panel: before, automation: automationBefore, ...chat } = opening;
+    const { panel, automation } = place;
+    const address = pageAddress({
+      ...chat,
+      ...(panel ? { panel } : null),
+      ...(automation ? { automation } : null),
+    });
     if (address === entry.address) return;
-    if (place.panel && !before) {
+    const opened =
+      (place.panel && !before) || (automation && !automationBefore && panel === before);
+    if (opened) {
       this.entry = { address, from: entry.address };
       this.props.browser.push(this.entry, address);
     } else if (entry.from === address) this.goBack();
@@ -322,7 +338,7 @@ export class BrowserHistoryStore extends Store<{
     this.following = request;
     const current = () => this.following === request && !this.signal.aborted;
     try {
-      await this.reach(place, visit, current);
+      await this.reach(place, visit, request.subjects, current);
     } catch (error) {
       // Which Project Chats there are arrives after the page.
       const { catalog } = this.root.cakeChatCollectionStore.props;
@@ -341,7 +357,7 @@ export class BrowserHistoryStore extends Store<{
     this.remember();
   }
 
-  private async reach(place: Place, visit: Visit, current: () => boolean) {
+  private async reach(place: Place, visit: Visit, subjects: Set<string>, current: () => boolean) {
     const { root } = this;
     const navigation = root.navigationStore;
     this.showPanel(place);
@@ -351,25 +367,53 @@ export class BrowserHistoryStore extends Store<{
     } else if (place.page === "usage") navigation.showUsage();
     else if (place.page === "artifacts") navigation.showArtifactLibrary();
     else if (place.page === "start") navigation.showEmptyWorkbench();
-    else if (place.page === "automations" || place.page === "automation-run") {
-      navigation.showAutomations();
-      const catalog = root.automationSessionsStore.catalog;
-      await this.until(() => catalog.loaded || undefined, current);
-      if (!current()) return;
-      if (place.page === "automation-run") {
-        if (!navigation.openAutomationSession(place.sessionId))
-          this.say("Run no longer available", "Showing your automations.");
-        return;
-      }
-      if (!place.automationId) return root.automationsStore.showOverview();
-      const automation = catalog.automations.find((item) => item.id === place.automationId);
-      if (automation?.id) await navigation.editAutomation(automation.id);
-      else this.say("Automation no longer available", "Showing your automations.");
-    } else {
+    else if (
+      place.page === "automations" ||
+      place.page === "automation-form" ||
+      place.page === "automation-run"
+    )
+      await this.reachAutomations(place, subjects, current);
+    else {
       if (isCakeChatSessionId(place.sessionId)) await this.reachPermanentChat(place, current);
       else await this.reachSession(place, visit, current);
       if (current()) await this.reachLayers(place, current);
     }
+  }
+
+  /** Cake Chat lists the automations of every project, so it can show any of them. */
+  private async reachAutomations(
+    place: Extract<Place, { page: "automations" | "automation-form" | "automation-run" }>,
+    subjects: Set<string>,
+    current: () => boolean,
+  ) {
+    const { navigationStore: navigation, automationsStore } = this.root;
+    const { catalog } = automationsStore;
+    const showTab = async () => {
+      subjects.add(CAKE_CHAT_SESSION_ID);
+      await navigation.openGlobalChat();
+      if (current()) navigation.showAutomations();
+    };
+    if (place.page === "automations") await showTab();
+    await this.until(() => catalog.loaded || undefined, current);
+    if (!current()) return;
+    if (place.page === "automation-run") {
+      if (navigation.openAutomationSession(place.sessionId)) return;
+      await showTab();
+      if (current()) this.say("Run no longer available", "Showing your automations.");
+      return;
+    }
+    if (!place.automationId) {
+      if (place.page === "automation-form") navigation.createAutomation();
+      return;
+    }
+    const automation = catalog.automations.find((item) => item.id === place.automationId);
+    if (automation?.id) {
+      if (place.page === "automations") automationsStore.select(automation.id);
+      else await navigation.editAutomation(automation.id);
+      return;
+    }
+    if (place.page === "automation-form") await showTab();
+    if (current()) this.say("Automation no longer available", "Showing your automations.");
   }
 
   private async reachPermanentChat(
@@ -494,8 +538,13 @@ export class BrowserHistoryStore extends Store<{
   private showPanel(place: Place) {
     const panel = this.root.workspaceNavigatorStore;
     if (!panel.coversChat) return;
-    if (place.page === "conversation" && place.panel) panel.show(place.panel);
-    else panel.close();
+    if (place.page !== "conversation" || !place.panel) return panel.close();
+    if (place.panel === "automations") {
+      const { automationsStore } = this.root;
+      if (place.automation) automationsStore.select(AutomationId.make(place.automation));
+      else automationsStore.showList();
+    }
+    panel.show(place.panel);
   }
 
   /** The transcript reads its position when it first has messages, so it has to be there before. */

@@ -17,7 +17,6 @@ import {
   ClockIcon,
   FolderPlusIcon,
   GaugeIcon,
-  LightningIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -484,14 +483,6 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
               onClick={() => openFromCakeMenu(root, "artifacts")}
             >
               <ArtifactIcon size={18} />
-            </IconButton>
-            <IconButton
-              tooltip={cakeMenuLabels.automations}
-              label={cakeMenuLabels.automations}
-              className={railRow.utility}
-              onClick={() => openFromCakeMenu(root, "automations")}
-            >
-              <LightningIcon size={18} />
             </IconButton>
             <IconButton
               tooltip={cakeMenuLabels["activity-history"]}

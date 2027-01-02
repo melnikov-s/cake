@@ -14,9 +14,14 @@ export type Place =
       readonly todo?: string;
       /** The Workspace panel, where it covers the conversation. */
       readonly panel?: WorkspaceNavigatorMode;
+      /** What is open in the panel's Automations. */
+      readonly automation?: string;
     }
   | { readonly page: "automation-run"; readonly sessionId: string }
+  /** A link to the Automations tab. Once it is there, the address names the chat it is beside. */
   | { readonly page: "automations"; readonly automationId?: string }
+  /** The form for a new automation, or for a saved one. */
+  | { readonly page: "automation-form"; readonly automationId?: string }
   | { readonly page: "settings"; readonly section: SettingsPageId }
   | { readonly page: "usage" }
   | { readonly page: "artifacts" }
@@ -35,7 +40,12 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** Also IDs that an integration made. They cannot name a path or carry a query. */
 const id = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const projectChatPrefix = "project-chat:";
-const panels = { "to-dos": "todos", sessions: "sessions", "my-sessions": "my-sessions" } as const;
+const panels = {
+  "to-dos": "todos",
+  automations: "automations",
+  sessions: "sessions",
+  "my-sessions": "my-sessions",
+} as const;
 const panelName = (mode: WorkspaceNavigatorMode) => (mode === "todos" ? "to-dos" : mode);
 const isPanel = (value: string): value is keyof typeof panels => Object.hasOwn(panels, value);
 
@@ -63,15 +73,10 @@ export function parsePageAddress(address: string): Place | undefined {
     return first && id.test(first) && first !== CAKE_CHAT_SESSION_ID
       ? conversation(first, more, query)
       : undefined;
+  if (page === "automations" && query === undefined) return automations(rest);
   if (query !== undefined || more.length) return undefined;
   if (page === "automation-run")
     return first && id.test(first) ? { page: "automation-run", sessionId: first } : undefined;
-  if (page === "automations")
-    return first === undefined
-      ? { page: "automations" }
-      : uuid.test(first)
-        ? { page: "automations", automationId: first }
-        : undefined;
   if (page === "settings") {
     const section = Schema.decodeUnknownOption(SettingsPageId)(first);
     return Option.isSome(section) ? { page: "settings", section: section.value } : undefined;
@@ -79,6 +84,15 @@ export function parsePageAddress(address: string): Place | undefined {
   if (first !== undefined) return undefined;
   if (page === "usage" || page === "artifacts" || page === "start") return { page };
   return undefined;
+}
+
+function automations([name, action, ...more]: readonly string[]): Place | undefined {
+  if (more.length) return undefined;
+  if (name === undefined) return { page: "automations" };
+  if (name === "new" && action === undefined) return { page: "automation-form" };
+  if (!uuid.test(name)) return undefined;
+  if (action === undefined) return { page: "automations", automationId: name };
+  return action === "edit" ? { page: "automation-form", automationId: name } : undefined;
 }
 
 function conversation(
@@ -100,12 +114,15 @@ function conversation(
   }
   let todo: string | undefined;
   let panel: WorkspaceNavigatorMode | undefined;
+  let automation: string | undefined;
   for (const pair of query === undefined ? [] : query.split("&")) {
     const [name, value = "", ...extra] = pair.split("=");
     if (extra.length) return undefined;
     if (name === "todo" && todo === undefined && uuid.test(value) && isPermanent(sessionId))
       todo = value;
     else if (name === "panel" && panel === undefined && isPanel(value)) panel = panels[value];
+    else if (name === "automation" && automation === undefined && uuid.test(value))
+      automation = value;
     else return undefined;
   }
   return {
@@ -115,6 +132,7 @@ function conversation(
     ...(subagent ? { subagent } : null),
     ...(todo ? { todo } : null),
     ...(panel ? { panel } : null),
+    ...(automation && panel === "automations" ? { automation } : null),
   };
 }
 
@@ -126,9 +144,11 @@ export function pageAddress(place: Place): string {
       return id.test(place.sessionId) ? `/automation-run/${place.sessionId}` : "/automations";
     if (place.page === "automations")
       return place.automationId ? `/automations/${place.automationId}` : "/automations";
+    if (place.page === "automation-form")
+      return place.automationId ? `/automations/${place.automationId}/edit` : "/automations/new";
     return `/${place.page}`;
   }
-  const { sessionId, sideChats = [], subagent, todo, panel } = place;
+  const { sessionId, sideChats = [], subagent, todo, panel, automation } = place;
   let path: string;
   if (sessionId === CAKE_CHAT_SESSION_ID) path = "/cake-chat";
   else if (isProjectChatSessionId(sessionId))
@@ -144,6 +164,9 @@ export function pageAddress(place: Place): string {
   const query = [
     ...(todo && uuid.test(todo) && isPermanent(sessionId) ? [`todo=${todo}`] : []),
     ...(panel ? [`panel=${panelName(panel)}`] : []),
+    ...(panel === "automations" && automation && uuid.test(automation)
+      ? [`automation=${automation}`]
+      : []),
   ];
   return query.length ? `${path}?${query.join("&")}` : path;
 }

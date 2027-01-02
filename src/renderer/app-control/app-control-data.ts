@@ -90,7 +90,7 @@ export type SessionSummaryView = Pick<
   >;
 
 type AppControlSelection =
-  | { kind: "automations" }
+  | { kind: "automation-form"; automationId?: string }
   | { kind: "automation-session"; sessionId: string; title: string; workingDirectory: string }
   | { kind: "workbench" }
   | { kind: "new-project-chat" }

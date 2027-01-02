@@ -3,9 +3,11 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import {
   AutomationError,
   AutomationId,
+  contextProjectPath,
   type Automation,
   type AutomationContext,
   type AutomationDefinition,
+  type AutomationLastRun,
   type AutomationListInput,
   type AutomationSchedule,
   type AutomationRunId,
@@ -187,6 +189,20 @@ const waitsForOf = ({
   }
 };
 
+const sameContext = (a: AutomationContext, b: AutomationContext) =>
+  contextProjectPath(a) === contextProjectPath(b);
+
+const lastRunOf = (id: AutomationId, { runs }: AutomationLedger) => {
+  let last: AutomationLastRun | undefined;
+  for (const { automationId, id: runId, status } of runs) {
+    if (automationId !== id || status._tag === "running") continue;
+    if (last && last.finishedAt > status.finishedAt) continue;
+    const { _tag: outcome, ...ended } = status;
+    last = { runId, outcome, ...ended };
+  }
+  return last;
+};
+
 export function summarize(
   automation: Automation,
   ledger: AutomationLedger,
@@ -209,6 +225,8 @@ export function summarize(
   };
   if (automation.nextScheduledAt !== undefined)
     Object.assign(summary, { nextScheduledAt: automation.nextScheduledAt });
+  const lastRun = lastRunOf(automation.id, ledger);
+  if (lastRun) Object.assign(summary, { lastRun });
   const waitsFor = waitsForOf(automation);
   if (waitsFor) Object.assign(summary, { waitsFor });
   return summary;
@@ -224,11 +242,7 @@ export const list = Effect.fn("Automations.list")(function* (input: AutomationLi
       .map((item) => summarize(item, ledger, running))
       .filter(
         (item) =>
-          (!context ||
-            (context._tag === item.context._tag &&
-              (context._tag !== "Project" ||
-                (item.context._tag === "Project" &&
-                  context.projectPath === item.context.projectPath)))) &&
+          (!context || sameContext(context, item.context)) &&
           (!input.state || input.state === item.state._tag) &&
           (!input.runningOnly || item.activity.runningSessions > 0) &&
           (!query || item.name.toLowerCase().includes(query)),
@@ -439,6 +453,7 @@ export const history = Effect.fn("Automations.history")(function* (input: Automa
     .filter(
       (item) =>
         (input.automationId === undefined || item.automationId === input.automationId) &&
+        (!input.context || sameContext(input.context, item.definition.context)) &&
         (!query || item.definition.name.toLowerCase().includes(query)),
     )
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id));

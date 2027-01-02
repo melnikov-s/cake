@@ -114,7 +114,6 @@ export function createChatFirstNavigationScenario(
       "rail-selection",
       "rail-thumbnails",
       "application-settings",
-      "application-automations",
       "browser-rail",
       "vscode-rail",
     ],
@@ -661,10 +660,9 @@ export function createChatFirstNavigationScenario(
         await settle();
         return;
       }
-      if (state === "application-settings" || state === "application-automations") {
-        const name = state === "application-settings" ? "Settings" : "Automations";
-        await rail.getByRole("button", { name, exact: true }).click();
-        await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+      if (state === "application-settings") {
+        await rail.getByRole("button", { name: "Settings", exact: true }).click();
+        await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
         await settle();
         return;
       }

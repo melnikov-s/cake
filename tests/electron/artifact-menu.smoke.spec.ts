@@ -166,7 +166,7 @@ for (const theme of ["light", "dark"] as const) {
         }
         // The ordinary button remains keyboard reachable and supports Enter and Space. Plain Tab
         // is reserved for focusing the writing input (5ee95d62), so reach it with Shift+Tab.
-        await rail.getByRole("button", { name: "Automations", exact: true }).focus();
+        await rail.getByRole("button", { name: "Activity history", exact: true }).focus();
         await page.keyboard.press("Shift+Tab");
         await expect(artifacts).toBeFocused();
         await page.keyboard.press(mode === "Browser" ? "Space" : "Enter");

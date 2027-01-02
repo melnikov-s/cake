@@ -109,7 +109,6 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
         ["New session", 32],
         ["Search sessions", 32],
         ["Artifacts", 28],
-        ["Automations", 28],
         ["Settings", 28],
       ] as const) {
         const control = rail.getByRole("button", { name, exact: true });

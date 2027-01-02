@@ -96,7 +96,7 @@ describe("Application command registry", () => {
       expect(root.settingsStore.mcp.projectSession).toBe(
         kind === "project-session" ? owner : undefined,
       );
-      root.navigationStore.showAutomations();
+      root.navigationStore.createAutomation();
       expect(root.settingsStore.activeSession).toBeUndefined();
       expect(root.settingsStore.mcp.projectSession).toBeUndefined();
     },

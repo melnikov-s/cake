@@ -206,6 +206,14 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   get isProjectChat() {
     return isProjectChatSessionId(this.sessionId);
   }
+  /** The project of a Project Chat. Cake Chat has none. */
+  get projectPath() {
+    return this.props.project?.()?.path;
+  }
+  /** A Project Chat can be there before the list of projects. */
+  get scopeKnown() {
+    return !this.isProjectChat || this.projectPath !== undefined;
+  }
   get streaming() {
     return this.model.streaming;
   }

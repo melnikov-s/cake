@@ -18,6 +18,8 @@ export interface WorkspaceTab {
   active: boolean;
   /** Must be idempotent: a mouse press calls it on the way down and again on the click. */
   onSelect(): void;
+  /** For choosing the tab that is open already, such as to go back to its list. */
+  onReselect?(): void;
   /** Accessible name in every stage; defaults to the label. */
   ariaLabel?: string;
   /** Tooltip; icon-only tabs fall back to the accessible name. */
@@ -62,7 +64,8 @@ function TabRow({
   measure?: boolean;
 }) {
   const presentation = workspaceTabPresentation(stage);
-  const compact = presentation.builtIns === "compact";
+  const selected = presentation.builtIns === "selected";
+  const compact = selected || presentation.builtIns === "compact";
   const collapsed = presentation.builtIns === "icon";
   return (
     <>
@@ -80,7 +83,8 @@ function TabRow({
       >
         {tabs.map((tab) => {
           const iconOnly =
-            collapsed || (compact && (tab.id === "my-sessions" || tab.id === "chat"));
+            collapsed ||
+            (selected ? !tab.active : compact && (tab.id === "my-sessions" || tab.id === "chat"));
           return (
             <button
               key={tab.id}
@@ -90,10 +94,11 @@ function TabRow({
               aria-description={tab.title === tab.ariaLabel ? undefined : tab.title}
               data-tooltip={iconOnly ? (tab.title ?? tab.ariaLabel ?? tab.label) : tab.title}
               tabIndex={measure ? -1 : undefined}
-              {...(!measure && selectOnPress(tab.onSelect))}
+              {...(!measure &&
+                selectOnPress(tab.onSelect, tab.active ? tab.onReselect : undefined))}
               className={cn(
                 (bar ? barTabClassName : tabClassName)(tab.active, iconOnly),
-                compact && !iconOnly && (bar ? "gap-1 px-2" : "gap-0.5 px-1"),
+                compact && !iconOnly && (bar || selected ? "gap-1 px-2" : "gap-0.5 px-1"),
               )}
             >
               {iconOnly ? (
@@ -151,6 +156,7 @@ export function WorkspaceTabStrip({
         full: width("full"),
         compact: width("compact"),
         "widget-icons": width("widget-icons"),
+        selected: width("selected"),
         icons: width("icons"),
       };
       setStage((current) => chooseWorkspaceTabStage(available, required, current));

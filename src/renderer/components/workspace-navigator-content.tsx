@@ -8,6 +8,7 @@ import { ConversationNavigator } from "./conversation-navigator";
 import { ProjectTodoFilterBar } from "./project-todo-filter-bar";
 import { TodoArchiveBar } from "./todo-archive-bar";
 import { ProjectTodosPanel } from "./project-todos-panel";
+import { AutomationsPanel } from "./automations/automations-panel";
 import { Select } from "./ui/select";
 import { SearchInput } from "./ui/search-input";
 
@@ -27,6 +28,7 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
       <WidgetDirectory />
     );
   }
+  if (navigator.mode === "automations") return <AutomationsPanel />;
   if (navigator.mode !== "todos")
     return (
       <ConversationNavigator

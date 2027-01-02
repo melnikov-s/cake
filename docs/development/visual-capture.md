@@ -86,6 +86,9 @@ overlaps. Use `--width 744`, `820` and `1180` for iPads and `640` for a narrow w
 
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.
+`automation-list`, and `browser-automation-list` for phones and tablets, show the Automations tab: its sign from another
+tab (`closed`), the list in a project (`default`) and in `cake-chat`, `empty`, `no-match`, one automation (`detail`,
+`suspended`), the runs of all (`history`), one `run` and the form (`edit`).
 
 `plan-usage`, and `browser-plan-usage` for the browser app and phones, show the limits of two offline
 integrations and a fake Codex. `unavailable` refreshes them. One integration then fails, and Codex is signed out.
@@ -95,7 +98,7 @@ integrations and a fake Codex. `unavailable` refreshes them. One integration the
 
 `browser-message-triggers` shows what waits for a time or an event in a chat (`default`, `opened`, a failing
 `check`, one `given-up`, the `dialog`, and in `switch` the question before another model stops background
-work) and on the Automations page (`automations`, `automation`).
+work) and in the Automations tab (`automations`, `automation`).
 
 `widget-template-update` shows a widget whose template has a newer version: the Update button in the chat (`inline`) and
 full screen (`fullscreen`), and the same chat card with the new program and Undo after a click (`updated`).

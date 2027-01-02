@@ -1,6 +1,7 @@
 import type { WorkspaceNavigatorMode } from "../../contracts/application/workspace-navigator-mode";
 import { cn } from "../lib/utils";
 import type { RootStore } from "../stores/RootStore";
+import { automationTab } from "./automations/automation-tab";
 import { projectSessionListLabel } from "./conversation-navigator";
 import { ActivityCount } from "./ui/activity-count";
 import { CountBadge } from "./ui/count-badge";
@@ -58,6 +59,7 @@ export function workspaceListTabs(
         />
       ),
     },
+    automationTab(root, activeTab === "automations"),
     {
       id: "sessions",
       label: projectLabel,

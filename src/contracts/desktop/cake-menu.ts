@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-/** What both the bottom of the left bar and the Cake menu in the menu bar open. */
+/** What the Cake menu in the menu bar opens, and most of it the bottom of the left bar too. */
 export const cakeMenuLabels = {
   settings: "Settings",
   artifacts: "Artifacts",

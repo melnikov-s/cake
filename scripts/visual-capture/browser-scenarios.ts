@@ -10,6 +10,7 @@ import {
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { phoneDictationScenario } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
+import { browserAutomationListScenario } from "./main-screens.ts";
 import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserOpenedTodosScenario } from "./opened-todos.ts";
 import { browserFileNavigationScenario } from "./file-navigation.ts";
@@ -86,6 +87,7 @@ export const browserVisualScenarios = [
   browserVoiceElsewhereScenario,
   browserIncomingMessagesScenario,
   browserBackgroundWorkScenario,
+  browserAutomationListScenario,
   browserOpenedTodosScenario,
   browserFileNavigationScenario,
   browserSettingsHelperScenario,

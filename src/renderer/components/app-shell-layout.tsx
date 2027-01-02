@@ -284,7 +284,13 @@ const AppShellPanes = observer(function AppShellPanes({
         {navigatorVisible && (
           <div
             style={tabs ? { bottom: terminal.dockHeight } : undefined}
-            className="col-start-3 row-start-2 min-h-0 min-w-0 narrow:absolute narrow:col-auto narrow:row-auto narrow:bottom-0 narrow:top-[calc(var(--title-bar-height)+1px)] narrow:left-[var(--project-rail-width)] narrow:right-0 narrow:z-30"
+            className={cn(
+              "col-start-3 row-start-2 min-h-0 min-w-0 narrow:absolute narrow:col-auto narrow:row-auto narrow:bottom-0 narrow:top-[calc(var(--title-bar-height)+1px)] narrow:left-[var(--project-rail-width)] narrow:right-0 narrow:z-30",
+              // Without a bar across the window, the shell's buttons still need their row above it.
+              !conversationPaneVisible &&
+                !tabs &&
+                "pt-[calc(var(--title-bar-height)+1px)] narrow:pt-0",
+            )}
           >
             <WorkspaceNavigator />
           </div>
@@ -292,8 +298,7 @@ const AppShellPanes = observer(function AppShellPanes({
         {navigatorVisible && (
           <ResizeHandle
             className={cn(
-              "right-[calc(var(--command-width)+var(--navigator-width)-5px)] narrow:hidden",
-              conversationPaneVisible && "top-[calc(var(--title-bar-height)+1px)]",
+              "right-[calc(var(--command-width)+var(--navigator-width)-5px)] top-[calc(var(--title-bar-height)+1px)] narrow:hidden",
             )}
             label="Resize Workspace"
             value={accessoryWidth}

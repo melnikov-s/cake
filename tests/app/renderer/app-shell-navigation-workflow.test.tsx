@@ -378,7 +378,7 @@ describe("App shell navigation workflow", () => {
 
   it.each(
     (["project-session", "project-chat"] as const).flatMap((initial) =>
-      (["settings", "automations", "artifact-library"] as const).map((destination) => ({
+      (["settings", "artifact-library"] as const).map((destination) => ({
         initial,
         destination,
       })),
@@ -422,12 +422,7 @@ describe("App shell navigation workflow", () => {
       else await fixture.user.click(projectButton("alpha"));
       expectProject("alpha");
       if (destination === "artifact-library") await openLibrary(fixture.user);
-      else
-        await fixture.user.click(
-          screen.getByRole("button", {
-            name: destination === "settings" ? "Settings" : "Automations",
-          }),
-        );
+      else await fixture.user.click(screen.getByRole("button", { name: "Settings" }));
 
       expect(fixture.root.appShellStore.workspace).toBe(destination);
       expect(fixture.root.appShellStore.selection).toEqual({ kind: destination });
@@ -455,11 +450,7 @@ describe("App shell navigation workflow", () => {
         // Unlike full-window application views, the library keeps the rail reachable.
         await fixture.user.click(projectButton("beta"));
       } else {
-        expect(
-          screen.getByRole("heading", {
-            name: destination === "settings" ? "Settings" : "Automations",
-          }),
-        ).toBeDefined();
+        expect(screen.getByRole("heading", { name: "Settings" })).toBeDefined();
         await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
         expectProject("alpha");
         await fixture.user.click(projectButton("beta"));
@@ -484,19 +475,22 @@ describe("App shell navigation workflow", () => {
     // These public routing intents also serve callers outside the (hidden) project rail.
     for (const destination of [
       "settings",
-      "automations",
+      "automation-form",
       "artifact-library",
-      "automations",
+      "automation-form",
       "settings",
     ] as const) {
       act(() => {
         if (destination === "settings") fixture.root.navigationStore.showSettings();
-        else if (destination === "automations") fixture.root.navigationStore.showAutomations();
+        else if (destination === "automation-form") fixture.root.navigationStore.createAutomation();
         else fixture.root.navigationStore.showArtifactLibrary();
       });
       expect(fixture.root.appShellStore.selection).toEqual({ kind: destination });
       expect(fixture.root.appShellStore.activeConversation).toBeUndefined();
-      expect(fixture.root.workspaceProjectPath).toBeUndefined();
+      // The form stands beside the lists of the project that it was opened in.
+      expect(fixture.root.workspaceProjectPath).toBe(
+        destination === "automation-form" ? "/alpha" : undefined,
+      );
       expect(fixture.root.workspaceSession).toBeUndefined();
       expect(document.querySelector('[data-slot="session-pane"]')).toBeNull();
     }

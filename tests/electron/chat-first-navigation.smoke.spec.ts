@@ -198,7 +198,6 @@ test("project home and native Browser keep conversation drafts and route To-do c
     );
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
     await expect(rail.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
-    await expect(rail.getByRole("button", { name: "Automations", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Open Workspace", exact: true })).toBeVisible();
     const windows = await application.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().map((window) => ({
@@ -214,7 +213,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
   }
 });
 
-test("the macOS close button leaves Usage, Settings and Automations for the conversation they cover, then closes the window", async ({}, testInfo) => {
+test("the macOS close button leaves Usage and Settings for the conversation they cover, then closes the window", async ({}, testInfo) => {
   test.skip(process.platform !== "darwin", "Only macOS keeps the close button over these views.");
   test.setTimeout(120_000);
   const temporary = await mkdtemp(join(tmpdir(), "cake-close-application-view-"));
@@ -244,7 +243,6 @@ test("the macOS close button leaves Usage, Settings and Automations for the conv
     const views = [
       ["Plan usage", "Usage"],
       ["Settings", "Settings"],
-      ["Automations", "Automations"],
     ] as const;
     const expectWorkspace = async () => {
       await expect(header).toHaveCount(0);

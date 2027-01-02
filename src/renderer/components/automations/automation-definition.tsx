@@ -14,8 +14,8 @@ export const AutomationDefinition = observer(function AutomationDefinition({
 }: {
   recording: FormRecording;
 }) {
-  const hub = useStore(RootStore).automationsStore;
-  const editor = hub.editor;
+  const { automationsStore, navigationStore: navigation } = useStore(RootStore);
+  const { editor } = automationsStore;
   const definition = editor.definition;
   if (!definition) return null;
   return (
@@ -78,16 +78,14 @@ export const AutomationDefinition = observer(function AutomationDefinition({
         </fieldset>
       </div>
       <footer className="flex shrink-0 items-center justify-end gap-3 border-t border-border/65 px-6 pt-3 pb-[max(0.75rem,var(--safe-bar))]">
-        {editor.creating && (
-          <Button
-            variant="outline"
-            className="mr-auto"
-            disabled={editor.saving}
-            onClick={() => recording.leave(() => hub.showOverview())}
-          >
-            Cancel
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          className="mr-auto"
+          disabled={editor.saving}
+          onClick={() => recording.leave(() => navigation.cancelAutomationForm())}
+        >
+          Cancel
+        </Button>
         <Button
           disabled={
             editor.saving ||
@@ -102,7 +100,7 @@ export const AutomationDefinition = observer(function AutomationDefinition({
             !definition.task.configuration.provider ||
             !definition.task.configuration.modelId
           }
-          onClick={() => recording.submit(() => void hub.save())}
+          onClick={() => recording.submit(() => void navigation.saveAutomation())}
         >
           {editor.saving ? "Saving…" : editor.creating ? "Create automation" : "Save changes"}
         </Button>

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { AutomationNotesStore } from "../../stores/AutomationNotesStore";
 import { cn } from "../../lib/utils";
@@ -17,19 +16,17 @@ import {
 
 export const AutomationNotes = observer(function AutomationNotes({
   store,
+  scroller,
 }: {
   store: AutomationNotesStore;
+  /** What the notes scroll in. */
+  scroller: HTMLElement | null;
 }) {
-  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const note = store.selected;
   const pageError = store.readingMore ? store.error : undefined;
   const pageLoading = store.loading && store.readingMore;
   return (
-    <section
-      ref={setScroller}
-      className="min-h-0 flex-1 space-y-3 overflow-auto px-8 py-4 pb-safe-4"
-      aria-label="Automation notes"
-    >
+    <section className="space-y-3" aria-label="Automation notes">
       {store.error && !store.readingMore && (
         <Callout variant="error" role="alert">
           {store.error}
@@ -37,7 +34,7 @@ export const AutomationNotes = observer(function AutomationNotes({
       )}
       {store.loading && !store.readingMore && <LoadingState label="Loading notes" />}
       {note ? (
-        <article className="max-w-3xl space-y-3">
+        <article className="space-y-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <Button variant="ghost" size="sm" className="-ml-2 gap-1" onClick={() => store.back()}>
               <ArrowLeftIcon />
@@ -47,7 +44,9 @@ export const AutomationNotes = observer(function AutomationNotes({
               From session <SessionIdLink sessionId={note.sourceSessionId} />
             </span>
           </div>
-          <pre className="whitespace-pre-wrap break-words font-sans text-sm">{note.text}</pre>
+          <pre className="whitespace-pre-wrap break-words font-sans text-sm select-text">
+            {note.text}
+          </pre>
           <HistoryEdge
             key={note.sourceId}
             side="newer"

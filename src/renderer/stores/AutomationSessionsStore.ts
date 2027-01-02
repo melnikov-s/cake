@@ -7,6 +7,9 @@ import type { ModelPreset } from "../../contracts/conversations/session-contract
 import type { RootProjection } from "../models/RootProjection";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import { AutomationSessionStore } from "./AutomationSessionStore";
+import { ClientContext } from "./context/ClientContext";
+import { ToastContext } from "./context/ToastContext";
+import { describeError } from "../lib/error-details";
 
 /** Window-owned automation identities; multiple runs coexist independently of the hub selection. */
 export class AutomationSessionsStore extends Store<{
@@ -17,6 +20,8 @@ export class AutomationSessionsStore extends Store<{
 }> {
   @snapshot readonly identities: AutomationSessionIdentity[] = observable([]);
   @snapshot selectedSessionId: string | undefined;
+
+  changing = false;
 
   get catalog() {
     return this.props.projection.automations;
@@ -54,6 +59,31 @@ export class AutomationSessionsStore extends Store<{
         openModelPresetSettings: this.props.openModelPresetSettings,
       }),
     );
+  }
+
+  /** Whether runs are resolved only decides where they are listed. This does not open them. */
+  async setResolved(sessionIds: readonly string[], resolved: boolean) {
+    if (this.changing) return false;
+    this.changing = true;
+    try {
+      const { projectSessions } = ClientContext.consume(this)!;
+      for (const sessionId of sessionIds) {
+        const target = { sessionId, userInitiated: true };
+        if (resolved) await projectSessions.resolve(target, { signal: this.signal });
+        else await projectSessions.restore(target, { signal: this.signal });
+      }
+      return !this.signal.aborted;
+    } catch (error) {
+      if (!this.signal.aborted)
+        ToastContext.consume(this)?.show({
+          tone: "error",
+          title: resolved ? "Could not resolve the run" : "Could not unresolve the run",
+          message: describeError(error).message,
+        });
+      return false;
+    } finally {
+      if (!this.signal.aborted) this.changing = false;
+    }
   }
 
   hasSession(sessionId: string) {

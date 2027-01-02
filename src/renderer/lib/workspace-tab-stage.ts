@@ -1,9 +1,15 @@
 /**
  * How the Workspace tab strip narrows: compact labels, then a widget icon,
- * then built-in tabs collapse to icons, and only then does the widget tab fold
- * into its chevron menu.
+ * then only the selected built-in tab keeps its label, then none does, and only
+ * then does the widget tab fold into its chevron menu.
  */
-export const measuredWorkspaceTabStages = ["full", "compact", "widget-icons", "icons"] as const;
+export const measuredWorkspaceTabStages = [
+  "full",
+  "compact",
+  "widget-icons",
+  "selected",
+  "icons",
+] as const;
 export const workspaceTabStages = [...measuredWorkspaceTabStages, "overflow"] as const;
 export type WorkspaceTabStage = (typeof workspaceTabStages)[number];
 /** Stages with a measured natural width; overflow is whatever remains. */
@@ -31,7 +37,11 @@ export function workspaceTabPresentation(stage: WorkspaceTabStage) {
     widget:
       stage === "full" || stage === "compact" ? "full" : stage === "overflow" ? "menu" : "icon",
     builtIns:
-      stage === "icons" || stage === "overflow" ? "icon" : stage === "full" ? "full" : "compact",
+      stage === "icons" || stage === "overflow"
+        ? "icon"
+        : stage === "full" || stage === "selected"
+          ? stage
+          : "compact",
   } as const;
 }
 

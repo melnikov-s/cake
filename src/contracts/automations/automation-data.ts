@@ -35,6 +35,10 @@ export const AutomationContext = Schema.TaggedUnion({
 });
 export type AutomationContext = typeof AutomationContext.Type;
 
+/** The project that it works in, unless it has none. */
+export const contextProjectPath = (context: AutomationContext) =>
+  context._tag === "Project" ? context.projectPath : undefined;
+
 /** Lifecycle is independent of session activity and resolution. */
 export const AutomationState = Schema.TaggedUnion({
   active: {},
@@ -221,6 +225,8 @@ export const AutomationSessionSummary = Schema.Struct({
   resolved: Schema.Boolean,
   unread: Schema.Boolean,
   running: Schema.Boolean,
+  /** When it completed, if it then stays open for a person to look at. */
+  keptForReviewAt: Schema.optionalKey(timestamp),
 });
 export interface AutomationSessionSummary extends Schema.Schema.Type<
   typeof AutomationSessionSummary
@@ -233,12 +239,22 @@ export const AutomationActivity = Schema.Struct({
 });
 export interface AutomationActivity extends Schema.Schema.Type<typeof AutomationActivity> {}
 
+/** How its newest finished run ended, so that a list needs no run history. */
+export const AutomationLastRun = Schema.Struct({
+  runId: AutomationRunId,
+  outcome: Schema.Literals(["completed", "failed", "canceled"]),
+  finishedAt: timestamp,
+  reason: Schema.optionalKey(reason),
+});
+export interface AutomationLastRun extends Schema.Schema.Type<typeof AutomationLastRun> {}
+
 export const AutomationSummary = Schema.Struct({
   id: AutomationId,
   name: AutomationDefinition.fields.name,
   context: AutomationContext,
   state: AutomationState,
   activity: AutomationActivity,
+  lastRun: Schema.optionalKey(AutomationLastRun),
   nextScheduledAt: Schema.optionalKey(timestamp),
   /** What it waits for, unless that is a time. */
   waitsFor: Schema.optionalKey(

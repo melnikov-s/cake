@@ -6,23 +6,19 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Page } from "@playwright/test";
-import { openAutomations, seedAutomationVisualFixture } from "../fixtures/automations";
+import {
+  automationList,
+  openAutomations,
+  seedAutomationVisualFixture,
+} from "../fixtures/automations";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 async function openHistoryRun(page: Page, name: string) {
-  // Automations is a full-window application view without the rail; run views keep the rail.
-  const rail = page
-    .getByRole("navigation", { name: "Projects and global utilities" })
-    .getByRole("button", { name: "Automations", exact: true });
-  if (await rail.isVisible()) await rail.click();
-  const overview = page.getByRole("button", { name: "All automations", exact: true });
-  if (await overview.isVisible()) await overview.click();
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  await openAutomations(page);
+  await page.getByRole("button", { name: "Run history", exact: true }).click();
   await page
     .getByRole("region", { name: "Automation run history" })
-    .getByRole("row")
-    .filter({ hasText: name })
-    .getByRole("button", { name: /^Open run/ })
+    .getByRole("button", { name: `Open run ${name}`, exact: true })
     .first()
     .click();
 }
@@ -67,11 +63,8 @@ async function launchAutomationFixture(
       BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 1000),
     );
     await openAutomations(page);
-    await expect(page.getByRole("heading", { name: "Automations", exact: true })).toBeVisible();
     await expect(
-      page
-        .getByRole("table", { name: "Automations", exact: true })
-        .getByRole("button", { name: "Morning brief", exact: true }),
+      automationList(page).getByRole("button", { name: "Morning brief", exact: true }),
     ).toBeVisible();
     return {
       page,
@@ -107,7 +100,8 @@ test("chooses the project once and limits event options to that project or Globa
     await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("global");
     await expect(trigger.getByRole("button", { name: "Project Chat", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByRole("table", { name: "Automations", exact: true })).toBeVisible();
+    await expect(page.locator('[data-slot="automation-form"]')).toHaveCount(0);
+    await expect(automationList(page)).toBeVisible();
     expect(fixture.modelRequests()).toBe(0);
   } finally {
     await fixture.close();
@@ -157,11 +151,11 @@ test("previews a GitHub webhook without running, then opens the signed delivery 
     await expect(page.locator("pre").filter({ hasText: '"pullRequest": 42' })).toBeVisible();
     await page.locator("pre").filter({ hasText: '"pullRequest": 42' }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("github-webhook-preview.png") });
-    await page.getByRole("button", { name: "Runs", exact: true }).click();
+    // The saved automation is open in its tab beside the form.
     await expect(page.getByText("No runs yet.", { exact: true })).toBeVisible();
     expect(fixture.modelRequests()).toBe(0);
     await page.getByRole("button", { name: "Enable webhook", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Pause webhook", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
     const response = await fetch(endpoint, {
       method: "POST",
       body,
@@ -173,13 +167,9 @@ test("previews a GitHub webhook without running, then opens the signed delivery 
       },
     });
     expect(response.status).toBe(202);
+    // The list of runs follows the automation by itself.
     const openRun = page.getByRole("button", { name: /^Open run/ });
-    await expect
-      .poll(async () => {
-        await page.getByRole("button", { name: "Refresh", exact: true }).click();
-        return openRun.count();
-      })
-      .toBe(1);
+    await expect(openRun).toHaveCount(1);
     await openRun.click();
     await expect(page.getByText(report, { exact: true })).toBeVisible();
     await expect(page.getByRole("img", { name: "Not an active image" })).toHaveCount(0);
@@ -206,7 +196,7 @@ test("cancels creation and returns to the automation list without saving", async
       const cancel = page.getByRole("button", { name: "Cancel", exact: true });
       await expect(cancel).toBeVisible({ timeout: 3000 });
       await cancel.click();
-      const list = page.getByRole("table", { name: "Automations", exact: true });
+      const list = automationList(page);
       await expect(list).toBeVisible();
       await expect(list.getByRole("button", { name: "Morning brief", exact: true })).toBeVisible();
       await expect(
@@ -265,7 +255,8 @@ test("creates through native inputs and model popover, runs a real Automation Se
     const create = page.getByRole("button", { name: "Create automation", exact: true });
     await expect(create).toBeEnabled();
     await create.click();
-    await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Automation Evening review" })).toBeVisible();
+    await expect(page.locator('[data-slot="automation-form"]')).toHaveCount(0);
     await page.getByRole("button", { name: "Run now", exact: true }).click();
     await expect(
       page.getByText("Reviewing the latest project changes.", {
@@ -279,19 +270,20 @@ test("creates through native inputs and model popover, runs a real Automation Se
     await expect(composer).toHaveValue("Keep this follow-up in the same run.");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "Open automation", exact: true }).click();
-    const archive = page.getByRole("button", { name: "Archive", exact: true });
-    await archive.click();
+    const more = page.getByRole("button", { name: "More actions", exact: true });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Archive automation", exact: true });
     await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeAttached();
-    await expect(archive).toBeFocused();
     await openHistoryRun(page, "Evening review");
     await expect(composer).toHaveValue("Keep this follow-up in the same run.");
     await composer.clear();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Resolve", exact: true })).toBeEnabled();
-    await expect(page.locator('[data-slot="automation-session"]')).toContainText("Needs review");
+    const run = page.locator('[data-slot="automation-session"]');
+    await run.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(run.getByRole("button", { name: "Resolve", exact: true })).toBeEnabled();
+    await expect(run).toContainText("Canceled");
   } finally {
     await fixture.close();
   }
@@ -301,10 +293,7 @@ test("browses an exact legacy automation note and its source without starting a 
   const fixture = await launchAutomationFixture("dark");
   const { page } = fixture;
   try {
-    await page
-      .getByRole("table", { name: "Automations", exact: true })
-      .getByRole("button", { name: "Morning brief", exact: true })
-      .click();
+    await automationList(page).getByRole("button", { name: "Morning brief", exact: true }).click();
     await page
       .getByRole("navigation", { name: "Automation panes" })
       .getByRole("button", { name: "Notes", exact: true })
@@ -316,7 +305,9 @@ test("browses an exact legacy automation note and its source without starting a 
       body: await page.screenshot({ path: info.outputPath("automation-notes.png"), scale: "css" }),
       contentType: "image/png",
     });
-    await notes.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+    await page
+      .getByRole("region", { name: "Automation Morning brief" })
+      .evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await expect(notes).toContainText("Final line of the retained note.");
     expect(fixture.modelRequests()).toBe(0);
   } finally {
@@ -329,33 +320,23 @@ test("global history opens real originals; restore is visibility-only and window
   const fixture = await launchAutomationFixture("dark");
   const { page } = fixture;
   try {
-    await page
-      .getByRole("table", { name: "Automations", exact: true })
-      .getByRole("button", { name: "Morning brief", exact: true })
-      .click();
+    await automationList(page).getByRole("button", { name: "Morning brief", exact: true }).click();
     await expect(page.getByRole("button", { name: "Memory", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "All automations", exact: true }).click();
-    await page.getByRole("button", { name: "History", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "Automation history", exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: /^Open run/ })
-      .first()
-      .click();
+    await openHistoryRun(page, "Review child replies");
     await expect(
       page.getByText(
         "The review is complete. Recurring decisions and unresolved work are in this run.",
         { exact: true },
       ),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Resolve", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Unresolve", exact: true })).toBeVisible();
+    const run = page.locator('[data-slot="automation-session"]');
+    await run.getByRole("button", { name: "Resolve", exact: true }).click();
+    await expect(run.getByRole("button", { name: "Unresolve", exact: true })).toBeVisible();
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText(
       "Review child replies",
     );
-    await page.getByRole("button", { name: "Unresolve", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Resolve", exact: true })).toBeVisible();
+    await run.getByRole("button", { name: "Unresolve", exact: true }).click();
+    await expect(run.getByRole("button", { name: "Resolve", exact: true })).toBeVisible();
     expect(fixture.modelRequests()).toBe(0);
     await expect(page.getByRole("button", { name: "Mark unread", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Mark unread", exact: true }).click();
@@ -370,8 +351,8 @@ test("global history opens real originals; restore is visibility-only and window
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await openHistoryRun(page, "Morning brief");
     await expect(page.getByRole("group", { name: "Conversation history" })).toHaveCount(0);
-    // Visit history holds conversations, not the Automations page, so one step returns
-    // to the previous run.
+    // Visit history holds conversations, not what the tab shows, so one step returns to the
+    // previous run.
     await page.keyboard.press(process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft");
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText(
       "Review child replies",

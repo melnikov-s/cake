@@ -80,7 +80,6 @@ it("separates primary actions, the labelled project list and quieter utilities",
     "New session",
     "Search sessions",
     "Artifacts",
-    "Automations",
     "Settings",
     /^Browser sharing:/,
   ]) {
@@ -94,7 +93,7 @@ it("separates primary actions, the labelled project list and quieter utilities",
   }
   for (const name of ["Open Cake Chat", "New session", "Search sessions"])
     expect(order(name).classList.contains("h-8")).toBe(true);
-  for (const name of ["Artifacts", "Automations", "Settings"])
+  for (const name of ["Artifacts", "Settings"])
     expect(order(name).classList.contains("h-7")).toBe(true);
 });
 

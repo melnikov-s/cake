@@ -8,7 +8,7 @@ import {
 } from "../../contracts/projects/project-todos";
 import { Avatar } from "@/components/ui/avatar";
 import { TooltipBubble, useTooltip } from "@/components/ui/tooltip";
-import { NavItem } from "@/components/ui/nav-item";
+import { hoverActionClassName, NavItem } from "@/components/ui/nav-item";
 import {
   ContextMenu,
   ContextMenuPhoneButton,
@@ -36,9 +36,6 @@ import { describedTooltip } from "./ui/tooltip";
 /** Chat Markdown, scaled to the card's caption text. */
 const descriptionClassName =
   "space-y-2 [&_:is(h1,h2,h3,h4,h5,h6)]:mt-2 [&_:is(h1,h2,h3,h4,h5,h6)]:mb-1 [&_:is(h1,h2,h3,h4,h5,h6)]:text-xs [&_:is(h1,h2,h3,h4,h5,h6)]:leading-4 [&_:is(ul,ol)]:my-1 [&_code]:py-0 [&_code]:text-xs [&_code]:leading-4";
-
-const hoverActionClassName =
-  "opacity-0 disabled:opacity-0 group-hover/nav-item:opacity-100 group-hover/nav-item:disabled:opacity-30 group-has-[:focus-visible]/nav-item:opacity-100 group-has-[:focus-visible]/nav-item:disabled:opacity-30 touch:opacity-100 touch:disabled:opacity-30";
 
 export const ProjectTodoItem = observer(function ProjectTodoItem({
   item,

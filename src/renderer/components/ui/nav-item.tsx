@@ -14,6 +14,10 @@ import { viewFocusHighlightClassName } from "./view-focus";
 export const associationHighlightClassName =
   "bg-sidebar-hover/35 outline outline-1 -outline-offset-1 outline-dashed outline-accent/25";
 
+/** An action of a row in `group/nav-item` that waits for the pointer or the keyboard. */
+export const hoverActionClassName =
+  "opacity-0 disabled:opacity-0 group-hover/nav-item:opacity-100 group-hover/nav-item:disabled:opacity-30 group-has-[:focus-visible]/nav-item:opacity-100 group-has-[:focus-visible]/nav-item:disabled:opacity-30 touch:opacity-100 touch:disabled:opacity-30";
+
 export interface NavItemProps extends Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "title"> {
   icon?: ReactNode;
   label: ReactNode;

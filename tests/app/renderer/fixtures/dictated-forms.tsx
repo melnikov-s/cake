@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { vi } from "vitest";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { InterviewRecord } from "../../../../src/contracts/interviews/interview";
-import { AutomationManagementSurface } from "../../../../src/renderer/components/automations/automation-management-surface";
+import { AutomationFormSurface } from "../../../../src/renderer/components/automations/automation-form-surface";
 import { ExtensionRequestDialog } from "../../../../src/renderer/components/extension-request-dialog";
 import { Interview } from "../../../../src/renderer/components/interview";
 import { MergeQueueReturnDialog } from "../../../../src/renderer/components/merge-queue/merge-queue-return-dialog";
@@ -180,15 +180,15 @@ export const dictatedForms: Record<string, () => DictatedForm> = {
     open(root, sessionId) {
       const definition = automationDefinition();
       act(() =>
-        root.automationsStore.beginCreate({
+        root.automationsStore.editor.beginCreate({
           ...definition,
           task: { ...definition.task, prompt: "" },
         }),
       );
-      return <AutomationManagementSurface />;
+      return <AutomationFormSurface />;
     },
     submit: "Create automation",
-    close: "All automations",
+    close: "Cancel",
   }),
   "extension question": extensionCase(false),
   "extension question of several lines": extensionCase(true),

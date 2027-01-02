@@ -23,6 +23,8 @@ export class WorkspaceNavigatorStore extends Store<{
   projectPath(): string | undefined;
   hasMySessions(): boolean;
   activeSessionId(): string | undefined;
+  /** Shows the conversation again that a form took the place of. */
+  leaveForm(): void;
   cakeChat(): CakeChatCollectionStore;
   todoLayout?(): TodoListLayout;
   continueOpenSubject(chatId: string, subject: { id: string; title: string }): void;
@@ -276,7 +278,14 @@ export class WorkspaceNavigatorStore extends Store<{
 
   /** Only a visible built-in session tab demands list data. */
   get sessionListMode() {
-    return this.visible && !this.showingWidget && this.mode !== "todos" ? this.mode : undefined;
+    const { mode } = this;
+    return this.visible && !this.showingWidget && (mode === "sessions" || mode === "my-sessions")
+      ? mode
+      : undefined;
+  }
+
+  get automationsShown() {
+    return this.visible && !this.showingWidget && this.mode === "automations";
   }
 
   /** The shell toggle owns the whole companion in tool modes, only the accessory in Main. */
@@ -377,6 +386,7 @@ export class WorkspaceNavigatorStore extends Store<{
 
   /** Beside a Project Session, open the owning chat. In Cake Chat, keep Focus local. */
   openTodoOwner(scope: string, id: string, conversationId?: string) {
+    this.props.leaveForm();
     const active = this.props.activeSessionId();
     if (!isCakeChatTodoScope(scope) && active && active !== conversationId) {
       void this.props.openProjectTodo(scope, id);

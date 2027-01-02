@@ -4,6 +4,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { BackIcon, CloseIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
+import { AutomationFormTitle, AutomationRunTitle } from "./automations/automation-breadcrumb";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 
 export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
@@ -51,21 +52,23 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
             aria-hidden="true"
           />
         )}
-        <strong className="block min-w-0 max-w-full truncate text-sm font-semibold">
-          {surface === "usage"
-            ? "Usage"
-            : surface === "automations"
-              ? "Automations"
-              : surface === "automation-session"
-                ? (root.automationSessionsStore.selectedSession?.displayTitle ?? "Automation run")
-                : surface === "settings"
-                  ? "Settings"
-                  : surface === "artifact-library"
-                    ? "All artifacts"
-                    : surface === "cake-chat"
-                      ? "Cake Chat"
-                      : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
-        </strong>
+        {surface === "automation-form" ? (
+          <AutomationFormTitle />
+        ) : surface === "automation-session" ? (
+          <AutomationRunTitle />
+        ) : (
+          <strong className="block min-w-0 max-w-full truncate text-sm font-semibold">
+            {surface === "usage"
+              ? "Usage"
+              : surface === "settings"
+                ? "Settings"
+                : surface === "artifact-library"
+                  ? "All artifacts"
+                  : surface === "cake-chat"
+                    ? "Cake Chat"
+                    : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
+          </strong>
+        )}
       </div>
       {surface === "artifact-library" && (
         <IconButton tooltip="Close all artifacts" onClick={returnToWorkbench}>

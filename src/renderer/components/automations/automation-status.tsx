@@ -1,7 +1,6 @@
 import type {
   AutomationOccurrence,
   AutomationRun,
-  AutomationState,
 } from "../../../contracts/automations/automation-data";
 import { StatusDot, statusDotGapClassName, type StatusDotProps } from "../ui/status-dot";
 import { cn } from "../../lib/utils";
@@ -11,24 +10,24 @@ interface StatusLabel {
   readonly dot: StatusDotProps["status"];
 }
 
-const states = {
-  active: { label: "Active", dot: "success" },
-  paused: { label: "Paused", dot: "stopped" },
-  suspended: { label: "Suspended", dot: "attention" },
-  archived: { label: "Archived", dot: "stopped" },
-} satisfies Record<AutomationState["_tag"], StatusLabel>;
-
 const outcomes = {
   started: { label: "Started", dot: "pending" },
   queued: { label: "Queued", dot: "pending" },
   running: { label: "Running", dot: "running" },
+  review: { label: "Needs review", dot: "attention" },
   completed: { label: "Completed", dot: "success" },
   failed: { label: "Failed", dot: "failed" },
   blocked: { label: "Blocked", dot: "attention" },
   skipped: { label: "Skipped", dot: "stopped" },
   canceled: { label: "Canceled", dot: "stopped" },
+  finished: { label: "Finished", dot: "stopped" },
+  resolved: { label: "Resolved", dot: "stopped" },
 } satisfies Record<
-  AutomationOccurrence["disposition"]["_tag"] | AutomationRun["status"]["_tag"],
+  | AutomationOccurrence["disposition"]["_tag"]
+  | AutomationRun["status"]["_tag"]
+  | "review"
+  | "finished"
+  | "resolved",
   StatusLabel
 >;
 
@@ -45,14 +44,6 @@ function Status({ label, dot, className }: StatusLabel & { className?: string })
       {label}
     </span>
   );
-}
-
-export function AutomationStateStatus({ state }: { state: AutomationState }) {
-  return <Status {...states[state._tag]} />;
-}
-
-export function AutomationRunningStatus({ count }: { count: number }) {
-  return <Status label={`${count} running`} dot="running" />;
 }
 
 export function AutomationOutcomeStatus({ outcome }: { outcome: keyof typeof outcomes }) {

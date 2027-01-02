@@ -260,7 +260,7 @@ const ActivityRow = observer(function ActivityRow({
             <Button
               variant="link"
               size="inline"
-              onClick={() => void visit(() => root.navigationStore.editAutomation(automationId))}
+              onClick={() => void visit(() => root.navigationStore.openAutomation(automationId))}
             >
               Open automation
             </Button>

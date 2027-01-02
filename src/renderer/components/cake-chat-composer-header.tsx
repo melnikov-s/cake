@@ -1,7 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { observer } from "r-state-tree/react";
+import { observer, useStore } from "r-state-tree/react";
 import type { RecommendedNext } from "../../contracts/projects/todo-recommendations";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
+import { RootStore } from "../stores/RootStore";
+import type { AutomationAttention } from "../lib/automation-groups";
+import {
+  AutomationAttentionAction,
+  AutomationName,
+  automationAttentionText,
+  openAutomationAttention,
+} from "./automations/automation-attention";
 import { ConversationAttention } from "./conversation-attention";
 import { snoozeMenuItems } from "./project-todo-snooze-picker";
 import { MenuButton } from "./ui/context-menu";
@@ -42,8 +50,8 @@ function useNoticed(shown: string | undefined, busy: boolean) {
 }
 
 /**
- * The one to-do to act on next, shared by normal, Browser, VS Code and overlay surfaces: the first
- * that needs the user, else the recommended one. What goes on without the user is not here, but
+ * The one thing to act on next, shared by normal, Browser, VS Code and overlay surfaces: the first
+ * to-do that needs the user, then an automation that does, else the recommended to-do. What goes on without the user is not here, but
  * behind the button of `ConversationActivity`.
  */
 export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
@@ -51,27 +59,41 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
 }: {
   session: CakeChatSessionStore;
 }) {
+  const root = useStore(RootStore);
   const { todos } = session;
+  const automations = session.scopeKnown
+    ? root.automationsStore.attentionFor(session.projectPath)
+    : [];
   const [attention] = todos.attentionItems;
+  const [automation] = automations;
   const recommendation = session.composerRecommendation;
   const ready = useNoticed(
     attention
       ? `attention ${attention.id}`
-      : recommendation && `${recommendation.asksToClose} ${recommendation.id}`,
-    todos.busy || session.recommendationBusy,
+      : automation
+        ? `automation ${automation.key}`
+        : recommendation && `${recommendation.asksToClose} ${recommendation.id}`,
+    todos.busy || session.recommendationBusy || root.automationSessionsStore.changing,
   );
-  if (!attention && !recommendation) return null;
+  if (!attention && !automation && !recommendation) return null;
   return (
     // Another chat starts with its list closed and its number at rest.
     <ComposerCap key={session.sessionId}>
       <div
         role="group"
-        aria-label="Next to-do"
+        aria-label={automation && !attention ? "Next automation" : "Next to-do"}
         data-slot="next-todo"
         className="@container/next-todo min-w-0"
       >
         {attention ? (
-          <NeedsYou session={session} item={attention} ready={ready} />
+          <NeedsYou session={session} item={attention} automations={automations} ready={ready} />
+        ) : automation ? (
+          <AutomationNeedsYou
+            session={session}
+            item={automation}
+            automations={automations}
+            ready={ready}
+          />
         ) : (
           recommendation && (
             <Suggested session={session} recommendation={recommendation} ready={ready} />
@@ -92,8 +114,8 @@ const NextText = ({
 }: {
   attention?: boolean;
   opening?: boolean;
-  title: string;
-  details: string | undefined;
+  title: ReactNode;
+  details: ReactNode;
   /** The details ask something, so they stay when there is little room. */
   question?: boolean;
 }) => (
@@ -199,20 +221,115 @@ const NextLine = ({
   </div>
 );
 
+const label = "Needs you";
+
+/** Everything that needs the user, behind "1 of 4". */
+const NeedsYouSheet = observer(function NeedsYouSheet({
+  session,
+  automations,
+}: {
+  session: CakeChatSessionStore;
+  automations: readonly AutomationAttention[];
+}) {
+  const { todos } = session;
+  const { attentionItems } = todos;
+  const count = attentionItems.length + automations.length;
+  if (count < 2) return null;
+  return (
+    <InsetSheet
+      name={`1 of ${count} ${automations.length ? "things" : "to-dos"} that need you`}
+      className="border border-hairline @max-[30rem]/next-todo:px-1.5"
+      label={label}
+      busy={todos.busy}
+      trigger={
+        <span className="flex whitespace-pre">
+          <span className="@max-[18rem]/next-todo:hidden">1 of </span>
+          <RollingCount
+            count={count}
+            changeKey={JSON.stringify([
+              ...attentionItems.map((todo) => [
+                todo.id,
+                todo.title,
+                projectTodoAttentionDetail(todo),
+              ]),
+              ...automations.map(({ key, automation }) => [key, automation.name]),
+            ])}
+          />
+        </span>
+      }
+    >
+      {(close) => (
+        <>
+          <InsetSheetHeading label={label} count={count} />
+          <ConversationAttention
+            todos={todos}
+            automations={automations}
+            activate={(todo) => {
+              close();
+              return session.activateAttention(todo);
+            }}
+            onOpenAutomation={close}
+          />
+        </>
+      )}
+    </InsetSheet>
+  );
+});
+
+/** A finished run to look at, or an automation that Cake suspended. It stays until that is over. */
+const AutomationNeedsYou = observer(function AutomationNeedsYou({
+  session,
+  item,
+  automations,
+  ready,
+}: {
+  session: CakeChatSessionStore;
+  item: AutomationAttention;
+  automations: readonly AutomationAttention[];
+  ready: boolean;
+}) {
+  const root = useStore(RootStore);
+  const { name } = item.automation;
+  return (
+    <NextLine
+      item={{ title: name }}
+      name={`Open attention: ${name}`}
+      description={automationAttentionText(item)}
+      text={
+        <NextText
+          attention
+          title={<AutomationName name={name} />}
+          details={automationAttentionText(item)}
+        />
+      }
+      ready={ready}
+      onOpen={() => openAutomationAttention(root, item)}
+    >
+      <NeedsYouSheet session={session} automations={automations} />
+      <AutomationAttentionAction
+        item={item}
+        className="shrink-0 px-2 @max-[30rem]/next-todo:px-1.5"
+        ready={ready}
+        onDone={() => focusMessageBox(session)}
+      />
+    </NextLine>
+  );
+});
+
 const NeedsYou = observer(function NeedsYou({
   session,
   item,
+  automations,
   ready,
 }: {
   session: CakeChatSessionStore;
   item: ProjectTodo;
+  automations: readonly AutomationAttention[];
   ready: boolean;
 }) {
   const { todos } = session;
-  const { attentionItems, busy } = todos;
-  const count = attentionItems.length;
+  const { busy } = todos;
   const reason = projectTodoAttentionDetail(item);
-  const label = "Needs you";
   const disabled = !ready || undefined;
   const toMessageBox = () => focusMessageBox(session);
   const clear = () => {
@@ -236,42 +353,7 @@ const NeedsYou = observer(function NeedsYou({
       opening={busy}
       onOpen={() => void session.activateAttention(item)}
     >
-      {count > 1 && (
-        <InsetSheet
-          name={`1 of ${count} to-dos that need you`}
-          className="border border-hairline @max-[30rem]/next-todo:px-1.5"
-          label={label}
-          busy={busy}
-          trigger={
-            <span className="flex whitespace-pre">
-              <span className="@max-[18rem]/next-todo:hidden">1 of </span>
-              <RollingCount
-                count={count}
-                changeKey={JSON.stringify(
-                  attentionItems.map((todo) => [
-                    todo.id,
-                    todo.title,
-                    projectTodoAttentionDetail(todo),
-                  ]),
-                )}
-              />
-            </span>
-          }
-        >
-          {(close) => (
-            <>
-              <InsetSheetHeading label={label} count={count} />
-              <ConversationAttention
-                todos={todos}
-                activate={(todo) => {
-                  close();
-                  return session.activateAttention(todo);
-                }}
-              />
-            </>
-          )}
-        </InsetSheet>
-      )}
+      <NeedsYouSheet session={session} automations={automations} />
       <MenuButton
         // Another item closes the menu of this one.
         key={item.id}

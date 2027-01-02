@@ -1,10 +1,13 @@
 /** @vitest-environment jsdom */
 import { applySnapshot, createStore, mount } from "r-state-tree";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AutomationId } from "../../../../src/contracts/automations/automation-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import { placeMemory, type Visit } from "../../../../src/renderer/persistence/place-memory";
+import { applyAutomationCatalogUpdate } from "../../../../src/renderer/reducers/AutomationReducer";
 import { BrowserHistoryStore } from "../../../../src/renderer/stores/BrowserHistoryStore";
 import { ConnectionStore } from "../../../../src/renderer/stores/ConnectionStore";
+import { automation, automationSession, automationSummary } from "../fixtures/automation-fixtures";
 import { projectRecord, sessionSummary, fixtureTimestamp } from "../fixtures/catalog-fixtures";
 import {
   createRendererStoreFixture,
@@ -175,7 +178,6 @@ describe("browser history", () => {
       ["/cake-chat", "cake-chat"],
       [`/project-chat/${hash}`, "cake-chat"],
       ["/settings/hotkeys", "settings"],
-      ["/automations", "automations"],
       ["/artifacts", "artifact-library"],
       ["/start", "workbench"],
     ] as const) {
@@ -187,6 +189,114 @@ describe("browser history", () => {
       expect([address, page.root.appShellStore.surface]).toEqual([address, surface]);
       expect(tab.addresses).toEqual([address]);
     }
+  });
+
+  describe("automations", () => {
+    const automationId = "10000000-0000-4000-8000-000000000001";
+    const publish = (page: ReturnType<typeof open>, sessions = [automationSession()]) =>
+      applyAutomationCatalogUpdate(page.models.automations, {
+        _tag: "Snapshot",
+        snapshot: {
+          revision: 1,
+          automations: [automationSummary()],
+          unresolvedSessions: sessions,
+        },
+      });
+    const shown = ({ root }: ReturnType<typeof open>) => [
+      root.appShellStore.surface,
+      root.workspaceNavigatorStore.automationsShown,
+      root.automationsStore.opened?.automation.id,
+    ];
+    const chat = "/cake-chat?panel=automations";
+
+    it.each([
+      ["/automations", chat, ["cake-chat", true, undefined]],
+      [
+        `/automations/${automationId}`,
+        `${chat}&automation=${automationId}`,
+        ["cake-chat", true, automationId],
+      ],
+      [
+        `${chat}&automation=${automationId}`,
+        `${chat}&automation=${automationId}`,
+        ["cake-chat", true, automationId],
+      ],
+      ["/automations/new", "/automations/new", ["automation-form", false, undefined]],
+      [
+        `/automations/${automationId}/edit`,
+        `/automations/${automationId}/edit`,
+        ["automation-form", false, undefined],
+      ],
+      [
+        "/automation-run/automation-run-1",
+        "/automation-run/automation-run-1",
+        ["automation-session", false, undefined],
+      ],
+    ])("leads from %s to the tab, the form or the run", async (address, lands, expected) => {
+      const tab = new Tab(address);
+      using page = open(tab, {
+        client: {
+          automations: {
+            inspect: async () => ({
+              automation: automation(),
+              activity: { runningSessions: 0, queuedOccurrences: 0 },
+            }),
+          },
+        },
+      });
+      page.connect();
+      await settled();
+      publish(page);
+      await settled();
+      await vi.waitFor(() => expect(shown(page)).toEqual(expected));
+      await settled();
+      expect(tab.addresses).toEqual([lands]);
+      expect(page.toasts()).toEqual([]);
+    });
+
+    it("shows the tab in place of a run or an automation that is gone", async () => {
+      for (const [address, title] of [
+        ["/automation-run/gone", "Run no longer available"],
+        [`/automations/${automationId.replace(/1$/, "2")}`, "Automation no longer available"],
+      ] as const) {
+        const tab = new Tab(address);
+        using page = open(tab);
+        publish(page);
+        page.connect();
+        await settled();
+        await vi.waitFor(() => expect(shown(page)).toEqual(["cake-chat", true, undefined]));
+        await settled();
+        expect(page.toasts()).toEqual([[title, "Showing your automations."]]);
+        expect(tab.addresses).toEqual([chat]);
+      }
+    });
+
+    it("goes back from an automation to the list, and from the form to both", async () => {
+      const tab = new Tab("/cake-chat");
+      using page = open(tab);
+      publish(page);
+      page.connect();
+      await settled();
+      page.navigation.showAutomations();
+      await settled();
+      page.root.automationsStore.select(AutomationId.make(automationId));
+      await settled();
+      page.navigation.createAutomation();
+      await settled();
+      expect(tab.address).toBe("/automations/new");
+      page.navigation.cancelAutomationForm();
+      await settled();
+      expect([tab.address, tab.index]).toEqual([`${chat}&automation=${automationId}`, 2]);
+      tab.go(-1);
+      await settled();
+      expect([tab.address, page.root.automationsStore.opened]).toEqual([chat, undefined]);
+      tab.go(-1);
+      await settled();
+      expect([tab.address, page.root.workspaceNavigatorStore.visible]).toEqual([
+        "/cake-chat",
+        false,
+      ]);
+    });
   });
 
   it("writes one entry for each place, and goes back and forward through them", async () => {

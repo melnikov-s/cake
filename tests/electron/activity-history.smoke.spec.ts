@@ -132,9 +132,9 @@ test("Activity reopens durable records and filters, with links into the project 
     await expect(
       page.getByRole("heading", { name: "Review child replies", exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Automation name" })).toHaveValue(
-      "Review child replies",
-    );
+    await expect(
+      page.getByRole("region", { name: "Automation Review child replies" }),
+    ).toBeVisible();
   } finally {
     await application?.close();
     await cleanup?.();

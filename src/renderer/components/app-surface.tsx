@@ -6,14 +6,14 @@ import { ProjectConversationSurface } from "./project-conversation-surface";
 import { UsagePage } from "./usage-page";
 import { SettingsPage } from "./settings-page";
 import { WorkbenchLanding } from "./workbench-landing";
-import { AutomationManagementSurface } from "./automations/automation-management-surface";
+import { AutomationFormSurface } from "./automations/automation-form-surface";
 import { AutomationSessionSurface } from "./automations/automation-session-surface";
 
 export const AppSurface = observer(function AppSurface({ browserMode }: { browserMode: boolean }) {
   const root = useStore(RootStore);
   switch (root.appShellStore.surface) {
-    case "automations":
-      return <AutomationManagementSurface />;
+    case "automation-form":
+      return <AutomationFormSurface />;
     case "automation-session":
       return <AutomationSessionSurface />;
     case "usage":

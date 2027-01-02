@@ -2,36 +2,52 @@ import { AutomationNotesStore } from "./AutomationNotesStore";
 import { Store, child, createStore } from "r-state-tree";
 import type {
   Automation,
-  AutomationContext,
-  AutomationDefinition,
   AutomationId,
   AutomationRun,
 } from "../../contracts/automations/automation-data";
+import { contextProjectPath } from "../../contracts/automations/automation-data";
 import type { AutomationTriggerResult } from "../../contracts/automations/automation-control";
 import type { WaitingMessages } from "../models/WaitingMessages";
 import {
   ScheduledMessageInteractionStore,
   type ScheduledMessageCapabilities,
 } from "./ScheduledMessageInteractionStore";
+import {
+  automationAttention,
+  automationEntry,
+  automationSigns,
+  groupEntries,
+  sortEntries,
+} from "../lib/automation-groups";
 import type { AutomationCatalog } from "../models/AutomationCatalog";
 import { AutomationEditorStore } from "./AutomationEditorStore";
 import { AutomationHistoryStore } from "./AutomationHistoryStore";
 import { ClientContext } from "./context/ClientContext";
 
-/** Management/status hub workflow, distinct from independently living run conversations. */
+type AutomationPane = "runs" | "task" | "notes";
+
+/** What the Automations tab lists and opens, and the unsaved definition in the form. */
 export class AutomationsStore extends Store<{
   catalog: AutomationCatalog;
   waiting: WaitingMessages;
+  /** The project whose tab this is. Without one it lists the automations of all projects. */
+  projectPath(): string | undefined;
+  /** Whether the tab shows, and so needs fresh history. */
+  visible(): boolean;
   projectPathOf(sessionId: string): string | undefined;
   modelName: ScheduledMessageCapabilities["modelName"];
   openRun?(run: AutomationRun): void;
 }> {
-  project: AutomationContext | undefined;
-  state: "active" | "paused" | "suspended" | "archived" | undefined;
-  runningOnly = false;
-  globalHistory = false;
-  selectedId: AutomationId | undefined;
-  tab: "definition" | "runs" | "notes" = "definition";
+  query = "";
+  showingArchived = false;
+  /** The runs of everything that the tab lists, in place of the list. */
+  private historyChosen = false;
+  private selectedId: AutomationId | undefined;
+  pane: AutomationPane = "runs";
+  /** The saved definition of the opened automation. */
+  detail: Automation | undefined;
+  detailError: string | undefined;
+  private detailRequest: AbortController | undefined;
   changing = false;
   error: string | undefined;
   lastTrigger: AutomationTriggerResult | undefined;
@@ -43,18 +59,29 @@ export class AutomationsStore extends Store<{
     return this.props.catalog;
   }
 
+  constructor(props: AutomationsStore["props"]) {
+    super(props);
+    // The catalog's revision changes with every run and edit, and carries no runs or definition.
+    this.reaction(
+      () => this.freshness,
+      (freshness) => {
+        if (freshness !== undefined) void this.refresh();
+      },
+    );
+    this.effect(() => () => this.detailRequest?.abort());
+  }
+
   @child get editor(): AutomationEditorStore {
     return createStore(AutomationEditorStore);
   }
-  /** What waits in chats of the chosen project. */
+  /** What waits in chats of the project, or in all chats. */
   @child get waiting(): ScheduledMessageInteractionStore {
     return createStore(ScheduledMessageInteractionStore, {
       capabilities: {
         messages: () => {
-          const { project } = this;
+          const projectPath = this.props.projectPath();
           const { messages } = this.props.waiting;
-          if (!project) return messages;
-          const projectPath = project._tag === "Project" ? project.projectPath : undefined;
+          if (projectPath === undefined) return messages;
           return messages.filter(
             ({ targetSessionId }) => this.props.projectPathOf(targetSessionId) === projectPath,
           );
@@ -70,80 +97,126 @@ export class AutomationsStore extends Store<{
   @child get notes(): AutomationNotesStore {
     return createStore(AutomationNotesStore);
   }
-  get filtered() {
-    const context = this.project;
-    return this.catalog.automations.filter(
-      (item) =>
-        (!this.runningOnly || item.activity.runningSessions > 0) &&
-        (!this.state || item.state._tag === this.state) &&
-        (!context ||
-          (context._tag === "Global"
-            ? item.context._tag === "Global"
-            : item.context._tag === "Project" && item.context.projectPath === context.projectPath)),
+
+  private get allEntries() {
+    const { automations, unresolvedSessions } = this.catalog;
+    return automations.map((automation) => automationEntry(automation, unresolvedSessions));
+  }
+  /** Everything that the tab is about, whatever the search says. */
+  get entries() {
+    const projectPath = this.props.projectPath();
+    return projectPath === undefined
+      ? this.allEntries
+      : this.allEntries.filter(
+          ({ automation }) => contextProjectPath(automation.context) === projectPath,
+        );
+  }
+  get signs() {
+    return automationSigns(this.entries);
+  }
+  private get found() {
+    const query = this.query.trim().toLowerCase();
+    return this.entries.filter(({ automation }) => automation.name.toLowerCase().includes(query));
+  }
+  /** The groups of a project's tab, without the archive. */
+  get groups() {
+    return groupEntries(this.found).filter(({ group }) => group !== "archived");
+  }
+  get archived() {
+    return sortEntries(this.found.filter(({ group }) => group === "archived"));
+  }
+  /** For Cake Chat: what is open in each project, and at the end what has none. */
+  entriesOf(projectPath: string | undefined) {
+    return sortEntries(
+      this.found.filter(
+        ({ automation, group }) =>
+          group !== "archived" && contextProjectPath(automation.context) === projectPath,
+      ),
     );
   }
-  get runningAutomationCount() {
-    return this.catalog.automations.filter((item) => item.activity.runningSessions > 0).length;
+  /** What needs the user in a project's chat, or without a project in Cake Chat. */
+  attentionFor(projectPath: string | undefined) {
+    return automationAttention(this.allEntries, projectPath);
   }
-  setProject(project: AutomationContext | undefined) {
-    this.project = project;
+
+  /** The opened automation. Another project's tab does not show it. */
+  get opened() {
+    return this.entries.find(({ automation }) => automation.id === this.selectedId);
   }
-  setState(state: AutomationsStore["state"]) {
-    this.state = state;
-    this.runningOnly = false;
+  /** The chosen automation, also before the catalog can say whether it still exists. */
+  get openedId() {
+    return this.catalog.loaded ? this.opened?.automation.id : this.selectedId;
   }
-  showRunning() {
-    this.state = undefined;
-    this.runningOnly = true;
+  get showingHistory() {
+    return this.historyChosen && !this.opened;
   }
-  async showGlobalHistory() {
-    this.showOverview();
-    this.globalHistory = true;
-    this.history.select(undefined);
-    await this.history.load();
+  private get historyTarget() {
+    if (this.opened) return { automationId: this.opened.automation.id! };
+    if (!this.historyChosen) return undefined;
+    const projectPath = this.props.projectPath();
+    return projectPath === undefined ? {} : { context: { _tag: "Project" as const, projectPath } };
   }
-  showOverview() {
-    this.globalHistory = false;
+  private get freshness() {
+    if (!this.props.visible() || !this.historyTarget) return undefined;
+    return JSON.stringify([this.historyTarget, this.catalog.revision]);
+  }
+  private async refresh() {
+    const target = this.historyTarget;
+    if (!target) return;
+    const { opened } = this;
+    await Promise.all([
+      this.history.show(target),
+      opened?.automation.id && this.loadDetail(opened.automation.id),
+    ]);
+  }
+  private async loadDetail(automationId: AutomationId) {
+    this.detailRequest?.abort();
+    const request = new AbortController();
+    this.detailRequest = request;
+    const signal = AbortSignal.any([this.signal, request.signal]);
+    this.detailError = undefined;
+    try {
+      const { automation } = await this.client.automations.inspect({ automationId }, { signal });
+      if (!signal.aborted) this.detail = automation;
+    } catch (error) {
+      if (!signal.aborted)
+        this.detailError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  setQuery(query: string) {
+    this.query = query;
+  }
+  toggleArchived() {
+    this.showingArchived = !this.showingArchived;
+  }
+  showHistory() {
+    this.showList();
+    this.historyChosen = true;
+  }
+  showList() {
+    this.historyChosen = false;
     this.selectedId = undefined;
+    this.detail = undefined;
     this.notes.select(undefined);
-    this.editor.close();
+    this.error = undefined;
     this.archiveConfirmationId = undefined;
   }
 
-  async select(automationId: AutomationId) {
-    this.globalHistory = false;
+  select(automationId: AutomationId) {
+    if (this.selectedId === automationId) return;
     this.selectedId = automationId;
-    this.tab = "definition";
+    this.pane = "runs";
+    this.detail = undefined;
+    this.error = undefined;
     this.lastTrigger = undefined;
     this.archiveConfirmationId = undefined;
-    this.history.select(automationId);
     this.notes.select(automationId);
-    await this.editor.open(automationId);
   }
 
-  beginCreate(definition: AutomationDefinition) {
-    this.globalHistory = false;
-    this.selectedId = undefined;
-    this.tab = "definition";
-    this.archiveConfirmationId = undefined;
-    this.lastTrigger = undefined;
-    this.history.select(undefined);
-    this.notes.select(undefined);
-    this.editor.beginCreate(definition);
-  }
-
-  async save() {
-    const automation = await this.editor.save();
-    if (!automation || this.editor.automation?.id !== automation.id) return;
-    this.selectedId = automation.id;
-    this.history.select(automation.id);
-    this.notes.select(automation.id);
-  }
-
-  async showTab(tab: AutomationsStore["tab"]) {
-    this.tab = tab;
-    if (tab === "notes") await this.notes.load();
-    if (tab === "runs" && !this.history.loaded) await this.history.load();
+  async showPane(pane: AutomationPane) {
+    this.pane = pane;
+    if (pane === "notes") await this.notes.load();
   }
 
   async pause(automationId: AutomationId) {
@@ -172,8 +245,6 @@ export class AutomationsStore extends Store<{
         const run = page.runs.find((run) => run.id === result.runId);
         if (!this.signal.aborted && run) this.props.openRun(run);
       }
-      if (this.history.automationId === automationId && this.history.loaded)
-        await this.history.load();
     });
   }
 

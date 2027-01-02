@@ -547,7 +547,9 @@ describe("automation Cake tools parity", () => {
           const listReceipt = yield* invoke(registry, "automations.list", { limit: 1 });
           const listed = listReceipt.details;
           expect(listReceipt.text).toContain("2 automations; next=1");
-          expect(listReceipt.text).toContain("id\tstate\trunning\tqueued\tcontext\tnext\tname");
+          expect(listReceipt.text).toContain(
+            "id\tstate\trunning\tqueued\tcontext\tnext\tlast\tname",
+          );
           expect(listed).toMatchObject({ total: 2, nextOffset: 1 });
           expect(JSON.stringify(listed)).not.toContain("PRIVATE TASK BODY");
           const inspected = (yield* invoke(registry, "automations.inspect", { automationId: a.id }))

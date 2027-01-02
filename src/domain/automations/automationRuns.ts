@@ -836,6 +836,7 @@ const sidebarSessions = Effect.fn("Automations.sidebarSessions")(function* (
           run.sessionId,
         )
         .pipe(asError("catalog"));
+      const occurrence = ledger.occurrences.find((item) => item.id === run.occurrenceId);
       const summary: AutomationSessionSummary = {
         identity: {
           _tag: "AutomationSession",
@@ -846,15 +847,16 @@ const sidebarSessions = Effect.fn("Automations.sidebarSessions")(function* (
           workingDirectory: run.workingDirectory,
           ...(run.reportOnly ? { reportOnly: run.reportOnly } : null),
         },
-        title:
-          entry?.title ??
-          ledger.occurrences.find((item) => item.id === run.occurrenceId)?.definition.name ??
-          "Automation",
+        title: entry?.title ?? occurrence?.definition.name ?? "Automation",
         createdAt: entry?.created ?? run.startedAt,
         modifiedAt: entry?.modified ?? run.startedAt,
         running: running.has(run.id),
         resolved: false,
         unread: (yield* ApplicationState).snapshot().unreadSessionIds.includes(run.sessionId),
+        ...(run.status._tag === "completed" &&
+        occurrence?.definition.completion === "keep-for-review"
+          ? { keptForReviewAt: run.status.finishedAt }
+          : null),
       };
       return summary;
     }),

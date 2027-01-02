@@ -4,6 +4,7 @@ import { confirmSharedRunField } from "../conversations/shared-run";
 import {
   Automation,
   AutomationActivity,
+  AutomationContext,
   AutomationDefinition,
   AutomationId,
   AutomationOccurrence,
@@ -57,6 +58,8 @@ export type AutomationTriggerResult = typeof AutomationTriggerResult.Type;
 /** Omit automationId for one globally ordered, bounded occurrence page. Query matches captured names. */
 export const AutomationHistoryInput = Schema.Struct({
   automationId: Schema.optionalKey(AutomationId),
+  /** Only what ran in this project, or without one. */
+  context: Schema.optionalKey(AutomationContext),
   ...AgentListInput.fields,
 });
 export interface AutomationHistoryInput extends Schema.Schema.Type<typeof AutomationHistoryInput> {}

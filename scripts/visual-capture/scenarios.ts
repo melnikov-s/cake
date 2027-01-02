@@ -66,7 +66,11 @@ import { planUsageScenario } from "./plan-usage";
 import { sessionChangesCompareScenario, sessionChangesScenario } from "./session-changes";
 import { semanticReviewHeaderScenario } from "./semantic-review-header";
 import { createSessionChangesToolbarScenario } from "./session-changes-toolbar";
-import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtures/automations";
+import {
+  automationList,
+  openAutomations,
+  seedAutomationVisualFixture,
+} from "../../tests/fixtures/automations";
 import { chooseNextNativeMenuItem } from "../../tests/electron/fixtures/native-menu";
 import { provokeRendererCrash } from "../../tests/electron/renderer-crash-fixture.ts";
 import {
@@ -2663,7 +2667,7 @@ const inlineArtifactRevisionsScenario: VisualCaptureScenario = {
 
 const automationUiScenario: VisualCaptureScenario = {
   name: "automation-ui",
-  description: "Automation hub, settings, memory, history and real regular-Pi run conversations",
+  description: "Automations tab, its form, run history and real regular-Pi run conversations",
   states: [
     "default",
     "activity",
@@ -2678,12 +2682,8 @@ const automationUiScenario: VisualCaptureScenario = {
   seed: (paths, theme) => seedAutomationVisualFixture(paths, theme),
   async prepare(page, state) {
     await openAutomations(page);
-    await expect(page.getByRole("heading", { name: "Automations", exact: true })).toBeVisible();
-    await expect(
-      page
-        .getByRole("table", { name: "Automations", exact: true })
-        .getByRole("button", { name: "Morning brief", exact: true }),
-    ).toBeVisible();
+    const row = (name: string) => automationList(page).getByRole("button", { name, exact: true });
+    await expect(row("Morning brief")).toBeVisible();
     if (state === "default") return;
     if (state === "create") {
       await page.getByRole("button", { name: "New automation", exact: true }).click();
@@ -2694,16 +2694,13 @@ const automationUiScenario: VisualCaptureScenario = {
       return;
     }
     if (state === "history") {
-      await page.getByRole("button", { name: "History", exact: true }).click();
+      await page.getByRole("button", { name: "Run history", exact: true }).click();
       await expect(page.getByRole("button", { name: /^Open run/ }).first()).toBeVisible();
       return;
     }
     if (state === "activity") {
       for (const name of ["Morning brief", "Review child replies"]) {
-        await page
-          .getByRole("table", { name: "Automations", exact: true })
-          .getByRole("button", { name, exact: true })
-          .click();
+        await row(name).click();
         await page.getByRole("button", { name: "Run now", exact: true }).click();
         await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
         await page.getByRole("button", { name: /^(Open a|A)utomation$/ }).click();
@@ -2714,48 +2711,36 @@ const automationUiScenario: VisualCaptureScenario = {
           await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
           await page.getByRole("button", { name: /^(Open a|A)utomation$/ }).click();
         }
-        await page.getByRole("button", { name: "All automations", exact: true }).click();
+        await openAutomations(page);
       }
-      await expect(page.getByRole("table", { name: "Automations", exact: true })).toContainText(
-        "2 running",
-      );
+      await expect(automationList(page).getByText(/^Running/)).toHaveCount(2);
       return;
     }
-    await page
-      .getByRole("table", { name: "Automations", exact: true })
-      .getByRole("button", {
-        name:
-          state === "event-settings" || state === "event-filters"
-            ? "Review child replies"
-            : "Morning brief",
-        exact: true,
-      })
-      .click();
-    await expect(page.getByRole("textbox", { name: "Automation task", exact: true })).toBeVisible();
+    await row(state.startsWith("event-") ? "Review child replies" : "Morning brief").click();
+    if (state === "settings" || state.startsWith("event-")) {
+      await page.getByRole("button", { name: "Task", exact: true }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(
+        page.getByRole("textbox", { name: "Automation task", exact: true }),
+      ).toBeVisible();
+    }
     if (state === "event-filters") {
       await page.getByRole("button", { name: /^Filter events/ }).click();
       await expect(page.getByRole("combobox", { name: "From session", exact: true })).toBeVisible();
     } else if (state === "completed") {
       await page
-        .getByRole("navigation", { name: "Automation panes" })
-        .getByRole("button", { name: "Runs", exact: true })
+        .getByRole("button", { name: /^Open run/ })
+        .first()
         .click();
-      await expect(page.getByRole("button", { name: /^Open run/ }).first()).toBeVisible();
-      if (state === "completed") {
-        await page
-          .getByRole("button", { name: /^Open run/ })
-          .first()
-          .click();
-        await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
-        await expect(
-          page.getByText(
-            "The review is complete. Recurring decisions and unresolved work are in this run.",
-            { exact: true },
-          ),
-        ).toBeVisible();
-        await page.getByRole("button", { name: "Resolve", exact: true }).click();
-        await expect(page.getByRole("button", { name: "Unresolve", exact: true })).toBeVisible();
-      }
+      const run = page.locator('[data-slot="automation-session"]');
+      await expect(
+        run.getByText(
+          "The review is complete. Recurring decisions and unresolved work are in this run.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await run.getByRole("button", { name: "Resolve", exact: true }).click();
+      await expect(run.getByRole("button", { name: "Unresolve", exact: true })).toBeVisible();
     } else if (state === "running") {
       await page.getByRole("button", { name: "Run now", exact: true }).click();
       await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();

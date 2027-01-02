@@ -11,4 +11,6 @@ export class AutomationSessionSummary extends Model {
   resolved = false;
   unread = false;
   running = false;
+  /** When it completed, if it stays open for a person to look at. */
+  keptForReviewAt: string | undefined;
 }

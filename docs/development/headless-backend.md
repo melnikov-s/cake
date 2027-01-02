@@ -349,7 +349,7 @@ Set `CAKE_GITHUB_WEBHOOK_PORT` to a free TCP port (1–65535) in the environment
 backend per Cake data directory. Keep the receiving backend online; Cake does not
 receive or buffer deliveries while it is offline.
 
-1. In Automations, create a **GitHub webhook** automation. Choose the registered
+1. In the Automations tab, create a **GitHub webhook** automation. Choose the registered
    project, save a text-only reporting task and model, and select the repository,
    PR review action, and optional input fields. Saving a webhook leaves it paused.
 2. Generate a secret in the saved definition and paste it into the repository's
@@ -528,20 +528,22 @@ are lost with the page. Native-only capabilities such as embedded Browser/CDP re
 Each destination has an address, defined once in
 [page-address.ts](../../src/contracts/application/page-address.ts). It holds only IDs:
 
-| Address                             | Opens                                               |
-| ----------------------------------- | --------------------------------------------------- |
-| `/`                                 | The last place in this browser, or Cake Chat        |
-| `/cake-chat`                        | Global Cake Chat                                    |
-| `/project-chat/<project key>`       | A Project Chat                                      |
-| `/session/<id>`                     | A Project Session                                   |
-| `…/side-chat/<id>`                  | A side chat over one of the chats above, repeatable |
-| `…/subagent/<id>`                   | A subagent over one of the chats above              |
-| `…?todo=<id>`                       | A to-do of Cake Chat or a Project Chat              |
-| `…?panel=to-dos`                    | A Workspace panel tab that covers the chat          |
-| `/automations`, `/automations/<id>` | Automations                                         |
-| `/automation-run/<id>`              | One automation run                                  |
-| `/settings/<section>`               | A settings section                                  |
-| `/artifacts`, `/start`              | Artifacts, and the empty workbench                  |
+| Address                                      | Opens                                               |
+| -------------------------------------------- | --------------------------------------------------- |
+| `/`                                          | The last place in this browser, or Cake Chat        |
+| `/cake-chat`                                 | Global Cake Chat                                    |
+| `/project-chat/<project key>`                | A Project Chat                                      |
+| `/session/<id>`                              | A Project Session                                   |
+| `…/side-chat/<id>`                           | A side chat over one of the chats above, repeatable |
+| `…/subagent/<id>`                            | A subagent over one of the chats above              |
+| `…?todo=<id>`                                | A to-do of Cake Chat or a Project Chat              |
+| `…?panel=to-dos`                             | A Workspace panel tab that covers the chat          |
+| `…?panel=automations&automation=<id>`        | An automation in the tab that covers the chat       |
+| `/automations`, `/automations/<id>`          | The Automations tab of Cake Chat                    |
+| `/automations/new`, `/automations/<id>/edit` | The automation form                                 |
+| `/automation-run/<id>`                       | One automation run                                  |
+| `/settings/<section>`                        | A settings section                                  |
+| `/artifacts`, `/start`                       | Artifacts, and the empty workbench                  |
 
 `BrowserHistoryStore` derives the address from the Stores and hands Back and Forward to them, so
 there is one history. In the browser it replaces the history that the desktop app keeps. Opening an

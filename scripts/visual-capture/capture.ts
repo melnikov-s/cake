@@ -28,6 +28,7 @@ import { browserFileNavigationScenario } from "./file-navigation.ts";
 import { browserSettingsHelperScenario } from "./settings-helper.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
+import { browserAutomationListScenario } from "./main-screens.ts";
 import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
 import { browserPlanUsageScenario, planUsageEnvironment, seedPlanUsage } from "./plan-usage.ts";
@@ -47,6 +48,7 @@ const sharedScenario = (name: string) =>
     browserBackgroundWorkScenario,
     browserOpenedTodosScenario,
     browserFileNavigationScenario,
+    browserAutomationListScenario,
     browserSettingsHelperScenario,
     browserTodoRecommendationScenario,
     browserModelPickerSettingsScenario,

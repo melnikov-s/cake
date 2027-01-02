@@ -22,14 +22,27 @@ const visualProjectAutomationId = AutomationId.make("10000000-0000-4000-8000-000
 const visualLegacyNotesOwner = "40000000-0000-4000-8000-000000000001";
 const visualSessionId = "20000000-0000-4000-8000-000000000001";
 
-/** Opens the seeded Automations view; launch always starts in global Cake Chat. */
+/** The tab's name also says what runs or needs someone. */
+export const automationTab = (page: Page) =>
+  page.locator('[data-slot="workspace-tab-strip"]').getByRole("button", { name: /^Automations/ });
+
+/** Opens the tab's list. Launch starts in Cake Chat, which lists those of every project. */
 export async function openAutomations(page: Page) {
-  const automations = page
-    .getByRole("navigation", { name: "Projects and global utilities" })
+  await expect(automationTab(page)).toBeVisible({ timeout: 20_000 });
+  // Until the automations are there, it has no more than its name.
+  await expect(automationTab(page)).toHaveAccessibleName(/^Automations: /);
+  await automationTab(page).click();
+  // Coming from another tab, it shows the automation that was open.
+  const back = page
+    .getByRole("complementary", { name: "Workspace", exact: true })
     .getByRole("button", { name: "Automations", exact: true });
-  await expect(automations).toBeVisible({ timeout: 20_000 });
-  await automations.click();
+  await expect(automationList(page).or(back)).toBeVisible();
+  if (!(await automationList(page).isVisible())) await back.click();
+  await expect(automationList(page)).toBeVisible();
 }
+
+export const automationList = (page: Page) =>
+  page.getByRole("region", { name: "Automations", exact: true });
 
 const uuid = (prefix: string, index: number) =>
   `${prefix}0000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -75,10 +88,23 @@ function variedAutomations(
         trigger: schedule(minutes(60 * 24 * 6), 604_800),
         state: { _tag: "archived" },
       },
+      {
+        name: "Update the dependencies",
+        context: project,
+        trigger: schedule(minutes(60 * 24 * 7), 604_800),
+        state: { _tag: "active" },
+        completion: "keep-for-review",
+      },
+      {
+        name: "Test speed check",
+        context: project,
+        trigger: schedule(minutes(60 * 20), 86_400),
+        state: { _tag: "active" },
+      },
     ] as const
-  ).map(({ state, name, context, trigger }, index) => ({
+  ).map(({ state, name, context, trigger, ...rest }, index) => ({
     id: AutomationId.make(uuid("1", index + 3)),
-    definition: { ...base, name, context, trigger },
+    definition: { ...base, completion: "auto-resolve", ...rest, name, context, trigger },
     state,
     createdAt: minutes(-60 * 24 * 30),
     updatedAt: minutes(-60),
@@ -90,8 +116,10 @@ function variedAutomations(
   const occurrences: AutomationOccurrence[] = [];
   const triage = automations[0]!;
   const dependency = automations[1]!;
+  const [update, speed] = [automations[4]!, automations[5]!];
   for (let index = 0; index < 44; index += 1) {
-    const automation = index % 5 === 1 ? dependency : triage;
+    const automation =
+      index === 1 ? speed : index === 2 ? update : index % 5 === 1 ? dependency : triage;
     const at = -(index + 1) * 60 * 7;
     const occurrenceId = AutomationOccurrenceId.make(uuid("3", index + 3));
     const runId = AutomationRunId.make(uuid("2", index + 3));
@@ -138,6 +166,7 @@ export async function seedAutomationVisualFixture(
   output?: { readonly report: string; readonly reasoning: string },
   options: { readonly varied?: boolean } = {},
 ) {
+  const docs = `${paths.project}-docs`;
   const responses = new Set<ServerResponse>();
   let modelRequests = 0;
   const server = createServer((request, response) => {
@@ -172,6 +201,7 @@ export async function seedAutomationVisualFixture(
   try {
     await Promise.all([
       mkdir(paths.project, { recursive: true }),
+      ...(options.varied ? [mkdir(docs, { recursive: true })] : []),
       mkdir(paths.userData, { recursive: true }),
       mkdir(join(paths.cakeHome, "state"), { recursive: true }),
       mkdir(join(paths.cakeHome, "pi"), { recursive: true }),
@@ -269,6 +299,10 @@ export async function seedAutomationVisualFixture(
           ...defaultApplicationState(),
           projects: [
             { path: paths.project, name: "Cake", addedAt: timestamp, lastOpenedAt: timestamp },
+            // Without automations.
+            ...(options.varied
+              ? [{ path: docs, name: "Docs", addedAt: timestamp, lastOpenedAt: timestamp }]
+              : []),
           ],
           unreadSessionIds: runs.map((run) => run.sessionId),
           modelPresets: [

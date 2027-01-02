@@ -103,6 +103,9 @@ const automations = Schema.Struct({
       context: Schema.TaggedUnion({ Global: {}, Project: { projectPath: Schema.String } }),
       nextScheduledAt: Schema.optionalKey(Schema.String),
       waitsFor: AutomationSummary.fields.waitsFor,
+      lastRun: Schema.optionalKey(
+        Schema.Struct({ outcome: Schema.String, finishedAt: Schema.String }),
+      ),
     }),
   ),
 });
@@ -250,7 +253,7 @@ export function discoveryResultText(command: string, value: JsonValue): string |
       const result = Schema.decodeUnknownSync(automations)(value);
       return table(
         heading("automations", result),
-        ["id", "state", "running", "queued", "context", "next", "name"],
+        ["id", "state", "running", "queued", "context", "next", "last", "name"],
         result.items.map((item) => [
           item.id,
           item.state._tag,
@@ -258,6 +261,7 @@ export function discoveryResultText(command: string, value: JsonValue): string |
           item.activity.queuedOccurrences,
           item.context._tag === "Global" ? "global" : item.context.projectPath,
           item.nextScheduledAt ?? (item.waitsFor && describeWaitsFor(item.waitsFor)),
+          item.lastRun && `${item.lastRun.outcome} ${item.lastRun.finishedAt}`,
           item.name,
         ]),
       );

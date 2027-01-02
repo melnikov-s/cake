@@ -8,14 +8,14 @@ import type { ScheduledMessage } from "../../src/contracts/scheduled-messages/sc
 import type { PlanOutage } from "../../src/contracts/triggers/plan-limits";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
-import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
+import { browserRail, showWorkspaceTab } from "../../tests/integration/fixtures/browser-navigation";
 import { seedPhoneScreens } from "./phone-screens";
 
-/** What waits for a time or an event, in a Project Chat and on the Automations page. */
+/** What waits for a time or an event, in a Project Chat and in the Automations tab. */
 export const messageTriggersScenario = {
   name: "browser-message-triggers",
   description:
-    "Messages that wait for a time or an event in a chat, a check and a repeating one opened, one given up, the question before a switch that stops background work, the dialog of /schedule, and the Automations page; one check fails",
+    "Messages that wait for a time or an event in a chat, a check and a repeating one opened, one given up, the question before a switch that stops background work, the dialog of /schedule, and the Automations tab; one check fails",
   states: [
     "default",
     "check",
@@ -287,7 +287,8 @@ export async function prepareMessageTriggers(page: Page, state: string) {
   await expect(page.getByText(/^Done. It will merge when/)).toBeVisible();
   const rail = await browserRail(page);
   if (state === "automations" || state === "automation") {
-    await rail.getByRole("button", { name: "Automations", exact: true }).click();
+    await rail.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+    await showWorkspaceTab(page, /^Automations/);
     const waiting = page.getByRole("region", { name: "Waiting in chats" });
     await expect(
       waiting.getByRole("button", { name: "Speed up the checkout page", exact: true }),
@@ -295,6 +296,8 @@ export async function prepareMessageTriggers(page: Page, state: string) {
     await expect(page.getByText(/^Failing: /)).toHaveCount(2);
     if (state === "automation") {
       await page.getByRole("button", { name: "Triage new error reports" }).click();
+      await page.getByRole("button", { name: "Task", exact: true }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
       await expect(page.getByRole("textbox", { name: "Script" })).toBeVisible();
     }
   } else {

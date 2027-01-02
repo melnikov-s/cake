@@ -310,8 +310,23 @@ describe("automation lifecycle and execution", () => {
           expect((yield* runs.runForSession(first.sessionId)).status._tag).toBe("completed");
           expect(yield* Effect.promise(() => readFile(original.file, "utf8"))).toBe(original.bytes);
           expect((yield* Effect.promise(() => stat(original.file))).ino).toBe(original.inode);
-          yield* f.complete(next.sessionId);
+          const finishedAt = (yield* definitions.list({})).items[0]?.lastRun?.finishedAt;
+          expect(finishedAt).toBeDefined();
+          // Only a run that is kept for review asks for one.
+          expect(
+            restoredCatalog[0]?._tag === "Snapshot" &&
+              restoredCatalog[0].snapshot.unresolvedSessions.find(
+                (item) => item.identity.sessionId === first.sessionId,
+              )?.keptForReviewAt,
+          ).toBe(completion === "keep-for-review" ? finishedAt : undefined);
+          yield* TestClock.adjust("1 second");
+          yield* f.fail(next.sessionId);
           expect(yield* Queue.take(f.disposed)).toBe(next.sessionId);
+          expect((yield* definitions.list({})).items[0]?.lastRun).toMatchObject({
+            runId: (yield* runs.runForSession(next.sessionId)).id,
+            outcome: "failed",
+            reason: expect.stringContaining("Provider rejected the request"),
+          });
           expect(f.records.snapshot().runs).toHaveLength(2);
         }).pipe(Effect.provide(context));
       }),
@@ -388,6 +403,12 @@ describe("automation lifecycle and execution", () => {
             ),
           ).toEqual([a.id, a.id]);
           expect((yield* definitions.history({ automationId: b.id })).total).toBe(2);
+          expect(
+            (yield* definitions.history({
+              context: { _tag: "Project", projectPath: "/projects/cake" },
+            })).occurrences.map((item) => item.automationId),
+          ).toEqual([b.id, b.id]);
+          expect((yield* definitions.history({ context: { _tag: "Global" } })).total).toBe(2);
           expect(
             (yield* definitions.history({ query: "Summarize what needs attention" })).total,
           ).toBe(0);

@@ -6,6 +6,7 @@ import type {
   AutomationEventSessionKind,
   AutomationId,
 } from "../../contracts/automations/automation-data";
+import { contextProjectPath } from "../../contracts/automations/automation-data";
 import { ClientContext } from "./context/ClientContext";
 
 const projectSessionKinds: readonly AutomationEventSessionKind[] = [
@@ -44,6 +45,8 @@ export class AutomationEditorStore extends Store {
   automation: Automation | undefined;
   definition: AutomationDefinition | undefined;
   creating = false;
+  /** Whether closing it would lose something that was typed. */
+  changed = false;
   loading = false;
   saving = false;
   choosingAttachments = false;
@@ -60,8 +63,18 @@ export class AutomationEditorStore extends Store {
     this.effect(() => () => this.request?.abort());
   }
 
+  /** Leaving the form keeps what is not saved, so opening the same one again goes on with it. */
+  keepsChangesTo(automationId: AutomationId | undefined, context?: AutomationContext) {
+    if (!this.changed || !this.definition) return false;
+    return automationId === undefined
+      ? this.creating &&
+          (!context || contextProjectPath(context) === contextProjectPath(this.definition.context))
+      : this.automation?.id === automationId;
+  }
+
   beginCreate(definition: AutomationDefinition) {
     this.request?.abort();
+    this.changed = false;
     this.loading = false;
     this.automation = undefined;
     this.definition = bindEventToProject(definition);
@@ -72,6 +85,7 @@ export class AutomationEditorStore extends Store {
 
   close() {
     this.request?.abort();
+    this.changed = false;
     this.loading = false;
     this.automation = undefined;
     this.definition = undefined;
@@ -84,6 +98,7 @@ export class AutomationEditorStore extends Store {
     const request = new AbortController();
     this.request = request;
     this.loading = true;
+    this.changed = false;
     this.creating = false;
     this.automation = undefined;
     this.definition = undefined;
@@ -132,8 +147,9 @@ export class AutomationEditorStore extends Store {
     } else this.patch({ context: project });
   }
   patch(patch: Partial<AutomationDefinition>) {
-    if (this.definition && !this.saving)
-      this.definition = bindEventToProject({ ...this.definition, ...patch });
+    if (!this.definition || this.saving) return;
+    this.changed = true;
+    this.definition = bindEventToProject({ ...this.definition, ...patch });
   }
   async addAttachments() {
     if (this.choosingAttachments || !this.definition) return;
@@ -189,6 +205,7 @@ export class AutomationEditorStore extends Store {
         this.automation = result;
         this.definition = result.definition;
         this.creating = false;
+        this.changed = false;
       }
       return result;
     } catch (error) {

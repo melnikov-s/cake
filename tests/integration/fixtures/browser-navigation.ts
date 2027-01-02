@@ -11,7 +11,8 @@ export async function showWorkspaceTab(page: Page, name: RegExp, options?: { tap
   await expect(toggle.or(viewTabs(page))).toBeVisible();
   const upright = await viewTabs(page).isVisible();
   if (!upright && (await toggle.getAttribute("aria-expanded")) !== "true") await press(toggle);
-  await press((upright ? viewTabs(page) : workspace).getByRole("button", { name }));
+  const tabs = upright ? viewTabs(page) : workspace.locator('[data-slot="workspace-tab-strip"]');
+  await press(tabs.getByRole("button", { name }));
   await expect(workspace).toBeVisible();
   return workspace;
 }

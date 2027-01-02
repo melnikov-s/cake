@@ -12,7 +12,7 @@ export type AppSurface =
   | "usage"
   | "artifact-library"
   | "settings"
-  | "automations"
+  | "automation-form"
   | "automation-session";
 export type ConversationWorkspace =
   | "home"
@@ -26,7 +26,7 @@ export type WindowConversationSelection =
   | { kind: "cake-chat"; sessionId: string };
 
 export type AppSelection =
-  | { kind: "automations" }
+  | { kind: "automation-form" }
   | { kind: "automation-session"; sessionId: string }
   | { kind: "workbench" }
   | { kind: "project-session"; sessionId: string }
@@ -143,7 +143,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
 
   @snapshot readonly navigationVersion = 4;
-  workspace: ConversationWorkspace | "usage" | "settings" | "artifact-library" | "automations" =
+  workspace: ConversationWorkspace | "usage" | "settings" | "artifact-library" | "automation-form" =
     "cake-chat";
   /** The layout cursor owns the identity. Remember which layout to uncover, even in Settings. */
   @snapshot private returnWorkspace: ConversationWorkspace = "cake-chat";
@@ -156,30 +156,32 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   get applicationSurface() {
     const workspace = this.workspace;
-    return workspace === "usage" ||
-      workspace === "settings" ||
-      workspace === "artifact-library" ||
-      workspace === "automations"
+    return workspace === "usage" || workspace === "settings" || workspace === "artifact-library"
       ? workspace
       : undefined;
   }
 
   get activeConversation(): WindowConversationSelection | undefined {
-    if (
-      this.workspace === "home" ||
-      this.workspace === "usage" ||
-      this.workspace === "settings" ||
-      this.workspace === "artifact-library" ||
-      this.workspace === "automations"
-    )
-      return undefined;
-    const sessionId = this.props.focusedSessionId(this.workspace);
+    const { workspace } = this;
+    return workspace === "usage" ||
+      workspace === "settings" ||
+      workspace === "artifact-library" ||
+      workspace === "automation-form"
+      ? undefined
+      : this.conversationIn(workspace);
+  }
+
+  private conversationIn(
+    workspace: ConversationWorkspace,
+  ): WindowConversationSelection | undefined {
+    if (workspace === "home") return undefined;
+    const sessionId = this.props.focusedSessionId(workspace);
     return sessionId
       ? {
           kind:
-            this.workspace === "automation-sessions"
+            workspace === "automation-sessions"
               ? "automation-session"
-              : this.workspace === "cake-chat" || isCakeChatSessionId(sessionId)
+              : workspace === "cake-chat" || isCakeChatSessionId(sessionId)
                 ? "cake-chat"
                 : "project-session",
           sessionId,
@@ -189,17 +191,18 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   /** Settings retain their originating scope without making a hidden conversation active. */
   get settingsConversation(): WindowConversationSelection | undefined {
-    if (this.workspace !== "settings" || this.returnWorkspace === "home") return undefined;
-    const sessionId = this.props.focusedSessionId(this.returnWorkspace);
-    if (!sessionId) return undefined;
+    return this.workspace === "settings" ? this.conversationIn(this.returnWorkspace) : undefined;
+  }
+
+  /** What the Workspace belongs to, also while a form takes the place of the conversation. */
+  get scope() {
+    const workspace = this.workspace === "automation-form" ? this.returnWorkspace : this.workspace;
     return {
-      kind:
-        this.returnWorkspace === "automation-sessions"
-          ? "automation-session"
-          : this.returnWorkspace === "cake-chat" || isCakeChatSessionId(sessionId)
-            ? "cake-chat"
-            : "project-session",
-      sessionId,
+      workspace,
+      conversation:
+        this.workspace === "automation-form"
+          ? this.conversationIn(this.returnWorkspace)
+          : this.activeConversation,
     };
   }
 
@@ -210,6 +213,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   get selection(): AppSelection {
     if (this.applicationSurface) return { kind: this.applicationSurface };
+    if (this.workspace === "automation-form") return { kind: "automation-form" };
     return (
       this.activeConversation ?? {
         kind: this.workspace === "cake-chat" ? "cake-chat" : "workbench",
@@ -293,7 +297,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
 
   get surface(): AppSurface {
-    if (this.selection.kind === "automations") return "automations";
+    if (this.selection.kind === "automation-form") return "automation-form";
     if (this.selection.kind === "automation-session") return "automation-session";
     if (this.selection.kind === "usage") return "usage";
     if (this.selection.kind === "settings") return "settings";
@@ -430,11 +434,13 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
 
   returnToConversation() {
-    if (this.applicationSurface) this.selectWorkspace(this.returnWorkspace);
+    if (this.applicationSurface || this.workspace === "automation-form")
+      this.selectWorkspace(this.returnWorkspace);
   }
 
-  showAutomations() {
-    this.workspace = "automations";
+  /** In place of the conversation, with the left bar and the Workspace beside it. */
+  showAutomationForm() {
+    this.workspace = "automation-form";
   }
 
   showArtifactLibrary() {

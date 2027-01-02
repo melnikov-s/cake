@@ -14,6 +14,7 @@ import {
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { contextProjectPath } from "../../contracts/automations/automation-data";
 import { browserSpeechCapture } from "../dictation/browser-speech-capture";
 import { desktopSpeechCapture } from "../dictation/desktop-speech-capture";
 import { opusRecorder, type OpusRecorder } from "../dictation/opus-recorder";
@@ -968,6 +969,8 @@ export class RootStore extends Store<{
     return createStore(AutomationsStore, {
       catalog: this.props.projection.automations,
       waiting: this.props.projection.waitingMessages,
+      projectPath: () => this.workspaceProjectPath,
+      visible: () => this.automationsVisible,
       projectPathOf: (sessionId) =>
         this.sessionCatalogStore.find(sessionId)?.projectPath ??
         this.cakeChatCatalogModel.sessions.find((chat) => chat.sessionId === sessionId)
@@ -1000,17 +1003,24 @@ export class RootStore extends Store<{
         : undefined;
   }
 
+  /** Whether the Automations tab shows. */
+  get automationsVisible() {
+    return this.workspaceNavigatorStore.automationsShown && !this.appShellStore.applicationSurface;
+  }
+
   get workspaceProjectPath() {
-    const active = this.appShellStore.activeConversation;
+    const { workspace, conversation: active } = this.appShellStore.scope;
     if (active?.kind === "cake-chat")
       return this.cakeChatCollectionStore.summaries.find(
         (chat) => chat.sessionId === active.sessionId,
       )?.projectPath;
-    if (
-      this.appShellStore.workspace !== "project-sessions" &&
-      this.appShellStore.workspace !== "home"
-    )
-      return undefined;
+    if (active?.kind === "automation-session") {
+      const run = this.automationSessionsStore.identities.find(
+        ({ sessionId }) => sessionId === active.sessionId,
+      );
+      return run && contextProjectPath(run.context);
+    }
+    if (workspace !== "project-sessions" && workspace !== "home") return undefined;
     const workingDirectory =
       this.projectWorkbenchStore.activeSession?.workspacePath ??
       this.projectWorkbenchStore.projectOpenStore.projectPath;
@@ -1291,6 +1301,7 @@ export class RootStore extends Store<{
       projectPath: () => this.workspaceProjectPath,
       hasMySessions: () => this.conversationNavigatorStore.mySessionsTotal > 0,
       activeSessionId: () => this.appShellStore.activeConversation?.sessionId,
+      leaveForm: () => this.navigationStore.leaveAutomationForm(),
       companionSession: () => {
         const session = this.workspaceSession;
         return session && session.presentationMode !== "normal" ? session : undefined;
@@ -1320,7 +1331,7 @@ export class RootStore extends Store<{
       attachSession: (projectPath) => void this.projectSessionAttachStore.show(projectPath),
       cakeChat: () => this.cakeChatCollectionStore,
       namesEverySession: () =>
-        this.appShellStore.workspace === "automations" ||
+        this.automationsVisible ||
         this.workspaceSession?.conversationSessionStore.scheduleMessageStore.draft !== undefined,
       selectedConversation: () => {
         const selection = this.appShellStore.selection;
@@ -1744,6 +1755,7 @@ export class RootStore extends Store<{
         flushWindowState: this.props.flushWindowState,
         appShellStore: this.appShellStore,
         automationSessionsStore: this.automationSessionsStore,
+        automationsStore: this.automationsStore,
         applicationControlStore: () => this.applicationControlStore,
         cakeChatCollectionStore: this.cakeChatCollectionStore,
         notificationStore: this.notificationStore,

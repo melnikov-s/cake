@@ -25,22 +25,20 @@ it("opens Project settings from a project context menu without changing the focu
   expect(menu).toHaveBeenCalledWith(expect.objectContaining({ path: "/alpha" }));
 });
 
-it("keeps utilities reachable after closing Workspace and returns from dedicated application views", async () => {
+it("keeps utilities reachable after closing Workspace and returns from Settings", async () => {
   using fixture = renderAppShellNavigation({}, { history: ["beta"] });
   const rail = () =>
     within(screen.getByRole("navigation", { name: "Projects and global utilities" }));
   await fixture.user.click(screen.getByRole("button", { name: "Close Workspace" }));
   expect(screen.queryByRole("complementary", { name: "Workspace" })).toBeNull();
-  for (const view of ["Settings", "Automations"]) {
-    await fixture.user.click(rail().getByRole("button", { name: view }));
-    expect(screen.getByRole("heading", { name: view })).toBeTruthy();
-    expect(screen.queryByRole("navigation", { name: "Projects and global utilities" })).toBeNull();
-    expect(screen.queryByRole("complementary", { name: "Workspace" })).toBeNull();
-    await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
-    expect(document.querySelector('[data-slot="workspace"]')?.getAttribute("data-session-id")).toBe(
-      "beta",
-    );
-  }
+  await fixture.user.click(rail().getByRole("button", { name: "Settings" }));
+  expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Projects and global utilities" })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Workspace" })).toBeNull();
+  await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
+  expect(document.querySelector('[data-slot="workspace"]')?.getAttribute("data-session-id")).toBe(
+    "beta",
+  );
   await fixture.user.click(rail().getByRole("button", { name: "Open Cake Chat" }));
   const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
   expect(breadcrumb.getAllByRole("button")).toHaveLength(1);

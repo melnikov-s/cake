@@ -8,7 +8,8 @@ import type { MeasuredWorkspaceTabStage } from "../../../src/renderer/lib/worksp
  * widths for its hidden per-stage measurement rows, then drive ResizeObserver.
  */
 export function stubWorkspaceTabGeometry(
-  required: Record<Exclude<MeasuredWorkspaceTabStage, "compact">, number> & { compact?: number },
+  // A stage without a width is as wide as the full one, so it is never chosen.
+  required: Partial<Record<MeasuredWorkspaceTabStage, number>> & { full: number },
 ) {
   const callbacks = new Set<() => void>();
   vi.stubGlobal(

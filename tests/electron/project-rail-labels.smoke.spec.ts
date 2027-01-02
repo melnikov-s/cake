@@ -62,7 +62,7 @@ for (const theme of ["light", "dark"] as const) {
 
       const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
       const project = rail.getByRole("button", { name: "Open Project Chat for cake", exact: true });
-      const automations = rail.getByRole("button", { name: "Automations", exact: true });
+      const settings = rail.getByRole("button", { name: "Settings", exact: true });
       const labels = rail.locator('[data-slot="icon-button-label"]');
       await expect(project).toBeVisible({ timeout: 20_000 });
       await project.click();
@@ -81,7 +81,6 @@ for (const theme of ["light", "dark"] as const) {
         ["New session", "400", "32px"],
         ["Search sessions", "400", "32px"],
         ["Artifacts", "400", "28px"],
-        ["Automations", "400", "28px"],
         ["Settings", "400", "28px"],
       ] as const) {
         const button = rail.getByRole("button", { name, exact: true });
@@ -140,12 +139,12 @@ for (const theme of ["light", "dark"] as const) {
       // Keyboard focus expands too: never replace a visible label with a duplicate focus bubble.
       await page.mouse.move(500, 200);
       await page.keyboard.press("Tab");
-      await automations.focus();
-      expect(await automations.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
+      await settings.focus();
+      expect(await settings.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
       await page.clock.runFor(180);
       await expect(page.getByRole("tooltip")).toHaveCount(0);
-      await automations.press("Enter");
-      await expect(page.getByRole("heading", { name: "Automations", exact: true })).toBeVisible();
+      await settings.press("Enter");
+      await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Back to chat", exact: true }).click();
       await rail
         .getByRole("button", { name: "Browser sharing: Offline — go online", exact: true })
@@ -173,9 +172,9 @@ for (const theme of ["light", "dark"] as const) {
         );
         await pointAt(page, target);
       };
-      await pointAtInRail(automations);
+      await pointAtInRail(settings);
       await expect(rail).toHaveAttribute("data-labels-visible", "false");
-      await expect(page.getByRole("tooltip")).toHaveText("Automations");
+      await expect(page.getByRole("tooltip")).toHaveText("Settings");
       await page.screenshot({
         path: resolve(repositoryRoot, `.visual-captures/collapsed-tooltip-${theme}.png`),
       });

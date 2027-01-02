@@ -163,35 +163,30 @@ function setup(
     },
   };
 }
-const table = () => screen.getByRole("table", { name: "Automations" });
-async function openDefinition(user: ReturnType<typeof userEvent.setup>, name = "Daily review") {
-  await user.click(within(table()).getByRole("button", { name }));
+const panel = () => screen.getByRole("complementary", { name: "Workspace" });
+/** The tab's list. */
+const list = () => screen.getByRole("region", { name: "Automations" });
+const row = (name: string) => within(list()).getByRole("button", { name }).closest("li")!;
+async function openAutomation(user: ReturnType<typeof userEvent.setup>, name = "Daily review") {
+  await user.click(within(list()).getByRole("button", { name }));
+  await screen.findByRole("region", { name: `Automation ${name}` });
+}
+async function chooseMore(user: ReturnType<typeof userEvent.setup>, action: string) {
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: action }));
+}
+/** From the opened automation. */
+async function editOpened(user: ReturnType<typeof userEvent.setup>) {
+  await chooseMore(user, "Edit");
   await screen.findByRole("textbox", { name: "Automation name" });
+}
+async function openDefinition(user: ReturnType<typeof userEvent.setup>, name = "Daily review") {
+  await openAutomation(user, name);
+  await editOpened(user);
 }
 afterEach(cleanup);
 
 describe("automation product workflows", () => {
-  it("opens the global hub, distinguishes activity counts, and filters project/lifecycle with suspension reasons", async () => {
-    using fixture = setup({ second: true });
-    expect(within(table()).getByRole("row", { name: /^Daily review/ }).textContent).toMatch(
-      /Active\s*2 running\s*3 queued/,
-    );
-    await fixture.user.click(screen.getByRole("button", { name: "Running 1" }));
-    expect(within(table()).queryByRole("button", { name: "Project review" })).toBeNull();
-    await fixture.user.click(screen.getByRole("button", { name: "All" }));
-    await fixture.user.selectOptions(
-      screen.getByRole("combobox", { name: "Filter by project" }),
-      projectPath,
-    );
-    expect(within(table()).queryByRole("button", { name: "Daily review" })).toBeNull();
-    expect(within(table()).getByText("Project is no longer registered")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Active" }));
-    expect(screen.getByText("No matching automations.")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Suspended" }));
-    expect(within(table()).getByRole("button", { name: "Project review" })).toBeTruthy();
-    expect(fixture.models.sessionCatalog.sessions).toHaveLength(0);
-  });
-
   it("asks for a Pi model instead of using a default that another integration runs", async () => {
     using fixture = setup();
     const id = "50000000-0000-4000-8000-000000000002";
@@ -230,7 +225,7 @@ describe("automation product workflows", () => {
     await fixture.user.clear(name);
     await fixture.user.type(name, "Discard this automation");
     await fixture.user.click(screen.getByRole("button", { name: /^Cancel$/ }));
-    expect(within(table()).getByRole("button", { name: "Daily review" })).toBeTruthy();
+    expect(row("Daily review")).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
     await fixture.user.click(screen.getByRole("button", { name: "New automation" }));
@@ -324,7 +319,9 @@ describe("automation product workflows", () => {
     await fixture.user.click(screen.getByRole("radio", { name: "Auto-resolve" }));
     await fixture.user.click(screen.getByRole("radio", { name: "Paused" }));
     await fixture.user.click(screen.getByRole("button", { name: "Create automation" }));
-    await screen.findByRole("button", { name: "Save changes" });
+    // Saving leads to the new automation in the tab.
+    await screen.findByRole("region", { name: "Automation Review replies" });
+    expect(screen.queryByRole("textbox", { name: "Automation name" })).toBeNull();
     expect(saved?.definition).toMatchObject({
       name: "Review replies",
       context: { _tag: "Project", projectPath },
@@ -395,7 +392,6 @@ describe("automation product workflows", () => {
         "Review replies",
       );
       await fixture.user.click(screen.getByRole("button", { name: "Create automation" }));
-      await screen.findByRole("button", { name: "Save changes" });
       const context =
         project === "global" ? { _tag: "Global" } : { _tag: "Project", projectPath: project };
       expect(create).toHaveBeenCalledWith(
@@ -439,7 +435,7 @@ describe("automation product workflows", () => {
       client: {
         automations: {
           inspect: async () => ({
-            automation: automation({ definition }),
+            automation: automation({ definition: definitions.at(-1) ?? definition }),
             activity: { runningSessions: 0, queuedOccurrences: 0 },
           }),
           update: async ({ definition }) => {
@@ -452,6 +448,7 @@ describe("automation product workflows", () => {
     await openDefinition(fixture.user);
     await fixture.user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(definitions).toHaveLength(1));
+    await editOpened(fixture.user);
     expect(definitions[0]?.trigger).toEqual({
       _tag: "Event",
       filter: {
@@ -465,6 +462,7 @@ describe("automation product workflows", () => {
     await fixture.user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "global");
     await fixture.user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(definitions).toHaveLength(2));
+    await editOpened(fixture.user);
     expect(definitions[1]).toMatchObject({
       context: { _tag: "Global" },
       trigger: {
@@ -513,7 +511,7 @@ describe("automation product workflows", () => {
       client: {
         automations: {
           inspect: async () => ({
-            automation: automation(),
+            automation: automation({ definition: definitions.at(-1) ?? automationDefinition() }),
             activity: { runningSessions: 0, queuedOccurrences: 0 },
           }),
           update,
@@ -529,6 +527,7 @@ describe("automation product workflows", () => {
       target: { value: "2035-01-01T10:00" },
     });
     await fixture.user.click(screen.getByRole("button", { name: "Save changes" }));
+    await editOpened(fixture.user);
     await fixture.user.selectOptions(
       screen.getByRole("combobox", { name: "Schedule repeat" }),
       "Interval",
@@ -538,6 +537,7 @@ describe("automation product workflows", () => {
       target: { value: "2" },
     });
     await fixture.user.click(screen.getByRole("button", { name: "Save changes" }));
+    await editOpened(fixture.user);
     await fixture.user.selectOptions(
       screen.getByRole("combobox", { name: "Schedule repeat" }),
       "Calendar",
@@ -608,12 +608,12 @@ describe("automation product workflows", () => {
         },
       },
     });
-    await openDefinition(fixture.user);
+    await openAutomation(fixture.user);
     await fixture.user.click(screen.getByRole("button", { name: "Pause" }));
     expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
     await fixture.user.click(screen.getByRole("button", { name: "Run now" }));
     expect(await screen.findByText("Run queued")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Archive" }));
+    await chooseMore(fixture.user, "Archive");
     const dialog = screen.getByRole("dialog", { name: "Archive automation" });
     expect(archive).not.toHaveBeenCalled();
     await fixture.user.click(within(dialog).getByRole("button", { name: "Let finish" }));
@@ -621,10 +621,10 @@ describe("automation product workflows", () => {
       { automationId, runningSessions: "let-finish" },
       expect.anything(),
     );
-    await fixture.user.click(screen.getByRole("button", { name: "All automations" }));
-    expect(within(table()).getByRole("row", { name: /^Daily review/ }).textContent).toMatch(
-      /Archived\s*2 running\s*$/,
-    );
+    expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
+    await fixture.user.click(within(panel()).getByRole("button", { name: "Automations" }));
+    // It is still at work, so it is not put away yet.
+    expect(row("Daily review").textContent).toMatch(/2 running\s*Archived/);
   });
 
   it("opens a report-only run with inert links and images in its expanded compaction summary", async () => {
@@ -644,7 +644,7 @@ describe("automation product workflows", () => {
         },
       },
     });
-    await fixture.user.click(screen.getByRole("button", { name: "History" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Run history" }));
     await fixture.user.click(await screen.findByRole("button", { name: /^Open run/ }));
     const update = conversationUpdate(run.sessionId);
     if (update._tag !== "Snapshot") throw new Error("Expected a conversation snapshot");
@@ -718,7 +718,7 @@ describe("automation product workflows", () => {
         sessionChats: { prompt },
       },
     });
-    await fixture.user.click(screen.getByRole("button", { name: "History" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Run history" }));
     await screen.findByRole("button", { name: /^Open run/ });
     history.mockRejectedValueOnce(new Error("The backend is restarting"));
     await edges.reach("earlier");
@@ -729,9 +729,9 @@ describe("automation product workflows", () => {
     expect(history).toHaveBeenNthCalledWith(1, { offset: 0, limit: 20 }, expect.anything());
     expect(history).toHaveBeenLastCalledWith({ offset: 1, limit: 20 }, expect.anything());
     await fixture.user.click(screen.getByRole("button", { name: /^Open run/ }));
-    expect(await screen.findByText("Automation run")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Unresolve" }));
-    await screen.findByRole("button", { name: "Resolve" });
+    await screen.findByRole("navigation", { name: "Automation identity" });
+    await fixture.user.click(screen.getAllByRole("button", { name: "Unresolve" })[0]!);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Unresolve" })).toBeNull());
     const composer = screen.getByRole("combobox", { name: "Message automation run" });
     await fixture.user.type(composer, "Continue reviewing");
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
@@ -793,7 +793,7 @@ describe("automation product workflows", () => {
       activity: { runningSessions: 0, queuedOccurrences: 1 },
       client: { automations: { history, cancelQueued } },
     });
-    await fixture.user.click(screen.getByRole("button", { name: "History" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Run history" }));
     expect(await screen.findByText("Overlap policy")).toBeTruthy();
     expect(screen.getByText("Project unavailable")).toBeTruthy();
     expect(screen.getByText("Archived")).toBeTruthy();
@@ -806,12 +806,11 @@ describe("automation product workflows", () => {
   it("preselects a registered Project from its actual native context-menu action", async () => {
     const menu = vi.fn<Client["electron"]["showProjectContextMenu"]>(async () => "new-automation");
     using fixture = setup({ client: { electron: { showProjectContextMenu: menu } } });
-    await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
     fireEvent.contextMenu(screen.getByRole("button", { name: "Open Project Chat for Cake" }), {
       clientX: 10,
       clientY: 20,
     });
-    expect(await screen.findByRole("heading", { name: "New automation" })).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: "Automation name" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Project" })).toHaveProperty("value", projectPath);
     expect(menu).toHaveBeenCalledWith(expect.objectContaining({ path: projectPath }));
     expect(screen.getByRole("combobox", { name: "Schedule repeat" })).toBeTruthy();
@@ -835,17 +834,20 @@ describe("automation product workflows", () => {
           },
     );
     using fixture = setup({ second: true, client: { automations: { inspect } } });
-    await fixture.user.click(within(table()).getByRole("button", { name: "Daily review" }));
-    await fixture.user.click(screen.getByRole("button", { name: "All automations" }));
-    await openDefinition(fixture.user, "Project review");
+    await openAutomation(fixture.user);
+    await fixture.user.click(within(panel()).getByRole("button", { name: "Automations" }));
+    await openAutomation(fixture.user, "Project review");
+    await chooseMore(fixture.user, "Edit");
     await act(async () =>
       first.resolve({
         automation: automation(),
         activity: { runningSessions: 0, queuedOccurrences: 0 },
       }),
     );
-    expect(screen.getByRole("heading", { name: "Project review" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Daily review" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Automation name" })).toHaveProperty(
+      "value",
+      "Project review",
+    );
   });
 
   it("says what each automation waits for, beside what waits in chats", async () => {
@@ -877,6 +879,7 @@ describe("automation product workflows", () => {
             summary: automationSummary({
               id: AutomationId.make(`30000000-0000-4000-8000-00000000000${index}`),
               name,
+              activity: { runningSessions: 0, queuedOccurrences: 0 },
               ...(waitsFor && { waitsFor }),
               ...rest,
             }),
@@ -909,23 +912,19 @@ describe("automation product workflows", () => {
         ],
       });
     });
-    const row = (name: RegExp) => within(table()).getByRole("row", { name }).textContent;
-    expect(row(/^On reply/)).toContain("When an assistant response completes");
-    expect(row(/^On limit/)).toContain("When Claude hits its limitClaude is out");
-    expect(row(/^On review/)).toMatch(
-      /When a check finds somethingRuns every 10m next run in 2h (30|29)m not run yet Failing: exit code 1/,
+    const text = (name: string) => row(name).textContent;
+    expect(text("On reply")).toContain("When an assistant response completes");
+    expect(text("On limit")).toMatch(/When Claude hits its limit.*Claude is out/);
+    expect(text("On review")).toMatch(
+      /When a check finds something.*Runs every 10m next run in 2h (30|29)m not run yet Failing: exit code 1/,
     );
-    expect(row(/^On time/)).toMatch(/In 2h (30|29)m/);
+    expect(text("On time")).toMatch(/In 2h (30|29)m/);
     // It keeps its old time, which means nothing.
-    expect(row(/^On hold/)).toBe("On holdGlobalGlobalPaused 2 running 3 queued ");
+    expect(text("On hold")).toBe("On holdPaused ");
     const waiting = screen.getByRole("region", { name: "Waiting in chats" });
     expect(within(waiting).getByRole("listitem").textContent).toBe(
       "Merge itFix the parserwhen Claude’s limit resets",
     );
-    const filter = screen.getByRole("combobox", { name: "Filter by project" });
-    await fixture.user.selectOptions(filter, "global");
-    expect(screen.queryByRole("region", { name: "Waiting in chats" })).toBeNull();
-    await fixture.user.selectOptions(filter, projectPath);
     await fixture.user.click(
       screen.getByRole("button", { name: "Cancel scheduled message: Merge it" }),
     );

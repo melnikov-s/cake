@@ -35,7 +35,6 @@ function openAlpha() {
     show: {
       usage: () => root.navigationStore.showUsage(),
       settings: () => root.navigationStore.showSettings(),
-      automations: () => root.navigationStore.showAutomations(),
     },
     async ask(requestId: string, closing: boolean) {
       act(
@@ -55,7 +54,7 @@ function openAlpha() {
   };
 }
 
-it.each(["usage", "settings", "automations"] as const)(
+it.each(["usage", "settings"] as const)(
   "closing the window leaves %s for the conversation it covers, and quitting does not",
   async (surface) => {
     using app = openAlpha();

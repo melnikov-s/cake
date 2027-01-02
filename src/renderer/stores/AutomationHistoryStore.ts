@@ -1,18 +1,21 @@
 import { Store, child, createStore, observable } from "r-state-tree";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import type {
-  AutomationId,
   AutomationOccurrence,
   AutomationOccurrenceId,
   AutomationRun,
   AutomationRunId,
 } from "../../contracts/automations/automation-data";
+import type { AutomationHistoryInput } from "../../contracts/automations/automation-control";
 import { ClientContext } from "./context/ClientContext";
 import { SharedRunPromptStore } from "./SharedRunPromptStore";
 
+/** Whose runs to read: one automation's, or those of a project or of everything. */
+type AutomationHistoryTarget = Pick<AutomationHistoryInput, "automationId" | "context">;
+
 /** Occurrence provenance and real run links, independently paged from definition and memory. */
 export class AutomationHistoryStore extends Store {
-  automationId: AutomationId | undefined;
+  private target: AutomationHistoryTarget = {};
   readonly occurrences: AutomationOccurrence[] = observable([]);
   readonly runs: AutomationRun[] = observable([]);
   total = 0;
@@ -33,9 +36,16 @@ export class AutomationHistoryStore extends Store {
     this.effect(() => () => this.request?.abort());
   }
 
-  select(automationId: AutomationId | undefined) {
+  /** Reads what is new since the last time, and keeps the older pages that were read. */
+  async show(target: AutomationHistoryTarget) {
+    const same = JSON.stringify(target) === JSON.stringify(this.target);
+    if (!same) this.select(target);
+    await this.load();
+  }
+
+  private select(target: AutomationHistoryTarget) {
     this.request?.abort();
-    this.automationId = automationId;
+    this.target = target;
     this.occurrences.splice(0);
     this.runs.splice(0);
     this.total = 0;
@@ -47,7 +57,7 @@ export class AutomationHistoryStore extends Store {
   }
 
   async load(more = false) {
-    const automationId = this.automationId;
+    const { target } = this;
     if (more && (this.loading || this.nextOffset === null)) return;
     this.request?.abort();
     const request = new AbortController();
@@ -58,29 +68,39 @@ export class AutomationHistoryStore extends Store {
     try {
       const page = await this.client.automations.history(
         {
-          ...(automationId ? { automationId } : null),
+          ...target,
           offset: more ? (this.nextOffset ?? 0) : 0,
           limit: 20,
         },
         { signal: AbortSignal.any([this.signal, request.signal]) },
       );
       if (this.signal.aborted || request.signal.aborted) return;
-      if (!more) {
+      const known = new Set(this.occurrences.map(({ id }) => id));
+      const added = page.occurrences.filter(({ id }) => !known.has(id));
+      // Without a row in common, what was read before may not follow on from the newest page.
+      const continues = more || added.length < page.occurrences.length;
+      if (!continues) {
         this.occurrences.splice(0);
         this.runs.splice(0);
       }
       for (const occurrence of page.occurrences) {
         const index = this.occurrences.findIndex((item) => item.id === occurrence.id);
         if (index >= 0) this.occurrences[index] = occurrence;
-        else this.occurrences.push(occurrence);
       }
+      this.occurrences.splice(more ? this.occurrences.length : 0, 0, ...added);
       for (const run of page.runs) {
         const index = this.runs.findIndex((item) => item.id === run.id);
         if (index >= 0) this.runs[index] = run;
         else this.runs.push(run);
       }
       this.total = page.total;
-      this.nextOffset = page.nextOffset;
+      // Reading the newest page again does not forget how far the older ones got.
+      this.nextOffset =
+        more || !continues || this.occurrences.length <= page.occurrences.length
+          ? page.nextOffset
+          : this.occurrences.length < page.total
+            ? this.occurrences.length
+            : null;
       this.loaded = true;
     } catch (error) {
       if (!this.signal.aborted && !request.signal.aborted)

@@ -1,64 +1,95 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { Effect } from "effect";
 import {
   makeActivityHistoryLive,
   recordActivity,
 } from "../../src/services/storage/ActivityHistory";
-import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtures/automations";
+import {
+  automationList,
+  automationTab,
+  openAutomations,
+  seedAutomationVisualFixture,
+} from "../../tests/fixtures/automations";
 import {
   MESSAGE_BOARD_FIXTURE_ID,
   seedMessageBoardFixture,
 } from "../../tests/fixtures/message-board";
+import { browserRail, showWorkspaceTab } from "../../tests/integration/fixtures/browser-navigation";
 import { createSessionInProject } from "../../tests/electron/fixtures/workspace-navigation";
 import { seedArtifact, type VisualCaptureScenario } from "./scenarios";
 
-const automationTable = (page: Page) =>
-  page.getByRole("table", { name: "Automations", exact: true });
+const automationStates = [
+  "closed",
+  "default",
+  "cake-chat",
+  "empty",
+  "no-match",
+  "detail",
+  "suspended",
+  "history",
+  "run",
+  "edit",
+] as const;
+
+/** The same in the browser app, which alone has the layouts of phones and tablets. */
+export const browserAutomationListScenario = {
+  name: "browser-automation-list",
+  description: "The Automations tab, an automation, a run and the form on a phone or tablet",
+  states: automationStates,
+} as const;
 
 /** Every lifecycle state with long names, and enough runs for a second history page. */
 const automationListScenario: VisualCaptureScenario = {
   name: "automation-list",
-  description: "Automations in every state with long names, mixed run outcomes and a second page",
-  states: ["default", "running", "no-match", "detail", "suspended", "runs", "history"],
+  description:
+    "The Automations tab with every state, long names, an automation, a run and the form",
+  states: automationStates,
   seed: (paths, theme) => seedAutomationVisualFixture(paths, theme, undefined, { varied: true }),
   async prepare(page, state) {
-    await openAutomations(page);
-    const table = automationTable(page);
-    const open = (name: RegExp) => table.getByRole("button", { name }).first().click();
-    await expect(table.getByRole("button", { name: /^Morning brief/ })).toBeVisible();
-    if (state === "running") {
-      await open(/^Morning brief/);
-      for (let count = 0; count < 2; count += 1) {
-        await page.getByRole("button", { name: "Run now", exact: true }).click();
-        if (count) await expect(page.getByText(/queued/i).first()).toBeVisible();
-        else {
-          await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
-          await page.getByRole("button", { name: /^(Open a|A)utomation$/ }).click();
-        }
-      }
-      await page.getByRole("button", { name: "All automations", exact: true }).click();
-      await expect(table).toContainText("1 running");
-    } else if (state === "no-match")
-      await page
-        .getByRole("button", { name: /^Running/ })
-        .first()
-        .click();
-    else if (state === "detail") await open(/^Triage new issues/);
-    else if (state === "suspended") await open(/^Nightly smoke test/);
-    else if (state === "runs") {
-      await open(/^Triage new issues/);
-      await page.getByRole("button", { name: "Runs", exact: true }).click();
-      await expect(page.getByText(/monthly usage limit/).first()).toBeVisible();
-    } else if (state === "history") {
-      await page.getByRole("button", { name: "History", exact: true }).click();
-      await expect(page.getByText(/monthly usage limit/).first()).toBeVisible();
+    const openProject = async (name: string) =>
+      (await browserRail(page))
+        .getByRole("button", { name: `Open Project Chat for ${name}`, exact: true })
+        .click({ timeout: 20_000 });
+    const open = (name: RegExp) =>
+      automationList(page).getByRole("button", { name }).first().click();
+    await openProject(state === "empty" ? "Docs" : "Cake");
+    if (state !== "empty") {
+      await openAutomations(page);
+      await open(/^Dependency audit/);
+      await page.getByRole("button", { name: "Run now", exact: true }).click();
+      await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
+      await expect(automationTab(page)).toHaveAccessibleName(/1 running/);
+      if (state !== "run") await openProject("Cake");
     }
-    if (state === "detail" || state === "suspended")
+    if (state === "cake-chat")
+      await (
+        await browserRail(page)
+      )
+        .getByRole("button", { name: "Open Cake Chat", exact: true })
+        .click();
+    if (state !== "closed" && state !== "run") await openAutomations(page);
+    if (state === "closed") await showWorkspaceTab(page, /^To-dos/);
+    else if (state === "run")
+      await expect(page.getByText("Reviewing the latest project changes.")).toBeVisible();
+    else if (state === "empty") await expect(page.getByText("No automations yet.")).toBeVisible();
+    else if (state === "no-match") {
+      await page.getByRole("searchbox", { name: "Search automations" }).fill("nothing like this");
+      await expect(page.getByText("No matching automations.")).toBeVisible();
+    } else if (state === "suspended") await open(/^Nightly smoke test/);
+    else if (state === "history")
+      await page.getByRole("button", { name: "Run history", exact: true }).click();
+    else if (state === "detail" || state === "edit") await open(/^Triage new issues/);
+    if (state === "detail" || state === "history")
+      await expect(page.getByText(/monthly usage limit/).first()).toBeVisible();
+    if (state === "edit") {
+      await page.getByRole("button", { name: "Task", exact: true }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
       await expect(
         page.getByRole("textbox", { name: "Automation task", exact: true }),
       ).toBeVisible();
+    }
     await page.mouse.move(1, 1);
   },
   region: (page) => page.locator("body"),

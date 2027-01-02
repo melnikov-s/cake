@@ -1087,7 +1087,7 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
     loadedCakeChatIds: () => root.cakeChatCollectionStore.registry.targets,
     mergeQueueProject: () => root.mergeQueueStore.shownProject,
     mergeCheckLogTarget: () => root.mergeQueueStore.openLog,
-    waitingMessagesVisible: () => root.appShellStore.workspace === "automations",
+    waitingMessagesVisible: () => root.automationsVisible,
     automationSessionTargets: () => root.automationSessionsStore.observationTargets,
     projectSessionTargets: () => root.projectSessionObservationTargets,
     stagedProjectSessionTargets: () => root.stagedProjectSessionTargets,

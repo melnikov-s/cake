@@ -12,12 +12,20 @@ import { AutomationSessionSummary } from "../models/AutomationSessionSummary";
 // branded strings into object methods. The intersection preserves that authority type.
 const summarySnapshot = (summary: SummaryData) =>
   // Named, so that an update without them clears what the last one said.
-  ({ nextScheduledAt: undefined, waitsFor: undefined, ...summary }) as SummaryData &
-    Snapshot<AutomationSummary>;
+  ({
+    lastRun: undefined,
+    nextScheduledAt: undefined,
+    waitsFor: undefined,
+    ...summary,
+  }) as SummaryData & Snapshot<AutomationSummary>;
 const sessionSnapshot = (summary: SessionData) => {
   // SAFETY: the validated identity contains only JSON fields; the extra key is the
   // same canonical session ID, and the intersection preserves its branded evidence.
-  return { ...summary, sessionId: summary.identity.sessionId } as SessionData & {
+  return {
+    keptForReviewAt: undefined,
+    ...summary,
+    sessionId: summary.identity.sessionId,
+  } as SessionData & {
     sessionId: string;
   } & Snapshot<AutomationSessionSummary>;
 };

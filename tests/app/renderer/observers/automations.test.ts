@@ -54,7 +54,7 @@ describe("automation authoritative observations", () => {
         }),
       );
       await Effect.runPromise(Queue.take(runtime.consumed));
-      expect(root.automationsStore.runningAutomationCount).toBe(1);
+      expect(root.automationsStore.signs.running).toBe(1);
       expect(root.automationSessionsStore.openSession("automation-run-1")).toBe(true);
       const session = root.automationSessionsStore.selectedSession!;
       session.model.retainTranscript();
@@ -140,7 +140,7 @@ describe("automation authoritative observations", () => {
       cakeChatCatalogQueries: () => [],
       projectSessionTargets: () => [],
       cakeChatTargets: () => [],
-      waitingMessagesVisible: () => root.appShellStore.workspace === "automations",
+      waitingMessagesVisible: () => root.automationsVisible,
     });
     const message = {
       id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",

@@ -1,4 +1,5 @@
 import type { AutomationSessionsStore } from "../stores/AutomationSessionsStore";
+import type { AutomationsStore } from "../stores/AutomationsStore";
 import type { AppControlHost } from "./app-control-data";
 import { inspectWorkspaceView } from "./workspace-view-projection";
 import { invokeAgentSettings } from "./AgentSettingsControl";
@@ -29,6 +30,7 @@ export interface RootApplicationControlCapabilities {
   flushWindowState(): Promise<void>;
   appShellStore: AppShellStore;
   automationSessionsStore: AutomationSessionsStore;
+  automationsStore: AutomationsStore;
   applicationControlStore(): ApplicationControlStore;
   cakeChatCollectionStore: CakeChatCollectionStore;
   notificationStore: NotificationStore;
@@ -75,7 +77,10 @@ export function createRootApplicationControlHost(
       workspaceView: () => inspectWorkspaceView(capabilities),
       currentSelection: () => {
         const selection = capabilities.appShellStore.selection;
-        if (selection.kind === "automations") return { kind: "automations" as const };
+        if (selection.kind === "automation-form") {
+          const automationId = capabilities.automationsStore.editor.automation?.id;
+          return { kind: "automation-form" as const, ...(automationId ? { automationId } : null) };
+        }
         if (selection.kind === "automation-session") {
           const session = capabilities.automationSessionsStore.selectedSession;
           if (session)

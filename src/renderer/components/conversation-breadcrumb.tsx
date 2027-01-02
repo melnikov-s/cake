@@ -48,6 +48,49 @@ const ProjectConversationLink = observer(function ProjectConversationLink({
   );
 });
 
+/** The first step of a breadcrumb: a Project Chat, or Cake Chat without a project. */
+export const ConversationHomeLink = observer(function ConversationHomeLink({
+  projectPath,
+  current = false,
+  shrink,
+}: {
+  projectPath: string | undefined;
+  current?: boolean;
+  /** Give up the project name before the conversation title, retaining the artwork. */
+  shrink: boolean;
+}) {
+  const root = useStore(RootStore);
+  if (projectPath)
+    return (
+      <ProjectConversationLink
+        projectPath={projectPath}
+        current={current}
+        className={
+          shrink
+            ? "min-w-[26px] max-w-full shrink-[1000] phone:min-w-11 phone:px-[13px]"
+            : "min-w-0 max-w-full shrink-0"
+        }
+      />
+    );
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground [app-region:no-drag]"
+      aria-current={current ? "page" : undefined}
+      onClick={() => {
+        root.appShellStore.recordConversationInteraction({
+          kind: "cake-chat",
+          sessionId: CAKE_CHAT_SESSION_ID,
+        });
+        void root.navigationStore.openGlobalChat();
+      }}
+    >
+      <span className="truncate">Cake Chat</span>
+    </Button>
+  );
+});
+
 /** Persistent, navigable ownership lineage; grouping never claims Session Family ancestry. */
 export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
   sessionId,
@@ -93,36 +136,11 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
         aria-label="Conversation identity"
         className="flex h-full min-w-0 flex-1 items-center gap-x-0.5 overflow-hidden text-xs leading-5"
       >
-        {!projectPath ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground [app-region:no-drag]"
-            aria-current={
-              !projectPath && lineage.length === 0 && !currentTitle ? "page" : undefined
-            }
-            onClick={() => {
-              root.appShellStore.recordConversationInteraction({
-                kind: "cake-chat",
-                sessionId: CAKE_CHAT_SESSION_ID,
-              });
-              void root.navigationStore.openGlobalChat();
-            }}
-          >
-            <span className="truncate">Cake Chat</span>
-          </Button>
-        ) : (
-          <ProjectConversationLink
-            projectPath={projectPath}
-            current={lineage.length === 0 && !currentTitle && !queueCurrent}
-            // Give up the project name before the conversation title, retaining the artwork.
-            className={
-              lineage.length > 0 || currentTitle || queueStep
-                ? "min-w-[26px] max-w-full shrink-[1000] phone:min-w-11 phone:px-[13px]"
-                : "min-w-0 max-w-full shrink-0"
-            }
-          />
-        )}
+        <ConversationHomeLink
+          projectPath={projectPath}
+          current={lineage.length === 0 && !currentTitle && !queueCurrent}
+          shrink={lineage.length > 0 || Boolean(currentTitle) || queueStep}
+        />
         {queueStep && (
           <>
             <span aria-hidden="true" className="shrink-0 text-muted-foreground">

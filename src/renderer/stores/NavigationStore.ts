@@ -52,9 +52,11 @@ import type { AutomationsStore } from "./AutomationsStore";
 import type { BrowserHistoryControls } from "./BrowserHistoryStore";
 import type {
   AutomationContext,
+  AutomationDefinition,
   AutomationId,
   AutomationRun,
 } from "../../contracts/automations/automation-data";
+import { contextProjectPath } from "../../contracts/automations/automation-data";
 import type { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
 
@@ -315,18 +317,82 @@ export class NavigationStore extends Store<{
     draft?.requestFocus();
   }
 
+  /** Lists the automations of the project at hand, or of all projects in Cake Chat. */
   showAutomations() {
+    if (this.props.shell.applicationSurface) this.returnToWorkbench();
+    this.props.automations().showList();
+    WorkspaceNavigatorContext.consume(this)!.show("automations");
+  }
+
+  /** Opens an automation in the tab that lists it, and that tab's chat unless it is at hand. */
+  async openAutomation(
+    automationId: AutomationId,
+    context = this.props
+      .automations()
+      .catalog.automations.find((automation) => automation.id === automationId)?.context,
+  ) {
+    const navigator = WorkspaceNavigatorContext.consume(this)!;
+    this.leaveAutomationForm();
+    if (this.props.shell.applicationSurface) this.returnToWorkbench();
+    const projectPath = context && contextProjectPath(context);
+    if (context && navigator.projectPath !== undefined && navigator.projectPath !== projectPath) {
+      const opened = projectPath
+        ? await this.openProjectChat(projectPath)
+        : await this.openGlobalChat();
+      if (opened === false || this.signal.aborted) return;
+    }
+    this.props.automations().select(automationId);
+    navigator.show("automations");
+  }
+
+  /** Uncovers the conversation. What is not saved stays in the form. */
+  leaveAutomationForm() {
+    if (this.props.shell.surface === "automation-form") this.returnToWorkbench();
+  }
+
+  editAutomation(automationId: AutomationId) {
+    const { editor } = this.props.automations();
+    const opening = editor.keepsChangesTo(automationId) ? undefined : editor.open(automationId);
+    this.showAutomationForm();
+    return opening;
+  }
+
+  private showAutomationForm() {
     this.workbench.dismissSecondarySurfaces();
-    this.props.shell.showAutomations();
+    this.props.shell.showAutomationForm();
+    // A narrow window's list covers the main pane.
+    WorkspaceNavigatorContext.consume(this)?.uncoverChat();
   }
 
-  async editAutomation(automationId: AutomationId) {
-    this.showAutomations();
-    await this.props.automations().select(automationId);
+  /** Drops what is not saved and returns to where the form was opened. */
+  cancelAutomationForm() {
+    this.props.automations().editor.close();
+    this.leaveAutomationForm();
+    const navigator = WorkspaceNavigatorContext.consume(this);
+    if (navigator?.coversChat) navigator.show("automations");
   }
 
-  createAutomation(context: AutomationContext = { _tag: "Global" }) {
-    this.props.automations().beginCreate({
+  /** Saves the form and shows the automation in its tab. A webhook still needs its secret. */
+  async saveAutomation() {
+    const { editor } = this.props.automations();
+    const saved = await editor.save();
+    if (!saved || this.signal.aborted) return;
+    this.props.automations().select(saved.id);
+    if (saved.definition.trigger._tag === "Webhook") return;
+    // The user may have gone elsewhere, or to another form, while it was saved.
+    if (this.props.shell.surface === "automation-form" && editor.automation?.id === saved.id)
+      await this.openAutomation(saved.id, saved.definition.context);
+  }
+
+  /** Goes on with an unsaved one for the same project. Without `context`, with any. */
+  createAutomation(context?: AutomationContext) {
+    const { editor } = this.props.automations();
+    if (!editor.keepsChangesTo(undefined, context)) editor.beginCreate(this.newAutomation(context));
+    this.showAutomationForm();
+  }
+
+  private newAutomation(context: AutomationContext = { _tag: "Global" }): AutomationDefinition {
+    return {
       name: "New automation",
       context,
       trigger: {
@@ -349,8 +415,7 @@ export class NavigationStore extends Store<{
       },
       overlap: "skip",
       completion: "keep-for-review",
-    });
-    this.showAutomations();
+    };
   }
 
   openAutomationSession(sessionId: string) {
@@ -367,6 +432,7 @@ export class NavigationStore extends Store<{
   private commitAutomationSelection() {
     this.props.shell.selectWorkspace("automation-sessions");
     this.props.shell.recordCurrentConversationVisit();
+    WorkspaceNavigatorContext.consume(this)?.uncoverChat();
     const session = this.props.automationSessions().selectedSession;
     if (
       session &&

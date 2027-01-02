@@ -2,10 +2,9 @@ import { observer, StoreProvider, useStore } from "r-state-tree/react";
 import { RootStore } from "../../stores/RootStore";
 import { Chat } from "../chat";
 import { Button } from "../ui/button";
-import { RepeatIcon } from "../ui/icons";
 import { Callout } from "../ui/callout";
 import { LoadingState } from "../ui/loading-state";
-import { MetaList } from "../ui/meta-list";
+import { AutomationRunTitle, AutomationTitleRow } from "./automation-breadcrumb";
 import { AutomationOutcomeStatus } from "./automation-status";
 
 export const AutomationSessionSurface = observer(function AutomationSessionSurface() {
@@ -20,37 +19,36 @@ export const AutomationSessionSurface = observer(function AutomationSessionSurfa
   const summary = root.props.projection.automations.unresolvedSessions.find(
     (item) => item.sessionId === session.sessionId,
   );
+  const lastRun = root.automationsStore.catalog.automations.find(
+    ({ id }) => id === session.identity.automationId,
+  )?.lastRun;
   const busy = summary?.running || session.model.streaming;
   return (
     <StoreProvider store={session}>
       <div className="flex h-full min-h-0 flex-col" data-slot="automation-session">
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/65 px-8 py-3 text-xs">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <RepeatIcon />
-            <MetaList
-              items={[
-                <span key="kind" className="font-medium text-foreground">
-                  Automation run
-                </span>,
-                session.identity.context._tag === "Global"
-                  ? "Global"
-                  : root.projectCatalogStore.nameForPath(session.identity.context.projectPath),
-                busy ? (
-                  <AutomationOutcomeStatus outcome="running" />
-                ) : session.resolved ? (
-                  "Resolved"
-                ) : (
-                  "Needs review"
-                ),
-              ]}
-            />
-          </div>
+        <AutomationTitleRow>
+          <AutomationRunTitle />
+        </AutomationTitleRow>
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/65 px-4 py-2 text-xs">
+          <AutomationOutcomeStatus
+            outcome={
+              busy
+                ? "running"
+                : summary?.keptForReviewAt
+                  ? "review"
+                  : session.resolved
+                    ? "resolved"
+                    : lastRun?.runId === session.identity.runId
+                      ? lastRun.outcome
+                      : "finished"
+            }
+          />
           <div className="flex gap-2">
             <Button
               size="sm"
               variant="outline"
               onClick={() =>
-                void root.navigationStore.editAutomation(session.identity.automationId)
+                void root.navigationStore.openAutomation(session.identity.automationId)
               }
             >
               Open automation

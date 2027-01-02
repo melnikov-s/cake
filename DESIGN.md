@@ -74,10 +74,10 @@ value remains accessible.
 
 Project Chat is each project's home. Keep one focused conversation primary, with
 generous room for explanations and diffs and a stable, clearly framed composer.
-Above the message box is at most one to-do to act on next, with its label, text and controls on one
+Above the message box is at most one thing to act on next, a to-do or an automation, with its label, text and controls on one
 center line. What goes on without the user opens from one button in the message box, as one list.
-The left project rail exposes project artwork and global utilities below the native titlebar. It ranks three levels: content rows (Cake Chat and projects) in full-strength regular text, with medium weight only when selected; quieter grey actions (New session, Search sessions) at the top; and compact grey utilities at the bottom, where Browser sharing is a status dot. Plan usage is there too, not beside the context gauge, because a limit belongs to an account and not to one chat. A small grey Projects heading with a folder-plus glyph separates the list; the whole heading invokes Add project in either rail width; project artwork retains its historical thumbnail size. Appearance → Left toolbar offers Full (persistent names), Slim (icons only), or the default Dynamic (compact, expanding on hover or keyboard focus). Auto-hide releases the layout track and reveals Full or Slim when the pointer reaches the left edge or keyboard focus enters the toolbar. No reveal button occupies the hidden state. The native editor also accepts a left-edge tap. Dynamic requires Auto-hide off. Enabling Auto-hide remembers the prior layout, using Full for Dynamic; disabling it restores that prior layout, even if the auto-hidden form was changed. Reveals overlay the conversation without shifting it; focus, active interactions and owned popovers retain the rail until safe dismissal. These preferences are shared application data, not hover state or OS fullscreen. Start the Projects heading and rows below a divider under the top actions. If the group is taller than the space above the bottom utilities, let it scroll independently of the actions and utilities. A small activity dot remains visible on project artwork in either rail width while any agent work runs in the project or for one of its conversations: its Project Chat, sessions, side chats, reviews, automations, and subagents at any depth, including one that outlives the turn that started it. Queued messages and questions that wait for the user are not work. A recent session shows its own state first, then the running dot for its subagents and side chats. The backend owns this one definition (`src/domain/projects/projectActivity.ts`); surfaces read it and do not derive their own. Settings and Automations are dedicated full-window application views with the same Back navigation, not side panes or OS fullscreen. On macOS, the close button does the same as Back while Settings, Usage or Automations is open.
-The right Workspace accessory shows To-dos, Project Sessions, My Sessions, or Widgets, never alongside one another. The My Sessions tab
+The left project rail exposes project artwork and global utilities below the native titlebar. It ranks three levels: content rows (Cake Chat and projects) in full-strength regular text, with medium weight only when selected; quieter grey actions (New session, Search sessions) at the top; and compact grey utilities at the bottom, where Browser sharing is a status dot. Plan usage is there too, not beside the context gauge, because a limit belongs to an account and not to one chat. A small grey Projects heading with a folder-plus glyph separates the list; the whole heading invokes Add project in either rail width; project artwork retains its historical thumbnail size. Appearance → Left toolbar offers Full (persistent names), Slim (icons only), or the default Dynamic (compact, expanding on hover or keyboard focus). Auto-hide releases the layout track and reveals Full or Slim when the pointer reaches the left edge or keyboard focus enters the toolbar. No reveal button occupies the hidden state. The native editor also accepts a left-edge tap. Dynamic requires Auto-hide off. Enabling Auto-hide remembers the prior layout, using Full for Dynamic; disabling it restores that prior layout, even if the auto-hidden form was changed. Reveals overlay the conversation without shifting it; focus, active interactions and owned popovers retain the rail until safe dismissal. These preferences are shared application data, not hover state or OS fullscreen. Start the Projects heading and rows below a divider under the top actions. If the group is taller than the space above the bottom utilities, let it scroll independently of the actions and utilities. A small activity dot remains visible on project artwork in either rail width while any agent work runs in the project or for one of its conversations: its Project Chat, sessions, side chats, reviews, automations, and subagents at any depth, including one that outlives the turn that started it. Queued messages and questions that wait for the user are not work. A recent session shows its own state first, then the running dot for its subagents and side chats. The backend owns this one definition (`src/domain/projects/projectActivity.ts`); surfaces read it and do not derive their own. Settings and Usage are dedicated full-window application views with the same Back navigation, not side panes or OS fullscreen. On macOS, the close button does the same as Back while one of them is open.
+The right Workspace accessory shows To-dos, Automations, Project Sessions, My Sessions, or Widgets, never alongside one another. The My Sessions tab
 appears only while a registered project has one. When the last one goes, an open My
 Sessions list gives way to Project Sessions, which stays open if one returns.
 Project Sessions shows the focused project with fixed My Sessions and Delegated
@@ -312,10 +312,11 @@ tabs instead, and the chosen one fills the screen below it. `isTabLayout()` in
 `WorkspaceNavigatorStore.tabs` is what components read. The desktop app never gets it.
 
 - [WorkspaceTabBar](src/renderer/components/workspace-tab-bar.tsx) holds the menu button, then Chat,
-  To-dos, Sessions, My Sessions and Widgets with the counts and dots of the panel's strip, then
+  To-dos, Automations, Sessions, My Sessions and Widgets with the counts and dots of the panel's strip, then
   Terminal and Side chats behind a hairline. Code is the last tab on a tablet whose Cake can open
   VS Code. There is no mode switcher, no Workspace button and no second bar.
-- Tabs show words while they fit, then icons with their counts. The names stay in accessible
+- Tabs show words while they fit, then only the chosen tab does and the others are icons with
+  their counts, then all are icons. The names stay in accessible
   labels. If even the icons don't fit, the row scrolls and keeps the chosen tab in view.
   Each tab is at least 44px wide and high.
 - The chat names itself in its own first row, as on desktop: Back, project, then the title, topic or
@@ -329,6 +330,30 @@ tabs instead, and the chosen one fills the screen below it. `isTabLayout()` in
   `inert` and `visibility`, never by unmounting it.
 - A tablet remembers the chosen list for each orientation, and whether the panel is open on its
   side. A window that gets lower while a text field has focus is the keyboard, not a turn.
+
+### Automations
+
+[AutomationsPanel](src/renderer/components/automations/automations-panel.tsx) is a tab of the
+Workspace beside To-dos, for the automations of the project at hand. There is no page for them.
+
+- A project's tab groups them by what they need: Needs review, Failed, Running, Waiting, Paused. Needs
+  review has finished runs that were kept and automations that Cake suspended. Failed lasts until the
+  failed run is resolved or a later run succeeds. Archived is closed at the end.
+  [automation-groups.ts](src/renderer/lib/automation-groups.ts) decides this from the catalog.
+- Cake Chat's tab groups them by project, with "No project" last.
+- A row has the state, the next run or trigger, and how the last run ended. That result is part of the
+  catalog, so the list reads no run history.
+- The tab has a blue count while something runs, and one dot for the worst thing: red for a failure,
+  amber for a review. Beside an icon the dot sits on the count's corner. A hollow dot means that
+  everything is paused.
+- A chosen automation opens in the tab. Pressing the tab again, or the line above the name, leads back
+  to the list. Its runs and the form open in the main pane, and their breadcrumb leads back.
+- Leaving the form keeps what is not saved. Only Cancel drops it.
+- "Waiting in chats" ends the list: what waits for a time or an event in the project's chats, or in all
+  chats in Cake Chat. It is not there while nothing waits.
+- "Needs you" above the message box takes the kept runs and suspended automations of the chat's own
+  project after its to-dos, with a bolt before the name. Cake Chat takes those without a project.
+  Resolving the run, or resuming or pausing the automation, removes it. Never make a to-do for it.
 
 ## Elevation & Depth
 

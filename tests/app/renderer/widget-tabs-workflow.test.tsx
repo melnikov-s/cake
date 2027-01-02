@@ -631,6 +631,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
     full: 420,
     compact: 410,
     "widget-icons": 320,
+    selected: 260,
     icons: 220,
   });
   const user = userEvent.setup();
@@ -663,8 +664,17 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(todos().textContent).toMatch(/^To-dos/);
   expect(sessions().textContent).toMatch(/^Sessions/);
 
-  // Then the built-in tabs collapse to their icons, with accessible names retained.
+  // Then only the selected tab keeps its word.
   geometry.resize(300);
+  expect(strip().getAttribute("data-stage")).toBe("selected");
+  await user.click(sessions());
+  expect(sessions().textContent).toMatch(/^Sessions/);
+  for (const tab of [todos(), mine(), screen.getByRole("button", { name: /^Automations/ })])
+    expect(tab.textContent).not.toMatch(/To-dos|Sessions|Automations/);
+  await user.click(widgetTab());
+
+  // Then the built-in tabs all collapse to their icons, with accessible names retained.
+  geometry.resize(250);
   expect(strip().getAttribute("data-stage")).toBe("icons");
   for (const tab of [todos(), sessions(), mine()]) {
     expect(tab.textContent).not.toMatch(/To-dos|Sessions/);

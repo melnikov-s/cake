@@ -1,14 +1,15 @@
-import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { AutomationOccurrence } from "../../../contracts/automations/automation-data";
 import { describeCause } from "../../../utils/trigger-text";
 import { sentence } from "../../lib/waiting-message";
+import { contextProjectPath } from "../../../contracts/automations/automation-data";
 import { RootStore } from "../../stores/RootStore";
 import { shortDateTime } from "../../lib/short-date-time";
 import { cn } from "../../lib/utils";
 import { HistoryEdge } from "../history-edge";
 import { Button } from "../ui/button";
 import { Callout } from "../ui/callout";
+import { hoverActionClassName } from "../ui/nav-item";
 import { LoadingState } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { SessionIdLink } from "../ui/session-id-link";
@@ -69,142 +70,35 @@ function SourceDetail({ source }: Pick<AutomationOccurrence, "source">) {
   return link && <span className={cn("inline-block", rowControlClassName)}>{link}</span>;
 }
 
-export const AutomationRuns = observer(function AutomationRuns() {
-  const root = useStore(RootStore);
-  const [scroller, setScroller] = useState<HTMLElement | null>(null);
-  const history = root.automationsStore.history;
-  const global = root.automationsStore.globalHistory;
+/** Runs in a narrow panel. `named` is for those of more than one automation. */
+export const AutomationRuns = observer(function AutomationRuns({
+  scroller,
+  named = false,
+}: {
+  /** What the runs scroll in. */
+  scroller: HTMLElement | null;
+  named?: boolean;
+}) {
+  const { history } = useStore(RootStore).automationsStore;
   return (
-    <section
-      ref={setScroller}
-      className="min-h-0 flex-1 overflow-auto px-8 py-3 pb-safe-3"
-      aria-label="Automation run history"
-    >
+    <section aria-label="Automation run history">
       <SharedRunDialog store={history.sharedRunPrompt} />
       {history.error && !history.readingMore && (
         <Callout variant="error" role="alert" className="mb-3">
           {history.error}
+          <Button size="sm" variant="outline" onClick={() => void history.load()}>
+            Retry
+          </Button>
         </Callout>
       )}
       {!history.loaded && history.loading && <LoadingState label="Reading run history" />}
-      {history.occurrences.length > 0 && (
-        <table className="w-full min-w-[600px] text-left text-xs">
-          <thead className="text-muted-foreground">
-            <tr>
-              {["Time", ...(global ? ["Automation"] : []), "Trigger", "Outcome", ""].map(
-                (label) => (
-                  <th key={label} className="border-b border-border/65 py-2 pr-6 font-normal">
-                    {label}
-                  </th>
-                ),
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {history.occurrences.map((occurrence) => {
-              const { definition, disposition } = occurrence;
-              const run =
-                disposition._tag === "started"
-                  ? history.runs.find((run) => run.id === disposition.runId)
-                  : undefined;
-              const summary =
-                run &&
-                root.props.projection.automations.unresolvedSessions.find(
-                  (session) => session.sessionId === run.sessionId,
-                );
-              const resolved = run && root.automationSessionsStore.isResolved(run.sessionId);
-              const outcome = summary?.running ? "running" : (run?.status._tag ?? disposition._tag);
-              const reason =
-                "reason" in disposition
-                  ? disposition.reason
-                  : run && "reason" in run.status
-                    ? run.status.reason
-                    : undefined;
-              const time = <ShortTime at={occurrence.occurredAt} />;
-              const title = global ? definition.name : time;
-              const primary = run ? (
-                <button
-                  type="button"
-                  className={rowActionClassName}
-                  onClick={() => root.navigationStore.openAutomationRun(run, definition.name)}
-                >
-                  <span className="sr-only">Open run </span>
-                  {title}
-                </button>
-              ) : (
-                <span className="font-medium">{title}</span>
-              );
-              return (
-                <tr key={occurrence.id} className={cn(rowClassName, run && rowHoverClassName)}>
-                  <td className="py-2.5 pr-6 text-muted-foreground">{global ? time : primary}</td>
-                  {global && (
-                    <td className="py-2.5 pr-6">
-                      {primary}
-                      <span className="block text-muted-foreground">
-                        {definition.context._tag === "Global"
-                          ? "Global"
-                          : root.projectCatalogStore.nameForPath(definition.context.projectPath)}
-                      </span>
-                    </td>
-                  )}
-                  <td className="py-2.5 pr-6 text-muted-foreground">
-                    <span className="block">{sourceLabel(occurrence)}</span>
-                    <SourceDetail source={occurrence.source} />
-                  </td>
-                  <td className="py-2.5 pr-6">
-                    <MetaList
-                      className="text-muted-foreground"
-                      items={[
-                        <AutomationOutcomeStatus key="outcome" outcome={outcome} />,
-                        resolved && "Resolved",
-                      ]}
-                    />
-                    {reason && <p className="mt-0.5 max-w-sm text-muted-foreground">{reason}</p>}
-                  </td>
-                  <td className="w-px whitespace-nowrap">
-                    <div className={cn("flex justify-end", rowControlClassName)}>
-                      {run && summary?.running ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={history.changing}
-                          onClick={() => void history.cancelRun(run.id)}
-                        >
-                          Stop
-                        </Button>
-                      ) : run ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={history.changing}
-                          onClick={() =>
-                            void root.automationSessionsStore
-                              .loadRun(run, definition.name)
-                              .setResolved(!resolved)
-                          }
-                        >
-                          {resolved ? "Unresolve" : "Resolve"}
-                        </Button>
-                      ) : disposition._tag === "queued" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={history.changing}
-                          onClick={() => void history.cancelQueued(occurrence.id)}
-                        >
-                          Cancel queued
-                        </Button>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
+      <ul className="empty:hidden">
+        {history.occurrences.map((occurrence) => (
+          <Occurrence key={occurrence.id} occurrence={occurrence} named={named} />
+        ))}
+      </ul>
       {!history.loading && history.loaded && history.occurrences.length === 0 && (
-        <p className="py-8 text-sm text-muted-foreground">No runs yet.</p>
+        <p className="py-2 text-sm text-muted-foreground">No runs yet.</p>
       )}
       <HistoryEdge
         side="earlier"
@@ -217,5 +111,107 @@ export const AutomationRuns = observer(function AutomationRuns() {
         onLoad={() => void history.load(true)}
       />
     </section>
+  );
+});
+
+const Occurrence = observer(function Occurrence({
+  occurrence,
+  named,
+}: {
+  occurrence: AutomationOccurrence;
+  named: boolean;
+}) {
+  const root = useStore(RootStore);
+  const { automationSessionsStore: sessions } = root;
+  const { history, catalog } = root.automationsStore;
+  const { definition, disposition } = occurrence;
+  const run =
+    disposition._tag === "started"
+      ? history.runs.find((run) => run.id === disposition.runId)
+      : undefined;
+  const summary =
+    run && catalog.unresolvedSessions.find((session) => session.sessionId === run.sessionId);
+  const resolved = run && sessions.isResolved(run.sessionId);
+  const outcome = summary?.running
+    ? "running"
+    : summary?.keptForReviewAt
+      ? "review"
+      : (run?.status._tag ?? disposition._tag);
+  const reason =
+    "reason" in disposition
+      ? disposition.reason
+      : run && "reason" in run.status
+        ? run.status.reason
+        : undefined;
+  const time = <ShortTime at={occurrence.occurredAt} />;
+  const title = named ? definition.name : time;
+  const projectPath = contextProjectPath(definition.context);
+  const scoped = root.workspaceNavigatorStore.projectPath !== undefined;
+  const action = (label: string, onClick: () => void, quiet = false) => (
+    <Button
+      size="sm"
+      variant="ghost"
+      disabled={history.changing || sessions.changing}
+      className={cn("-my-1", quiet && hoverActionClassName)}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <li
+      className={cn(
+        rowClassName,
+        run && rowHoverClassName,
+        "group/nav-item flex items-start gap-2 py-2 text-xs",
+      )}
+    >
+      <div className="grid min-w-0 flex-1 gap-0.5 text-muted-foreground">
+        <span className="flex flex-wrap items-baseline gap-x-3">
+          {run ? (
+            <button
+              type="button"
+              className={cn(rowActionClassName, "wrap-anywhere")}
+              onClick={() => root.navigationStore.openAutomationRun(run, definition.name)}
+            >
+              <span className="sr-only">Open run </span>
+              {title}
+            </button>
+          ) : (
+            <span className="font-medium text-foreground">{title}</span>
+          )}
+          <MetaList
+            items={[
+              <AutomationOutcomeStatus key="outcome" outcome={outcome} />,
+              resolved && "Resolved",
+            ]}
+          />
+        </span>
+        <MetaList
+          items={[
+            named && time,
+            named &&
+              !scoped &&
+              (projectPath ? root.projectCatalogStore.nameForPath(projectPath) : "No project"),
+            sourceLabel(occurrence),
+          ]}
+        />
+        <SourceDetail source={occurrence.source} />
+        {reason && <p className="line-clamp-4 wrap-anywhere">{reason}</p>}
+      </div>
+      <div className={cn("shrink-0", rowControlClassName)}>
+        {run && summary?.running
+          ? action("Stop", () => void history.cancelRun(run.id))
+          : run
+            ? action(
+                resolved ? "Unresolve" : "Resolve",
+                () => void sessions.setResolved([run.sessionId], !resolved),
+                resolved,
+              )
+            : disposition._tag === "queued"
+              ? action("Cancel queued", () => void history.cancelQueued(occurrence.id))
+              : null}
+      </div>
+    </li>
   );
 });

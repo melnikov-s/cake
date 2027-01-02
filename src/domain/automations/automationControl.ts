@@ -1,5 +1,5 @@
 import * as notes from "./automationNotes";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import {
   AutomationSessionInvocation,
   type AutomationAgentTrigger,
@@ -188,12 +188,19 @@ export const invoke = Effect.fn("Automations.agentControl")(
           ),
         );
       }
-      case "automations.list":
+      case "automations.list": {
+        const page = yield* definitions.list(invocation.arguments);
         return toJsonValue({
           ok: true,
           command,
-          ...(yield* definitions.list(invocation.arguments)),
+          ...page,
+          // A reason can repeat external prompt content, so only the history has it, filtered.
+          items: page.items.map(({ lastRun, ...item }) => ({
+            ...item,
+            ...(lastRun ? { lastRun: Struct.omit(lastRun, ["reason"]) } : null),
+          })),
         });
+      }
       case "automations.inspect":
         return toJsonValue({
           ok: true,

@@ -99,7 +99,7 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
     .boundingBox())!;
   await rail.hover();
   await expect.poll(async () => (await rail.boundingBox())!.width).toBe(240);
-  for (const name of ["Search sessions", "Settings", "Automations", "Artifacts"])
+  for (const name of ["Search sessions", "Settings", "Artifacts"])
     await expect(
       rail.getByRole("button", { name, exact: true }).locator('[data-slot="icon-button-label"]'),
     ).toBeVisible();
@@ -125,25 +125,21 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
   await page.keyboard.press("Shift+Tab");
   await expect(rail.locator(":focus")).toHaveCount(1);
   await expect.poll(async () => (await rail.boundingBox())!.width).toBe(240);
-  for (const name of ["Settings", "Automations"]) {
-    await rail.getByRole("button", { name, exact: true }).click();
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(rail).toHaveCount(0);
-    await expect(workspace).not.toHaveAttribute("data-session-id");
-    await expect(page.locator('[data-slot="session-pane"]')).toHaveCount(0);
-    await expect(page.getByRole("navigation", { name: "Conversation identity" })).toHaveCount(0);
-    await expect(page.getByRole("complementary", { name: "Workspace", exact: true })).toHaveCount(
-      0,
-    );
-    expect((await workspace.boundingBox())!.x).toBe(0);
-    await expect(page.locator('[data-slot="shell-workspace-toggle"]')).toHaveCount(0);
-    expect(
-      await (await application.browserWindow(page)).evaluate((native) => native.isFullScreen()),
-    ).toBe(false);
-    await page.getByRole("button", { name: "Back to chat", exact: true }).click();
-    await expect(input).toHaveValue("Preserve this conversation draft");
-    await expect(workspace).toHaveAttribute("data-session-id", /^project-chat:/);
-  }
+  await rail.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect(rail).toHaveCount(0);
+  await expect(workspace).not.toHaveAttribute("data-session-id");
+  await expect(page.locator('[data-slot="session-pane"]')).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Conversation identity" })).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "Workspace", exact: true })).toHaveCount(0);
+  expect((await workspace.boundingBox())!.x).toBe(0);
+  await expect(page.locator('[data-slot="shell-workspace-toggle"]')).toHaveCount(0);
+  expect(
+    await (await application.browserWindow(page)).evaluate((native) => native.isFullScreen()),
+  ).toBe(false);
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await expect(input).toHaveValue("Preserve this conversation draft");
+  await expect(workspace).toHaveAttribute("data-session-id", /^project-chat:/);
   await rail.getByRole("button", { name: "Artifacts", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search artifact library" })).toBeVisible();
   await expect(workspace).not.toHaveAttribute("data-session-id");
@@ -216,8 +212,8 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
   const workerInput = page.getByRole("combobox", { name: "Message", exact: true });
   await workerInput.click();
   await workerInput.pressSequentially("Keep the Browser conversation draft");
-  await rail.getByRole("button", { name: "Automations", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Automations", exact: true })).toBeVisible();
+  await rail.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
   await expect(workerInput).toHaveValue("Keep the Browser conversation draft");
   await expect(page.getByRole("button", { name: "Browser", exact: true })).toHaveAttribute(
@@ -1116,15 +1112,10 @@ test("surface headers clear the window buttons in every rail state without a nee
 
       await revealRail();
       await openAutomations(page);
-      await expectHeaderClear(page, `Automations, ${rail}`, controls);
-      const overview = page.getByRole("button", { name: "All automations", exact: true });
-      if (await overview.isVisible()) await overview.click();
-      await page.getByRole("button", { name: "History", exact: true }).click();
+      await page.getByRole("button", { name: "Run history", exact: true }).click();
       await page
         .getByRole("region", { name: "Automation run history" })
-        .getByRole("row")
-        .filter({ hasText: "Review child replies" })
-        .getByRole("button", { name: /^Open run/ })
+        .getByRole("button", { name: "Open run Review child replies", exact: true })
         .first()
         .click();
       await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
