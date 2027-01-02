@@ -1,13 +1,18 @@
-import { sameVoices, type DictationStore } from "../stores/DictationStore";
-import { encodePcm } from "./microphone";
+import { DETECTOR_FRAME_SAMPLES } from "../../contracts/speech/voice-mode-data";
+import { speechRecognitionSettings } from "../../utils/speech-input-settings";
+import { desktopHearing, levelMeter } from "../speech/hearing";
+import { Stretches } from "../speech/stretches";
+import type { DictationStore } from "../stores/DictationStore";
 import type { CapturedTake, SpeechCapture, SpeechCaptureSource } from "./speech-capture-source";
 
 type Speech = Pick<DictationStore["props"], "client" | "microphone" | "postProcess">;
-type Recognition = Awaited<ReturnType<DictationStore["prepareRecognition"]>>;
 
-const BATCH_SAMPLES = 12_800;
-/** The engine takes at most ten seconds at once. */
-const MAXIMUM_BATCH_SAMPLES = 8 * 16_000;
+/** Recorded sound, and where it is in the take. */
+interface Piece {
+  readonly from: number;
+  readonly length: number;
+  readonly samples: Float32Array;
+}
 
 /** Says why this Mac can't turn speech into words, before anyone talks to it. */
 function speechUnavailable(state: DictationStore["state"]) {
@@ -20,7 +25,10 @@ function speechUnavailable(state: DictationStore["state"]) {
   return undefined;
 }
 
-/** Records on the Mac and recognizes with the engine that dictation uses, while the user talks. */
+/**
+ * Records on the Mac. The words come as in dictation, but the sound is kept and heard from there: it
+ * can begin before the engine is ready, and be heard again after a failure.
+ */
 export const desktopSpeechCapture = (
   speech: Speech,
   dictation: () => DictationStore,
@@ -29,12 +37,20 @@ export const desktopSpeechCapture = (
     return speechUnavailable(dictation().state);
   },
   create(signal): SpeechCapture {
-    let recognition: Recognition | undefined;
-    const endRound = () => {
-      const speakerRoundId = recognition?.speakerRoundId;
-      if (!speakerRoundId) return;
-      recognition = undefined;
-      void speech.client.endRound({ speakerRoundId }).catch(() => undefined);
+    const allowedVoices = () => dictation().allowedVoices;
+    const hearing = desktopHearing({
+      recognition: speech.client,
+      microphone: speech.microphone,
+      deviceId: () => dictation().deviceId,
+      prepare: (until) => dictation().prepareRecognition(until),
+      allowedVoices,
+    });
+    /** The allowed voices that the engine is ready for. */
+    let prepared: string | undefined;
+    const voices = () => JSON.stringify(allowedVoices());
+    const forget = () => {
+      prepared = undefined;
+      hearing.forget?.();
     };
     return {
       sharesEngine: true,
@@ -43,29 +59,59 @@ export const desktopSpeechCapture = (
         dictation().claimCapture();
       },
       async prepare() {
-        recognition ??= await dictation().prepareRecognition(signal);
+        while (prepared === undefined) {
+          const wanted = voices();
+          await hearing.prepare({ signal });
+          if (wanted === voices()) prepared = wanted;
+        }
       },
       async clean(text) {
         if (dictation().textProcessingMode !== "utility") return undefined;
         return speech.postProcess(text, { signal });
       },
-      end: endRound,
+      end: forget,
       take(): CapturedTake {
         const chunks: Float32Array[] = [];
-        /** The engine's utterance. A new one reads the sound again from the start. */
-        let id = crypto.randomUUID();
         let samples = 0;
-        let sent = 0;
-        /** How much sound the words cover, so that reading it again never shows fewer of them. */
+        /** How much sound the words cover, so that hearing it again never shows fewer of them. */
         let covered = 0;
+        /** Hears the take from its beginning. Another one replaces it to start over. */
+        const listen = () => {
+          const { values } = dictation().props.preferences;
+          const settings = speechRecognitionSettings(values);
+          const stretches = new Stretches<Piece>({
+            settings: () => settings,
+            recognize: ({ sound, ...request }) =>
+              hearing.recognize(
+                {
+                  ...request,
+                  sound: sound.map((piece) => piece.samples),
+                  settings,
+                  discardFilters: dictation().props.preferences.values.dictationDiscardFilters,
+                  wordTimes: true,
+                },
+                { signal },
+              ),
+            place: ({ from }) => from,
+          });
+          return {
+            detect: hearing.detector(settings.thresholds),
+            stretches,
+            judged: 0,
+            /** Nobody knows yet whose voice is in these. */
+            waiting: new Array<Piece>(),
+            undecided: false,
+            said: stretches.said,
+          };
+        };
+        let listening: ReturnType<typeof listen> | undefined;
         const rewind = () => {
-          id = crypto.randomUUID();
-          sent = 0;
-          endRound();
-          recognition = undefined;
+          listening = undefined;
+          forget();
         };
         return {
           async open(events, opened) {
+            const level = levelMeter((value) => events.level(value));
             const session = await speech.microphone
               .open(
                 (heard) => {
@@ -73,10 +119,7 @@ export const desktopSpeechCapture = (
                   if (opened.aborted) return;
                   chunks.push(heard);
                   samples += heard.length;
-                  let energy = 0;
-                  for (const sample of heard)
-                    energy += Number.isFinite(sample) ? sample * sample : 0;
-                  events.level(Math.sqrt(energy / heard.length) * 8);
+                  level(heard);
                   events.heard(heard.length, performance.now());
                 },
                 opened,
@@ -91,31 +134,38 @@ export const desktopSpeechCapture = (
               });
             return { finish: () => session.finish(), stop: async () => session.stop() };
           },
-          due: (closed) => closed || samples - sent >= BATCH_SAMPLES,
+          due: (closed) => closed || samples - (listening?.judged ?? 0) >= DETECTOR_FRAME_SAMPLES,
           async read(closed) {
             if (!samples) return { final: true };
             // Words of somebody who is not allowed any more must not stay, as in voice mode.
-            if (!sameVoices(recognition?.voiceIds ?? null, dictation().allowedVoices)) rewind();
-            if (!recognition) return { final: false };
-            const utteranceId = id;
-            const pcm = cut(chunks, sent, Math.min(MAXIMUM_BATCH_SAMPLES, samples - sent));
-            const final = closed && sent + pcm.length === samples;
-            const transcript = await speech.client.transcribe(
-              {
-                ...recognition,
-                utteranceId,
-                pcm: encodePcm([pcm]),
-                final,
-                discardFilters: dictation().props.preferences.values.dictationDiscardFilters,
-              },
-              { signal },
-            );
-            if (id !== utteranceId) return { final: false };
-            sent += pcm.length;
-            if (final) endRound();
-            if (sent < covered) return { final };
-            covered = sent;
-            return { transcript, final };
+            if (prepared !== voices()) rewind();
+            if (prepared === undefined) return { final: false };
+            const current = (listening ??= listen());
+            const { stretches, waiting } = current;
+            const length = Math.min(DETECTOR_FRAME_SAMPLES, samples - current.judged);
+            if (length === DETECTOR_FRAME_SAMPLES || (closed && length > 0)) {
+              const piece = cut(chunks, current.judged, length);
+              const heard = await current.detect(piece.samples);
+              if (listening !== current) return { final: false };
+              current.judged += length;
+              waiting.push(piece);
+              current.undecided = heard.undecided;
+              for (const speaks of heard.verdicts) stretches.hear(waiting.shift()!, speaks);
+            }
+            const final = closed && current.judged === samples;
+            if (final) {
+              // No more sound comes that could tell whose voice it is. Recognition checks it again.
+              for (const piece of waiting.splice(0)) stretches.hear(piece, current.undecided);
+              stretches.finish();
+            }
+            for (let heard = await stretches.next(); heard; heard = await stretches.next())
+              current.said = heard.said;
+            if (listening !== current) return { final: false };
+            if (final) forget();
+            if (current.judged < covered) return { final };
+            covered = current.judged;
+            const { text, words } = current.said;
+            return { transcript: { text, ...(words && { words }) }, final };
           },
           rewind,
           release() {
@@ -127,7 +177,7 @@ export const desktopSpeechCapture = (
   },
 });
 
-function cut(chunks: readonly Float32Array[], from: number, length: number) {
+function cut(chunks: readonly Float32Array[], from: number, length: number): Piece {
   const result = new Float32Array(length);
   let start = 0;
   for (const chunk of chunks) {
@@ -137,5 +187,5 @@ function cut(chunks: readonly Float32Array[], from: number, length: number) {
     start += chunk.length;
     if (start >= from + length) break;
   }
-  return result;
+  return { from, length, samples: result };
 }

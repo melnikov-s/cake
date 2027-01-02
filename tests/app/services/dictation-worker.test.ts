@@ -202,15 +202,12 @@ it("drops words that the helper doubts, says why, and rejects impossible numbers
   helper.stdout.write(JSON.stringify({ text: "Yeah.", evidence }) + "\n");
   await expect(doubted).resolves.toEqual({ text: "", evidence });
   expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({ evidence: true });
-  const recording = active.transcribe({ utteranceId: "page", opus: "AAAA", final: true }, [], true);
+  const recording = active.transcribe({ ...audio, utteranceId: "page" }, [], true);
   const words = [{ text: "Yes.", startMs: 0, endMs: 300 }];
   const sure = { confidence: 0.6, speech: 0.6 };
   helper.stdout.write(JSON.stringify({ text: "Yes.", words, evidence: sure }) + "\n");
   await expect(recording).resolves.toEqual({ text: "Yes.", words, evidence: sure });
-  expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({
-    opus: "AAAA",
-    evidence: true,
-  });
+  expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({ evidence: true });
   const broken = active.transcribe(audio);
   helper.stdout.write('{"text":"Yeah.","evidence":{"confidence":20,"speech":1}}\n');
   await expect(broken).rejects.toThrow("Invalid response");

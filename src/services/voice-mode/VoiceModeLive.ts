@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   Clock,
   Deferred,
   Effect,
   Exit,
   Layer,
+  Option,
   PubSub,
   Schedule,
   Scope,
@@ -45,6 +46,8 @@ const PACKET_SAMPLES = 320;
 /** Ten seconds, the most the native engine takes at once. */
 const RECOGNIZED_AT_ONCE = 160_000;
 const BYTES_PER_SAMPLE = 4;
+/** Loading the model can take a minute. A page hears this often that it still does. */
+const MODEL_ANSWER = "3 seconds";
 /** A page that comes back later sends its sound again. */
 const FORGET_SOUND_MS = 2 * 60_000;
 /** Longer than a page takes to connect again. After that nobody waits for the rest of a phrase. */
@@ -69,7 +72,7 @@ interface Detector {
 interface Utterance {
   readonly id: string;
   /** The process forgets an utterance when it hears another one. Then this one starts over. */
-  engineId: string;
+  readonly engineId: string;
   fed: number;
   readonly voices: AllowedVoices;
 }
@@ -89,6 +92,8 @@ interface Sound {
   others: number;
   touchedAt: number;
   utterance?: Utterance;
+  /** Finished ones that the process may still have, as in `CakeDictation`. */
+  resumable: readonly Utterance[];
   /** The last request for words, for a page that did not get the answer. */
   recognized?: {
     readonly key: string;
@@ -110,6 +115,10 @@ const incomplete = () =>
     message: "Cake on your Mac no longer has all of this sound.",
   });
 
+/** Tells two lists of voices apart without telling anything about them. */
+const voicesName = (voices: NonNullable<AllowedVoices>) =>
+  createHash("sha256").update(JSON.stringify(voices)).digest("hex").slice(0, 16);
+
 export const VoiceModeLive = Layer.effect(
   VoiceMode,
   Effect.gen(function* () {
@@ -118,6 +127,38 @@ export const VoiceModeLive = Layer.effect(
     const settings = yield* SubscriptionRef.make<VoiceModeSettings | undefined>(undefined);
     const sounds = new Map<string, Sound>();
     const phrases = new Map<string, Phrase>();
+
+    let named: { readonly voices: NonNullable<AllowedVoices>; readonly name: string } | undefined;
+    const nameOf = (voices: NonNullable<AllowedVoices>) => {
+      if (named?.voices !== voices) named = { voices, name: voicesName(voices) };
+      return named.name;
+    };
+
+    let loading: Deferred.Deferred<void, RecordedDictationError> | undefined;
+    /** False if the model still loads. A failure stays until a page has heard of it. */
+    const modelReady = Effect.gen(function* () {
+      if (engine.ready()) return true;
+      const current = loading ?? (yield* Deferred.make<void, RecordedDictationError>());
+      if (loading !== current) {
+        loading = current;
+        yield* engine
+          .use((open) => Effect.asVoid(open()))
+          .pipe(
+            Effect.tap(Effect.sync(() => (loading = undefined))),
+            Effect.onExit((exit) => Deferred.done(current, exit)),
+            Effect.forkIn(scope),
+          );
+      }
+      const loaded = yield* Deferred.await(current).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (loading === current) loading = undefined;
+          }),
+        ),
+        Effect.timeoutOption(MODEL_ANSWER),
+      );
+      return Option.isSome(loaded);
+    });
 
     const forget = (sound: Sound) => {
       sounds.delete(sound.id);
@@ -139,6 +180,13 @@ export const VoiceModeLive = Layer.effect(
       const packets = unframePackets(Buffer.from(input.packets, "base64"));
       if (!packets || packets.length > MAX_APPENDED_PACKETS || input.offset % PACKET_SAMPLES)
         return yield* invalid();
+      if (!(yield* modelReady))
+        return {
+          received: input.offset,
+          from: input.judged,
+          speech: [],
+          waitingFor: "model" as const,
+        };
       const now = yield* Clock.currentTimeMillis;
       let current = sounds.get(input.id);
       if (!current) {
@@ -159,6 +207,7 @@ export const VoiceModeLive = Layer.effect(
           judgedFrom: input.offset,
           others: 0,
           touchedAt: now,
+          resumable: [],
         };
         sounds.set(input.id, current);
       }
@@ -225,6 +274,7 @@ export const VoiceModeLive = Layer.effect(
         speech: sound.speech.slice((from - sound.judgedFrom) / DETECTOR_FRAME_SAMPLES),
         ...(sound.others > 0 && { others: sound.others }),
         ...(sound.detector?.undecided && { undecided: true }),
+        ...(sound.detector?.voices && { voices: nameOf(sound.detector.voices) }),
       };
     });
 
@@ -247,6 +297,9 @@ export const VoiceModeLive = Layer.effect(
             engine.setOwner(utterance);
           }
           const recognition = engine.recognition();
+          const before = current.resumable.find(
+            ({ id, voices: heard }) => id === input.continues && heard === voices,
+          );
           const to = Math.min(input.to, decodedTo(current));
           let heard: TimedTranscript = { text: "" };
           let final = false;
@@ -264,9 +317,11 @@ export const VoiceModeLive = Layer.effect(
                     pcm: pcmOf(current, from, end),
                     final,
                     ...(input.flush && end >= to && !final ? { flush: true } : null),
+                    ...(before && { continues: before.engineId }),
+                    ...(input.resumable && { resumable: true }),
                     ...recognition,
                     // Everybody else becomes silence, as in dictation.
-                    ...(voices && { speakerRoundId: engineId }),
+                    ...(voices && { speakerRoundId: nameOf(voices) }),
                   },
                   vocabulary,
                   input.wordTimes && end >= to,
@@ -278,9 +333,11 @@ export const VoiceModeLive = Layer.effect(
           if (final) {
             engine.setOwner(undefined);
             current.utterance = undefined;
+            current.resumable = input.resumable ? [...(before ? [before] : []), utterance] : [];
           }
           return {
             text: heard.text,
+            ...(heard.earlier !== undefined && { earlier: heard.earlier }),
             ...(heard.words && { words: heard.words }),
             ...(heard.evidence && { evidence: heard.evidence }),
             ...(heard.discarded && { discarded: true }),

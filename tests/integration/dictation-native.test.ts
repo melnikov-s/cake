@@ -245,29 +245,6 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       expect(await hear("sentence", sentence)).not.toHaveProperty("evidence");
     }, 90_000);
 
-    test("transcribes the compressed packets of the browser app, one recording after another", async () => {
-      await using f = await fixture();
-      await f.worker.ready;
-      const [first, second] = await Promise.all([
-        opusSpeech(f.root, "opus-first", "Please move the export button to the top of the page."),
-        opusSpeech(f.root, "opus-second", "Then rename the settings screen."),
-      ]);
-      const recognize = async (utteranceId: string, packets: readonly Uint8Array[]) => {
-        const send = (batch: readonly Uint8Array[], final: boolean) =>
-          f.worker.transcribe(
-            { utteranceId, opus: Buffer.from(framePackets(batch)).toString("base64"), final },
-            [],
-          );
-        for (let sent = 0; sent < packets.length; sent += 100)
-          await send(packets.slice(sent, sent + 100), false);
-        return (await send([], true)).text;
-      };
-      expect(await recognize("opus-first", first)).toMatch(/export button to the top of the page/i);
-      const text = await recognize("opus-second", second);
-      expect(text).toMatch(/rename the settings screen/i);
-      expect(text).not.toMatch(/export/i);
-    }, 90_000);
-
     test.skipIf(!librispeech)(
       "enrolled voice survives a helper restart, rejects the first speaker and extracts overlap",
       async () => {

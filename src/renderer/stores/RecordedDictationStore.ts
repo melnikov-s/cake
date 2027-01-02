@@ -5,10 +5,11 @@ import {
   type RecordedDictationAvailability,
   type RecordingReport,
 } from "../../contracts/dictation/recorded-dictation";
-import type { Client, ClientCommandOptions } from "../client/Client";
+import type { SpeechRecognitionSettings } from "../../contracts/dictation/dictation-data";
+import type { ClientCommandOptions } from "../client/Client";
 import type { ActiveOpusRecorder, OpusRecorder } from "../dictation/opus-recorder";
 import type { RecordingTarget } from "../dictation/recording-target";
-import { RecordingUpload } from "../dictation/recording-upload";
+import { RecordedSpeech, type RecordedSpeechProps } from "../dictation/recorded-speech";
 import type { HostConnection } from "./context/HostConnectionContext";
 import type { ToastStore } from "./ToastStore";
 
@@ -31,7 +32,7 @@ interface Recording {
   transcribing?: Promise<void>;
   inserted?: boolean;
   readonly abort: AbortController;
-  readonly upload: RecordingUpload;
+  readonly speech: RecordedSpeech;
   /** Gives up a microphone that did not open yet. */
   opening?: AbortController;
   microphone?: ActiveOpusRecorder;
@@ -52,9 +53,11 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
  * recording belongs to the text field it started in, whichever chat is open when it ends.
  */
 export class RecordedDictationStore extends Store<{
-  client: Pick<Client["recordedDictation"], "append" | "finish" | "close">;
+  client: RecordedSpeechProps["client"];
   connection: HostConnection | undefined;
   recorder: OpusRecorder;
+  /** How the desktop app is set to recognize speech. */
+  settings(): SpeechRecognitionSettings;
   toasts: Pick<ToastStore, "show">;
   /** Applies the Text processing that the user chose on the Mac. */
   process(text: string, options: ClientCommandOptions): Promise<string>;
@@ -100,7 +103,7 @@ export class RecordedDictationStore extends Store<{
   }
   /** What the text still waits for, as far as this page knows. */
   get waitingFor() {
-    return this.phase === "transcribing" ? this.recording?.upload.waitingFor : undefined;
+    return this.phase === "transcribing" ? this.recording?.speech.waitingFor : undefined;
   }
   get canResume() {
     return this.phase === "paused" && this.recordedMs < MAX_RECORDED_PACKETS * RECORDED_PACKET_MS;
@@ -124,6 +127,17 @@ export class RecordedDictationStore extends Store<{
       this.end(this.recording, "failed", availability.problem);
   }
 
+  /** For this store, and for widgets on this page. */
+  recordedSpeech(options: Pick<RecordedSpeechProps, "signal" | "wordTimes" | "offlineLimitMs">) {
+    const { client, connection } = this.props;
+    return new RecordedSpeech({
+      client,
+      connection,
+      settings: () => this.props.settings(),
+      ...options,
+    });
+  }
+
   /** Call it directly from the tap, which iOS requires for the microphone. */
   start(target: RecordingTarget) {
     if (this.recording) return;
@@ -138,12 +152,7 @@ export class RecordedDictationStore extends Store<{
     const recording: Recording = {
       target,
       abort,
-      upload: new RecordingUpload({
-        client: this.props.client,
-        connection: this.props.connection,
-        signal: abort.signal,
-        listening: () => this.phase === "recording" || this.phase === "starting",
-      }),
+      speech: this.recordedSpeech({ signal: abort.signal }),
       delivery: "insert",
     };
     this.recording = recording;
@@ -155,8 +164,6 @@ export class RecordedDictationStore extends Store<{
     this.levels = [];
     this.recordedMs = 0;
     void this.openMicrophone(recording);
-    // Loads the speech model while the person starts to talk, unless it is loaded already.
-    recording.upload.upload();
   }
 
   resume() {
@@ -232,7 +239,7 @@ export class RecordedDictationStore extends Store<{
           interrupted: (message) => {
             if (this.recording !== recording) return;
             recording.microphone = undefined;
-            recording.upload.counts.interruptions += 1;
+            recording.speech.counts.interruptions += 1;
             if (this.phase === "recording" || this.phase === "starting") this.pause(message);
           },
         },
@@ -244,8 +251,8 @@ export class RecordedDictationStore extends Store<{
       this.phase = "recording";
     } catch (error) {
       if (signal.aborted) return;
-      recording.upload.counts.failures += 1;
-      if (recording.upload.recordedMs) return this.pause(errorMessage(error));
+      recording.speech.counts.failures += 1;
+      if (recording.speech.recordedMs) return this.pause(errorMessage(error));
       this.end(recording, "failed", errorMessage(error));
     }
   }
@@ -253,19 +260,17 @@ export class RecordedDictationStore extends Store<{
   private pause(message: string) {
     this.phase = "paused";
     this.problem = message;
-    this.recording?.upload.upload();
   }
 
   private record(recording: Recording, packet: Uint8Array) {
-    const { upload } = recording;
-    if (this.recording !== recording || !upload.add(packet)) return;
-    this.recordedMs = upload.recordedMs;
-    if (upload.full && this.phase === "recording") {
+    const { speech } = recording;
+    if (this.recording !== recording || !speech.add(packet)) return;
+    this.recordedMs = speech.recordedMs;
+    if (speech.full && this.phase === "recording") {
       void recording.microphone?.stop();
       recording.microphone = undefined;
-      return this.pause(LIMIT_MESSAGE);
+      this.pause(LIMIT_MESSAGE);
     }
-    upload.upload();
   }
 
   private complete(delivery: Delivery) {
@@ -275,7 +280,7 @@ export class RecordedDictationStore extends Store<{
     recording.requestedAt = performance.now();
     recording.wait = undefined;
     // A microphone that has not opened yet heard nothing.
-    if (this.phase === "starting" && !recording.upload.recordedMs) {
+    if (this.phase === "starting" && !recording.speech.recordedMs) {
       this.end(recording, "empty", this.emptyMessage(delivery));
       return;
     }
@@ -290,7 +295,7 @@ export class RecordedDictationStore extends Store<{
       await recording.closing;
       await recording.microphone?.stop();
       recording.microphone = undefined;
-      const { text } = await recording.upload.finish();
+      const { text } = await recording.speech.finish();
       const spoken = text.trim();
       const processed =
         spoken && !recording.target.recognitionOnly
@@ -376,6 +381,6 @@ export class RecordedDictationStore extends Store<{
     this.problem = undefined;
     this.levels = [];
     return (outcome: RecordingReport["outcome"]) =>
-      recording.upload.close({ outcome, recordedMs, ...wait }, this.signal);
+      recording.speech.close({ outcome, recordedMs, ...wait }, this.signal);
   }
 }

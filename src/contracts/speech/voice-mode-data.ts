@@ -4,7 +4,10 @@ import { MAX_APPENDED_PACKETS } from "../dictation/recorded-dictation";
 import { SpeechDetectionThresholds, TextProcessingMode } from "../dictation/dictation-data";
 import { SpeechOutputRequest, SpeechOutputSettings } from "./speech-output-data";
 
-/** Voice mode in the browser app: the page has the microphone and the speaker, the Mac the rest. */
+/**
+ * The browser app: the page has the microphone and the speaker, the Mac the rest. Recordings are
+ * heard the same way as voice mode.
+ */
 
 /** The speech detector judges this many samples at once: 256 ms at 16 kHz. */
 export const DETECTOR_FRAME_SAMPLES = 4_096;
@@ -100,6 +103,10 @@ export const ListenAnswer = Schema.Struct({
   others: Schema.optionalKey(Schema.Int),
   /** Speech has been heard, and the Mac does not know yet whose. Its verdict comes later. */
   undecided: Schema.optionalKey(Schema.Boolean),
+  /** Names the voices that count. Missing for everyone. Words from before a change are outdated. */
+  voices: Schema.optionalKey(Schema.String),
+  /** The Mac can't take any sound yet. Ask again, so that the page knows that it is there. */
+  waitingFor: Schema.optionalKey(Schema.Literal("model")),
 });
 export interface ListenAnswer extends Schema.Schema.Type<typeof ListenAnswer> {}
 
@@ -110,6 +117,9 @@ export const RecognizeInput = Schema.Struct({
   start: Position,
   to: Position,
   final: Schema.Boolean,
+  /** See `DictationAudio`. */
+  continues: Schema.optionalKey(Id),
+  resumable: Schema.optionalKey(Schema.Boolean),
   /** Read through the last word at a pause, without ending this utterance. */
   flush: Schema.optionalKey(Schema.Boolean),
   wordTimes: Schema.optionalKey(Schema.Boolean),

@@ -47,7 +47,6 @@ private final class Recognition {
   /// The last utterances that another one may go on from: the newest one, and the one that it went
   /// on from itself, in case the newest was only a noise.
   private var resumable: [(id: String, transcript: RollingTranscript)] = []
-  private var opus: OpusDecoder?
   /// The open microphone of a page, and the one before it, whose last sound can still arrive.
   private var streams: [(id: String, decoder: OpusDecoder)] = []
   private var settings = SpeechRecognitionSettings.standard
@@ -227,7 +226,6 @@ private final class Recognition {
 
   private func resetSpan() {
     utteranceId = nil
-    opus = nil
     transcript = RollingTranscript()
     timeline = SpeechTimeline()
     gate = SpeechGate(settings: settings)
@@ -323,14 +321,7 @@ private final class Recognition {
     return Array(speech.prefix(transcript.remainingSamples))
   }
 
-  private func samples(_ request: AudioRequest) throws -> [Float] {
-    guard let encoded = request.opus else { return try request.samples() }
-    let decoder = try opus ?? OpusDecoder()
-    opus = decoder
-    return try decoder.decode(OpusPackets.parse(encoded))
-  }
-
-  /// Voice mode in the browser app: its sound becomes PCM once, for the detector and the words.
+  /// The sound of the browser app becomes PCM once, for the detector and the words.
   func decodeStream(_ request: StreamRequest) throws -> String {
     let decoder: OpusDecoder
     if let known = streams.first(where: { $0.id == request.streamId }) {
@@ -374,7 +365,7 @@ private final class Recognition {
     } else if requestedSettings != settings {
       throw ProtocolError.invalidRequest
     }
-    let samples = try samples(request)
+    let samples = try request.samples()
     var speakerPassedSpeech: Bool?
     if request.speakerRoundId != nil {
       guard let filter = speaker, let references else { throw ProtocolError.invalidRequest }

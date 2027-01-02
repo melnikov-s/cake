@@ -23,6 +23,10 @@ import { RecordedDictationStore } from "./RecordedDictationStore";
 import { RemoteVoiceStore } from "./RemoteVoiceStore";
 import { VoicePresenceStore } from "./VoicePresenceStore";
 import { desktopHearing } from "../speech/hearing";
+import {
+  defaultSpeechInputPreferences,
+  speechRecognitionSettings,
+} from "../../utils/speech-input-settings";
 import { voiceDevice } from "../lib/voice-device";
 import { DictationStore } from "./DictationStore";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
@@ -1525,7 +1529,12 @@ export class RootStore extends Store<{
   get recordedDictationStore(): RecordedDictationStore | undefined {
     if (!this.props.browserHost) return undefined;
     return createStore(RecordedDictationStore, {
-      client: this.client.recordedDictation,
+      client: {
+        voice: this.client.voiceMode,
+        report: (...input) => this.client.recordedDictation.report(...input),
+      },
+      settings: () =>
+        speechRecognitionSettings(this.remoteVoiceStore?.values ?? defaultSpeechInputPreferences),
       connection: this.props.connection,
       recorder: this.props.opusRecorder ?? opusRecorder,
       toasts: this.toastStore,

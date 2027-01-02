@@ -1,5 +1,6 @@
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { unframePackets } from "../../src/contracts/dictation/opus-packets.ts";
+import { DETECTOR_FRAME_SAMPLES } from "../../src/contracts/speech/voice-mode-data.ts";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
 import { rpcFrames } from "../../tests/integration/fixtures/rpc-frames.ts";
 import { preparePhoneScreen } from "./phone-screens.ts";
@@ -28,7 +29,10 @@ export const phoneDictationScenario = {
   ],
 } as const;
 
-type Append = { readonly offset: number; readonly packets: string };
+const PACKET_SAMPLES = 320;
+const scripted = ["recordedDictation.", "voiceMode.listen", "voiceMode.recognize"];
+
+type Listen = { readonly offset: number; readonly packets: string; readonly judged: number };
 
 /** Call it before the page loads. */
 export async function installPhoneDictation(page: Page, state: string) {
@@ -69,14 +73,15 @@ export async function installPhoneDictation(page: Page, state: string) {
     socket.onMessage((message) => {
       const [request] = fromPage(message);
       const requestId = request?.requestId ?? request?.id;
-      if (!request?.tag?.startsWith("recordedDictation.")) {
+      const tag = request?.tag;
+      if (!scripted.some((prefix) => tag?.startsWith(prefix))) {
         // The page acknowledges parts of a stream that the server never sent.
         if (!answered.has(requestId)) server.send(message);
         return;
       }
       answered.add(requestId);
-      const { payload } = JSON.parse(String(message)) as { payload: Append };
-      if (request.tag === "recordedDictation.observeAvailability")
+      const { payload } = JSON.parse(String(message)) as { payload: Listen };
+      if (tag === "recordedDictation.observeAvailability")
         socket.send(
           JSON.stringify({
             _tag: "Chunk",
@@ -91,19 +96,32 @@ export async function installPhoneDictation(page: Page, state: string) {
             ],
           }),
         );
-      if (request.tag === "recordedDictation.append")
-        succeed(requestId, {
-          received: payload.offset + unframePackets(Buffer.from(payload.packets, "base64"))!.length,
-        });
-      if (request.tag === "recordedDictation.close") succeed(requestId, null);
-      if (request.tag !== "recordedDictation.finish" || state === "no-answer") return;
-      if (state === "transcribing" || state === "loading")
+      if (tag === "recordedDictation.report") succeed(requestId, null);
+      if (tag === "voiceMode.listen" && state === "loading")
         setTimeout(
-          () => succeed(requestId, { waitingFor: state === "loading" ? "model" : "words" }),
+          () =>
+            succeed(requestId, {
+              received: payload.offset,
+              from: payload.judged,
+              speech: [],
+              waitingFor: "model",
+            }),
           500,
         );
-      if (state === "empty") succeed(requestId, { text: "" });
-      if (state === "failed")
+      else if (tag === "voiceMode.listen" && state !== "no-answer") {
+        const packets = unframePackets(Buffer.from(payload.packets, "base64"))!;
+        const received = payload.offset + packets.length * PACKET_SAMPLES;
+        const frames = Math.floor((received - payload.judged) / DETECTOR_FRAME_SAMPLES);
+        succeed(requestId, {
+          received,
+          from: payload.judged,
+          speech: Array.from({ length: Math.max(0, frames) }, () => state !== "empty"),
+        });
+      }
+      // Without an answer the page goes on transcribing.
+      if (tag !== "voiceMode.recognize" || state === "transcribing") return;
+      if (state !== "failed") succeed(requestId, { text: "Check the last three orders" });
+      else
         socket.send(
           JSON.stringify({
             _tag: "Exit",

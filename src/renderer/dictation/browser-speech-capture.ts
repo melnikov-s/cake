@@ -3,7 +3,6 @@ import {
   RECORDED_SAMPLE_RATE,
 } from "../../contracts/dictation/recorded-dictation";
 import type { RecordedDictationStore } from "../stores/RecordedDictationStore";
-import { RecordingUpload } from "./recording-upload";
 import type { CapturedTake, SpeechCapture, SpeechCaptureSource } from "./speech-capture-source";
 
 const PACKET_SAMPLES = (RECORDED_SAMPLE_RATE / 1_000) * RECORDED_PACKET_MS;
@@ -11,8 +10,8 @@ const PACKET_SAMPLES = (RECORDED_SAMPLE_RATE / 1_000) * RECORDED_PACKET_MS;
 const OFFLINE_LIMIT_MS = 15_000;
 
 /**
- * Records in the browser and lets the Mac recognize, as the message box does. The words come when
- * the take is over. `page` outlives every recording, so that the Mac still learns how one ended.
+ * Records in the browser and lets the Mac recognize, as the message box does. `page` outlives every
+ * recording, so that the Mac still learns how one ended.
  */
 export const browserSpeechCapture = (
   dictation: RecordedDictationStore,
@@ -22,7 +21,7 @@ export const browserSpeechCapture = (
     return dictation.unavailable;
   },
   create(signal): SpeechCapture {
-    const { client, connection, recorder } = dictation.props;
+    const { recorder } = dictation.props;
     const open = new Set<() => void>();
     return {
       sharesEngine: false,
@@ -34,70 +33,54 @@ export const browserSpeechCapture = (
       },
       take(): CapturedTake {
         const over = new AbortController();
-        let listening = false;
         let failed = false;
-        const upload = new RecordingUpload({
-          client,
-          connection,
+        const speech = dictation.recordedSpeech({
           signal: AbortSignal.any([signal, over.signal]),
-          listening: () => listening,
           wordTimes: true,
           offlineLimitMs: OFFLINE_LIMIT_MS,
         });
+        let shown = speech.transcript;
         const close = (outcome: "transcribed" | "cancelled" | "failed") => {
           if (!open.delete(cancel)) return;
           over.abort();
-          upload.close({ outcome, recordedMs: upload.recordedMs }, page);
+          speech.close({ outcome, recordedMs: speech.recordedMs }, page);
         };
         const cancel = () => close(failed ? "failed" : "cancelled");
         open.add(cancel);
-        /** What waits for more sound can go out now. */
-        const quiet = () => {
-          listening = false;
-          upload.upload();
-        };
         return {
           async open(events, opened) {
-            listening = true;
-            const opening = recorder.start(
-              {
-                packet(packet, arrival) {
-                  if (!upload.add(packet)) return;
-                  upload.upload();
-                  events.heard(PACKET_SAMPLES, arrival);
-                },
-                level: (level) => events.level(level),
-                interrupted(message) {
-                  upload.counts.interruptions += 1;
-                  quiet();
-                  events.interrupted(message);
-                },
-              },
-              opened,
-            );
-            // Loads the speech model while the user starts to talk.
-            upload.upload();
             try {
-              const microphone = await opening;
-              const stop = () => microphone.stop().finally(quiet);
-              return { finish: stop, stop };
+              const microphone = await recorder.start(
+                {
+                  packet(packet, arrival) {
+                    if (speech.add(packet)) events.heard(PACKET_SAMPLES, arrival);
+                  },
+                  level: (level) => events.level(level),
+                  interrupted(message) {
+                    speech.counts.interruptions += 1;
+                    events.interrupted(message);
+                  },
+                },
+                opened,
+              );
+              return { finish: microphone.stop, stop: microphone.stop };
             } catch (error) {
-              if (!opened.aborted) upload.counts.failures += 1;
-              quiet();
+              if (!opened.aborted) speech.counts.failures += 1;
               throw error;
             }
           },
-          due: (closed) => closed,
-          async read() {
-            if (!upload.recordedMs) return { final: true };
+          due: (closed) => closed || speech.transcript !== shown,
+          async read(closed) {
+            if (!closed) return { transcript: (shown = speech.transcript), final: false };
+            if (!speech.recordedMs) return { final: true };
             try {
-              return { transcript: await upload.finish(), final: true };
+              return { transcript: await speech.finish(), final: true };
             } catch (error) {
               failed = true;
               throw error;
             }
           },
-          // Cake starts over by itself, and the page still has every packet.
+          // The page still has every packet, and starts over by itself.
           rewind: () => {},
           release: () => close("transcribed"),
         };

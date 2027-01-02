@@ -17,7 +17,7 @@ import type {
 } from "../../contracts/speech/voice-mode-data";
 
 /**
- * Voice mode for pages of the browser app: hears and speaks for a device that has only a
+ * Voice mode and recordings of the browser app: hears and speaks for a device that has only a
  * microphone and a speaker. Sound stays in memory, a minute at most. The rules of a conversation
  * are the page's, as in a desktop window.
  */

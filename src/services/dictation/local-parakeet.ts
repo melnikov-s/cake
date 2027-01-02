@@ -254,12 +254,6 @@ async function installModel(
   }
 }
 
-/** Samples from a desktop window, or packets from the browser app that the helper decodes. */
-export type SpeechAudio = Omit<DictationAudio, "pcm"> & {
-  readonly pcm?: string;
-  readonly opus?: string;
-};
-
 /** Serialized NDJSON over stdio to the bundled native helper. No shell or runtime installation. */
 export class ParakeetWorker {
   private readonly process: ChildProcessWithoutNullStreams;
@@ -383,15 +377,15 @@ export class ParakeetWorker {
   }
   /** The one way from sound to words, for dictation, recordings and voice mode. */
   async transcribe(
-    audio: SpeechAudio,
+    audio: DictationAudio,
     vocabulary: readonly VocabularyEntry[] = [],
     wordTimes = false,
   ) {
     if (this.failure) throw this.failure;
-    const { pcm = "", voiceIds: _voices, discardFilters: _filters, ...request } = audio;
+    const { voiceIds: _voices, discardFilters: _filters, ...request } = audio;
     const response = this.response(30_000);
     this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", ...request, pcm, evidence: true, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
+      `${JSON.stringify({ operation: "transcribe", ...request, evidence: true, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");

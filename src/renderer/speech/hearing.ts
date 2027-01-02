@@ -2,6 +2,7 @@ import type {
   DictationAudio,
   SpeechDetectionThresholds,
   TimedTranscript,
+  VoiceDetection,
 } from "../../contracts/dictation/dictation-data";
 import type { Client, ClientCommandOptions } from "../client/Client";
 import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
@@ -91,6 +92,14 @@ interface Prepared {
   readonly filter: Omit<Recognition, "settings">;
 }
 
+/** The ears of a desktop window. It can also judge sound that was kept since it was heard. */
+export interface DesktopHearing extends Hearing {
+  /** Starts a detector for the allowed voices. */
+  detector(
+    thresholds: SpeechDetectionThresholds,
+  ): (samples: Float32Array) => Promise<VoiceDetection>;
+}
+
 /** A desktop window has the microphone, and the speech engine is on the same computer. */
 export const desktopHearing = ({
   recognition,
@@ -109,7 +118,7 @@ export const desktopHearing = ({
   prepare(signal?: AbortSignal): Promise<Recognition>;
   /** The latest setting. Null is everyone. */
   allowedVoices(): readonly string[] | null;
-}): Hearing => {
+}): DesktopHearing => {
   const voices = () => JSON.stringify(allowedVoices());
   let prepared: Prepared;
   /** The engine holds sound of it. */
@@ -150,6 +159,11 @@ export const desktopHearing = ({
       );
       return Object.assign(capture, { voices: opened });
     },
+    detector(thresholds) {
+      const detect = speechDetector(recognition, thresholds, prepared.filter.voiceIds ?? null);
+      const captureId = crypto.randomUUID();
+      return (samples) => detect({ captureId, pcm: encodePcm([samples]) });
+    },
     release: () => recognition.release(),
     forget() {
       if (!round) return;
@@ -182,7 +196,7 @@ export const desktopHearing = ({
 };
 
 /** Sound arrives every 8 ms. About 20 times a second is enough to draw it. */
-function levelMeter(publish: (level: number) => void) {
+export function levelMeter(publish: (level: number) => void) {
   let energy = 0;
   let samples = 0;
   return (sound: Float32Array) => {

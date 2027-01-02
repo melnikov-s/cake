@@ -75,8 +75,8 @@ There is no list of words.
 
 Voice mode then treats the sound like any noise without words: nothing is sent, no answer is interrupted, a wait for the rest of
 a sentence goes on, and the end-of-speech model is not asked. The noise itself still starts the pause
-again, like every sound that the detector takes for speech. Dictation in a text field is one long
-utterance, so a noise after the first three words of a field is not checked. The check takes about
+again, like every sound that the detector takes for speech. Dictation and recordings cut at pauses of 1.5 seconds, so a noise after a pause is checked too. One
+directly after words is not. The check takes about
 30 ms, and if macOS has no answer, the words count as said.
 
 Measured on public recordings (ESC-50 and Speech Commands v0.02), replayed like voice mode does. The
@@ -292,6 +292,7 @@ which answers with one verdict of the detector for each 256 ms. `voiceMode.recog
 range of that sound and gets its words, also while the user still speaks. Both sides keep the last
 minute of sound in memory. Every request names its position, so it can be repeated, and either side
 can start over after a lost connection or a restart of Cake. Nothing is written to disk.
+[Recordings](dictation.md#path-of-the-audio) use the same two requests and the same `SoundStream`.
 
 **Speaking.** `voiceMode.speak` streams a phrase while the Mac still makes it. A page that lost its
 connection asks for the rest of the phrase by its number of chunks. The sound is uncompressed, about

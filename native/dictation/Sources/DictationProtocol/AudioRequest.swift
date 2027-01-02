@@ -8,12 +8,10 @@ public enum ProtocolError: Error, LocalizedError {
 }
 
 public struct AudioRequest: Decodable, Sendable {
-  /// Ten seconds, for PCM and Opus alike.
+  /// Ten seconds.
   public static let maximumSamples = 160_000
   public let utteranceId: String
   public let pcm: String
-  /// A phone recording's packets, instead of PCM. See OpusPackets.
-  public let opus: String?
   public let final: Bool
   /// The speaker has paused: recognize everything heard so far now, and keep the utterance open.
   public let flush: Bool?
@@ -39,9 +37,7 @@ public struct AudioRequest: Decodable, Sendable {
     try validateID(request.utteranceId)
     if let roundID = request.speakerRoundId { try validateID(roundID) }
     if let id = request.continues { try validateID(id) }
-    guard request.pcm.utf8.count <= 854_000, request.opus == nil || request.pcm.isEmpty else {
-      throw ProtocolError.invalidRequest
-    }
+    guard request.pcm.utf8.count <= 854_000 else { throw ProtocolError.invalidRequest }
     try request.settings?.validate()
     guard (request.vocabulary?.count ?? 0) <= 100 else { throw ProtocolError.invalidRequest }
     for entry in request.vocabulary ?? [] { try entry.validate() }

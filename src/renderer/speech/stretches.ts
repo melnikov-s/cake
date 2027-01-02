@@ -1,5 +1,8 @@
-import type { SpokenWord, TimedTranscript } from "../../contracts/dictation/dictation-data";
-import type { SpeechRecognitionSettings } from "../../contracts/dictation/dictation-data";
+import type {
+  SpeechRecognitionSettings,
+  SpokenWord,
+  TimedTranscript,
+} from "../../contracts/dictation/dictation-data";
 import { retimeWords } from "../screen-capture/capture-narration";
 import type { HeardSound } from "./hearing";
 import { readyToRecognize, samplesIn, SpeechStart } from "./speech-start";
@@ -18,7 +21,7 @@ interface Stretch<Sound> {
   finished: boolean;
   text: string;
 }
-interface Said {
+export interface Said {
   readonly text: string;
   /** Missing if the engine could not time some of them, or if nobody asked. */
   readonly words: readonly SpokenWord[] | undefined;
@@ -45,7 +48,7 @@ export class Stretches<Sound extends { readonly length: number } = HeardSound> {
   private stretches: Stretch<Sound>[] = [];
   private readonly start: SpeechStart<Sound>;
   /** What the recognizer no longer has, so it can't change any more. */
-  private sealed = nothing;
+  private sealed: Said;
   /** What it may still revise. */
   private open = nothing;
   /** The newest finished stretch that had words. */
@@ -67,9 +70,12 @@ export class Stretches<Sound extends { readonly length: number } = HeardSound> {
       place?(sound: Sound): number;
       /** Cuts also without a pause after about this many samples. */
       readonly longest?: number;
+      /** What another recognizer already made of the sound before. */
+      readonly before?: Said;
     },
   ) {
     this.start = new SpeechStart(props.settings);
+    this.sealed = props.before ?? nothing;
   }
 
   /** Everything that the finished stretches say. */
@@ -84,6 +90,10 @@ export class Stretches<Sound extends { readonly length: number } = HeardSound> {
   get current(): Readonly<Stretch<Sound>> | undefined {
     const last = this.stretches.at(-1);
     return last?.finished ? undefined : last;
+  }
+  /** Somebody is talking, maybe not long enough yet to count. */
+  get speaking() {
+    return this.current !== undefined || this.start.begun;
   }
   /** Samples that still have to be recognized. */
   get unrecognized() {

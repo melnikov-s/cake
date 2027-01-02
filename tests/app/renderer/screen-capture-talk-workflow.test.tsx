@@ -247,6 +247,27 @@ describe("Talking while drawing on a screenshot", () => {
     expect(lines()).toEqual(["0:00Keep this."]);
   });
 
+  it("keeps every word when somebody talks on without a pause while the engine is busy", async () => {
+    const sentence = Array.from({ length: 60 }, (_, index) => `word${index}`).join(" ");
+    const talk = spokenCapture([spoken(sentence, 0)]);
+    const engine = Promise.withResolvers<void>();
+    talk.transcribe.mockImplementationOnce(async (input) => {
+      await engine.promise;
+      return talk.recognize(input);
+    });
+    using fixture = capture(talk);
+    await open(fixture);
+    await record(fixture);
+    await talk.wait(24_500);
+    engine.resolve();
+    await fixture.user.click(button("Stop"));
+    await reviewed();
+    expect(lines()).toEqual([`0:00${sentence}`]);
+    const seconds = talk.transcribe.mock.calls.map(([{ pcm }]) => atob(pcm).length / 4 / 16_000);
+    // The engine refuses more than ten seconds at once.
+    expect(Math.max(...seconds)).toBeLessThanOrEqual(10);
+  });
+
   it("puts a mark drawn before anyone speaks with the words that follow it", async () => {
     const talk = spokenCapture([spoken("This title is too long.", 2_500)]);
     using fixture = capture(talk);
@@ -373,7 +394,7 @@ describe("Talking while drawing on a screenshot", () => {
     dictation.transcribe.mockImplementation(async (audio) => {
       const heard = await talk.recognize(audio);
       if (!audio.voiceIds) return heard;
-      const words = heard.words!.filter(({ startMs }) => startMs >= 3_000);
+      const words = heard.words!.filter(({ text }) => !"Peter is here.".includes(text));
       return { text: words.map(({ text }) => text).join(" "), words };
     });
     const prepareSpeaker = vi.fn(async () => ({ reused: false }));
@@ -394,7 +415,7 @@ describe("Talking while drawing on a screenshot", () => {
   });
 
   it("still sends the marks and the words when the engine gives no word times", async () => {
-    const talk = spokenCapture([[]]);
+    const talk = spokenCapture([spoken("Move this down.", 0)]);
     talk.transcribe.mockResolvedValue({ text: "Move this down." });
     using fixture = capture(talk);
     await open(fixture);

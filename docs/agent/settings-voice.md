@@ -24,7 +24,7 @@ desktop.log diagnostics contain policy, short correlation IDs, quiet durations a
 
 ## Discard filters
 
-They apply to dictation, recordings and voice mode, on the Mac and in the web app. A recording is one utterance.
+They apply to dictation, recordings and voice mode, on the Mac and in the web app. Dictation and recordings end an utterance after a pause of 1.5 seconds.
 Read the current list first. update actions: discard-filter-add with filter:{text:"Yeah.",matchCase:true}; discard-filter-edit with zero-based index and filter; discard-filter-remove with index. Verify afterward with get.
 Stored text is verbatim, 1–256 characters and not punctuation/whitespace alone. Filters match the entire finalized raw utterance at quiet/manual-finalization boundary before cleanup, never interim results, cleanup output, substrings or existing typed text.
 Discard rolls interim insertion back to the pre-utterance draft/selection. Matching ignores outer whitespace and Unicode edge punctuation but preserves internal spacing/punctuation.

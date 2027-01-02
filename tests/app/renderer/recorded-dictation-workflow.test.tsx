@@ -7,11 +7,6 @@ import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import { unframePackets } from "../../../src/contracts/dictation/opus-packets";
-import {
-  RecordedDictationError,
-  type RecordingProgress,
-} from "../../../src/contracts/dictation/recorded-dictation";
 import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ExtensionRequestDialog } from "../../../src/renderer/components/extension-request-dialog";
@@ -25,73 +20,57 @@ import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { RootStore } from "../../../src/renderer/stores/RootStore";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { dictatedForms, interviewForm, sentBy } from "./fixtures/dictated-forms";
+import { listeningMac, refused } from "./fixtures/listening-mac";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
 
 const FIRST = "first-session";
 const OTHER = "other-session";
 const lost = () => new ClientError("transport", "test", "The connection was lost.", "test");
-const refused = (code: RecordedDictationError["code"], message: string) =>
-  new ClientError("rejected", "test", message, "test", {
-    cause: new RecordedDictationError({ code, message }),
-  });
 const settle = () => act(async () => {});
 
-/** The Mac, as the real service behaves: it keeps packets in order and skips what it has. */
+/** The Mac. Everything that the microphone hears is speech, unless `quiet` names the packet. */
 function fakeMac(connection: ConnectionStore) {
-  const recordings = new Map<string, Uint8Array[]>();
   const state = {
     text: "hello from the phone",
-    /** Holds back the answers to uploads, as a slow connection does behind a long chat. */
-    answering: undefined as Promise<void> | undefined,
-    /** One reply per request before the final text. */
-    progress: [] as Promise<RecordingProgress>[],
+    /** What a stretch says that begins at this packet, if not `text`. */
+    said: undefined as ((from: number) => string) | undefined,
+    /** Packets with nobody's voice, by their number in the recording. */
+    quiet: (_packet: number) => false,
+    /** Holds back the last words of each stretch. */
     finishing: undefined as Promise<void> | undefined,
     failFinish: undefined as Error | undefined,
-    reports: [] as Parameters<Client["recordedDictation"]["close"]>[0]["report"][],
+    /** How many packets each of those covered, and where they begin in the recording. */
+    stretches: [] as { from: number; packets: number }[],
+    reports: [] as Parameters<Client["recordedDictation"]["report"]>[0]["report"][],
   };
-  type Part = Parameters<Client["recordedDictation"]["append"]>[0];
-  const receive = ({ id, offset, packets }: Part) => {
-    const incoming = unframePackets(Uint8Array.from(atob(packets), (c) => c.charCodeAt(0)))!;
-    const kept = recordings.get(id) ?? (offset === 0 ? [] : undefined);
-    if (!kept) return undefined;
-    recordings.set(id, kept);
-    if (offset <= kept.length) kept.push(...incoming.slice(kept.length - offset));
-    return kept;
-  };
-  return Object.assign(state, {
-    recordings,
-    append: vi.fn<Client["recordedDictation"]["append"]>(async (part) => {
+  const numberOf = (packet: Uint8Array) => packet[1]! * 256 + packet[2]!;
+  const mac = listeningMac({
+    speech: (packet) => !state.quiet(numberOf(packet)),
+    reached: () => {
       if (!connection.connected) throw lost();
-      const kept = receive(part);
-      await state.answering;
-      return { received: kept?.length ?? 0 };
-    }),
-    finish: vi.fn<Client["recordedDictation"]["finish"]>(async ({ total, ...part }, options) => {
-      const kept = connection.connected ? receive(part) : undefined;
-      const progress = state.progress.shift();
-      if (progress) return { waitingFor: await progress };
-      await Promise.race([
-        state.finishing,
-        new Promise((_, reject) =>
-          options?.signal?.addEventListener("abort", () => reject(new Error("Interrupted"))),
-        ),
-      ]);
-      if (!connection.connected) throw lost();
+    },
+    recognize: async (packets, { final }) => {
+      const from = numberOf(packets[0]!);
+      const text = state.said?.(from) ?? state.text;
+      if (!final) return { text };
+      await state.finishing;
       if (state.failFinish) throw state.failFinish;
-      if (kept?.length !== total)
-        throw refused("incomplete", "Cake on your Mac no longer has the whole recording.");
-      return { text: state.text };
-    }),
-    close: vi.fn<Client["recordedDictation"]["close"]>(async ({ id, report }) => {
-      recordings.delete(id);
-      state.reports.push(report);
-    }),
+      state.stretches.push({ from, packets: packets.length });
+      return { text };
+    },
+  });
+  return Object.assign(state, {
+    mac,
+    report: vi.fn<Client["recordedDictation"]["report"]>(
+      async ({ report }) => void state.reports.push(report),
+    ),
   });
 }
 
 /** The microphone and the compression of the browser, which jsdom does not have. */
 function fakeRecorder() {
+  let heard = 0;
   const starts: { events: OpusRecorderEvents; stop: ReturnType<typeof vi.fn> }[] = [];
   const recorder = {
     starts,
@@ -110,8 +89,8 @@ function fakeRecorder() {
     speak: (packets: number) =>
       act(async () => {
         const { events } = starts.at(-1)!;
-        for (let index = 0; index < packets; index++)
-          events.packet(new Uint8Array([0x48, index % 256, 1]), performance.now());
+        for (let index = 0; index < packets; index++, heard++)
+          events.packet(new Uint8Array([0x48, heard >> 8, heard & 255]), performance.now());
         events.level(0.6);
       }),
     interrupt: (message: string) => act(async () => starts.at(-1)!.events.interrupted(message)),
@@ -145,7 +124,8 @@ function openPhone(
     opusRecorder: recorder,
     client: {
       ...options.client,
-      recordedDictation: { append: mac.append, finish: mac.finish, close: mac.close },
+      recordedDictation: { report: mac.report },
+      voiceMode: mac.mac,
       sessionChats: { prompt, ...options.client?.sessionChats },
       projectSessions: { open: async () => undefined, ...options.client?.projectSessions },
       electron: { setFullscreenSurfaceOpen: async () => undefined },
@@ -328,8 +308,8 @@ it("records only after the button, uploads while talking, and adds the text to t
 
   await phone.recorder.speak(250);
   await settle();
-  // Two seconds are enough for a part. The rest waits for more.
-  expect([...phone.mac.recordings.values()][0]).toHaveLength(250);
+  // Every whole frame of the detector is there. The rest waits for more.
+  expect([...phone.mac.mac.sounds.values()][0]!.packets.length).toBeGreaterThan(240);
   expect(screen.getByRole("timer").textContent).toBe("0:05");
   await phone.recorder.speak(30);
 
@@ -394,8 +374,7 @@ it("cancels without changing the draft, also while transcribing", async () => {
   await phone.tap("Cancel dictation");
   await settle();
   expect(phone.recorder.starts[0]!.stop).toHaveBeenCalled();
-  expect(phone.mac.finish).not.toHaveBeenCalled();
-  expect(phone.mac.recordings.size).toBe(0);
+  expect(phone.mac.stretches).toEqual([]);
 
   const answer = Promise.withResolvers<void>();
   phone.mac.finishing = answer.promise;
@@ -468,11 +447,84 @@ it("keeps recording without a connection and sends the missing part after it", a
   expect(message().value).toBe("");
 
   // Cake restarted in the meantime and forgot the first part.
-  phone.mac.recordings.clear();
+  phone.mac.mac.sounds.clear();
   await phone.connect(true);
   await waitFor(() => expect(message().value).toBe("hello from the phone"));
-  expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(400);
+  expect(phone.mac.stretches).toEqual([{ from: 0, packets: 400 }]);
   expect(phone.mac.reports[0]!.reconnects).toBeGreaterThan(0);
+});
+
+/** Talks for eight seconds and then is quiet for two, over and over. */
+const TURN = 500;
+const turns = (phone: ReturnType<typeof openPhone>) => {
+  phone.mac.quiet = (packet) => packet % TURN >= 400;
+  phone.mac.said = (from) => `(${Math.round(from / TURN) + 1})`;
+};
+const counted = (count: number) =>
+  Array.from({ length: count }, (_, index) => `(${index + 1})`).join(" ");
+
+it("sends minutes that were recorded offline no faster than the Mac reads them", async () => {
+  using phone = openPhone();
+  turns(phone);
+  await phone.connect(false);
+  await phone.tap("Dictate");
+  for (let minute = 0; minute < 5; minute++) await phone.recorder.speak(3_000);
+  await phone.tap(DONE);
+  expect(phone.mac.mac.listen).not.toHaveBeenCalled();
+  await phone.connect(true);
+  // It keeps one minute, and refuses words from sound that it dropped.
+  await waitFor(() => expect(message().value).toBe(counted(30)));
+  expect(phone.mac.reports[0]).toMatchObject({ outcome: "inserted", failures: 0 });
+});
+
+it("loses no word of a long recording when Cake on the Mac restarts in the middle", async () => {
+  using phone = openPhone();
+  turns(phone);
+  await phone.tap("Dictate");
+  await phone.recorder.speak(4 * TURN + 100);
+  await waitFor(() => expect(phone.mac.stretches).toHaveLength(4));
+  phone.mac.mac.sounds.clear();
+  await phone.recorder.speak(2 * TURN - 100);
+  await phone.tap(DONE);
+  await waitFor(() => expect(message().value).toBe(counted(6)));
+});
+
+it("cuts where nobody takes a breath before the Mac would forget the beginning", async () => {
+  using phone = openPhone();
+  phone.mac.said = (from) => (from ? "and the rest" : "a long speech");
+  await phone.tap("Dictate");
+  for (let part = 0; part < 12; part++) await phone.recorder.speak(250);
+  await phone.tap(DONE);
+  await waitFor(() => expect(message().value).toBe("a long speech and the rest"));
+  const [first, second] = phone.mac.stretches;
+  expect(first!.packets * 20).toBeLessThan(50_000);
+  // Nothing between them is lost.
+  expect(second!.from).toBeLessThanOrEqual(first!.packets);
+});
+
+it("recognizes nothing in a recording without speech", async () => {
+  using phone = openPhone();
+  phone.mac.quiet = () => true;
+  await phone.tap("Dictate");
+  await phone.recorder.speak(300);
+  await phone.tap(SEND);
+  await settle();
+  expect(screen.getByText("No speech was heard. Nothing was sent.")).toBeTruthy();
+  expect(phone.mac.mac.recognize).not.toHaveBeenCalled();
+});
+
+it("hears a recording again when the user changes who is allowed", async () => {
+  using phone = openPhone();
+  turns(phone);
+  phone.mac.mac.voices = "everyone at the table";
+  await phone.tap("Dictate");
+  await phone.recorder.speak(2 * TURN);
+  await waitFor(() => expect(phone.mac.stretches).toHaveLength(2));
+  phone.mac.mac.voices = "only me";
+  phone.mac.said = (from) => `mine ${Math.round(from / TURN) + 1}`;
+  await phone.recorder.speak(TURN);
+  await phone.tap(DONE);
+  await waitFor(() => expect(message().value).toBe("mine 1 mine 2 mine 3"));
 });
 
 it("asks again when the connection is lost while the Mac transcribes", async () => {
@@ -493,47 +545,28 @@ it("asks again when the connection is lost while the Mac transcribes", async () 
 
 it("says that the model loads only when the Mac says so, and delivers the text afterwards", async () => {
   using phone = openPhone();
-  const model = Promise.withResolvers<RecordingProgress>();
-  const words = Promise.withResolvers<RecordingProgress>();
   const text = Promise.withResolvers<void>();
-  phone.mac.progress.push(model.promise, words.promise);
+  phone.mac.mac.loading = new Promise(() => {});
   phone.mac.finishing = text.promise;
   await phone.tap("Dictate");
   await phone.recorder.speak(30);
   expect(screen.getByRole("group", { name: "Dictation" }).dataset.phase).toBe("recording");
   await phone.tap(DONE);
-  // Nothing is known yet.
-  expect(screen.getByText("Transcribing…")).toBeTruthy();
-  await act(async () => model.resolve("model"));
-  expect(screen.getByText("Loading the speech model…")).toBeTruthy();
+  expect(await screen.findByText("Loading the speech model…")).toBeTruthy();
   expect(screen.getByText(/can take a minute/)).toBeTruthy();
-  await act(async () => words.resolve("words"));
-  expect(screen.getByText("Transcribing…")).toBeTruthy();
+  // Asking again and again carries no sound, until the Mac can take it.
+  const asked = phone.mac.mac.listen.mock.calls.map(([{ packets }]) => packets);
+  expect(asked.slice(-2)).toEqual(["", ""]);
+  phone.mac.mac.loading = undefined;
+  expect(await screen.findByText("Transcribing…")).toBeTruthy();
   expect(screen.queryByText(/can take a minute/)).toBeNull();
   await act(async () => text.resolve());
-  expect(message().value).toBe("hello from the phone");
-  // Asking again carries no audio a second time.
-  expect(phone.mac.finish.mock.calls.slice(1).map(([input]) => input.packets)).toEqual(
-    phone.mac.finish.mock.calls.slice(1).map(() => ""),
-  );
-});
-
-it("does not wait for the answers to its uploads before it asks for the text", async () => {
-  using phone = openPhone();
-  phone.mac.answering = new Promise(() => {});
-  await phone.tap("Dictate");
-  await phone.recorder.speak(280);
-  await phone.tap(SEND);
-  await settle();
-  expect(phone.prompt.mock.calls[0]![0]).toMatchObject({ text: "hello from the phone" });
-  expect(phone.mac.finish.mock.calls[0]![0].total).toBe(280);
-  // The start and the question: nothing in between had to be confirmed.
-  expect(phone.mac.reports[0]).toMatchObject({ outcome: "sent", requests: 2, recordedMs: 5_600 });
+  await waitFor(() => expect(message().value).toBe("hello from the phone"));
+  expect(phone.mac.stretches).toEqual([{ from: 0, packets: 30 }]);
 });
 
 it("says when the Mac does not answer, ends the wait and tries again with the same audio", async () => {
   using phone = openPhone();
-  phone.mac.answering = new Promise(() => {});
   phone.mac.finishing = new Promise(() => {});
   await phone.tap("Dictate");
   await phone.recorder.speak(60);
@@ -562,7 +595,7 @@ it("says when the Mac does not answer, ends the wait and tries again with the sa
     await phone.tap("Try again");
     await settle();
     expect(message().value).toBe("hello from the phone");
-    expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(60);
+    expect(phone.mac.stretches).toEqual([{ from: 0, packets: 60 }]);
     expect(phone.mac.reports[0]).toMatchObject({ outcome: "inserted", failures: 1 });
   } finally {
     vi.useRealTimers();
@@ -571,8 +604,7 @@ it("says when the Mac does not answer, ends the wait and tries again with the sa
 
 it("reports what a cancelled wait was for", async () => {
   using phone = openPhone();
-  phone.mac.progress.push(Promise.resolve<RecordingProgress>("model"));
-  phone.mac.finishing = new Promise(() => {});
+  phone.mac.mac.loading = new Promise(() => {});
   await phone.tap("Dictate");
   await phone.recorder.speak(60);
   await phone.tap(SEND);
@@ -632,7 +664,7 @@ it("says why it cannot transcribe or record before anything is recorded", async 
     await phone.tap("Dictate");
     expect(screen.getByText("Your Mac has no speech model yet.")).toBeTruthy();
     expect(phone.recorder.start).not.toHaveBeenCalled();
-    expect(phone.mac.append).not.toHaveBeenCalled();
+    expect(phone.mac.mac.listen).not.toHaveBeenCalled();
   }
   using phone = openPhone();
   phone.recorder.refusal = new Error("Cake has no access to the microphone.");
@@ -652,7 +684,7 @@ it("keeps what was recorded when the microphone is taken, and continues on reque
   await phone.recorder.speak(50);
   await phone.tap(DONE);
   await settle();
-  expect(phone.mac.finish.mock.calls[0]![0].total).toBe(100);
+  expect(phone.mac.stretches).toEqual([{ from: 0, packets: 100 }]);
   expect(message().value).toBe("hello from the phone");
   expect(phone.mac.reports[0]).toMatchObject({ interruptions: 1, recordedMs: 2_000 });
 });
@@ -674,8 +706,7 @@ it("closes a microphone that opens after Done, and adds nothing from it", async 
   await settle();
   expect(phone.recorder.starts[1]!.stop).toHaveBeenCalled();
   expect(message().value).toBe("hello from the phone");
-  expect(phone.mac.finish.mock.calls.map(([input]) => input.total)).toEqual([50]);
-  expect(phone.mac.append.mock.calls.length).toBeLessThan(5);
+  expect(phone.mac.stretches).toEqual([{ from: 0, packets: 50 }]);
 });
 
 it("shows the words when the chat goes away during the recording", async () => {
@@ -709,7 +740,23 @@ it("offers to try again with the same audio when the Mac fails", async () => {
   await settle();
   // The retry keeps the choice to send.
   expect(phone.prompt).toHaveBeenCalledOnce();
-  expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(70);
+  expect(phone.mac.stretches).toEqual([{ from: 0, packets: 70 }]);
+});
+
+it("keeps the words that it has when it tries again", async () => {
+  using phone = openPhone();
+  turns(phone);
+  await phone.tap("Dictate");
+  await phone.recorder.speak(2 * TURN);
+  await waitFor(() => expect(phone.mac.stretches).toHaveLength(2));
+  phone.mac.failFinish = refused("engine", "The speech engine stopped.");
+  await phone.recorder.speak(TURN);
+  await phone.tap(DONE);
+  await screen.findByRole("alert");
+  phone.mac.failFinish = undefined;
+  await phone.tap("Try again");
+  await waitFor(() => expect(message().value).toBe(counted(3)));
+  expect(phone.mac.stretches).toHaveLength(3);
 });
 
 it("says that a reloaded page lost its recording", async () => {

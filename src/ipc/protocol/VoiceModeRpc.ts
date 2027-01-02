@@ -19,7 +19,7 @@ import {
 import { VoiceTraceEvent } from "../../contracts/speech/voice-trace";
 
 /**
- * Voice mode on a device that has only the microphone and the speaker. It opens nothing else of
+ * Voice mode and recordings on a device that has only the microphone and the speaker. It opens nothing else of
  * dictation and voices to web clients: models, voices and settings stay in the desktop app.
  */
 export const VoiceModeRpc = RpcGroup.make(

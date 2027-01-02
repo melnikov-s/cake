@@ -3,16 +3,16 @@ import { vi } from "vitest";
 import type { SpokenWord } from "../../../../src/contracts/dictation/dictation-data";
 import type { CapturePoint } from "../../../../src/contracts/desktop/screen-capture-data";
 import type { ScreenCaptureOverlayStore } from "../../../../src/renderer/stores/ScreenCaptureOverlayStore";
-import { unframePackets } from "../../../../src/contracts/dictation/opus-packets";
 import type { Client } from "../../../../src/renderer/client/Client";
 import type {
   OpusRecorder,
   OpusRecorderEvents,
 } from "../../../../src/renderer/dictation/opus-recorder";
 import type { CaptureSpeechFixture } from "../screen-capture-workflow-fixture";
+import { listeningMac } from "./listening-mac";
 
 const SAMPLES_PER_MS = 16;
-const PACKET_MS = 100;
+const BLOCK_MS = 100;
 const OPUS_PACKET_MS = 20;
 
 /** Words spoken one after another, 400 ms each, from a moment of the recording. */
@@ -24,6 +24,22 @@ export function spoken(text: string, from: number): SpokenWord[] {
   }));
 }
 
+/** What sounds for 100 ms: which part of which take. */
+interface Block {
+  readonly take: number;
+  readonly index: number;
+}
+const sampleOf = ({ take, index }: Block) => (take * 10_000 + index + 1) / 1_000_000;
+const blockAt = (sample: number): Block => {
+  const number = Math.round(sample * 1_000_000) - 1;
+  return { take: Math.floor(number / 10_000), index: number % 10_000 };
+};
+const packetOf = ({ take, index }: Block) => new Uint8Array([0x48, take, index >> 8, index & 255]);
+const blockOf = (packet: Uint8Array): Block => ({
+  take: packet[1]!,
+  index: packet[2]! * 256 + packet[3]!,
+});
+
 function samplesOf(pcm: string) {
   const bytes = Uint8Array.from(atob(pcm), (character) => character.charCodeAt(0));
   return new Float32Array(bytes.buffer);
@@ -31,29 +47,50 @@ function samplesOf(pcm: string) {
 
 /**
  * One clock for speech and pen. `takes` says what is spoken in each recording, in milliseconds
- * from its start. The audio carries the number of its take, so the fake engine recognizes exactly
- * the audio it was sent, also when it is sent again. The Mac app and the browser app each have
- * their own microphone and transcriber here, and hear the same.
+ * from its start. Somebody who is interrupted goes on with the rest in the next one. The sound says
+ * which part of a take it is, so the fake engine recognizes exactly what it was sent, also when it
+ * is sent again. The Mac app and the browser app each have their own microphone and transcriber
+ * here, and hear the same.
  */
 export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
   let now = 10_000;
-  let opened = 0;
   let onAudio: ((samples: Float32Array) => void) | undefined;
   let ended: (() => void) | undefined;
-  const heard = new Map<string, { take: number; samples: number }>();
+  let next: Block = { take: -1, index: 0 };
+  const openMicrophone = () => {
+    const said = (takes[next.take] ?? []).every(({ endMs }) => endMs <= next.index * BLOCK_MS);
+    if (said) next = { take: next.take + 1, index: 0 };
+  };
+  const speaks = ({ take, index }: Block) =>
+    (takes[take] ?? []).some(
+      ({ startMs, endMs }) => startMs < (index + 1) * BLOCK_MS && endMs > index * BLOCK_MS,
+    );
+  const speechIn = (pcm: string) => {
+    const samples = samplesOf(pcm);
+    return samples.filter((sample) => speaks(blockAt(sample))).length > samples.length / 2;
+  };
+  /** The words in this sound. Each block lasts `milliseconds`. */
+  const wordsIn = (blocks: readonly Block[], milliseconds: number) => {
+    const first = blocks[0];
+    if (!first) return { text: "", words: [] };
+    const part = blocks.findIndex(({ index }) => index !== first.index);
+    const start = (first.index + 1) * BLOCK_MS - (part < 0 ? blocks.length : part) * milliseconds;
+    const end = start + blocks.length * milliseconds;
+    const words = (takes[first.take] ?? [])
+      .filter(({ startMs, endMs }) => startMs >= start - BLOCK_MS && endMs <= end)
+      .map((word) => ({ ...word, startMs: word.startMs - start, endMs: word.endMs - start }));
+    return { text: words.map(({ text }) => text).join(" "), words };
+  };
   vi.spyOn(performance, "now").mockImplementation(() => now);
+  const utterances = new Map<string, Block[]>();
   const recognize: NonNullable<
     NonNullable<CaptureSpeechFixture["dictation"]>["transcribe"]
   > = async ({ utteranceId, pcm }) => {
-    const samples = samplesOf(pcm);
-    const known = heard.get(utteranceId) ?? {
-      take: Math.round((samples[0] ?? 0) * 100),
-      samples: 0,
-    };
-    const { take, samples: total } = { ...known, samples: known.samples + samples.length };
-    heard.set(utteranceId, { take, samples: total });
-    const words = (takes[take] ?? []).filter(({ endMs }) => endMs <= total / SAMPLES_PER_MS);
-    return { text: words.map(({ text }) => text).join(" "), words };
+    // One of sixteen samples is enough to know a millisecond.
+    const heard = samplesOf(pcm).filter((_, index) => index % SAMPLES_PER_MS === 0);
+    const blocks = [...(utterances.get(utteranceId) ?? []), ...Array.from(heard, blockAt)];
+    utterances.set(utteranceId, blocks);
+    return wordsIn(blocks, 1);
   };
   const transcribe = vi.fn(recognize);
   const speech = {
@@ -63,6 +100,12 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
       claim: async () => ({ claim: 1 }),
       endRound: async () => {},
       trace: async () => {},
+      detectSpeech: async ({ pcm }: { readonly pcm: string }) => speechIn(pcm),
+      detectVoices: async ({ pcm }: { readonly pcm: string }) => ({
+        verdicts: [speechIn(pcm)],
+        others: 0,
+        undecided: false,
+      }),
       transcribe,
     },
     microphone: {
@@ -72,7 +115,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
         _device: string,
         onEnded: () => void,
       ) => {
-        opened++;
+        openMicrophone();
         onAudio = listen;
         ended = onEnded;
         const close = () => {
@@ -97,13 +140,13 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
     refusal: undefined as Error | undefined,
     /** Fails the next requests for the words. */
     failures: [] as Error[],
-    reports: [] as Parameters<Client["recordedDictation"]["close"]>[0]["report"][],
+    reports: [] as Parameters<Client["recordedDictation"]["report"]>[0]["report"][],
   };
   const opusRecorder: OpusRecorder = {
     problem: () => undefined,
     async start(events, signal) {
       if (browser.refusal) throw browser.refusal;
-      opened++;
+      openMicrophone();
       const own = { events, block: undefined };
       recording = own;
       const stop = async () => {
@@ -115,44 +158,30 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
       return { stop, pause: async () => {}, resume: () => {} };
     },
   };
-  /** The Mac as the browser reaches it. */
-  const uploads = new Map<string, Uint8Array[]>();
-  const receive = ({ id, offset, packets }: { id: string; offset: number; packets: string }) => {
-    const kept = uploads.get(id) ?? [];
-    uploads.set(id, kept);
-    const incoming = unframePackets(Uint8Array.from(atob(packets), (c) => c.charCodeAt(0)))!;
-    kept.push(...incoming.slice(kept.length - offset));
-    return kept;
-  };
-  const recordedDictation = {
-    append: vi.fn<Client["recordedDictation"]["append"]>(async (part) => ({
-      received: receive(part).length,
-    })),
-    finish: vi.fn<Client["recordedDictation"]["finish"]>(async ({ wordTimes, ...part }) => {
-      const kept = receive(part);
+  const voiceMode = listeningMac({
+    speech: (packet) => speaks(blockOf(packet)),
+    recognize: (packets) => {
       const failure = browser.failures.shift();
       if (failure) throw failure;
-      const words = (takes[kept[0]?.[1] ?? 0] ?? []).filter(
-        ({ endMs }) => endMs <= kept.length * OPUS_PACKET_MS,
-      );
-      return { text: words.map(({ text }) => text).join(" "), ...(wordTimes && { words }) };
-    }),
-    close: async ({ id, report }) => {
-      uploads.delete(id);
-      browser.reports.push(report);
+      return wordsIn(packets.map(blockOf), OPUS_PACKET_MS);
     },
-  } satisfies Partial<Client["recordedDictation"]>;
+  });
+  const recordedDictation: Partial<Client["recordedDictation"]> = {
+    report: async ({ report }) => void browser.reports.push(report),
+  };
   /** Lets time pass. An open microphone hears it. */
   const wait = (milliseconds: number) =>
     act(async () => {
-      for (let passed = 0; passed < milliseconds; passed += PACKET_MS) {
-        now += PACKET_MS;
-        onAudio?.(new Float32Array(PACKET_MS * SAMPLES_PER_MS).fill((opened - 1) / 100));
+      for (let passed = 0; passed < milliseconds; passed += BLOCK_MS) {
+        now += BLOCK_MS;
+        const block = next;
+        if (onAudio || recording) next = { ...next, index: next.index + 1 };
+        onAudio?.(new Float32Array(BLOCK_MS * SAMPLES_PER_MS).fill(sampleOf(block)));
         if (!recording) continue;
         deliver(recording);
-        const packet = new Uint8Array([0x48, opened - 1]);
+        const packet = packetOf(block);
         recording.block = {
-          packets: Array.from({ length: PACKET_MS / OPUS_PACKET_MS }, () => packet),
+          packets: Array.from({ length: BLOCK_MS / OPUS_PACKET_MS }, () => packet),
           arrival: now,
         };
       }
@@ -162,6 +191,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
     speech,
     opusRecorder,
     recordedDictation,
+    voiceMode,
     browser,
     recognize,
     transcribe,
@@ -185,7 +215,7 @@ export function spokenCapture(takes: readonly (readonly SpokenWord[])[]) {
     /** Draws one stroke in 100 ms. */
     async stroke(store: ScreenCaptureOverlayStore, ...points: [CapturePoint, ...CapturePoint[]]) {
       act(() => store.begin(points[0], now));
-      await wait(PACKET_MS);
+      await wait(BLOCK_MS);
       act(() => {
         for (const point of points.slice(1)) store.move(point);
         store.end(points.at(-1)!, now);

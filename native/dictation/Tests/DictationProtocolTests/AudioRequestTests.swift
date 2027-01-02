@@ -62,13 +62,6 @@ private func opusPacketsAreBoundedAndMeasured() throws {
     Data([0, 9, 72]).base64EncodedString(), Data([0]).base64EncodedString(), "not-base64",
     framed([Data](repeating: opusPacket(9), count: 501)),
   ] { try rejects { _ = try OpusPackets.parse(invalid) } }
-  let request = try AudioRequest.decode(
-    "{\"utteranceId\":\"x\",\"pcm\":\"\",\"opus\":\"\(framed(packets))\",\"final\":true}")
-  try check(request.opus == framed(packets), "Opus requests decode")
-  try rejects {
-    _ = try AudioRequest.decode(
-      "{\"utteranceId\":\"x\",\"pcm\":\"AAAAAA==\",\"opus\":\"\",\"final\":true}")
-  }
 }
 
 private func streamRequestsNameTheirStream() throws {

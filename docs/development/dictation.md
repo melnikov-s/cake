@@ -11,8 +11,9 @@ itself uses `dictation="click"`: it listens after a click, not when it is focuse
 automatically, and stops when focus leaves it. VS Code, terminals, browser pages, widgets
 and OS-wide typing are not covered. It requires Apple Silicon and macOS 14+.
 
-This page describes dictation in the desktop app. The web app records on the phone and
-works differently: see [Dictation in the web app](#dictation-in-the-web-app).
+This page describes dictation in the desktop app. The web app listens
+[the same way](#one-way-to-listen), but shows the words only when the recording ends: see
+[Dictation in the web app](#dictation-in-the-web-app).
 
 ## Setup and use
 
@@ -111,20 +112,33 @@ does not restore a recording: capture prepares only in an eligible focused field
 
 ### One way to listen
 
-Dictation and voice mode listen with the same code. Change it there, not in one of them:
+Dictation, voice mode and recordings listen with the same code. Change it there, not in one of them:
 
 - [`Hearing`](../../src/renderer/speech/hearing.ts) prepares the model and the voices, opens the
   microphone, says for each frame of 256 ms whether somebody speaks, and turns sound into words.
   `desktopHearing` does it in a window, `remoteHearing` in the web app.
+- [`SoundStream`](../../src/renderer/speech/sound-stream.ts) is the one way for sound from a page of the
+  web app to the Mac, with `voiceMode.listen` and `voiceMode.recognize`. It survives a lost connection and a
+  restart of Cake.
 - [`SpeechStart`](../../src/renderer/speech/speech-start.ts) decides when an utterance begins, and how much
   sound from before it belongs to it. `readyToRecognize` says when new sound is worth a request: after one
   frame until there are words, then after three. Voice mode waits for three from the start while Cake itself
   speaks, because the first bit of an echo can read like a command.
+- [`Stretches`](../../src/renderer/speech/stretches.ts) cuts dictation and recordings after 1.5 seconds of
+  quiet, goes on from the earlier utterance and joins their words to one text.
 - `ParakeetWorker.transcribe` is the one way from sound to words.
 
-What differs has a reason. Dictation ends an utterance after 1.5 seconds, and its words stay in the field.
-Voice mode waits for **Pause before automatic send**, because its end sends the message. Only voice mode
-removes Cake's own voice. Only dictation has a spoken submit phrase and goes on from an earlier utterance.
+What differs has a reason:
+
+- Voice mode ends an utterance after **Pause before automatic send**, because its end sends the message. In
+  dictation and recordings the end sends nothing, the words stay in the text, and the next utterance can
+  still correct them.
+- Only voice mode removes Cake's own voice, because Cake speaks only there.
+- Only dictation in a desktop window has a spoken submit phrase. Voice mode sends after a pause anyway.
+- A recording keeps all its sound until it is over, so **Try again** is possible and nobody has to wait
+  for the Mac while talking. Dictation and voice mode fail after 8 seconds without an answer in a desktop
+  window, and after 60 seconds of sound in the web app.
+- Pages have [their own recognizer process](#path-of-the-audio).
 
 ### One check for every microphone
 
@@ -135,8 +149,8 @@ Dictation, recordings and voice mode use the same check, in a desktop window and
   Mac's own list, whatever the page asks for.
 - **While listening**, `detectVoices` in the native helper reports speech only for an allowed voice. Quiet
   is known at once. Speech waits until its voice is known, usually 0.8 to 1.6 seconds and up to 5.6 when
-  voices overlap. `openSpeechCapture` keeps these pieces in order for dictation and voice mode, and
-  `VoiceModeLive` does for the web app. Recordings have no live detector.
+  voices overlap. `openSpeechCapture` and the recordings of a desktop window keep these pieces in order, and
+  `VoiceModeLive` does for the web app.
 - **Before reading words**, recognition with a `speakerRoundId` turns other voices into silence.
 
 `VoiceFollower` decides in both places. It compares 1.6 seconds at a time, of which a word such as
@@ -144,7 +158,8 @@ Dictation, recordings and voice mode use the same check, in a desktop window and
 compares it cut out, with a lower limit of its own.
 
 After a change in any window, `voicesRevision` in the dictation state makes the others read the list again.
-Dictation and voice mode then start over, and a recording is recognized again from its beginning. If the
+Dictation and voice mode then start over. A recording in the web app is recognized again from its beginning,
+because each answer to `voiceMode.listen` names the voices that count (`voices`). If the
 list can't be read, allows nobody, or the check fails, listening stops with an error that says so. It never
 goes on with everyone instead.
 
@@ -154,25 +169,25 @@ Measured with public recordings (LibriSpeech and Speech Commands), one sample pe
 | Case                                                | Everyone   | Only the speaker |
 | --------------------------------------------------- | ---------- | ---------------- |
 | One sentence, from its end until the turn is over   | 3.0 s      | 3.0 s            |
-| From the start of speech to its first words, median | 1.3 s      | 2.1 s            |
-| Slowest tenth of that                               | 1.6 s      | 3.4 s            |
-| Words of the speaker, alone                         | 599 of 616 | 591 of 616       |
-| Somebody else talks on afterwards: their words      | 855        | 33               |
-| The same: until the turn is over, median            | 11.1 s     | 6.9 s            |
-| Both equally loud: words of the speaker             | 316 of 616 | 478 of 616       |
-| Both equally loud: words of the other               | 160        | 7                |
+| From the start of speech to its first words, median | 0.6 s      | 1.8 s            |
+| Slowest tenth of that                               | 0.8 s      | 2.9 s            |
+| Words of the speaker, alone                         | 607 of 616 | 595 of 616       |
+| Somebody else talks on afterwards: their words      | 884        | 24               |
+| The same: until the turn is over, median            | 11.1 s     | 7.0 s            |
+| Both equally loud: words of the speaker             | 277 of 616 | 482 of 616       |
+| Both equally loud: words of the other               | 177        | 4                |
 | Only somebody else talks: turns begun               | 40 of 40   | 0 of 40          |
 
 A single “yes”, “stop” or “no” of 144 people:
 
 | Who says it                                           | Dictation        | Voice mode       |
 | ----------------------------------------------------- | ---------------- | ---------------- |
-| The speaker: kept, of those that Everyone reads right | 173 of 220 (79%) | 169 of 232 (73%) |
-| Somebody else: let in, of all such words              | 9 of 303 (3%)    | 8 of 303 (3%)    |
+| The speaker: kept, of those that Everyone reads right | 173 of 235 (74%) | 178 of 235 (76%) |
+| Somebody else: let in, of all such words              | 8 of 303 (3%)    | 8 of 303 (3%)    |
 
-The check lets nearly the same words through in both. Voice mode cuts its utterances closer to the word,
-and the recognizer then reads a few of them differently. Before `ShortWord`, voice mode kept 53% and let
-in 1%. A short answer shows about 1.9 seconds after its end, instead of 0.5 with **Everyone**.
+The check lets nearly the same words through in both. They differ only in the pause that ends an utterance.
+Before `ShortWord`, voice mode kept 53% and let in 1%. A short answer shows about 1.2 seconds after its end.
+With **Everyone** it usually shows while the word still sounds.
 
 A sample from another microphone makes short answers worse. When somebody else goes on right after the
 user, the check needs a few seconds to notice, and the end of the turn waits for that.
@@ -330,7 +345,7 @@ Widgets record with the same store, in the desktop app and in the web app. See
 [one interface for widgets](#one-interface-for-widgets) and [views of widgets](../architecture/s4-artifact-protocol.md#buttons-dictation-and-messages-of-a-view).
 
 - `CaptureRecordingStore` keeps the sound in memory until it is recognized, so the microphone never
-  waits for the engine. After an engine failure it reads the audio again once by itself, and then on
+  waits for the engine. Each stretch between two pauses is recognized by itself, as in dictation. After an engine failure it reads the audio again once by itself, and then on
   **Try again**. A recording stops after 10 minutes, and **Record more** continues the same timeline.
 - `dictation.transcribe` returns each word with its start and end in the audio that was sent.
   The native gate drops silence, so `SpeechTimeline` maps the recognizer's positions back. The
@@ -357,19 +372,21 @@ A widget asks Cake for dictation and gets words with times. It cannot tell where
 [SDK](../agent/widget-sdk.md#dictation) offers nothing to tell it by. Do not add a device check to a
 widget, a template or the SDK. Cake decides in one place, `RootStore.speechCaptureSource`:
 
-| Window      | Source                                                                                | Words arrive                       |
-| ----------- | ------------------------------------------------------------------------------------- | ---------------------------------- |
-| Desktop app | [`desktop-speech-capture.ts`](../../src/renderer/dictation/desktop-speech-capture.ts) | While the user talks               |
-| Web app     | [`browser-speech-capture.ts`](../../src/renderer/dictation/browser-speech-capture.ts) | After Stop, or when a widget sends |
+| Window      | Source                                                                                |
+| ----------- | ------------------------------------------------------------------------------------- |
+| Desktop app | [`desktop-speech-capture.ts`](../../src/renderer/dictation/desktop-speech-capture.ts) |
+| Web app     | [`browser-speech-capture.ts`](../../src/renderer/dictation/browser-speech-capture.ts) |
+
+In both, words arrive while the user talks.
 
 `CaptureRecordingStore` owns everything that a widget can notice: phases, pause and resume, the
 clock, the limit of 10 minutes, errors and retry. A
 [`SpeechCaptureSource`](../../src/renderer/dictation/speech-capture-source.ts) only opens the
 microphone and turns sound into words.
 
-- The web app records with the same `opus-recorder.ts` and sends with the same
-  [`RecordingUpload`](../../src/renderer/dictation/recording-upload.ts) as the message box.
-  `recordedDictation.finish` returns word times when it is asked with `wordTimes`.
+- The web app records with the same `opus-recorder.ts` and
+  [`RecordedSpeech`](../../src/renderer/dictation/recorded-speech.ts) as the message box. Both windows ask for
+  word times with `wordTimes`.
 - The recorder says when the sound of each packet reached the page, before compression delays it.
   `AudioClock` uses that, so words and pointer events share one clock, also after a pause.
 - If a call or another app takes the microphone, the recording pauses and a notification says why.
@@ -433,7 +450,7 @@ record [through their own interface](#one-interface-for-widgets). The button com
 its messages are there, and works as soon as the page shows it. The page may learn only later that the Mac
 can't transcribe, and then ends the recording. While it runs, a bar takes the place of the composer's controls: the recorded time, cancel, the level of the
 microphone, **Add text to message** and **Transcribe and send**. Nothing
-opens the keyboard except a tap on the text. There is no live transcript.
+opens the keyboard except a tap on the text. The bar doesn't show the words that are already known.
 
 The recording belongs to the field it started in. Another chat shows a red microphone that leads
 back. Its text goes after the existing draft, and attachments stay. If no speech was heard,
@@ -446,19 +463,21 @@ nothing is sent. If the chat is gone, the text appears in a notice with a Copy b
    `AudioEncoder` to Opus: 20 kbit/s in packets of 20 ms.
 2. [`RecordedDictationStore`](../../src/renderer/stores/RecordedDictationStore.ts) owns the
    recording of a field. Its
-   [`RecordingUpload`](../../src/renderer/dictation/recording-upload.ts) keeps every packet in
-   memory until the recording ends, and uploads about two seconds at a time with
-   `recordedDictation.append`. Each part names its position, so repeating it is safe. The end
-   travels with `recordedDictation.finish`, so a short recording needs only one answer.
-3. [`RecordedDictationLive`](../../src/services/dictation/RecordedDictationLive.ts) collects the
-   packets in memory and recognizes them as they arrive, so finishing only reads the rest.
-4. The native helper decodes Opus in memory with `AVAudioConverter`. No audio is written to disk
+   [`RecordedSpeech`](../../src/renderer/dictation/recorded-speech.ts) keeps every packet in
+   memory until the recording ends, and passes them to a `SoundStream`, which sends them with
+   `voiceMode.listen` as in [voice mode](conversation-mode.md#voice-mode-in-the-web-app). The answer
+   says for each frame whether somebody speaks.
+3. `Stretches` asks for the words of each utterance with `voiceMode.recognize` while the person still
+   talks, so the end of a recording only needs the last ones.
+4. The Mac keeps the last minute of sound. After a time without a connection there is more, so the
+   stream gets at most 50 seconds from the oldest sound that has no final words. An utterance without a
+   pause ends after 36 seconds, so that it fits.
+5. The native helper decodes Opus in memory with `AVAudioConverter`. No audio is written to disk
    on either side.
 
-`recordedDictation.finish` answers within three seconds: with the text, or with what the Mac still
-does, which is loading the model or recognizing. The page then asks again. It says that the model
-loads only when the Mac said so. The Mac keeps working when the connection is lost, and answers the
-same when it is asked again. If Cake restarted in between, it asks for the audio again.
+While the model loads, `voiceMode.listen` answers every three seconds with `waitingFor: "model"`, and the
+page says so and sends no sound yet. If Cake restarted, the Mac asks for the sound again. After a failure,
+**Try again** starts at the first sound without final words, and keeps the words before it.
 
 Pages have their own helper process (`PageSpeechEngine`), which recordings share with
 [voice mode in the web app](conversation-mode.md#voice-mode-in-the-web-app). Desktop dictation keeps one utterance per process and
@@ -495,7 +514,7 @@ person opens another chat, shows its words in a notice with a Copy button.
 | The model still loads                                                                            | Recording starts at once and the Mac catches up                   |
 | The model does not load within two minutes                                                       | Says so, keeps the recording and offers Try again                 |
 | The Mac does not answer although the connection works                                            | Says so after six seconds. After 45 it offers Try again           |
-| The connection is lost                                                                           | Recording goes on in memory and uploads afterwards                |
+| The connection is lost                                                                           | Recording goes on in memory and is sent afterwards                |
 | A call, a locked screen or another app takes the microphone                                      | Pauses, keeps the audio and offers Resume, Add and Send           |
 | A widget starts to record                                                                        | The same                                                          |
 | The engine fails                                                                                 | Starts over once from the audio on the Mac, then offers Try again |
@@ -506,13 +525,13 @@ The microphone is at the left of the toolbar, directly after the controls of voi
 starts with the recorded time, so a second tap on the microphone reaches no button. **Add text to
 message** and **Transcribe and send** also need half a second of sound.
 
-A recording ends at 20 minutes. The Mac takes at most ten seconds per request and eight recordings
-at once, and forgets one after 15 minutes without a request. Only signed-in clients reach
-`recordedDictation.*`. The `dictation.*` operations, which install models and change voices, stay
+A recording ends at 20 minutes. The Mac takes at most ten seconds per request. Only signed-in clients
+reach `voiceMode.*` and `recordedDictation.*`. The `dictation.*` operations, which install models and change voices, stay
 on the desktop connection.
 
 When a recording ends, Cake logs `Phone dictation` with its outcome, length, bytes, requests,
 reconnects, interruptions, failures, the time from the tap to the text and what that wait was for.
+The page counts them and sends them with `recordedDictation.report`.
 `Phone dictation engine ready` has the load time. Neither contains audio, text or the chat.
 
 ### What iOS provides
@@ -526,6 +545,10 @@ reconnects, interruptions, failures, the time from the tap to the text and what 
 - A muted track, an ended track or three seconds without samples count as an interruption.
 
 ### Tests
+
+`recorded-dictation-workflow.test.tsx` runs recordings in the app against a stand-in for the Mac that keeps a
+minute of sound like the real one (`listeningMac`): lost connections, a restart of Cake, a microphone that
+another app takes, other allowed voices and **Try again**. `voice-mode.test.ts` covers the Mac's side.
 
 `tests/integration/phone-dictation.test.ts` drives the built web app (`pnpm build:browser`) at phone
 size with a sound file as the microphone, real compression and a lost connection. A scripted

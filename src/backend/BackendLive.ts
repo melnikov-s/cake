@@ -104,7 +104,6 @@ import { makeWorktreeStorageLive } from "../services/storage/WorktreeStorageLive
 import { SubagentCoordinatorLive } from "../services/subagents/SubagentCoordinator";
 import { makeTerminalLive } from "../services/terminal/TerminalLive";
 import { makePageSpeechEngineLive } from "../services/dictation/PageSpeechEngine";
-import { RecordedDictationLive } from "../services/dictation/RecordedDictationLive";
 import { VoiceModeLive } from "../services/voice-mode/VoiceModeLive";
 import { makeInlineWidgetsLive } from "../services/widgets/InlineWidgetsLive";
 import { makeWidgetBrowserOutputsLive } from "../services/widgets/WidgetBrowserOutputsLive";
@@ -472,9 +471,7 @@ export const makeBackendLive = <HostServices, HostError>(
       : []),
     makeInlineWidgetsLive({ publish: publishInlineWidget, revoke: revokeInlineWidget }),
     // Without a desktop host there is no speech engine, and it says so.
-    Layer.merge(RecordedDictationLive, VoiceModeLive).pipe(
-      Layer.provide(makePageSpeechEngineLive()),
-    ),
+    VoiceModeLive.pipe(Layer.provide(makePageSpeechEngineLive())),
     SubagentEnvironmentLive,
     ArtifactGarbageCollectorLive,
   ).pipe(Layer.provide(ApplicationCapabilitiesLive));

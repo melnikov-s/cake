@@ -116,7 +116,7 @@ function setup(
       : { microphone: audio.speech.microphone }),
     client: {
       ...(options.browserHost
-        ? { recordedDictation: audio.recordedDictation }
+        ? { recordedDictation: audio.recordedDictation, voiceMode: audio.voiceMode }
         : { dictation: audio.speech.dictation }),
       inlineWidgets: { open: widgets.open },
       sessionChats: { prompt },
@@ -667,7 +667,7 @@ it("shares the browser's microphone between a widget and the message box", async
     insert: (text: string) => void inserted.push(text),
   };
   await act(async () => box.start(target));
-  await test.audio.wait(1_000);
+  await test.audio.wait(1_600);
   await test.press("Take minutes");
   expect(box.phase).toBe("paused");
   expect(box.problem).toBe("A widget started listening. Your recording is kept.");
