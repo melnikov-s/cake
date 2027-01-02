@@ -11,6 +11,8 @@ import {
   type SavedMessage,
 } from "../persistence/outbox-storage";
 import type { HostConnection } from "./context/HostConnectionContext";
+import type { MessageReport } from "../../contracts/diagnostics/message-report";
+import { messageWaits } from "../lib/message-waits";
 
 const RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
@@ -65,6 +67,16 @@ interface Entry {
   /** Its files are being read from storage. */
   loading?: Promise<void>;
   filesMissing?: boolean;
+  /** For the log: what it waited for, and how often it was sent. */
+  readonly trace: {
+    readonly waits: ReturnType<typeof messageWaits>;
+    readonly afterReload: boolean;
+    turnRunning: boolean;
+    attempts: number;
+    lostConnections: number;
+    cancelledAt?: number;
+    learnedFrom?: MessageReport["learnedFrom"];
+  };
   readonly answer: Promise<MessageAnswer>;
   resolve(value: MessageAnswer): void;
   reject(error: unknown): void;
@@ -79,6 +91,8 @@ export interface MessageOutboxStoreProps {
   withdraw(sessionId: string, messageId: string): Promise<MessageDelivery>;
   /** The connection ended before the answer, so it is unknown whether the request arrived. */
   connectionLost(error: unknown): boolean;
+  /** Tells Cake's log how a message got there. */
+  report?(report: MessageReport): void;
 }
 
 /**
@@ -164,8 +178,10 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
    * Keeps a message from the moment it leaves the composer, while its chat still prepares it.
    * `deliver` with the same ID sends it. Until then `release` forgets it.
    */
-  hold(id: string, message: OutgoingMessage, held: "send" | "return") {
-    this.save(this.add({ id, message, left: false, recalled: false, held }));
+  hold(id: string, message: OutgoingMessage, held: "send" | "return", turnRunning = false) {
+    const entry = this.add({ id, message, left: false, recalled: false, held });
+    entry.trace.turnRunning = turnRunning;
+    this.save(entry);
     this.keepFiles(id, message);
   }
 
@@ -174,6 +190,12 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     const entry = this.find(id);
     if (entry?.held && !this.signal.aborted)
       this.settle(entry, () => entry.reject(new MessageTakenBack()));
+  }
+
+  /** Its chat shows that the agent has this message. The answer may be late or lost. */
+  confirm(id: string) {
+    const entry = this.find(id);
+    if (entry?.left && entry.refusal === undefined) this.settleDelivered(entry, "chat");
   }
 
   /** Keeps a message that was not sent while nobody could see its chat. */
@@ -207,6 +229,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     if (entry?.held) {
       entry.message = message;
       delete entry.held;
+      entry.trace.waits.waitFor("earlierMessage");
     } else if (this.known.has(id)) {
       // It was forgotten or taken back while its chat still prepared it.
       return Promise.reject(new MessageDropped());
@@ -249,6 +272,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   async takeBack(id: string): Promise<MessageDelivery> {
     const entry = this.find(id);
     if (!entry) return "delivered";
+    entry.trace.cancelledAt ??= Date.now();
     if (entry.left) {
       const recall = (recalled: boolean) => {
         entry.recalled = recalled;
@@ -256,12 +280,19 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       };
       recall(true);
       try {
-        const status = await this.withConnection(() =>
-          this.props.withdraw(entry.message.sessionId, id),
-        );
-        if (status === "delivered") {
+        const status = await Promise.race([
+          this.withConnection(
+            entry,
+            () => this.props.withdraw(entry.message.sessionId, id),
+            () => this.find(id) === entry,
+          ),
+          // The message's own answer can come first.
+          entry.answer.then(() => "delivered" as const),
+        ]);
+        if (status === undefined || status === "delivered") {
           recall(false);
-          return status;
+          this.settleDelivered(entry, "cancel");
+          return "delivered";
         }
       } catch (error) {
         // It could not be taken back, so it continues. After a closed page it is taken back later.
@@ -274,7 +305,11 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       entry.recalled = false;
       entry.reject(new MessageTakenBack());
       this.refuse(id, entry.message, takenBack);
-    } else this.settle(entry, () => entry.reject(new MessageTakenBack()));
+      this.report(entry, "cancelled");
+    } else {
+      this.report(entry, "cancelled");
+      this.settle(entry, () => entry.reject(new MessageTakenBack()));
+    }
     return "withdrawn";
   }
 
@@ -288,7 +323,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   }
 
   private add(
-    values: Omit<Entry, "answer" | "resolve" | "reject" | "unattended" | "at"> & { at?: number },
+    values: Omit<Entry, "answer" | "resolve" | "reject" | "unattended" | "at" | "trace"> & {
+      at?: number;
+    },
   ) {
     let resolve: Entry["resolve"] = () => {};
     let reject: Entry["reject"] = () => {};
@@ -299,7 +336,22 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     answer.catch(() => undefined);
     // The time also orders the messages of a chat, so no two may share it.
     const at = values.at ?? Math.max(Date.now(), (this.entries.at(-1)?.at ?? 0) + 1);
-    const entry: Entry = observable({ ...values, at, unattended: false, answer, resolve, reject });
+    const trace = {
+      waits: messageWaits(values.held ? "preparing" : "earlierMessage"),
+      afterReload: values.at !== undefined,
+      turnRunning: false,
+      attempts: 0,
+      lostConnections: 0,
+    };
+    const entry: Entry = observable({
+      ...values,
+      at,
+      unattended: false,
+      trace,
+      answer,
+      resolve,
+      reject,
+    });
     this.entries.push(entry);
     this.known.add(values.id);
     // A page that takes a message over again keeps it again.
@@ -340,6 +392,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     entry.unattended = true;
     if (entry.held === "return")
       entry.refusal = "The page was closed before this message could be sent.";
+    if (entry.held) entry.trace.waits.waitFor("earlierMessage");
     delete entry.held;
     this.save(entry);
     if (entry.refusal !== undefined) return;
@@ -376,7 +429,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     // A new side chat does not wait for messages of the chat it branches from.
     const lane = startsSideChat(operation) ? entry.id : sessionId;
     const work = (this.lanes.get(lane) ?? Promise.resolve())
-      .then(() => this.transmit(entry))
+      // The chat can show that it arrived, or the person can cancel it, before its answer comes.
+      .then(() => Promise.race([this.transmit(entry), entry.answer.catch(() => undefined)]))
+      .then(() => undefined)
       .finally(() => {
         if (this.lanes.get(lane) === work) this.lanes.delete(lane);
       });
@@ -385,10 +440,17 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
 
   private async transmit(entry: Entry) {
     try {
-      const answer = await this.withConnection(() => this.attempt(entry));
-      if (!this.signal.aborted && answer) this.settle(entry, () => entry.resolve(answer));
+      const answer = await this.withConnection(
+        entry,
+        () => this.attempt(entry),
+        () => this.sending(entry),
+      );
+      if (this.signal.aborted || !answer || !this.find(entry.id)) return;
+      this.report(entry, "delivered");
+      this.settle(entry, () => entry.resolve(answer));
     } catch (error) {
       if (this.signal.aborted || !this.sending(entry)) return;
+      this.report(entry, "refused");
       if (!entry.unattended) {
         this.known.delete(entry.id);
         return this.settle(entry, () => entry.reject(error));
@@ -423,25 +485,40 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       entry.left = true;
       this.save(entry);
     }
+    entry.trace.attempts += 1;
     return await this.props.send(entry.id, message).catch((error: unknown) => {
       // Taking it back also ends a delivery that is still running.
       throw entry.recalled ? new WaitForTakeBack() : error;
     });
   }
 
-  /** Repeats a request that is safe to repeat until an answer arrives. */
-  private async withConnection<Value>(request: () => Promise<Value>): Promise<Value> {
+  /** Repeats a request that is safe to repeat until an answer arrives, or nobody needs it. */
+  private async withConnection<Value>(
+    { trace }: Entry,
+    request: () => Promise<Value>,
+    needed: () => boolean,
+  ): Promise<Value | undefined> {
+    const { connection } = this.props;
     for (let attempt = 0; ; attempt += 1) {
       this.signal.throwIfAborted();
-      await this.props.connection.whenConnected(this.signal);
+      if (!connection.connected) trace.waits.waitFor("noConnection");
+      await connection.whenConnected(this.signal);
       this.signal.throwIfAborted();
+      if (!needed()) return undefined;
+      trace.waits.waitFor("answer");
+      // The page may not have noticed yet that the connection is gone.
+      connection.confirm?.();
       try {
         const result = await request();
         this.signal.throwIfAborted();
         return result;
       } catch (error) {
         this.signal.throwIfAborted();
-        if (!(error instanceof WaitForTakeBack) && !this.props.connectionLost(error)) throw error;
+        if (!(error instanceof WaitForTakeBack)) {
+          if (!this.props.connectionLost(error)) throw error;
+          trace.lostConnections += 1;
+          trace.waits.waitFor("noConnection");
+        }
       }
       await new Promise<void>((resolve) => {
         const finish = () => {
@@ -453,6 +530,37 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
         this.signal.addEventListener("abort", finish, { once: true });
       });
     }
+  }
+
+  /** Without the answer itself. Only that names a new side chat, so such a message goes on. */
+  private settleDelivered(entry: Entry, learnedFrom: "chat" | "cancel") {
+    if (!this.find(entry.id) || startsSideChat(entry.message.operation)) return;
+    entry.trace.learnedFrom = learnedFrom;
+    this.report(entry, "delivered");
+    this.settle(entry, () => entry.resolve(TurnId.make(entry.id)));
+  }
+
+  private report(entry: Entry, outcome: MessageReport["outcome"]) {
+    const { waits, learnedFrom, cancelledAt, ...trace } = entry.trace;
+    const now = Date.now();
+    this.props.report?.({
+      messageId: entry.id,
+      sessionId: entry.message.sessionId,
+      operation: entry.message.operation,
+      outcome,
+      totalMs: Math.max(0, now - entry.at),
+      waitedMs: waits.totals,
+      ...trace,
+      ...(learnedFrom ? { learnedFrom } : null),
+      ...(cancelledAt === undefined
+        ? null
+        : {
+            cancel: {
+              afterMs: Math.max(0, cancelledAt - entry.at),
+              tookMs: Math.max(0, now - cancelledAt),
+            },
+          }),
+    });
   }
 
   private settle(entry: Entry, answer: () => void) {

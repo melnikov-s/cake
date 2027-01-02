@@ -1105,24 +1105,18 @@ describe("Prompt queue workflow", () => {
       true,
     );
     const cancel = screen.getByRole("button", { name: "Cancel queued message: Pending" });
-    expect(cancel).toHaveProperty("disabled", true);
-    await fixture.user.click(cancel);
-    expect(queuedTexts()).toEqual(["First", "Pending"]);
+    expect(cancel).toHaveProperty("disabled", false);
     const pendingRow = screen
       .getByRole("button", { name: "View queued message: Pending" })
       .closest<HTMLElement>('[role="listitem"]')!;
     expect(within(pendingRow).getByRole("status").textContent).toBe("Queueing…");
     for (const button of within(pendingRow).getAllByRole<HTMLButtonElement>("button")) {
-      if (button.getAttribute("aria-label") !== "View queued message: Pending") {
+      if (button !== cancel && button.ariaLabel !== "View queued message: Pending") {
         expect(button.disabled).toBe(true);
       }
     }
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: "Move down: First" }).disabled,
-    ).toBe(true);
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Cancel queued message: Pending" })
-        .disabled,
     ).toBe(true);
     await act(async () => {
       release();

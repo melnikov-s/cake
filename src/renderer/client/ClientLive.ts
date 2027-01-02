@@ -35,6 +35,7 @@ import {
   linkedFileScheme,
 } from "../../contracts/filesystem/linked-file-address";
 import { DictationError } from "../../contracts/dictation/dictation-data";
+import type { MessageReport } from "../../contracts/diagnostics/message-report";
 import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import type { Attachment } from "../../contracts/conversations/session-contract";
 import type { EditorLease } from "../../contracts/vscode/editor-endpoint";
@@ -359,6 +360,19 @@ export function makeClient(
           }),
       true,
     );
+  /** Only for Cake's log. It waits for a connection, because a lost one is what it is about. */
+  const reportMessage = async (report: MessageReport) => {
+    for (let attempt = 0; host && attempt < 5; attempt += 1) {
+      try {
+        await host.connection.whenConnected();
+        return await runtime.execute(
+          withClient((client) => client.application.reportMessage(report)),
+        );
+      } catch (error) {
+        if (!isConnectionLoss(error)) return;
+      }
+    }
+  };
   const outbox =
     host &&
     mount(
@@ -383,6 +397,7 @@ export function makeClient(
             withClient((client) => client.sessionChats.withdrawMessage({ sessionId, messageId })),
           ),
         connectionLost: isConnectionLoss,
+        report: (report) => void reportMessage(report),
       }),
     );
   /** One sender for every way a person's message can reach a chat. */

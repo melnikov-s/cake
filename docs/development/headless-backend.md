@@ -649,7 +649,8 @@ paths do not. The editor listener serves only active editor leases, not app asse
 - A message keeps one ID until Cake confirms it. After a lost connection the browser sends it
   again under that ID, and the backend recognises one it already has, also after a restart.
   This covers prompts, queued messages, steering, edits and the first message of a new session
-  or side chat. **Take back** returns a waiting message to the composer unless it arrived.
+  or side chat. **Take back** and **Cancel** return a message to the composer
+  unless it arrived. Until that is known it says **Cancelling…**, also after a reload.
 - The browser keeps a message from the moment the composer clears. If the page closes while a
   message is still cleaned up or its session loads, the next page sends it as it was written. The
   first message of a new session comes back instead if its session was not requested yet.
@@ -666,6 +667,16 @@ paths do not. The editor listener serves only active editor leases, not app asse
 - The backend logs **Browser connected** and **Browser disconnected** with the close code, cause,
   duration, idle time and byte counts, and **Repeated message recognised** with the message ID.
   These entries contain no message text, sign-in data or addresses.
+- A connection that died without notice is replaced after 20 seconds, or within about 5 seconds
+  once a message or a cancellation has to leave or the page wakes up. Each ping has to be answered:
+  arriving data alone does not show that the page can still send. Where answers are slow, the page
+  waits longer.
+- **Message received** and **Session turn accepted** show how long Cake took with a message.
+  **Message left a browser** follows once the page knows the outcome. It says how long the message
+  waited in the page (`preparingMs`, `earlierMessageMs`, `noConnectionMs`) and for its answer
+  (`answerMs`), how many connections it lost, and how long after sending it was cancelled, with the
+  result in `outcome`. `turnRunning` means that the page saw a turn running, which the message
+  then waits for in Cake, not in the page.
 - Terminal shells belong to their connection and close on disconnect; restarting is
   explicit. Editor and preview leases must also be reacquired deliberately.
 - Pending device requests stay with their selected recipient and cancel on its loss.

@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { createStore, mount } from "r-state-tree";
 import { expect, it, vi } from "vitest";
 import {
@@ -11,6 +12,7 @@ import {
   type MessageAnswer,
   type OutgoingMessage,
 } from "../../../../src/renderer/stores/MessageOutboxStore";
+import { MessageReport } from "../../../../src/contracts/diagnostics/message-report";
 import { browserStorage } from "../../../helpers/browserStorage";
 import { hostConnection } from "../../../helpers/hostConnection";
 
@@ -56,6 +58,7 @@ function setup(
   const withdraw = vi.fn(async (_sessionId: string, id: string): Promise<MessageDelivery> =>
     received.includes(id) ? "delivered" : "withdrawn",
   );
+  const reports: MessageReport[] = [];
   const outbox = mount(
     createStore(MessageOutboxStore, {
       connection,
@@ -64,9 +67,10 @@ function setup(
       check,
       withdraw,
       connectionLost: (error) => error instanceof Lost,
+      report: (report) => reports.push(report),
     }),
   );
-  return { connection, tab, received, attempts, network, send, check, withdraw, outbox };
+  return { connection, tab, received, attempts, network, send, check, withdraw, outbox, reports };
 }
 
 const message = (id: string, text = "Hello", sessionId = "chat"): OutgoingMessage => ({
@@ -368,6 +372,94 @@ it("keeps the text of an interrupted take-back when no chat is open, and never s
     expect(next.attempts).toEqual([]);
     await expect(next.outbox.adopt(A, open.signal)).rejects.toBeInstanceOf(MessageTakenBack);
     expect(next.outbox.returned).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("sends the next message once the chat shows the earlier one, whose answer is late", async () => {
+  const { outbox, send, attempts, reports } = setup();
+  const late = Promise.withResolvers<MessageAnswer>();
+  send.mockImplementationOnce(() => late.promise);
+  const first = outbox.deliver(message(A));
+  const second = outbox.deliver(message(B));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  outbox.confirm(B);
+  expect(outbox.state(B)).toBe("sending");
+  outbox.confirm(A);
+  await expect(first).resolves.toBe(A);
+  await expect(second).resolves.toBe(B);
+  expect(attempts).toEqual([B]);
+  late.reject(new Error("Too late to matter"));
+  await late.promise.catch(() => undefined);
+  expect(
+    reports.map(({ messageId, outcome, learnedFrom }) => [messageId, outcome, learnedFrom]),
+  ).toEqual([
+    [A, "delivered", "chat"],
+    [B, "delivered", undefined],
+  ]);
+});
+
+it("sends the next message as soon as the earlier one was taken back", async () => {
+  const { outbox, send } = setup();
+  send.mockImplementationOnce(() => new Promise(() => undefined));
+  const first = outbox.deliver(message(A));
+  const second = outbox.deliver(message(B));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await expect(outbox.takeBack(A)).resolves.toBe("withdrawn");
+  await expect(first).rejects.toBeInstanceOf(MessageTakenBack);
+  await expect(second).resolves.toBe(B);
+});
+
+it("ends a message that Cake already had when it was taken back, without sending it again", async () => {
+  const { outbox, send, withdraw } = setup();
+  send.mockImplementationOnce(() => new Promise(() => undefined));
+  withdraw.mockResolvedValueOnce("delivered");
+  const sent = outbox.deliver(message(A));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await expect(outbox.takeBack(A)).resolves.toBe("delivered");
+  await expect(sent).resolves.toBe(A);
+  expect(outbox.state(A)).toBeUndefined();
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("asks whether the connection works before each request", async () => {
+  const { connection, outbox } = setup();
+  const confirm = vi.spyOn(connection, "confirm");
+  await outbox.deliver(message(A));
+  expect(confirm).toHaveBeenCalledOnce();
+});
+
+it("reports what a message waited for and how a cancel ended, without its text", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  try {
+    const { connection, outbox, reports, network } = setup({ connected: false });
+    const sent = outbox.deliver(message(A, "a private text"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    network.loseRequest = true;
+    connection.connectionChanged(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const back = outbox.takeBack(A);
+    await vi.advanceTimersByTimeAsync(2_000);
+    connection.connectionChanged(true);
+    await expect(back).resolves.toBe("withdrawn");
+    await expect(sent).rejects.toBeInstanceOf(MessageTakenBack);
+    expect(reports).toEqual([
+      {
+        messageId: A,
+        sessionId: "chat",
+        operation: "sessionChats.prompt",
+        outcome: "cancelled",
+        totalMs: 6_000,
+        waitedMs: { preparing: 0, earlierMessage: 0, noConnection: 6_000, answer: 0 },
+        attempts: 1,
+        lostConnections: 1,
+        afterReload: false,
+        turnRunning: false,
+        cancel: { afterMs: 4_000, tookMs: 2_000 },
+      },
+    ]);
+    expect(Schema.is(MessageReport)(reports[0])).toBe(true);
   } finally {
     vi.useRealTimers();
   }

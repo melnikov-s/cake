@@ -164,7 +164,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                               : entry.unsent
                                 ? entry.unsent === "waiting"
                                   ? "Waiting to send"
-                                  : "Taking back…"
+                                  : "Cancelling…"
                                 : entry.pending
                                   ? entry.state === "queued"
                                     ? "Queueing…"
@@ -265,10 +265,8 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                         {store.canRemoveQueuedPrompt && (
                           <IconButton
                             iconSize="inline"
-                            disabled={
-                              entry.pending && !entry.processing && entry.unsent !== "waiting"
-                            }
-                            tooltip={entry.unsent ? "Take back" : "Cancel message"}
+                            disabled={entry.unsent === "taking-back"}
+                            tooltip={entry.unsent === "waiting" ? "Take back" : "Cancel message"}
                             ariaLabel={`Cancel ${entry.state === "steering" ? "steering" : "queued message"}: ${label}`}
                             onClick={() => {
                               if (entry.processing && openedPrompt?.id === promptKey)

@@ -366,3 +366,39 @@ it("sends two messages in order that waited for the same new worktree", async ()
   expect(create).toHaveBeenCalledOnce();
   expect(fixture.draft.text).toBe("");
 });
+
+it("returns a cancelled message that is still cleaned up, and keeps the order of the others", async () => {
+  const page = openPage();
+  const first = Promise.withResolvers<{ text: string; comments: string[] }>();
+  const postProcessPrompt = vi.fn<Client["workspaces"]["postProcessPrompt"]>(async ({ text }) =>
+    text === "the first words" ? await first.promise : { text, comments: [] },
+  );
+  using fixture = renderConversationSession(
+    "project",
+    { ...page.client, workspaces: { postProcessPrompt } },
+    [],
+    "Preview",
+  );
+  fixture.publish({ streaming: true });
+  fixture.enablePostProcessing();
+  await sendText(fixture, "the first words");
+  await sendText(fixture, "the second words");
+  await sendText(fixture, "the third words");
+  await fixture.user.click(
+    screen.getByRole("button", { name: "Cancel queued message: the second words" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("combobox", { name: fixture.inputLabel }).value,
+    ).toBe("the second words"),
+  );
+  expect(screen.queryByText("the second words", { selector: "span" })).toBeNull();
+  expect(page.sent).toEqual([]);
+  await act(async () => first.resolve({ text: "the first words", comments: [] }));
+  await waitFor(() =>
+    expect(page.sent.map(({ input }) => input.text)).toEqual([
+      "the first words",
+      "the third words",
+    ]),
+  );
+});

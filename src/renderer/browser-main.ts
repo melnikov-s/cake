@@ -72,7 +72,12 @@ const tab = browserWindowState(
 const { snapshot } = tab;
 const url = new URL("/rpc", window.location.href);
 url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-const connection = mount(createStore(ConnectionStore, { tryNow: () => runtime.reconnect() }));
+const connection = mount(
+  createStore(ConnectionStore, {
+    tryNow: () => runtime.reconnect(),
+    confirm: () => runtime.confirm(),
+  }),
+);
 connection.setOnline(navigator.onLine);
 let started = false;
 const runtime = makeNetworkRuntime(url.href, (value) => {

@@ -10,7 +10,9 @@ export function commandClientFinishTransport(
   const messages: FromClientEncoded[] = [];
   /** What the window sends by itself, apart from the commands under test. */
   const background = (message: RequestEncoded) =>
-    message.tag === "vscodeViews.observeThemes" || message.tag === "application.reportProblem";
+    message.tag === "vscodeViews.observeThemes" ||
+    message.tag === "application.reportProblem" ||
+    message.tag === "application.reportMessage";
   const listeners = new Set<Parameters<ElectronRpcTransport["subscribe"]>[0]>();
   const runtime = makeRuntime({
     send(message) {

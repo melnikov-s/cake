@@ -203,7 +203,7 @@ export const ChatTextMessage = forwardRef<
         : part.deliveryState === "waiting"
           ? "Waiting to send"
           : part.deliveryState === "taking-back"
-            ? "Taking back, unless it already arrived"
+            ? "Cancelling, unless it already arrived"
             : "You";
   if (!agentMessage && !text.trim() && !beforeContent) return null;
   const BodyMarkdown = report || part.crossSession || agentSource ? ReportMessageBody : Markdown;

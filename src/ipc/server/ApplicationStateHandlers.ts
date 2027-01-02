@@ -38,6 +38,15 @@ export const applicationStateHandlers = ApplicationRpc.of({
       yield* (yield* ClientReports).record(connectionId, report);
     },
   ),
+  "application.reportMessage": ({ waitedMs, cancel, ...report }) =>
+    Effect.logInfo("Message left a browser", {
+      ...report,
+      preparingMs: waitedMs.preparing,
+      earlierMessageMs: waitedMs.earlierMessage,
+      noConnectionMs: waitedMs.noConnection,
+      answerMs: waitedMs.answer,
+      ...(cancel ? { cancelAfterMs: cancel.afterMs, cancelTookMs: cancel.tookMs } : null),
+    }),
   "application.recordActivityNotice": (notice) =>
     recordActivity({ ...notice, id: `window:${notice.id}`.slice(0, 1_024) }),
   "application.respondWindowControl": Effect.fn("Rpc.application.respondWindowControl")(

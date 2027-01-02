@@ -29,6 +29,7 @@ const deliveries = {
   "application.readResourceUse": "read",
   "application.readResourceIncident": "read",
   "application.recordActivityNotice": "routine",
+  "application.reportMessage": "routine",
   "application.reportProblem": "routine",
   "application.respondWindowControl": "routine",
   "application.setWidgetAttachmentHidden": "action",

@@ -134,7 +134,7 @@ const observeOverNetwork =
 export const makeNetworkRuntime = (
   url: string,
   onConnection: (connected: boolean) => void,
-): Runtime & { reconnect(): void } => {
+): Runtime & { reconnect(): void; confirm(): void } => {
   const network = makeNetworkSocket(url);
   const connected = Latch.makeUnsafe();
   const runtime = ManagedRuntime.make(
@@ -150,6 +150,7 @@ export const makeNetworkRuntime = (
     execute,
     observe: observeOverNetwork(execute, connected.await),
     reconnect: network.wake,
+    confirm: network.confirm,
     dispose: () => runtime.dispose(),
   };
 };

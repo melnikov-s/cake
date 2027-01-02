@@ -44,10 +44,12 @@ interface SentMessage {
 /** Notes the sender of a message for its turn, before the agent can act on it. A page that sends
  * the message again after it reconnected is the same sender on a new connection. */
 const fromSender = Effect.fn("MessageDelivery.fromSender")(function* <A, E, R>(
-  { clientId, connectionId }: SentMessage,
+  { clientId, connectionId, operation, sessionId }: SentMessage,
   turnOf: (accepted: A) => string,
   deliver: Effect.Effect<A, E, R>,
 ) {
+  // With "Session turn accepted" this tells how long Cake itself took.
+  yield* Effect.logInfo("Message received", { messageId: clientId, sessionId, operation });
   const { recordSender } = yield* RendererRequestCoordinator;
   if (clientId !== undefined) yield* recordSender(clientId, connectionId);
   return yield* deliver.pipe(

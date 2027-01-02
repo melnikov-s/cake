@@ -97,4 +97,25 @@ describe.each(["project", "project-chat"] as const)("%s stalled send", (profile)
     expect(fixture.composer.error).toContain("could not hand this message");
     expect(screen.queryByText("Still sending…")).toBeNull();
   });
+
+  it("cancels a queued message at once, before it counts as stalled", async () => {
+    const withdrawn = deliveryGate<"withdrawn">();
+    const prompt = vi.fn(() => deliveryGate<TurnId>().promise);
+    using fixture = renderConversationSession(
+      profile,
+      { sessionChats: { prompt, followUp: prompt, withdrawMessage: () => withdrawn.promise } },
+      [],
+    );
+    fixture.publish({ streaming: true });
+    const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: fixture.inputLabel });
+    await fixture.user.type(input, "Never mind");
+    await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+    const cancel = screen.getByRole("button", { name: "Cancel queued message: Never mind" });
+    await fixture.user.click(cancel);
+    expect(screen.getByText("Cancelling…")).toBeDefined();
+    expect(cancel).toHaveProperty("disabled", true);
+    await act(async () => withdrawn.resolve("withdrawn"));
+    expect(input.value).toBe("Never mind");
+    expect(screen.queryByText("Cancelling…")).toBeNull();
+  });
 });

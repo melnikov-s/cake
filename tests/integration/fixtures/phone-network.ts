@@ -8,6 +8,8 @@ interface PhoneConnection {
   bytesUp: number;
   receivedFromPhone: number;
   cut(): void;
+  /** Carries nothing any more in these directions, and no side learns that. New ones work. */
+  freeze(directions: "up" | "down" | "both"): void;
 }
 
 /**
@@ -145,6 +147,8 @@ export function phoneNetwork() {
       for (const connection of connections) if (connection.closedAt === undefined) connection.cut();
     },
     tunnel: (phone: Duplex, cake: Duplex) => {
+      const frozen = { up: false, down: false };
+      const forever = new Promise<void>(() => undefined);
       const connection: PhoneConnection = {
         openedAt: Date.now(),
         bytesDown: 0,
@@ -154,6 +158,10 @@ export function phoneNetwork() {
           connection.closedAt ??= Date.now();
           phone.destroy();
           cake.destroy();
+        },
+        freeze: (directions) => {
+          frozen.up ||= directions !== "down";
+          frozen.down ||= directions !== "up";
         },
       };
       connections.push(connection);
@@ -165,14 +173,14 @@ export function phoneNetwork() {
         phone,
         cake,
         () => conditions.upBytesPerSecond,
-        up.resumed,
+        () => (frozen.up ? forever : up.resumed()),
         (bytes) => (connection.bytesUp += bytes),
       );
       carry(
         cake,
         phone,
         () => conditions.downBytesPerSecond,
-        down.resumed,
+        () => (frozen.down ? forever : down.resumed()),
         (bytes) => (connection.bytesDown += bytes),
       );
     },

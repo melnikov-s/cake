@@ -39,6 +39,7 @@ type ComposerCapabilities = Omit<
   | "sessionId"
   | "canonicalParts"
   | "isTurnSettled"
+  | "isTurnActive"
   | "canSubmit"
   | "isStreaming"
   | "hasQueuedOrActiveInput"
@@ -280,6 +281,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       supportsToolPrune: () => this.configurationStore.supportsToolPrune,
       canonicalParts: () => this.model.uiParts,
       isTurnSettled: (turnId) => this.model.settledTurns.some((turn) => turn.turnId === turnId),
+      isTurnActive: (turnId) => this.model.activeTurnIds.includes(turnId),
       canSubmit: (unselected) => this.maySubmit(unselected),
       isStreaming: () => this.streaming,
       hasQueuedOrActiveInput: () =>
@@ -493,7 +495,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       editQueuedPrompt: (id, text) => this.editQueuedPrompt(id, text),
       removeQueuedPrompt: (id) => {
         const { deliveryStore } = this.composerStore;
-        if (deliveryStore.cancelProcessingQueueEntry(id)) return;
         if (deliveryStore.optimisticUserMessages.queuedMessages.some((entry) => entry.id === id))
           void deliveryStore.takeBack(id);
         else void this.editRuntimeQueuedPrompt(id, "remove");

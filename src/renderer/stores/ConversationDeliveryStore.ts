@@ -25,6 +25,7 @@ import { heldEdit, restoredDelivery } from "../client/outbox-message";
 import { ClientContext } from "./context/ClientContext";
 import { MessageDropped, MessageTakenBack, type OutgoingMessage } from "./MessageOutboxStore";
 import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
+import { ToastContext } from "./context/ToastContext";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -81,6 +82,8 @@ export interface ConversationDeliveryStoreProps {
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
   isTurnSettled(turnId: string): boolean;
+  /** The agent works on this turn now. */
+  isTurnActive(turnId: string): boolean;
   captureReviewContext?(): ReviewChatContext | undefined;
   isStreaming(): boolean;
   hasQueuedOrActiveInput(): boolean;
@@ -115,13 +118,13 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   editingEntryId: string | undefined;
   error: string | undefined;
   errorDetails: string | undefined;
-  /** The send that has waited past DELIVERY_STALL_MS; the composer offers Cancel for it. */
-  stalledOperationId: string | undefined;
+  /** The sends that have waited past DELIVERY_STALL_MS. */
+  private readonly stalled = observable(new Set<string>());
   private readonly sending = observable(new Map<string, AbortController>());
   /** Without an outbox, a send that fails while it is taken back waits for the server's word. */
   private readonly takingBack = observable(new Map<string, Promise<MessageDelivery>>());
   /** Composer admissions behind prompt post-processing cannot overtake it. */
-  private preparingAdmission: Promise<unknown> | undefined;
+  private preparingAdmission: Promise<void> | undefined;
   private readonly preparingControllers = observable(new Map<string, AbortController>());
   /** Composers of this chat that are on screen. */
   private composers = 0;
@@ -151,6 +154,15 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         : undefined;
       if (waiting?.length) untracked(() => waiting.forEach((message) => void this.adopt(message)));
     });
+    this.effect(() => {
+      const { outbox } = this;
+      if (!outbox) return;
+      // A turn that runs or ended is proof enough, also while the answer is late.
+      const arrived = this.activeOperations.filter(
+        (id) => this.props.isTurnActive(id) || this.props.isTurnSettled(id),
+      );
+      untracked(() => arrived.forEach((id) => outbox.confirm(id)));
+    });
   }
 
   /** Called by a composer on screen. A message that was not sent returns to the chat only then. */
@@ -168,9 +180,10 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     return this.activeOperations.some((id) => !this.unsentState(id));
   }
 
-  /** Set while a message is still on this device because the connection is gone. */
+  /** Set while a message waits for a connection, or while the person takes it back. */
   private unsentState(id: string) {
-    const state = this.outbox?.state(id);
+    if (!this.outbox) return this.takingBack.has(id) ? "taking-back" : undefined;
+    const state = this.outbox.state(id);
     return state === "sending" ? undefined : state;
   }
 
@@ -244,24 +257,49 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
 
   /**
    * Returns a message that Cake has not confirmed to the composer. If Cake already has it, it stays
-   * sent.
+   * sent, and the person is told.
    */
   async takeBack(id: string) {
     const sessionId = this.props.sessionId();
     const client = ClientContext.consume(this);
-    if (!sessionId || !client || !this.activeOperations.includes(id)) return;
+    if (!sessionId || !client || this.unsentState(id) === "taking-back") return;
+    if (this.cancelPreparing(id)) return;
+    // Cake has answered, but its chat does not show the message yet.
+    if (!this.activeOperations.includes(id)) return this.reportAlreadySent(id);
     try {
-      if (client.outbox) {
-        // Its chat may still prepare it, and must then not send it later.
-        if ((await client.outbox.takeBack(id)) === "withdrawn") this.sending.get(id)?.abort();
-        return;
+      let status: MessageDelivery;
+      if (client.outbox) status = await client.outbox.takeBack(id);
+      else {
+        const answer = client.sessionChats.withdrawMessage({ sessionId, messageId: id });
+        this.takingBack.set(id, answer);
+        status = await answer;
       }
-      const answer = client.sessionChats.withdrawMessage({ sessionId, messageId: id });
-      this.takingBack.set(id, answer);
-      if ((await answer) === "withdrawn") this.sending.get(id)?.abort();
+      if (this.signal.aborted) return;
+      if (status === "withdrawn") this.sending.get(id)?.abort(new MessageTakenBack());
+      else this.reportAlreadySent(id);
     } catch (error) {
+      // It goes on, and can be cancelled again.
+      this.takingBack.delete(id);
       if (!this.signal.aborted) this.reportError(error);
     }
+  }
+
+  private reportAlreadySent(id: string) {
+    ToastContext.consume(this)?.show({
+      title: "Already sent",
+      message: "The message had reached Cake before you cancelled it.",
+      coalesceKey: `already-sent:${id}`,
+    });
+  }
+
+  /** Stops a message that has not been handed over yet. Its text returns to the composer. */
+  private cancelPreparing(id: string) {
+    const controller = this.preparingControllers.get(id);
+    if (!controller) return false;
+    controller.abort(new MessageTakenBack());
+    // It has not left, so this needs no answer from Cake.
+    void this.outbox?.takeBack(id);
+    return true;
   }
 
   get activeOperations() {
@@ -339,7 +377,13 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       presentationMode: this.props.presentationMode?.(),
     };
     const outgoing = this.outbox && this.props.outgoing(input);
-    if (outgoing) this.outbox.hold(operationId, outgoing.message, outgoing.held);
+    if (outgoing)
+      this.outbox.hold(
+        operationId,
+        outgoing.message,
+        outgoing.held,
+        this.props.hasQueuedOrActiveInput(),
+      );
     // The outbox has the message now, so the composer is free for the next one.
     const handedOver = this.outbox && !text.startsWith("/") ? { turnId: operationId } : undefined;
     if (!preparing) {
@@ -355,10 +399,12 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       state,
       previous,
       postProcessPrompt,
-    ).finally(() => {
-      if (this.preparingAdmission === pending) this.preparingAdmission = undefined;
+    );
+    // A cancelled message ends before those ahead of it. The next one still waits for them.
+    const settled = Promise.allSettled([previous, pending]).then(() => {
+      if (this.preparingAdmission === settled) this.preparingAdmission = undefined;
     });
-    this.preparingAdmission = pending;
+    this.preparingAdmission = settled;
     // The preview and its reserved admission ID already exist. The agent will only
     // receive the finalized input, after all earlier composer admissions settle.
     return postProcessPrompt ? { turnId: operationId } : (handedOver ?? pending);
@@ -385,9 +431,9 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     };
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (previous) await previous;
       const signal = AbortSignal.any([this.signal, controller.signal]);
-      if (signal.aborted) return false;
+      if (previous) await untilAborted(previous, signal);
+      signal.throwIfAborted();
       if (postProcessPrompt) {
         // Without a connection the raw text goes straight to the outbox, which survives a reload.
         const online = new AbortController();
@@ -411,7 +457,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
           stopWatching();
         }
       }
-      if (signal.aborted) return false;
+      signal.throwIfAborted();
       if (previewState) this.optimisticUserMessages.finalize(operationId, sent, previewState);
       this.preparingControllers.delete(operationId);
       this.sending.set(operationId, controller);
@@ -419,7 +465,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         stallTimer = setTimeout(() => {
           // Without a connection the message itself says that it is waiting.
           if (this.unsentState(operationId)) watch();
-          else this.stalledOperationId = operationId;
+          else this.stalled.add(operationId);
         }, DELIVERY_STALL_MS);
       };
       watch();
@@ -454,7 +500,10 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       this.optimisticUserMessages.remove(operationId);
       this.finish(operationId);
       // A send the person canceled is not a failure; its text simply returns to the composer.
-      giveBack(controller.signal.aborted ? new MessageTakenBack() : error);
+      // Whoever else stopped it has dealt with its text.
+      const { aborted, reason } = controller.signal;
+      if (!aborted) giveBack(error);
+      else if (reason instanceof MessageTakenBack) giveBack(reason);
       return false;
     } finally {
       if (this.signal.aborted) outbox?.abandon(operationId);
@@ -463,30 +512,18 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       clearTimeout(stallTimer);
       this.sending.delete(operationId);
       this.takingBack.delete(operationId);
-      if (this.stalledOperationId === operationId) this.stalledOperationId = undefined;
+      this.stalled.delete(operationId);
     }
   }
 
-  /** Cancel a queue preview before any input has been submitted to the runtime. */
-  cancelProcessingQueueEntry(id: string) {
-    if (
-      !this.optimisticUserMessages.queuedMessages.some(
-        (entry) => entry.id === id && entry.processing,
-      )
-    )
-      return false;
-    const controller = this.preparingControllers.get(id);
-    if (!controller) return false;
-    controller.abort();
-    this.preparingControllers.delete(id);
-    this.optimisticUserMessages.remove(id);
-    this.finish(id);
-    return true;
+  /** The last stalled message in the transcript. One in the queue has its own Cancel button. */
+  private get stalledOperationId() {
+    const queued = new Set(this.optimisticUserMessages.queuedMessages.map(({ id }) => id));
+    return [...this.stalled].findLast((id) => !queued.has(id) && !this.unsentState(id));
   }
 
   get sendStalled() {
-    const id = this.stalledOperationId;
-    return id !== undefined && !this.unsentState(id);
+    return this.stalledOperationId !== undefined;
   }
 
   cancelStalledSend() {

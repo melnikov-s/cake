@@ -17,6 +17,7 @@ import {
 } from "../../contracts/application/resource-use";
 import { SourceUpdate } from "../../contracts/application/source-update";
 import { ClientReport } from "../../contracts/diagnostics/client-report";
+import { MessageReport } from "../../contracts/diagnostics/message-report";
 import { WindowControlResponse } from "../../contracts/application/window-control";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -49,6 +50,7 @@ export const ApplicationRpc = RpcGroup.make(
     error: ResourceIncidentError,
   }),
   Rpc.make("application.reportProblem", { payload: ClientReport, success: Schema.Void }),
+  Rpc.make("application.reportMessage", { payload: MessageReport, success: Schema.Void }),
   Rpc.make("application.recordActivityNotice", { payload: ActivityNotice, success: Schema.Void }),
   Rpc.make("application.respondWindowControl", {
     payload: { controlRequestId: Schema.String, result: WindowControlResponse },

@@ -1,13 +1,24 @@
 import { Deferred, Effect, Predicate } from "effect";
 import { Socket } from "effect/socket";
-import { KEPT, KeptPieces, PIECES_PROTOCOL, pieceJoiner } from "../../ipc/transport/socketPieces";
+import {
+  KEEP,
+  KEPT,
+  KeptPieces,
+  MORE,
+  PIECES_PROTOCOL,
+  pieceJoiner,
+} from "../../ipc/transport/socketPieces";
 
 const CHECK_MS = 1_000;
 const PING_MS = 10_000;
-/** Without a single byte for this long, in either direction, the connection is gone. */
+/** Without a byte or an answered ping for this long, the connection is gone. */
 export const SILENT_MS = 20_000;
-/** A phone that wakes up may hold a connection that ended while it slept. */
-const WAKE_SILENT_MS = 5_000;
+/** The same while somebody waits: the page woke up, or a message has to leave. */
+export const CHECKED_SILENT_MS = 4_000;
+const PONG = '{"_tag":"Pong"}';
+/** Cake sends large messages in such frames. Its next answer waits behind them. */
+const isPiece = (frame: string | Uint8Array) =>
+  Predicate.isString(frame) && (frame[0] === MORE || frame[0] === KEEP || frame[0] === KEPT);
 const OPENING_MS = 2_500;
 const RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
@@ -17,14 +28,16 @@ const UNRESPONSIVE_CODE = 4000;
 type Create = (address: string, protocols: string[]) => WebSocket;
 
 /**
- * The page's connection to Cake. It opens a new socket whenever the last one ends, and decides by
- * arriving bytes, not by finished messages, whether a socket still works.
+ * The page's connection to Cake. It opens a new socket whenever the last one ends. Arriving bytes
+ * show that a socket still receives, and answered pings that it still sends.
  */
 export function makeNetworkSocket(
   url: string,
   create: Create = (address, protocols) => new WebSocket(address, protocols),
 ) {
-  let current: { ws: WebSocket; since: number; probe?: () => void } | undefined;
+  let current: { ws: WebSocket; since: number; probe?: (again: boolean) => void } | undefined;
+  /** Grows with the delay of this network, so that a slow answer does not end every connection. */
+  let patience = CHECKED_SILENT_MS;
   /** Failed attempts since a connection last worked. */
   let failures = 0;
   let skipWait: (() => void) | undefined;
@@ -50,28 +63,53 @@ export function makeNetworkSocket(
     const silent = yield* Deferred.make<never, Socket.SocketError>();
     let checked = Date.now();
     let pinged = checked;
+    /** Somebody waits for the next answer. */
+    let checking = false;
     let deadline = checked + SILENT_MS;
+    /** When the first ping without an answer left. */
+    let asked: number | undefined;
     let unsent = ws.bufferedAmount;
     const alive = () => {
-      deadline = Date.now() + SILENT_MS;
+      deadline = Date.now() + (checking ? patience : SILENT_MS);
+    };
+    /** Something large is on its way, in front of the next ping or its answer. */
+    const transferring = () => {
+      if (asked !== undefined) asked = Date.now();
+      alive();
+    };
+    const received = (frames: readonly (string | Uint8Array)[]) => {
+      if (frames.includes(PONG)) {
+        if (asked !== undefined)
+          patience = Math.min(Math.max(CHECKED_SILENT_MS, (Date.now() - asked) * 3), SILENT_MS);
+        asked = undefined;
+        checking = false;
+      }
+      if (frames.some(isPiece)) transferring();
+      else alive();
     };
     const ping = () => {
       pinged = Date.now();
+      asked ??= pinged;
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ _tag: "Ping" }));
     };
-    const probe = () => {
-      deadline = Date.now() + WAKE_SILENT_MS;
+    const probe = (again: boolean) => {
+      // Several messages in a row must not put the decision off.
+      if (checking && !again) return;
+      checking = true;
+      asked = undefined;
       ping();
+      alive();
     };
     const check = () => {
       const now = Date.now();
-      const slept = now - checked > CHECK_MS * 5;
+      const slept = now - checked > CHECK_MS * 3;
       checked = now;
-      // An upload that still drains is a sign of life too: the answer waits behind it.
-      if (ws.bufferedAmount < unsent) alive();
+      // An upload that still drains is a sign of life too: the ping waits behind it.
+      if (ws.bufferedAmount < unsent) transferring();
       unsent = ws.bufferedAmount;
-      if (slept) return probe();
-      if (now > deadline) {
+      if (slept) return probe(true);
+      if (now > deadline || (asked !== undefined && now - asked > SILENT_MS)) {
+        patience = Math.min(patience * 2, SILENT_MS);
         ws.close(UNRESPONSIVE_CODE);
         Deferred.doneUnsafe(
           silent,
@@ -88,7 +126,7 @@ export function makeNetworkSocket(
       (timer) => Effect.sync(() => clearInterval(timer)),
     );
     if (current?.ws === ws) current.probe = probe;
-    return { alive, silent: Deferred.await(silent) };
+    return { received, silent: Deferred.await(silent) };
   });
 
   const socket = Effect.gen(function* () {
@@ -110,13 +148,13 @@ export function makeNetworkSocket(
         const reader = yield* base.reader;
         const ws = current?.ws;
         if (!ws) return yield* Effect.die("The socket opened without a WebSocket");
-        const { alive, silent } = yield* watch(ws);
+        const { received, silent } = yield* watch(ws);
         if (kept.ids.length) ws.send(KEPT + kept.ids.join(""));
         const join = pieceJoiner(kept);
         const pull: Socket.Reader["pull"] = Effect.gen(function* () {
           while (true) {
             const frames = yield* Effect.raceFirst(reader.pull, silent);
-            alive();
+            received(frames);
             failures = 1;
             const [first, ...rest] = yield* Effect.try({
               try: () =>
@@ -139,18 +177,21 @@ export function makeNetworkSocket(
     });
   });
 
+  const findOut = (again: boolean) => {
+    failures = 0;
+    skipWait?.();
+    if (!current) return;
+    const { ws, since, probe } = current;
+    if (ws.readyState === WebSocket.OPEN) probe?.(again);
+    // An attempt that began before the network came back can hang until it times out.
+    else if (ws.readyState === WebSocket.CONNECTING && Date.now() - since > OPENING_MS) ws.close();
+  };
+
   return {
     socket,
     /** The page is visible or online again: find out now whether the connection survived. */
-    wake: () => {
-      failures = 0;
-      skipWait?.();
-      if (!current) return;
-      const { ws, since, probe } = current;
-      if (ws.readyState === WebSocket.OPEN) probe?.();
-      // An attempt that began before the network came back can hang until it times out.
-      else if (ws.readyState === WebSocket.CONNECTING && Date.now() - since > OPENING_MS)
-        ws.close();
-    },
+    wake: () => findOut(true),
+    /** Somebody waits for an answer. A connection can be gone without the page having noticed. */
+    confirm: () => findOut(false),
   };
 }

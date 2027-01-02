@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { devices, expect as browserExpect, webkit, type Page } from "@playwright/test";
-import { Effect } from "effect";
+import { Effect, Logger } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
@@ -31,11 +31,14 @@ const answered = (page: Page, question: string) =>
 type Setup = Effect.Success<ReturnType<typeof remoteBrowser>> & {
   readonly network: ReturnType<typeof phoneNetwork>;
   readonly page: Page;
+  /** What Cake wrote to its log. */
+  readonly logged: unknown[];
 };
 
 /** A phone with a connected Cake Chat that already had one answer. */
-const onPhone = (use: (setup: Setup) => Promise<void>) => () =>
-  Effect.runPromise(
+const onPhone = (use: (setup: Setup) => Promise<void>) => () => {
+  const logged: unknown[] = [];
+  return Effect.runPromise(
     Effect.gen(function* () {
       const network = phoneNetwork();
       const cake = yield* remoteBrowser({ network, engine });
@@ -44,14 +47,18 @@ const onPhone = (use: (setup: Setup) => Promise<void>) => () =>
         await browserExpect(composerOf(page)).toBeVisible();
         await send(page, "first");
         await answered(page, "first");
-        await use({ ...cake, network, page }).catch(async (error: unknown) => {
+        await use({ ...cake, network, page, logged }).catch(async (error: unknown) => {
           // Shows what the person would have seen.
           await page.screenshot({ path: `${shots}/failure.png` }).catch(() => undefined);
           throw error;
         });
       });
-    }).pipe(Effect.scoped),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Logger.layer([Logger.make(({ message }) => void logged.push(message))])),
+    ),
   );
+};
 
 /** The user's questions in the page, in order, and the same from the server. */
 const asked = async ({ page, transcript }: Setup, chat = CAKE_CHAT_SESSION_ID) => {
@@ -532,7 +539,7 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       network.cut();
       network.conditions.silentDown = false;
       await page.getByRole("button", { name: "Take back" }).click();
-      await browserExpect(page.getByText("Taking back, unless it already arrived")).toBeVisible();
+      await browserExpect(page.getByText("Cancelling, unless it already arrived")).toBeVisible();
       network.conditions.offline = false;
       await answered(page, "had");
       await expectOnce(setup, ["had"]);
@@ -553,6 +560,147 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       );
     }),
     90_000,
+  );
+
+  it.each(["both", "up"] as const)(
+    "sends within seconds, and once, over a connection that died unnoticed (%s)",
+    (directions) =>
+      onPhone(async (setup) => {
+        const { network, page, model } = setup;
+        network.current()!.freeze(directions);
+        await send(page, "stuck");
+        await browserExpect
+          .poll(() => model.questions.includes("stuck"), { timeout: 10_000 })
+          .toBe(true);
+        await answered(page, "stuck");
+        await expectOnce(setup, ["stuck"]);
+      })(),
+    90_000,
+  );
+
+  it(
+    "cancels a queued message over a connection that died unnoticed",
+    onPhone(async (setup) => {
+      const { network, page, model, logged } = setup;
+      model.hold();
+      await send(page, "running");
+      await browserExpect(page.getByText("Answering running")).toBeVisible();
+      network.current()!.freeze("both");
+      await send(page, "cancelled");
+      await page.getByRole("button", { name: /^Cancel queued message/ }).click();
+      // At once, long before the page knows whether Cake has it.
+      await browserExpect(page.getByText("Cancelling…")).toBeVisible({ timeout: 1_000 });
+      await page.screenshot({ path: `${shots}/cancelling.png` });
+      await browserExpect(composerOf(page)).toHaveValue("Question cancelled", { timeout: 12_000 });
+      await browserExpect(page.getByText("Cancelling…")).toHaveCount(0);
+      await composerOf(page).fill("");
+      model.release();
+      await answered(page, "running");
+      await send(page, "next");
+      await answered(page, "next");
+      await expectOnce(setup, ["running", "next"]);
+      const reports = () =>
+        logged.filter((line) => Array.isArray(line) && line[0] === "Message left a browser");
+      await browserExpect.poll(() => reports().length).toBe(4);
+      expect(reports()[2]).toEqual([
+        "Message left a browser",
+        expect.objectContaining({
+          turnRunning: true,
+          outcome: "cancelled",
+          attempts: 1,
+          lostConnections: expect.any(Number),
+          noConnectionMs: expect.any(Number),
+          answerMs: expect.any(Number),
+          cancelAfterMs: expect.any(Number),
+          cancelTookMs: expect.any(Number),
+        }),
+      ]);
+      expect(
+        JSON.stringify([
+          ...reports(),
+          ...logged.filter((line) => String(line).startsWith("Message received")),
+        ]),
+      ).not.toContain("Question");
+    }),
+    90_000,
+  );
+
+  it(
+    "says that a message had already arrived when it is cancelled",
+    onPhone(async (setup) => {
+      const { network, page, model } = setup;
+      model.hold();
+      await send(page, "running");
+      await browserExpect(page.getByText("Answering running")).toBeVisible();
+      // Cake gets the message, but the page does not hear of it.
+      const connection = network.current()!;
+      connection.freeze("down");
+      await send(page, "arrived");
+      await browserExpect
+        .poll(async () => (await asked(setup)).server, { timeout: 10_000 })
+        .toContain("arrived");
+      await page.getByRole("button", { name: /^Cancel queued message/ }).click();
+      await browserExpect(page.getByText("Already sent")).toBeVisible({ timeout: 12_000 });
+      await browserExpect(page.getByText(/Cancelling…|Queueing…/)).toHaveCount(0);
+      await page.screenshot({ path: `${shots}/already-sent.png` });
+      await browserExpect(composerOf(page)).toHaveValue("");
+      model.release();
+      await answered(page, "arrived");
+      await expectOnce(setup, ["running", "arrived"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "sends and cancels at once while a large chat is still arriving slowly",
+    onPhone(async (setup) => {
+      const { network, page, model, projectChatId, transcript } = setup;
+      Object.assign(network.conditions, { downBytesPerSecond: 20_000 });
+      const connections = network.connections.length;
+      const rail = await browserRail(page);
+      await rail.getByRole("button", { name: "Open Project Chat for Project" }).first().click();
+      await browserExpect(composerOf(page)).toBeVisible({ timeout: 60_000 });
+      await send(page, "slow");
+      await browserExpect
+        .poll(() => model.questions.includes("slow"), { timeout: 5_000 })
+        .toBe(true);
+      await answered(page, "slow");
+      await send(page, "last");
+      await answered(page, "last");
+      const sent = (await transcript(projectChatId)).filter(({ text }) => /^Question /.test(text));
+      expect(sent.map(({ text }) => text)).toEqual(["Question slow", "Question last"]);
+      // The slow connection was not taken for a dead one.
+      expect(network.connections).toHaveLength(connections);
+    }),
+    120_000,
+  );
+
+  it(
+    "keeps a cancelled message back and sends the other one after a reload and a restart",
+    onPhone(async (setup) => {
+      const { network, page, model, stop } = setup;
+      network.current()!.freeze("both");
+      network.conditions.offline = true;
+      await send(page, "cancelled");
+      await send(page, "kept");
+      // Cake may have the first one, so only Cake can tell.
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(2, { timeout: 12_000 });
+      await page.getByRole("button", { name: "Take back" }).first().click();
+      await browserExpect(page.getByText("Cancelling, unless it already arrived")).toBeVisible();
+      await page.reload();
+      await browserExpect(page.getByText("Cancelling, unless it already arrived")).toBeVisible();
+      await (
+        await stop()
+      )();
+      network.conditions.offline = false;
+      await page.getByRole("button", { name: "Sign in", exact: true }).click({ timeout: 20_000 });
+      await page.getByRole("button", { name: "Sign in with Google" }).click();
+      await answered(page, "kept");
+      await browserExpect(composerOf(page)).toHaveValue("Question cancelled");
+      expect((await asked(setup)).server).toEqual(["first", "kept"]);
+      expect(model.questions).not.toContain("cancelled");
+    }),
+    120_000,
   );
 
   it(
