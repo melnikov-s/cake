@@ -14,6 +14,7 @@ import { createProjectSessionRuntime } from "../../src/layers/CakeOperations";
 import { ProjectSessionIntegrationHost } from "../../src/layers/ProjectSessionIntegrationHost";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
 import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStorageLive";
+import { openedWidgetDocument } from "../../src/services/widgets/inline-widget-document-registry";
 import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
 import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetBrowserOutputsLive";
 
@@ -108,8 +109,8 @@ it("runs /cake-artifacts without a provider and retains executable browser outpu
           outputs.open(browser),
         ).pipe(Effect.provide(browserLayer));
         expect(reopened.document).toContain("<strong>Repairable widget</strong>");
-        expect(reopened.document).toContain("__cakeArtifactBridge");
-        expect(reopened.document).toContain(reopened.token);
+        expect(openedWidgetDocument(reopened)).toContain("globalThis.cakeArtifact =");
+        expect(openedWidgetDocument(reopened)).toContain(reopened.token);
         expect((yield* storage.catalog()).lineages).toHaveLength(4);
       }).pipe(Effect.scoped),
     );
@@ -146,8 +147,8 @@ it.each(["inline-artifact", "cake-request-explanation"])(
           const outputs = yield* WidgetBrowserOutputs;
           const compiled = yield* outputs.open(revision.snapshot.payload.browser);
           expect(compiled.document).toContain('<div id="cake-widget-root">');
-          expect(compiled.document).toContain("__cakeArtifactBridge");
-          expect(compiled.document).toContain(compiled.token);
+          expect(openedWidgetDocument(compiled)).toContain("globalThis.cakeArtifact =");
+          expect(openedWidgetDocument(compiled)).toContain(compiled.token);
           expect(compiled.document).toContain(
             name === "inline-artifact" ? "One artifact, two views" : "The conversation crosses.",
           );

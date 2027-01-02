@@ -1,6 +1,10 @@
 import { createRequire } from "node:module";
 import { act, waitFor } from "@testing-library/react";
-import { compileInlineWidget } from "../../../../src/services/widgets/inline-widget-service";
+import { openedWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
+import {
+  compileInlineWidget,
+  type CompiledInlineWidgetDocument,
+} from "../../../../src/services/widgets/inline-widget-service";
 
 interface WidgetWindow extends Window {
   MessageEvent: typeof MessageEvent;
@@ -20,12 +24,16 @@ const FRAME_ORIGIN = 4_321;
  * Runs the compiled page of a widget with Cake's real bridge, and carries messages between it and
  * the frame that Cake mounted for it. jsdom does not load the frame's address by itself.
  */
-export function runningWidgets(source: string) {
+export function runningWidgets(widget: string | (() => Promise<CompiledInlineWidgetDocument>)) {
   const documents = new Map<string, string>();
   const windows: WidgetWindow[] = [];
   const open = async () => {
-    const { token, document } = await compileInlineWidget("html", source, "artifact");
-    documents.set(token, document);
+    const compiled =
+      typeof widget === "string"
+        ? await compileInlineWidget("html", widget, "artifact")
+        : await widget();
+    const { token } = compiled;
+    documents.set(token, openedWidgetDocument(compiled));
     return { token, url: `cake-widget://document/${token}` };
   };
   /** Loads the page in its frame, also a second time as after a reload. */

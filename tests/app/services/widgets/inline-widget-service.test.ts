@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import scrollbarStyles from "../../../../src/utils/scrollbars.css?raw";
+import { openedWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
 import { compileInlineWidget } from "../../../../src/services/widgets/inline-widget-service";
 
 describe("inline widget service", () => {
@@ -9,7 +10,7 @@ describe("inline widget service", () => {
       "<button onclick=\"document.body.dataset.clicked='yes'\">Try it</button>",
     );
 
-    expect(compiled.document).toContain("cake-inline-widget");
+    expect(openedWidgetDocument(compiled)).toContain("cake-inline-widget");
     expect(compiled.document).toContain(`<style>${scrollbarStyles}</style>`);
     expect(compiled.document).toContain("<button");
     expect(compiled.document).toContain("body>*{max-width:100%}");
@@ -37,10 +38,10 @@ describe("inline widget service", () => {
       "request",
     );
     expect(html.document).toContain('<html data-sizing="content">');
-    expect(html.document).toContain("globalThis.cakeRequest");
+    expect(openedWidgetDocument(html)).toContain("globalThis.cakeRequest");
     // An ordinary artifact must not gain the blocking request capability.
     const artifact = await compileInlineWidget("html", "<p>Shown</p>", "artifact");
-    expect(artifact.document).not.toContain("globalThis.cakeRequest");
+    expect(openedWidgetDocument(artifact)).not.toContain("globalThis.cakeRequest");
   });
 
   it("compiles current-session, event and polling hook imports from the artifact SDK", async () => {

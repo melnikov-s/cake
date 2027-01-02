@@ -2,6 +2,7 @@ import type { CompiledInlineWidgetDocument } from "./inline-widget-service";
 import { inlineWidgetErrorScript } from "./inline-widget-errors";
 import { widgetFrameDocument } from "./inline-widget-frame-document";
 import { withInlineWidgetLinks } from "./inline-widget-links";
+import { inlineWidgetRuntime } from "./inline-widget-runtime";
 import { withInlineWidgetScrollInput } from "./inline-widget-scroll-input";
 
 export const inlineWidgetScheme = "cake-widget";
@@ -10,17 +11,25 @@ export const inlineWidgetScheme = "cake-widget";
 // Documents are transient; revocation removes only the specified capability.
 const documents = new Map<string, CompiledInlineWidgetDocument>();
 
-const withHostScripts = (document: string, token: string) =>
-  withInlineWidgetScrollInput(withInlineWidgetLinks(document, token), token);
+/** Cake's current scripts. In the head, they run before anything that the widget contains. */
+const headStart = inlineWidgetErrorScript;
+const headEnd = ({ token, capability }: CompiledInlineWidgetDocument) =>
+  withInlineWidgetScrollInput(
+    withInlineWidgetLinks(
+      `${capability ? inlineWidgetRuntime(token, capability) : ""}</head>`,
+      token,
+    ),
+    token,
+  ).slice(0, -"</head>".length);
+
+/** A document as a frame runs it. */
+export const openedWidgetDocument = (compiled: CompiledInlineWidgetDocument) =>
+  compiled.document
+    .replace("<head>", () => `<head>${headStart(compiled.token)}`)
+    .replace("</head>", () => `${headEnd(compiled)}</head>`);
 
 export function publishInlineWidget(compiled: CompiledInlineWidgetDocument) {
-  documents.set(compiled.token, {
-    ...compiled,
-    document: withHostScripts(compiled.document, compiled.token).replace(
-      "<head>",
-      () => `<head>${inlineWidgetErrorScript(compiled.token)}`,
-    ),
-  });
+  documents.set(compiled.token, { ...compiled, document: openedWidgetDocument(compiled) });
   return { token: compiled.token, url: `${inlineWidgetScheme}://document/${compiled.token}` };
 }
 
@@ -39,16 +48,16 @@ export function inlineWidgetResource(token: string, path: string) {
 
 /** The page of one opening, which receives the saved output from its host. */
 export function inlineWidgetFrame(token: string): string | undefined {
-  const output = documents.get(token)?.output;
-  return (
-    output &&
-    widgetFrameDocument({
-      token,
-      digest: output.digest,
-      start: inlineWidgetErrorScript(token),
-      end: withHostScripts("</head>", token).slice(0, -"</head>".length),
-    })
-  );
+  const compiled = documents.get(token);
+  if (!compiled?.output) return undefined;
+  const { digest, savedRuntime } = compiled.output;
+  return widgetFrameDocument({
+    token,
+    digest,
+    start: headStart(token),
+    end: headEnd(compiled),
+    ...(savedRuntime && { savedRuntime }),
+  });
 }
 
 /** Saved output by its content, only while some opening of it is published. */

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { build } from "esbuild";
 import { widgetPackageResolver } from "../../../../src/services/widgets/widget-package-resolver";
+import { openedWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
 import { compileInlineWidget } from "../../../../src/services/widgets/inline-widget-service";
 
 vi.mock("esbuild", () => ({
@@ -22,11 +23,12 @@ describe("HTML widget compilation", () => {
       packageDirectory: "/missing-packages",
     });
     expect(compiled.document).toContain(source);
-    expect(compiled.document).toContain(
-      "globalThis.cakeArtifact = globalThis.__cakeArtifactBridge",
-    );
-    expect(compiled.document).toContain("event.source !== parent");
-    expect(compiled.document).toContain("message.token !== token");
+    // Saved widgets have no script of Cake. They get the current one when they open.
+    expect(compiled.document).not.toContain("message.token");
+    const opened = openedWidgetDocument(compiled);
+    expect(opened).toContain("globalThis.cakeArtifact = ");
+    expect(opened).toContain("event.source !== parent");
+    expect(opened).toContain("message.token !== token");
     expect(compiled.assets).toBeUndefined();
     expect(build).not.toHaveBeenCalled();
     expect(widgetPackageResolver).not.toHaveBeenCalled();
@@ -35,7 +37,7 @@ describe("HTML widget compilation", () => {
   it("does not grant artifact persistence to display or request HTML", async () => {
     for (const capability of ["display", "request"] as const) {
       const compiled = await compileInlineWidget("html", "<button>Count</button>", capability);
-      expect(compiled.document).not.toContain("globalThis.cakeArtifact =");
+      expect(openedWidgetDocument(compiled)).not.toContain("globalThis.cakeArtifact =");
     }
   });
 });

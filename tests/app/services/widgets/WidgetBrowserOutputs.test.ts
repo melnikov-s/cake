@@ -9,6 +9,7 @@ import { WidgetBrowserOutputs } from "../../../../src/services/widgets/WidgetBro
 import { makeWidgetBrowserOutputsLive } from "../../../../src/services/widgets/WidgetBrowserOutputsLive";
 import {
   inlineWidgetResource,
+  openedWidgetDocument,
   publishInlineWidget,
   revokeInlineWidget,
 } from "../../../../src/services/widgets/inline-widget-document-registry";
@@ -54,9 +55,10 @@ describe("durable widget browser outputs", () => {
     );
     expect(reopened.token).not.toBe(compiled.token);
     expect(reopened.document).not.toContain(compiled.token);
-    expect(reopened.document).toContain(reopened.token);
-    expect(reopened.document).toContain('onclick="this.textContent=1"');
-    expect(reopened.document).toContain("globalThis.cakeArtifact =");
+    const opened = openedWidgetDocument(reopened);
+    expect(opened).toContain(reopened.token);
+    expect(opened).toContain('onclick="this.textContent=1"');
+    expect(opened).toContain("globalThis.cakeArtifact =");
     await writeFile(join(root, browser.digest, "document.html"), "changed");
     await expect(Effect.runPromise(outputs.open(browser))).rejects.toThrow("integrity");
   });

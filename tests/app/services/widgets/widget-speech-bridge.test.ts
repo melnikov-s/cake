@@ -1,9 +1,8 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import {
-  compileInlineWidget,
-  type InlineWidgetCapability,
-} from "../../../../src/services/widgets/inline-widget-service";
+import type { InlineWidgetCapability } from "../../../../src/contracts/widgets/inline-widget-contract";
+import { openedWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
+import { compileInlineWidget } from "../../../../src/services/widgets/inline-widget-service";
 
 interface SpeechApi {
   speak(text: string, options?: { from?: number }): Promise<void>;
@@ -31,7 +30,7 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
 async function runBridge(capability: InlineWidgetCapability) {
   const compiled = await compileInlineWidget("html", "<p>Article</p>", capability);
   const sent: Array<{ source: string; token: string; type: string; value: unknown }> = [];
-  const { window } = new JSDOM(compiled.document, {
+  const { window } = new JSDOM(openedWidgetDocument(compiled), {
     runScripts: "dangerously",
     beforeParse(window) {
       // A top-level document is its own parent: capture what the frame sends upward.
@@ -139,7 +138,7 @@ describe("widget speech bridge", () => {
         `import { useSpeech } from "${sdk}"; export default function Reader() { const speech = useSpeech(); return <button onClick={() => speech.status === "playing" ? speech.pause() : speech.speak("Hello.")}>{speech.status}</button>; }`,
         capability,
       );
-      expect(compiled.document).toContain("globalThis.cakeSpeech");
+      expect(openedWidgetDocument(compiled)).toContain("globalThis.cakeSpeech");
     }
   });
 });

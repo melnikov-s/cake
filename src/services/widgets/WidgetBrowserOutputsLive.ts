@@ -7,7 +7,9 @@ import { InlineWidgetError } from "../../contracts/widgets/inline-widgets-errors
 import { countDiskWrite } from "../diagnostics/disk-write-ledger";
 import { WidgetBrowserOutputs } from "./WidgetBrowserOutputs";
 import { widgetTokenPlaceholder } from "./inline-widget-frame-document";
+import { findSavedRuntime } from "./inline-widget-runtime";
 import type { CompiledInlineWidgetDocument } from "./inline-widget-service";
+import { widgetSdkVersion } from "./widget-sdk";
 
 const maxBuildBytes = 96 * 1024 * 1024;
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -28,14 +30,20 @@ const AssetMetadata = Schema.Struct({
   contentType: Schema.String.check(Schema.isMaxLength(128)),
   digest: WidgetBrowserOutput.fields.digest,
 });
+/** The documents of version 1 have Cake's script of that time inside, later ones have none. */
+const MANIFEST_VERSION = 2;
 const Manifest = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literals([1, MANIFEST_VERSION]),
+  capability: Schema.optionalKey(Schema.Literals(["display", "artifact", "request"])),
   documentDigest: WidgetBrowserOutput.fields.digest,
   assets: Schema.Array(AssetMetadata).check(Schema.isMaxLength(10_000)),
 });
 // These synchronous codecs run inside the filesystem adapter's typed tryPromise.
 const decodeOutput = Schema.decodeUnknownSync(WidgetBrowserOutput);
 const decodeManifest = Schema.decodeUnknownSync(Manifest);
+const parseVersion = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.Int })),
+);
 const parseManifest = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest));
 const error = (operation: string, cause: unknown) =>
   new InlineWidgetError({
@@ -60,7 +68,8 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
             )
               throw new Error("Widget browser output exceeds 96 MiB");
             const manifest = decodeManifest({
-              version: 1,
+              version: MANIFEST_VERSION,
+              ...(compiled.capability && { capability: compiled.capability }),
               documentDigest: sha256(document),
               assets: assets.map(({ path, contentType, data }) => ({
                 path,
@@ -93,7 +102,7 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
             } finally {
               await rm(temporary, { recursive: true, force: true });
             }
-            return { digest };
+            return { digest, sdk: widgetSdkVersion };
           },
           catch: (cause) => error("retain-browser-output", cause),
         }),
@@ -106,6 +115,10 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
             const serialized = await readFile(join(directory, "manifest.json"), "utf8");
             if (sha256(serialized) !== digest)
               throw new Error("Widget browser output manifest failed integrity verification");
+            if (parseVersion(serialized).version > MANIFEST_VERSION)
+              throw new Error(
+                "This widget was saved by a newer version of Cake. Update Cake to open it.",
+              );
             const manifest = parseManifest(serialized);
             const document = await readFile(join(directory, "document.html"));
             if (sha256(document) !== manifest.documentDigest)
@@ -120,11 +133,22 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
               assets.push({ path: asset.path, contentType: asset.contentType, data });
             }
             const token = randomUUID();
+            const text = document.toString("utf8");
+            const saved = manifest.version === 1 ? findSavedRuntime(text) : undefined;
+            const capability = saved?.capability ?? manifest.capability;
             return {
               token,
-              document: document.toString("utf8").replaceAll(widgetTokenPlaceholder, token),
+              ...(capability && { capability }),
+              document: (saved
+                ? text.slice(0, saved.from) + text.slice(saved.to)
+                : text
+              ).replaceAll(widgetTokenPlaceholder, token),
               assets,
-              output: { digest, document },
+              output: {
+                digest,
+                document,
+                ...(saved && { savedRuntime: { from: saved.from, to: saved.to } }),
+              },
             };
           },
           catch: (cause) => error("open-browser-output", cause),

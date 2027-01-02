@@ -592,8 +592,9 @@ new origin. A five-option prototype must keep its option IDs, as in every revisi
 
 **Preparation.** The template's files are read and compiled again, not taken from the
 session's prepared copy. If language, source and browser output all match, the result is
-`updated: false` and nothing is published. Browser output includes the widget libraries
-and Cake's widget runtime, so a new version of those is an update too.
+`updated: false` and nothing is published. Browser output includes the widget libraries,
+so a new version of those is an update too. Cake's own script is [added at opening](#cakes-script-in-a-widget)
+and is not part of it.
 
 **State.** The new program is rendered with the current saved state before publication,
 and that picture becomes the revision's preview. The publication carries no state: Cake
@@ -810,8 +811,8 @@ HTML generation writes `widget/widget.html` containing one complete
 `<!doctype html><html><head>...</head><body>...</body></html>` document, with inline
 CSS and browser JavaScript. It has no JSX, imports, external scripts/styles/fonts,
 remote resources, npm packages, dependency resolution or bundling step. Native DOM,
-SVG and browser APIs provide interaction. The existing compiler injects the same
-sandbox runtime and scoped state bridge before authored scripts; the same mandatory
+SVG and browser APIs provide interaction. Cake [adds the same script](#cakes-script-in-a-widget)
+before authored scripts; the same mandatory
 browser render, visual acceptance and retained-build integrity checks apply. Incomplete
 documents and React files are assembly errors sent back to the side chat; they cannot
 publish as generated HTML. The selected language holds through generation, repair and
@@ -1019,6 +1020,32 @@ whole-widget source tools.
 
 No screenshot or generation history is included in source handoffs. Source is not
 visual verification; current-view pixels remain a separate optional user action.
+
+## Cake's script in a widget
+
+`publishInlineWidget` adds Cake's current script (`inline-widget-runtime.ts`, `widget-sdk.ts`) to the
+head of a document when it opens, for every view: chat, full screen, own window, browser, and the
+hidden capture. It runs before anything that the widget contains. Saved output has libraries and the
+widget's own code only. `@cake/artifact-sdk` in a React bundle is a list of names; the hooks come
+from the added script and run with the widget's React.
+
+- **Output from before this** (`manifest.json` version 1) has the script of its time inside. At opening
+  the current one replaces it. `findSavedRuntime` recognizes it by its place, in the head that only the
+  compiler writes, and by its first lines. The stored files never change. A browser may have kept them,
+  so the page of the frame removes the old script itself. A document in which it isn't found runs as it
+  was saved. Every version since the first saved output is recognized.
+- **React widgets from before this** keep their copy of the hooks, which can't be told apart from the
+  rest of the bundle. They read `__cakeArtifactBridge`, `cake` and `cakeSpeech`, so those names and what
+  the hooks use of them must stay.
+- **Version 2** names the widget's `capability` and has no script. A Cake from before it refuses to open
+  such output, and this one refuses a version that it doesn't know.
+- **An open widget** keeps the script that it started with, also when Cake restarts for an update.
+  The host therefore has to accept the messages of earlier scripts.
+- **SDK version.** `payload.browser.sdk` is the `widgetSdkVersion` at compilation. Nothing depends on it
+  yet. Raise it only when something has to behave differently for older widgets. What may change is in the
+  [SDK document](../agent/widget-sdk.md#how-the-sdk-changes).
+
+`tests/fixtures/saved-widgets.ts` has real output of earlier versions. Add one before changing the format.
 
 ## Live editable artifact state
 

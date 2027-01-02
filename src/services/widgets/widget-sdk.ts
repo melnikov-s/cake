@@ -1,3 +1,10 @@
+/**
+ * Each widget revision records the version that it was written for. Widgets always run with the
+ * current SDK, so raise this only if something has to behave differently for older widgets.
+ * docs/agent/widget-sdk.md says how the SDK may change.
+ */
+export const widgetSdkVersion = 1;
+
 /** Injected inside the artifact sandbox after its request/state/context bridges exist. */
 export const widgetSdkBridge = `
   const updateListeners = new Map();
@@ -173,16 +180,66 @@ export const widgetSdkBridge = `
   });
 `;
 
-export const widgetSdkHooks = [
-  "export function useCake() { return globalThis.cake; }",
-  "export function useCurrentSession() { const context = useSyncExternalStore(bridge.subscribeContext, bridge.getContext, bridge.getContext); return context?.session ?? null; }",
-  "export function useView() { return useSyncExternalStore(bridge.subscribeContext, bridge.getView, bridge.getView); }",
-  "const rethrow = (error) => queueMicrotask(() => { throw error; });",
-  "export function useActions(actions) { const latest = useRef(actions); latest.current = actions; const key = JSON.stringify(actions); useEffect(() => { globalThis.cake.actions.set(latest.current.map((action) => ({ ...action, onSelect: () => latest.current.find((item) => item.id === action.id)?.onSelect?.() }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.actions.set([]).catch(() => {}); }, []); }",
-  "export function useViewTools(tools) { const latest = useRef(tools); latest.current = tools; const key = JSON.stringify(tools); useEffect(() => { globalThis.cake.view.setTools(latest.current.map((tool) => ({ ...tool, handler: (input) => latest.current.find((item) => item.name === tool.name)?.handler(input) }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.view.setTools([]).catch(() => {}); }, []); }",
-  "export function useDictation() { const { getSnapshot, subscribe, ...controls } = globalThis.cake.dictation; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls }; }",
-  "export function useVoiceMode(onTurn, onClear) { const { getSnapshot, subscribe, start, ...controls } = globalThis.cake.voiceMode; const latest = useRef({ onTurn, onClear }); latest.current = { onTurn, onClear }; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls, start: () => start({ onTurn: (turn) => latest.current.onTurn(turn), onClear: (cleared) => latest.current.onClear?.(cleared) }) }; }",
-  "function useSubscription(subscribe, listener, dependencies) { const latest = useRef(listener); latest.current = listener; useEffect(() => { let disposed = false; let stop; subscribe((value) => { if (!disposed) latest.current(value); }).then((unsubscribe) => { if (disposed) unsubscribe(); else stop = unsubscribe; }).catch((error) => { if (!disposed) queueMicrotask(() => { throw error; }); }); return () => { disposed = true; stop?.(); }; }, dependencies); }",
-  "export function useCakeEvent(topic, filter, listener) { const key = JSON.stringify(filter); useSubscription((receive) => filter === null ? Promise.resolve(() => {}) : globalThis.cake.events.subscribe(topic, filter, receive), listener, [topic, key]); }",
-  "export function usePolling(options, listener) { const key = JSON.stringify(options); useSubscription((receive) => options === null ? Promise.resolve(() => {}) : globalThis.cake.poll.subscribe(options, receive), listener, [key]); }",
+const reactHookNames = [
+  "useArtifact",
+  "useArtifactState",
+  "useCake",
+  "useCurrentSession",
+  "useView",
+  "useActions",
+  "useViewTools",
+  "useDictation",
+  "useVoiceMode",
+  "useCakeEvent",
+  "usePolling",
+  "useSpeech",
 ];
+
+/**
+ * The React half of the SDK. It runs with the React of the widget. React widgets saved before this
+ * have their own copy of these hooks, which reads `__cakeArtifactBridge`, `cake` and `cakeSpeech`.
+ */
+export const widgetSdkReactBridge = `
+  const reactHooks = ({ useCallback, useEffect, useRef, useSyncExternalStore }) => {
+  const { cake, cakeArtifact: bridge, cakeSpeech: speech } = globalThis;
+  function useArtifact() {
+    const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getSnapshot);
+    const context = useSyncExternalStore(bridge.subscribeContext, bridge.getContext, bridge.getContext);
+    const replace = useCallback((value, expectedVersion = snapshot.version) => bridge.replace(value, expectedVersion), [snapshot.version]);
+    const update = useCallback((edits, expectedVersion = snapshot.version, initialValue) => bridge.update(edits, expectedVersion, initialValue), [snapshot.version]);
+    return { ...snapshot, context, read: bridge.read, replace, update, callTool: bridge.callTool, cake: bridge.cake };
+  }
+  function useArtifactState(initialValue = null) {
+    const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getSnapshot);
+    const save = useCallback((value) => bridge.replace(value, snapshot.version), [snapshot.version]);
+    const initial = useRef(initialValue);
+    initial.current = initialValue;
+    const update = useCallback((edits, expectedVersion = snapshot.version) => bridge.update(edits, expectedVersion, initial.current), [snapshot.version]);
+    return { value: snapshot.version === 0 ? initialValue : snapshot.value, hydrated: snapshot.hydrated, version: snapshot.version, error: snapshot.error, save, update, reload: bridge.read };
+  }
+  function useCake() { return cake; }
+  function useCurrentSession() { const context = useSyncExternalStore(bridge.subscribeContext, bridge.getContext, bridge.getContext); return context?.session ?? null; }
+  function useView() { return useSyncExternalStore(bridge.subscribeContext, bridge.getView, bridge.getView); }
+  const rethrow = (error) => queueMicrotask(() => { throw error; });
+  function useActions(actions) { const latest = useRef(actions); latest.current = actions; const key = JSON.stringify(actions); useEffect(() => { cake.actions.set(latest.current.map((action) => ({ ...action, onSelect: () => latest.current.find((item) => item.id === action.id)?.onSelect?.() }))).catch(rethrow); }, [key]); useEffect(() => () => { cake.actions.set([]).catch(() => {}); }, []); }
+  function useViewTools(tools) { const latest = useRef(tools); latest.current = tools; const key = JSON.stringify(tools); useEffect(() => { cake.view.setTools(latest.current.map((tool) => ({ ...tool, handler: (input) => latest.current.find((item) => item.name === tool.name)?.handler(input) }))).catch(rethrow); }, [key]); useEffect(() => () => { cake.view.setTools([]).catch(() => {}); }, []); }
+  function useDictation() { const { getSnapshot, subscribe, ...controls } = cake.dictation; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls }; }
+  function useVoiceMode(onTurn, onClear) { const { getSnapshot, subscribe, start, ...controls } = cake.voiceMode; const latest = useRef({ onTurn, onClear }); latest.current = { onTurn, onClear }; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls, start: () => start({ onTurn: (turn) => latest.current.onTurn(turn), onClear: (cleared) => latest.current.onClear?.(cleared) }) }; }
+  function useSubscription(subscribe, listener, dependencies) { const latest = useRef(listener); latest.current = listener; useEffect(() => { let disposed = false; let stop; subscribe((value) => { if (!disposed) latest.current(value); }).then((unsubscribe) => { if (disposed) unsubscribe(); else stop = unsubscribe; }).catch((error) => { if (!disposed) queueMicrotask(() => { throw error; }); }); return () => { disposed = true; stop?.(); }; }, dependencies); }
+  function useCakeEvent(topic, filter, listener) { const key = JSON.stringify(filter); useSubscription((receive) => filter === null ? Promise.resolve(() => {}) : cake.events.subscribe(topic, filter, receive), listener, [topic, key]); }
+  function usePolling(options, listener) { const key = JSON.stringify(options); useSubscription((receive) => options === null ? Promise.resolve(() => {}) : cake.poll.subscribe(options, receive), listener, [key]); }
+  function useSpeech() { const snapshot = useSyncExternalStore(speech.subscribe, speech.getSnapshot, speech.getSnapshot); return { ...snapshot, speak: speech.speak, pause: speech.pause, resume: speech.resume, stop: speech.stop }; }
+  return { ${reactHookNames.join(", ")} };
+  };
+  globalThis.__cakeArtifactBridge = Object.freeze({ ...globalThis.cakeArtifact, reactHooks });
+`;
+
+/** `@cake/artifact-sdk` inside a React widget: names only, so that the hooks can be fixed later. */
+export const widgetSdkModule = [
+  'import * as React from "react";',
+  "const bridge = globalThis.__cakeArtifactBridge;",
+  'if (!bridge) throw new Error("@cake/artifact-sdk is only available in artifact widgets");',
+  "const hooks = bridge.reactHooks(React);",
+  'const hook = (name) => hooks[name] ?? (() => { throw new Error("This widget needs a newer version of Cake, which has " + name + "."); });',
+  ...reactHookNames.map((name) => `export const ${name} = hook("${name}");`),
+].join("\n");

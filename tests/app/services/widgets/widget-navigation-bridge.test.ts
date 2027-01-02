@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { Option, Schema } from "effect";
 import { expect, it, vi } from "vitest";
+import { openedWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
 import { compileInlineWidget } from "../../../../src/services/widgets/inline-widget-service";
 import type { ArtifactNavigationContext } from "../../../../src/contracts/artifacts/artifact-navigation-context";
 
@@ -22,7 +23,7 @@ interface ContextApi {
 
 it("runs the authored HTML context subscription with authenticated initial/live snapshots and unsubscribe, independently of saved state", async () => {
   const compiled = await compileInlineWidget("html", "<p>PR dashboard</p>", "artifact");
-  const { window } = new JSDOM(compiled.document, {
+  const { window } = new JSDOM(openedWidgetDocument(compiled), {
     runScripts: "dangerously",
     beforeParse(window) {
       window.postMessage = () => {};
@@ -94,7 +95,7 @@ it("rerenders the real React useArtifact context hook on navigation without remo
   `,
     "artifact",
   );
-  const { window } = new JSDOM(compiled.document, {
+  const { window } = new JSDOM(openedWidgetDocument(compiled), {
     runScripts: "dangerously",
     beforeParse(window) {
       window.postMessage = () => {};
@@ -142,7 +143,7 @@ it("runs the shared SDK's structured calls, hydrated current-session API and eve
     }),
   });
   const sent: (typeof wire.Type)[] = [];
-  const { window } = new JSDOM(compiled.document, {
+  const { window } = new JSDOM(openedWidgetDocument(compiled), {
     runScripts: "dangerously",
     beforeParse(window) {
       window.postMessage = (message) => {
@@ -238,7 +239,7 @@ it("runs the shared SDK's structured calls, hydrated current-session API and eve
 it("exposes cake.composer.attach/targets as host requests carrying only the widget's item", async () => {
   const compiled = await compileInlineWidget("html", "<p>SDK</p>", "artifact");
   const sent: { type: string; value: { id: string; item?: unknown } }[] = [];
-  const { window } = new JSDOM(compiled.document, {
+  const { window } = new JSDOM(openedWidgetDocument(compiled), {
     runScripts: "dangerously",
     beforeParse(window) {
       window.postMessage = (message: { type: string; value: { id: string; item?: unknown } }) => {
@@ -307,7 +308,7 @@ it("saves changes from the real React hook, for the version that was drawn unles
   );
   type Message = { type: string; value: { id: string } & Record<string, unknown> };
   const sent: Message[] = [];
-  const { window } = new JSDOM(compiled.document, {
+  const { window } = new JSDOM(openedWidgetDocument(compiled), {
     runScripts: "dangerously",
     beforeParse(window) {
       window.postMessage = (message: Message) => {

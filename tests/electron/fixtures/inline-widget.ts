@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { pointInFrame } from "./widget-pointer";
 import { expect, type Locator } from "@playwright/test";
-import {
-  compileInlineWidget,
-  type InlineWidgetCapability,
-  type InlineWidgetLanguage,
-} from "../../../src/services/widgets/inline-widget-service";
+import type {
+  InlineWidgetCapability,
+  InlineWidgetLanguage,
+} from "../../../src/contracts/widgets/inline-widget-contract";
+import { compileInlineWidget } from "../../../src/services/widgets/inline-widget-service";
 
 /**
  * Compiles an inline widget from a Playwright spec. Specs load without Vite's `?raw` import

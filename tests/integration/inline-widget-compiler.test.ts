@@ -11,6 +11,7 @@ import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOu
 import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetBrowserOutputsLive";
 import {
   inlineWidgetResource,
+  openedWidgetDocument,
   publishInlineWidget,
   revokeInlineWidget,
 } from "../../src/services/widgets/inline-widget-document-registry";
@@ -134,6 +135,6 @@ describe("inline widget compiler with user-installed packages", () => {
       "export default function Request({ submit }) { return <button onClick={() => submit({ answer: 'yes' })}>Yes</button>; }",
       "request",
     );
-    expect(compiled.document).toContain("globalThis.cakeRequest");
+    expect(openedWidgetDocument(compiled)).toContain("globalThis.cakeRequest = ");
   });
 });

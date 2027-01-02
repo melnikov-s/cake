@@ -19,6 +19,7 @@ import { openRecipient } from "../../../src/domain/conversations/messageDelivery
 import { openNetworkListener } from "../../../src/server/NetworkListener";
 import type { Dictation } from "../../../src/services/dictation/Dictation";
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
+import type { RemoteAccess } from "../../../src/services/remote-access/RemoteAccess";
 import { httpsProxy } from "./https-proxy";
 import type { PhoneNetwork } from "./phone-network";
 import { testRemoteAccess } from "./sign-ins";
@@ -208,6 +209,8 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     (value) => value.close(),
   );
   const options = { paths, homeDirectory: home };
+  let signedIn: RemoteAccess["sessions"] = () => [];
+  let resumed: ReturnType<RemoteAccess["sessions"]> = [];
   const start = Effect.fnUntraced(function* () {
     const context = yield* Layer.build(
       setup.dictation
@@ -222,7 +225,9 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
         verifyIdentity: async (credential) => JSON.parse(credential),
         bindAccount: async () => {},
       },
+      sessions: resumed,
     });
+    signedIn = auth.sessions;
     const listener = yield* openNetworkListener(
       {
         port: 0,
@@ -411,8 +416,12 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
       change(saved.data);
       writeFileSync(paths.sessionFamilies, JSON.stringify(saved));
     },
-    /** Stops the backend. The returned function starts it again on the same data. */
-    stop: async () => {
+    /**
+     * Stops the backend. The returned function starts it again on the same data. Browsers stay
+     * signed in over an `update`, as in a real one.
+     */
+    stop: async (reason?: "update") => {
+      resumed = reason === "update" ? signedIn() : [];
       await run(Scope.close(backend.scope, Exit.void));
       return async () => {
         backend = await run(boot);

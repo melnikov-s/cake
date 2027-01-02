@@ -209,6 +209,16 @@ useViewTools([
 
 A message can name `useView().id` and a tool, so that the agent reads the details on request. Keep what it refers to in the view after sending, and put what the agent needs in any case into the text: the view may be closed by then.
 
+## How the SDK changes
+
+Cake adds its current SDK each time a widget opens, also to widgets that were saved long ago. So a fix reaches every widget without an update of the widget, and the SDK is a promise to all of them:
+
+- What widgets can call today keeps working, with the same names, arguments and results, and with its aliases: `cake.call` and `cake.tools.call`, `cakeArtifact.cake` and `cake`, `cake.state` and `cakeArtifact`.
+- New functions, optional arguments and result fields may be added. Ignore fields that you don't know.
+- A widget can be opened by an older Cake than the one that it was written with. Check for a newer function before you call it. A missing React hook throws an error that names it.
+- Anything that isn't in Cake's documents, such as the messages between the frame and Cake or `__cakeArtifactBridge`, is not for widgets.
+- Each revision has the version of the SDK that it was written for, in `payload.browser.sdk`. Revisions from before January 2027 have none.
+
 ## React subscriptions
 
 React `useCakeEvent(topic,filter,listener)` and `usePolling(options,listener)` release old subscriptions when their inputs change or the component unmounts; `null` disables them. The host independently releases every resource when a frame closes or fails, even if author cleanup is missing.
