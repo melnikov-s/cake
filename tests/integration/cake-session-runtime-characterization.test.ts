@@ -852,15 +852,12 @@ describe("CakeSessionRuntime characterization", () => {
   );
 
   it.each(["Project Session", "context fork without history"])(
-    "delivers Cake's standing product ownership to a fresh %s, not an unrelated project",
+    "delivers Cake's AGENTS.md to a fresh %s, not an unrelated project",
     async (kind) => {
       const instructions = await readFile(new URL("../../AGENTS.md", import.meta.url), "utf8");
-      // The whole standing section is delivered verbatim from the checkout's file.
-      const heading = "## Own the product while dogfooding";
-      const start = instructions.indexOf(heading);
-      expect(start).toBeGreaterThanOrEqual(0);
-      const end = instructions.indexOf("\n## ", start + heading.length);
-      const required = [instructions.slice(start, end === -1 ? undefined : end).trim()];
+      // The checkout's whole file is delivered verbatim.
+      const expected = instructions.trim();
+      expect(expected).not.toBe("");
       for (const cakeProject of [true, false]) {
         const directory = await createTemporaryDirectory();
         const bodies: Array<Record<string, unknown>> = [];
@@ -879,13 +876,11 @@ describe("CakeSessionRuntime characterization", () => {
         await runtime.prompt("Inspect only; do not change files", "prompt", []);
         expect(bodies).toHaveLength(1);
         const body = bodies[0];
-        for (const fragment of required) {
-          const systemInstruction = expect.arrayContaining([
-            expect.objectContaining({ role: "system", content: expect.stringContaining(fragment) }),
-          ]);
-          if (cakeProject) expect(body?.messages).toEqual(systemInstruction);
-          else expect(JSON.stringify(body)).not.toContain(fragment);
-        }
+        const systemInstruction = expect.arrayContaining([
+          expect.objectContaining({ role: "system", content: expect.stringContaining(expected) }),
+        ]);
+        if (cakeProject) expect(body?.messages).toEqual(systemInstruction);
+        else expect(body?.messages).not.toEqual(systemInstruction);
         if (kind !== "Project Session")
           expect(body?.messages).toEqual(
             expect.arrayContaining([

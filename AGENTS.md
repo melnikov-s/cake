@@ -6,15 +6,6 @@ Current explicit user direction overrides Cake workflow defaults, including fami
 
 North Star: when in doubt, give agents a capable, composable tool instead of hard-coding the decision for them; they can figure things out with powerful tools. This never overrides security boundaries, permissions or user-owned actions.
 
-## Own the product while dogfooding
-
-When developing Cake with Cake, improving Cake is the objective. Encountered broken tools, UI, workflows or instructions are product work, not just obstacles; a workaround unblocks a task but does not resolve a defect.
-
-- Capture evidence and reuse/create an owned durable issue in Cake, not a repo task file. Project Chat owns tracking and bounded assignment: use fresh scoped Project Sessions to investigate and fix clearly understood in-project Cake defects with recurrence tests. This is standing direction; do not wait for the user to repeat it.
-- Workers fix defects within their assigned scope; surface out-of-scope evidence to the owning Project Chat, without abandoning the task or recursively delegating fixes. Continue original work where possible. Report workaround/task progress separately from defect status; task success is not proof of a product fix.
-- Instructions include Cake's system prompt, project instructions, tool contracts/results, skills and assignments. When an agent, including you, gets something wrong or has to guess, name the missing, unclear or conflicting instruction or safeguard as soon as you notice; fix or route it like any other defect. Don't apologize or present a one-time workaround as the fix. If a clear instruction was not followed, prefer a safeguard or better tool result over more wording.
-- Preserve user priorities, concurrency and validation lanes. Ask for real product tradeoffs, safety/permission boundaries, destructive actions, external costs or substantial ambiguous expansion. This does not authorize unrelated bug sweeps, settings edits, live-app inspection/injection/restarts, access expansion, weakened tests, merge/resolve, or overriding explicit read-only scope.
-
 ## Implement
 
 - Keep conversation primary. Cut helper copy; fix confusing layouts.
@@ -27,7 +18,7 @@ When developing Cake with Cake, improving Cake is the objective. Encountered bro
 
 ## Verify
 
-Choose acceptance checks up front by behavior/risk. Scope beyond the standing product-ownership direction needs explicit cost discussion. Run the checks once, when implementation is complete, and again only after a fix. Don't repeat a check that passed on the same source, also in a later turn or after a review hold is released: confirm that HEAD is unchanged and declare fresh readiness from that evidence.
+Choose acceptance checks up front by behavior/risk. Scope beyond your assignment needs explicit cost discussion. Run the checks once, when implementation is complete, and again only after a fix. Don't repeat a check that passed on the same source, also in a later turn or after a review hold is released: confirm that HEAD is unchanged and declare fresh readiness from that evidence.
 
 - Use canonical `pnpm` validation scripts: they share one local queue across Cake worktrees (`pnpm validation:queue status|capacity <n>`). Wrap raw tools with `pnpm validation:run -- <command> ...`; use `pnpm test:electron:run ...` for built E2E. Never acquire `electron:run` before a gated validator. See `docs/development/agent-verification.md#shared-local-validation-lane`.
 - A task branch checks only its own change:
@@ -44,7 +35,7 @@ Choose acceptance checks up front by behavior/risk. Scope beyond the standing pr
 - Repeat any unreliable test at most about 5 times, also when the assignment is about tests, unless it gives a number.
 - Performance measurements and more screenshot sizes or themes: only when the changed behavior needs them or the assignment asks. UI proof uses the repository visual/Electron harnesses.
 - Ordinary builds: `pnpm build:slim`. Full/native builds only when required/requested. Never inspect/debug/inject into the user's running Cake; launch an isolated instance. Never show or focus windows without permission: use `pnpm dev:agent`, which stays hidden; `pnpm dev`, `dev:manual` and `pnpm start*` open one.
-- Failures don't silently expand a worker's assignment. Fix attributable regressions; route encountered Cake defects through product ownership above. Report unrelated failures/timeouts separately, not as automatic readiness blockers. Triage unclassified failures enough to assess task relevance. Claim pre-existing only if the same test fails the same way on the base commit: use a result recorded for exactly that commit, or run just the failing files there once.
+- Failures don't silently expand a worker's assignment. Fix what your change broke; report other Cake defects you encounter, with evidence, to whoever assigned the work. Report unrelated failures/timeouts separately, not as automatic readiness blockers. Triage unclassified failures enough to assess task relevance. Claim pre-existing only if the same test fails the same way on the base commit: use a result recorded for exactly that commit, or run just the failing files there once.
 - After two failed hypotheses/repair cycles on one blocker, checkpoint and reassess the evidence and approach. Record failed hypotheses and the smallest next experiment; do not blindly repeat repairs or broaden abstractions. Continue evidence-backed, owned, in-scope repairs without asking the user to restart unfinished work. Escalate actual blockers, scope/authorization changes or decisions needing human input. Cycle count alone is not a reason to abandon work or declare completion. Never weaken tests.
 
 Report implementation, scoped validation, unrelated validation debt and readiness separately. Scope complete + relevant checks passed = ready; `validationPassed` means task-scoped validation. Unfinished acceptance criteria, known relevant failures, or uncommitted/unvalidated task changes still block. Commit the validated work and bind readiness to that exact HEAD; Cake carries it over a clean rebase only if the newly merged work changed none of the same files. Readiness grants no merge/resolve approval; explicit landing authorization or the user's actual Auto-merge opt-in and all managed-worktree/Git safety gates still apply.

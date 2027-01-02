@@ -95,8 +95,7 @@ workflow example; do not copy its entire reference into unrelated prompts.
 
 ## Cake-development instruction delivery
 
-The root [`AGENTS.md`](../../AGENTS.md#own-the-product-while-dogfooding) is the
-versioned source of Cake's standing dogfooding/product-ownership direction.
+The root [`AGENTS.md`](../../AGENTS.md) holds the rules for changing Cake's code.
 Regular Project Sessions load applicable instruction files from their checkout.
 Context forks that could not copy their parent's session load them afresh, and so do
 project workers with `allowMutations`; inherited conversation history is not current
@@ -109,13 +108,10 @@ composes everything Cake tells its session, including the registered project's
 **Project Chat instructions** setting, once when the session starts. Changing the setting
 therefore takes effect with the chat's next session.
 
-To cover Cake's permanent Project Chat without changing other projects, a user
-must append the **Own the product while dogfooding** section from `AGENTS.md` to
-Cake's project settings → **Project Chat instructions**, preserving existing text.
+Direction for Cake's own Project Chat, such as how it tracks and assigns Cake defects,
+belongs in Cake's project settings → **Project Chat instructions**, not in `AGENTS.md`.
 Do not put it in shared **Application → Cake Chat** instructions or other projects.
-That setting is a separate persisted copy, not an automatic file include. This
-repository change leaves settings untouched. No Cake-development authority belongs in
-the shared prompts of subagents.
+No Cake-development authority belongs in the shared prompts of subagents.
 
 The instruction-loading integration tests verify outbound prompt delivery for
 fresh Project Sessions and context forks without history,
