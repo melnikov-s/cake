@@ -37,15 +37,28 @@ const tabClassName = (active: boolean, iconOnly: boolean) =>
       : "border-transparent font-medium text-muted-foreground hover:bg-foreground/[0.055] hover:text-foreground",
   );
 
+/** A tab of the top bar: 44px to tap, with a lower highlight that leaves the bar some air. */
+const barTabClassName = (active: boolean, iconOnly: boolean) =>
+  cn(
+    "relative isolate inline-flex h-11 min-w-11 shrink-0 cursor-pointer touch-manipulation items-center justify-center gap-1.5 text-xs whitespace-nowrap outline-none select-none",
+    "before:absolute before:inset-x-0.5 before:inset-y-1 before:-z-10 before:rounded-lg before:border before:border-transparent before:transition-colors before:content-[''] focus-visible:before:ring-2 focus-visible:before:ring-ring/40",
+    iconOnly ? "max-w-18 flex-1 gap-0.5 px-0.5" : "px-3",
+    active
+      ? "font-semibold text-accent before:border-accent/35 before:bg-accent/15"
+      : "font-medium text-muted-foreground hover:text-foreground hover:before:bg-foreground/[0.055]",
+  );
+
 function TabRow({
   label,
   tabs,
   stage,
+  bar,
   measure = false,
 }: {
   label: string;
   tabs: readonly WorkspaceTab[];
   stage: WorkspaceTabStage;
+  bar: boolean;
   measure?: boolean;
 }) {
   const presentation = workspaceTabPresentation(stage);
@@ -59,8 +72,10 @@ function TabRow({
         // Very large compact badges can exceed the minimum pane width. Keep
         // every tab reachable by scrolling or focus without covering the widget menu.
         className={cn(
-          "flex min-w-0 items-center overflow-x-auto py-0.5 [scrollbar-width:none]",
-          compact ? "gap-0.5" : collapsed ? "gap-1" : "gap-1.5",
+          "flex min-w-0 items-center overflow-x-auto [scrollbar-width:none]",
+          !bar && "py-0.5",
+          !bar && (compact ? "gap-0.5" : collapsed ? "gap-1" : "gap-1.5"),
+          bar && collapsed && "flex-1 justify-center-safe scroll-hint-x",
         )}
       >
         {tabs.map((tab) => {
@@ -76,8 +91,8 @@ function TabRow({
               tabIndex={measure ? -1 : undefined}
               {...(!measure && selectOnPress(tab.onSelect))}
               className={cn(
-                tabClassName(tab.active, iconOnly),
-                compact && !iconOnly && "gap-0.5 px-1",
+                (bar ? barTabClassName : tabClassName)(tab.active, iconOnly),
+                compact && !iconOnly && (bar ? "gap-1 px-2" : "gap-0.5 px-1"),
               )}
             >
               {iconOnly ? (
@@ -95,7 +110,7 @@ function TabRow({
           );
         })}
       </div>
-      <WidgetTabPicker display={presentation.widget} measure={measure} />
+      {!bar && <WidgetTabPicker display={presentation.widget} measure={measure} />}
     </>
   );
 }
@@ -107,9 +122,12 @@ function TabRow({
 export function WorkspaceTabStrip({
   label,
   tabs,
+  bar = false,
 }: {
   label: string;
   tabs: readonly WorkspaceTab[];
+  /** The top bar of a touch screen: every tab is in `tabs`, and a row too long for it scrolls. */
+  bar?: boolean;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<WorkspaceTabStage>("full");
@@ -142,6 +160,13 @@ export function WorkspaceTabStrip({
     for (const row of rows.values()) if (row) observer.observe(row);
     return () => observer.disconnect();
   }, []);
+  const activeTab = tabs.find((tab) => tab.active)?.id;
+  useLayoutEffect(() => {
+    if (bar)
+      stripRef.current
+        ?.querySelector('button[aria-pressed="true"]')
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [bar, activeTab, stage]);
   return (
     <div
       ref={stripRef}
@@ -149,7 +174,7 @@ export function WorkspaceTabStrip({
       data-stage={stage}
       className="relative flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 overflow-clip [overflow-clip-margin:4px]"
     >
-      <TabRow label={label} tabs={tabs} stage={stage} />
+      <TabRow label={label} tabs={tabs} stage={stage} bar={bar} />
       <div
         aria-hidden="true"
         inert
@@ -161,7 +186,7 @@ export function WorkspaceTabStrip({
             data-measure-stage={measured}
             className="absolute top-0 left-0 flex w-max items-center gap-1.5"
           >
-            <TabRow label={label} tabs={tabs} stage={measured} measure />
+            <TabRow label={label} tabs={tabs} stage={measured} bar={bar} measure />
           </div>
         ))}
       </div>

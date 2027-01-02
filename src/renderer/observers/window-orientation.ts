@@ -1,12 +1,17 @@
-import { isPhoneLayout, isTouchLayout } from "../lib/phone-layout";
+import { effect } from "r-state-tree";
+import { isPhoneLayout, isTabLayout, isTouchLayout } from "../lib/phone-layout";
 import { isTextField } from "../lib/text-field";
 import type { RootStore } from "../stores/RootStore";
 
 /** A phone has one orientation here: its Workspace covers the chat whichever way it is held. */
-const currentOrientation = () =>
-  isPhoneLayout() || window.matchMedia("(orientation: portrait)").matches
-    ? "vertical"
-    : "horizontal";
+const currentLayout = () => ({
+  orientation:
+    isPhoneLayout() || window.matchMedia("(orientation: portrait)").matches
+      ? ("vertical" as const)
+      : ("horizontal" as const),
+  touch: isTouchLayout(),
+  tabs: isTabLayout(),
+});
 
 /** Follows the window's size. The Workspace changes before the browser paints the new size. */
 export function observeWindowOrientation(root: RootStore) {
@@ -23,9 +28,18 @@ export function observeWindowOrientation(root: RootStore) {
       isTextField(document.activeElement);
     if (keyboardOpened) return;
     size = next;
-    navigator.setOrientation(currentOrientation());
+    navigator.setLayout(currentLayout());
   };
-  navigator.setOrientation(currentOrientation());
+  navigator.setLayout(currentLayout());
+  // Cake starts with the Chat tab. The page's address can name another one.
+  navigator.closeTab();
+  const stopMarking = effect(() => {
+    document.documentElement.toggleAttribute("data-workspace-tabs", navigator.tabs);
+  });
   window.addEventListener("resize", resized);
-  return () => window.removeEventListener("resize", resized);
+  return () => {
+    window.removeEventListener("resize", resized);
+    stopMarking();
+    document.documentElement.removeAttribute("data-workspace-tabs");
+  };
 }

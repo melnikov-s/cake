@@ -3,8 +3,7 @@ import { RootStore } from "../stores/RootStore";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { SessionToolsGroup } from "./session-tools-group";
 import { ConversationActivity } from "./conversation-activity";
-import { SideChatsMenu } from "./side-chats-menu";
-import { TerminalButton } from "./terminal-button";
+import { ConversationTools } from "./conversation-tools";
 
 export const CakeChatWorkspaceControls = observer(function CakeChatWorkspaceControls({
   session,
@@ -22,14 +21,14 @@ export const CakeChatWorkspaceControls = observer(function CakeChatWorkspaceCont
           onOpen={() => session.showWorkspaceChatSidebar()}
         />
       )}
-      <SessionToolsGroup>
-        <TerminalButton />
-        <SideChatsMenu
-          store={session}
-          countPlacement="inline"
-          onOpen={() => root.workspaceNavigatorStore.showChat()}
-        />
-      </SessionToolsGroup>
+      {!root.workspaceNavigatorStore.tabs && (
+        <SessionToolsGroup>
+          <ConversationTools
+            session={session}
+            onOpen={() => root.workspaceNavigatorStore.showChat()}
+          />
+        </SessionToolsGroup>
+      )}
     </>
   );
 });

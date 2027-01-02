@@ -1,7 +1,7 @@
 import { devices, expect as browserExpect, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
-import { browserRail } from "./fixtures/browser-navigation";
+import { browserRail, showWorkspaceTab } from "./fixtures/browser-navigation";
 import { remoteBrowser } from "./fixtures/remote-browser";
 import { rpcFrames } from "./fixtures/rpc-frames";
 
@@ -166,8 +166,7 @@ it.each([
           await projectChat();
           control.refuse = undefined;
 
-          const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
-          if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+          await showWorkspaceTab(page, /^To-dos/);
           const todo = page.getByRole("button", { name: "To-do 39", exact: true }).first();
           await todo.hover();
           await page.getByRole("button", { name: "Mark done: To-do 39" }).first().click();

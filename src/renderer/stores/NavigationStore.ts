@@ -57,7 +57,6 @@ import type {
 } from "../../contracts/automations/automation-data";
 import type { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
-import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 
 const focusMovedFrom = (element: Element | null) =>
   document.activeElement !== element && !focusIsFree();
@@ -95,7 +94,7 @@ export class NavigationStore extends Store<{
       todos.selectConversation(subject.id, found?.item, found?.scope);
     }
     conversationSessionStore.contextInspectorStore.close();
-    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+    WorkspaceNavigatorContext.consume(this)?.uncoverChat();
   }
 
   /** Continues what is open in a Project Chat in a session of its own, with the unsent draft. */
@@ -132,7 +131,7 @@ export class NavigationStore extends Store<{
       if (configuration) conversation.setConfiguration(configuration);
       this.workbench.openSubjectSession(path, sessionId);
       const workspace = WorkspaceNavigatorContext.consume(this)!;
-      if (workspaceAccessoryOverlays()) workspace.close();
+      if (workspace.coversChat) workspace.uncoverChat();
       else workspace.show("my-sessions");
       return session;
     });
@@ -280,7 +279,7 @@ export class NavigationStore extends Store<{
     const navigator = WorkspaceNavigatorContext.consume(this)!;
     navigator.showChat();
     // A narrow window's accessory covers the conversation; reveal the chosen one.
-    if (workspaceAccessoryOverlays()) navigator.close();
+    navigator.uncoverChat();
     await this.openConversationTarget(target);
     // Let the row's native focus and the revealed Chat mount settle before requesting
     // the destination input, not the source's.
@@ -456,6 +455,7 @@ export class NavigationStore extends Store<{
     const linked = await this.linkTarget(sessionLink(reference));
     // The user went elsewhere during the lookup.
     if (this.signal.aborted || this.sessionLinkRevision !== revision) return;
+    WorkspaceNavigatorContext.consume(this)?.showChatTab();
     const sessionId = linked?.type === "session" ? linked.sessionId : reference;
     const discussions = this.props.discussionNavigation();
     const discussionTarget = discussions.targetForSession(sessionId);
@@ -718,11 +718,8 @@ export class NavigationStore extends Store<{
 
       // Stage in the explicit destination even if selection changed while opening it.
       home.conversationSessionStore.chatStore.addReplyContext(name, text, id);
-      if (
-        this.props.shell.activeConversation?.sessionId === home.sessionId &&
-        workspaceAccessoryOverlays()
-      )
-        WorkspaceNavigatorContext.consume(this)?.close();
+      if (this.props.shell.activeConversation?.sessionId === home.sessionId)
+        WorkspaceNavigatorContext.consume(this)?.uncoverChat();
     } catch (error) {
       if (this.signal.aborted) return;
       ToastContext.consume(this)?.show({
@@ -751,12 +748,8 @@ export class NavigationStore extends Store<{
       home.showPresentation("normal");
       if (todoId) home.todos.selectConversation(todoId);
       if ((await this.openCakeChat(chat.sessionId)) === false) return false;
-      if (
-        todoId &&
-        workspaceAccessoryOverlays() &&
-        this.props.shell.activeConversation?.sessionId === chat.sessionId
-      )
-        WorkspaceNavigatorContext.consume(this)?.close();
+      if (todoId && this.props.shell.activeConversation?.sessionId === chat.sessionId)
+        WorkspaceNavigatorContext.consume(this)?.uncoverChat();
       return true;
     } catch (error) {
       this.reportChatOpenError(error, "Could not open Project Chat", () =>
@@ -783,7 +776,7 @@ export class NavigationStore extends Store<{
     // Before opening, so that the text is there even if the chat fails to open at first.
     const { draftStore } = home.conversationSessionStore.composerStore;
     if (!draftStore.text.includes(text)) draftStore.addText(text);
-    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+    WorkspaceNavigatorContext.consume(this)?.uncoverChat();
     if (projectPath === null) await this.openGlobalChat();
     else await this.openProjectChat(projectPath);
   }
@@ -791,7 +784,7 @@ export class NavigationStore extends Store<{
   /** Shows a project's merge queue in place of its Project Chat. */
   async openMergeQueue(projectPath: string) {
     // A narrow window's list covers the main pane.
-    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+    WorkspaceNavigatorContext.consume(this)?.uncoverChat();
     const opening = this.openProjectChat(projectPath);
     const collection = this.props.cakeChat();
     const chat =
@@ -822,7 +815,7 @@ export class NavigationStore extends Store<{
     }
     home.todos.selectConversation(todoId, item, scope);
     await this.openGlobalChat();
-    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+    WorkspaceNavigatorContext.consume(this)?.uncoverChat();
   }
 
   private reportChatOpenError(error: unknown, title: string, retry: () => Promise<boolean | void>) {
@@ -931,6 +924,7 @@ export class NavigationStore extends Store<{
 
   async createSession(workspacePath: string) {
     this.props.newSession().rememberProject(workspacePath);
+    WorkspaceNavigatorContext.consume(this)?.showChatTab();
     await this.workbench.startNewSession(workspacePath);
     const sessionId = this.workbench.activeSessionId;
     if (sessionId && this.props.registry.findSession(sessionId))

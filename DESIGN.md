@@ -164,7 +164,7 @@ ends at the pane's right edge with the chat's own buttons, in this order: Review
 chats. Permanent chats have no Artifacts button, because they collect too many; the
 library in the left rail has them all. In a narrow chat the title shortens first, then the
 buttons drop their counts. No button
-disappears, except Terminal on a phone. A setting for all chats goes in Settings, not in
+disappears, except Terminal on a phone held sideways. A setting for all chats goes in Settings, not in
 this row. In Project Chat the pinned topic or to-do
 heading joins that row after the project, keeping its checkbox and actions. It moves
 there in one short step before it would reach the project name, so it rests either below
@@ -247,8 +247,9 @@ sizes and `touch:` or `useTouchLayout()` for what tablets need too; don't add ot
 breakpoints for phones.
 
 - One surface at a time, at full width. Chats and the composer keep 8–12px side
-  margins. Projects and global utilities open in a drawer from the menu button; the
-  Workspace panel, or a tool's companion chat, covers the conversation.
+  margins. Projects and global utilities open in a drawer from the menu button. Upright, every
+  other surface is [a tab](#touch-screens-held-upright); sideways, the Workspace panel covers
+  the conversation.
 - Text steps up by overriding the type tokens: prose and labels are 16px, secondary
   text 15px. Fields are at least 16px, because iOS zooms into smaller ones. Never
   disable pinch zoom.
@@ -268,8 +269,9 @@ breakpoints for phones.
   [index.html](src/renderer/browser/index.html) paints the same layout; keep its colors and
   sizes equal to the tokens. A list that is still loading never says it is empty.
 - The page never scrolls sideways. Wide tables scroll inside themselves.
-- The composer and Send stay above the keyboard. When little height is left, the
-  conversation title and its buttons move into the title bar.
+- The composer and Send stay above the keyboard. When little height is left sideways, the
+  conversation title and its buttons move into the title bar. Upright the tabs keep that bar,
+  and the chat's own row comes back when the keyboard closes.
 - Opened from the Home Screen, surfaces and scrolling content reach the screen's edges.
   Only controls and the last line of a list stay clear of the home indicator and cutout,
   with `pb-safe-*`, `safe-x` and the `--safe-*` variables in
@@ -277,7 +279,7 @@ breakpoints for phones.
 
 ### Tablets and other touch screens
 
-A tablet keeps the desktop's panes, but nothing on it may need hover. `touch:` and
+A tablet on its side keeps the desktop's panes, but nothing on it may need hover. `touch:` and
 `useTouchLayout()` in [phone-layout.ts](src/renderer/lib/phone-layout.ts) decide this for
 the browser app, phones included. They ask for a touch screen, never for a width or a
 browser name: an iPad is as wide as a laptop and calls itself a Mac. An iPad with a
@@ -298,6 +300,32 @@ trackpad still counts, because it can be touched at any time.
 - Tooltips and hints name a shortcut only once a key press proves that a keyboard is connected.
   Ask `showsShortcuts()` in [shortcut-hints.ts](src/renderer/lib/shortcut-hints.ts) wherever a
   key is shown. The shortcuts always work.
+
+### Touch screens held upright
+
+A tablet or phone held upright has no room for a panel beside the chat. Its top bar is one row of
+tabs instead, and the chosen one fills the screen below it. `isTabLayout()` in
+[phone-layout.ts](src/renderer/lib/phone-layout.ts) decides this from touch and orientation, and
+`WorkspaceNavigatorStore.tabs` is what components read. The desktop app never gets it.
+
+- [WorkspaceTabBar](src/renderer/components/workspace-tab-bar.tsx) holds the menu button, then Chat,
+  To-dos, Sessions, My Sessions and Widgets with the counts and dots of the panel's strip, then
+  Terminal and Side chats behind a hairline. Code is the last tab on a tablet whose Cake can open
+  VS Code. There is no mode switcher, no Workspace button and no second bar.
+- Tabs show words while they fit, then icons with their counts. The names stay in accessible
+  labels. If even the icons don't fit, the row scrolls and keeps the chosen tab in view.
+  Each tab is at least 44px wide and high.
+- The chat names itself in its own first row, as on desktop: Back, project, then the title, topic or
+  to-do, with Review changes and Artifacts at the end.
+- A blue dot on Chat means that this chat works. An amber dot on To-dos means that something waits
+  for the user. Sessions count as they do in the panel.
+- Choosing an item opens it in the Chat tab. The list's tab leads back to it, at the place where it
+  was left. The browser's Back does too. A link that opens the panel on desktop selects its tab.
+- The chat stays mounted behind the other tabs, and so does an open widget, so a draft, a recording,
+  voice mode and the reading position last through tabs and turns. Hide the covered surface with
+  `inert` and `visibility`, never by unmounting it.
+- A tablet remembers the chosen list for each orientation, and whether the panel is open on its
+  side. A window that gets lower while a text field has focus is the keyboard, not a turn.
 
 ## Elevation & Depth
 

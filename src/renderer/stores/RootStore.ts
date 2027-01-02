@@ -1295,6 +1295,7 @@ export class RootStore extends Store<{
         const session = this.workspaceSession;
         return session && session.presentationMode !== "normal" ? session : undefined;
       },
+      leaveTool: () => void this.projectWorkbenchStore.presentationStore.backToAgent(),
       cakeChat: () => this.cakeChatCollectionStore,
       todoLayout: () => this.settingsStore.appearance.todoListLayout,
       continueOpenSubject: (chatId, subject) =>

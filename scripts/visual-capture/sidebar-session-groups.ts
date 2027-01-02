@@ -11,7 +11,10 @@ import {
 } from "../../src/contracts/application/application-data";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { windowState } from "../../tests/fixtures/window-state";
-import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
+import {
+  browserRail,
+  showBrowserSessions,
+} from "../../tests/integration/fixtures/browser-navigation";
 import type { VisualCaptureScenario } from "./scenarios";
 
 type Kind = "user" | "delegated";
@@ -703,13 +706,7 @@ export async function prepareBrowserMergeQueue(page: Page, state: string) {
 
 async function openProjectSessions(page: Page, chat: string) {
   await (await browserRail(page)).getByRole("button", { name: chat, exact: true }).click();
-  const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
-  if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) !== "true")
-    await toggle.click();
-  await page
-    .getByRole("group", { name: "Workspace content" })
-    .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
-    .click();
+  await showBrowserSessions(page);
 }
 
 /** Scrolls to the end of the first long Delegated group, on desktop or a phone. */

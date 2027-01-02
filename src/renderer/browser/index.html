@@ -137,6 +137,21 @@
           padding-left: 0;
         }
       }
+      /* Held upright, the panel beside the chat is a tab. */
+      @media (orientation: portrait) and (hover: none),
+        (orientation: portrait) and (any-pointer: coarse) {
+        .page-loading {
+          padding: 0;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .page-loading > div {
+          border: 0;
+          border-radius: 0;
+        }
+        .page-loading > div + div {
+          display: none;
+        }
+      }
       @media (max-width: 620px), (max-width: 1000px) and (max-height: 500px) {
         .page-loading {
           padding: env(safe-area-inset-top) 0 0;

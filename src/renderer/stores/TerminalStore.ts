@@ -84,6 +84,11 @@ export class TerminalStore extends Store<{
     return this.open && !this.docked ? this.measuredOverlayHeight : 0;
   }
 
+  /** What the docked terminal takes from the surface above it. */
+  get dockHeight() {
+    return this.open && this.docked ? this.measuredOverlayHeight : 0;
+  }
+
   setMeasuredOverlayHeight(height: number) {
     this.measuredOverlayHeight = height;
   }

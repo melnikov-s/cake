@@ -5,6 +5,7 @@ const tones = {
   neutral: "bg-foreground/[0.08] text-muted-foreground",
   accent: "bg-accent/15 text-accent",
   success: "bg-success/15 text-success",
+  attention: "bg-attention/20 text-attention",
 } as const;
 
 /** A small count pill beside an icon; the visual value caps at 99+. */

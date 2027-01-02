@@ -1,12 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import { WorkspaceTabStrip, type WorkspaceTab } from "./workspace-tab-strip";
+import { WorkspaceTabStrip } from "./workspace-tab-strip";
+import { workspaceListTabs } from "./workspace-list-tabs";
 import { RootStore } from "../stores/RootStore";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
-import { projectSessionListLabel } from "./conversation-navigator";
-import { ActivityCount } from "./ui/activity-count";
-import { CountBadge } from "./ui/count-badge";
-import { ChatIcon, SessionsIcon, TodoIcon, UserIcon } from "./ui/icons";
+import { ChatIcon } from "./ui/icons";
 import { cn } from "../lib/utils";
 
 /** One mutually-exclusive source-list accessory, independent of the focused work surface. */
@@ -28,14 +26,6 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       ? navigator.companionTab
       : navigator.mode;
   const chatActive = activeTab === "chat";
-  const todoCount = navigator.todos?.paneOpenCount ?? 0;
-  const sessions = root.conversationNavigatorStore;
-  const { projectPath } = navigator;
-  const projectLabel = projectSessionListLabel(projectPath);
-  const { running, unread, total } = sessions.summaryCounts(projectPath);
-  const activity = `${running} running, ${unread} unread`;
-  const myTotal = sessions.mySessionsTotal;
-  const myLabel = `My Sessions, ${myTotal} total across all projects`;
   const commandVisible =
     !companion &&
     Boolean(root.projectWorkbenchStore.commandPaneStore.pane) &&
@@ -54,67 +44,7 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       strip?.querySelector<HTMLElement>("button");
     tab?.focus({ preventScroll: true });
   }, [navigator.hasMySessions]);
-  const todosActive = activeTab === "todos";
-  const tabs: WorkspaceTab[] = [
-    {
-      id: "todos",
-      label: "To-dos",
-      icon: <TodoIcon />,
-      active: todosActive,
-      onSelect: () => navigator.show("todos"),
-      ariaLabel: root.listsLoading ? "To-dos" : `To-dos ${todoCount}`,
-      title: root.listsLoading ? "To-dos" : `To-dos, ${todoCount} open`,
-      counts: root.listsLoading ? undefined : (
-        <span
-          className={cn("tabular-nums", todosActive ? "text-accent/85" : "text-muted-foreground")}
-        >
-          {todoCount}
-        </span>
-      ),
-      badges: root.listsLoading ? undefined : (
-        <CountBadge count={todoCount} tone={todosActive ? "accent" : "neutral"} />
-      ),
-    },
-    {
-      id: "sessions",
-      label: projectLabel,
-      icon: <SessionsIcon />,
-      active: activeTab === "sessions",
-      onSelect: () => navigator.show("sessions"),
-      ariaLabel: `${projectLabel}, ${activity}`,
-      title: `${activity}, ${total} total in ${projectPath !== undefined ? "this project" : "all projects"}`,
-      counts:
-        running > 0 || unread > 0 ? (
-          <span className="inline-flex items-center gap-1.5">
-            <ActivityCount count={running} />
-            <ActivityCount kind="unread" count={unread} />
-          </span>
-        ) : undefined,
-      badges: (
-        <>
-          <ActivityCount compact count={running} />
-          <ActivityCount compact kind="unread" count={unread} />
-        </>
-      ),
-    },
-  ];
-  if (navigator.hasMySessions) {
-    tabs.push({
-      id: "my-sessions",
-      label: "My Sessions",
-      icon: <UserIcon />,
-      active: activeTab === "my-sessions",
-      onSelect: () => navigator.show("my-sessions"),
-      ariaLabel: myLabel,
-      title: myLabel,
-      counts: (
-        <span className="tabular-nums" aria-hidden="true">
-          {myTotal}
-        </span>
-      ),
-      badges: <CountBadge count={myTotal} aria-hidden="true" />,
-    });
-  }
+  const tabs = workspaceListTabs(root, activeTab === "chat" ? undefined : activeTab);
   if (companion) {
     tabs.unshift({
       id: "chat",
@@ -152,12 +82,14 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
           !chatActive && "select-none",
         )}
       >
-        <header className="flex h-11 phone:h-13 phone:px-2 shrink-0 items-center border-b border-hairline-subtle px-3.5 select-none @max-[360px]:px-1.5">
-          <WorkspaceTabStrip
-            label={companion ? "Companion content" : "Workspace content"}
-            tabs={tabs}
-          />
-        </header>
+        {!navigator.tabs && (
+          <header className="flex h-11 phone:h-13 phone:px-2 shrink-0 items-center border-b border-hairline-subtle px-3.5 select-none @max-[360px]:px-1.5">
+            <WorkspaceTabStrip
+              label={companion ? "Companion content" : "Workspace content"}
+              tabs={tabs}
+            />
+          </header>
+        )}
         {companion && (
           <div
             className={cn(

@@ -4,6 +4,7 @@ import { chromium, devices, expect as browserExpect, type Page } from "@playwrig
 import { Effect, Option, Stream } from "effect";
 import { expect } from "vitest";
 import type { DesktopSharing } from "../../src/services/electron/DesktopSharing";
+import { viewTabs } from "./fixtures/browser-navigation";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { httpsProxy } from "./fixtures/https-proxy";
 import { makePasskeyDevice } from "./fixtures/passkey-device";
@@ -74,7 +75,9 @@ const setup = Effect.fn("PasskeyWebAppTest.setup")(function* (google: boolean) {
   };
 });
 const appOpen = async (page: Page) =>
-  browserExpect(page.locator('[data-slot="shell-workspace-toggle"]')).toBeVisible({
+  browserExpect(
+    page.locator('[data-slot="shell-workspace-toggle"]').or(viewTabs(page)),
+  ).toBeVisible({
     timeout: 15_000,
   });
 

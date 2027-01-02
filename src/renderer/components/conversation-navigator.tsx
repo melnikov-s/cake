@@ -1,4 +1,5 @@
-import { Fragment } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
+import { useListPlace } from "../hooks/use-list-place";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { ConversationNavigatorRow } from "./conversation-navigator-row";
@@ -35,6 +36,11 @@ export const ConversationNavigator = observer(function ConversationNavigator({
       }));
   const myRows = mine ? store.mySessionsRows : [];
   const scope = mine ? "my-sessions" : (projectPath ?? "cake-chat");
+  const place = useListPlace(`sessions:${scope}`);
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (place.initial && scroller.current) scroller.current.scrollTop = place.initial.offset;
+  }, [place.initial]);
   const empty = mine ? !myRows.length : !groups.some((group) => !query.trim() || group.hasMatches);
   const emptyStatus = empty && (
     <p role="status" className="px-2 py-4 text-sm text-muted-foreground">
@@ -61,6 +67,10 @@ export const ConversationNavigator = observer(function ConversationNavigator({
         </IconButton>
       </div>
       <div
+        ref={scroller}
+        onScroll={({ currentTarget }) =>
+          place.remember(() => ({ offset: currentTarget.scrollTop }))
+        }
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-safe-3"
         aria-label="Session conversations"
       >

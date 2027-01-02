@@ -70,8 +70,10 @@ export function WorkspaceChatLayout({
   const primaryReserve = dedicatedChatSidebar?.minWorkspaceWidth ?? (inset ? 13 : 5);
   const chatSidebarMax = Math.max(0, width - primaryReserve);
   // A phone shows the tool or its companion, never a slice of each.
-  const sidebarClassName =
-    "w-[var(--workspace-chat-sidebar-width)] shrink-0 phone:absolute phone:inset-0 phone:z-20 phone:w-full";
+  const sidebarClassName = cn(
+    "w-[var(--workspace-chat-sidebar-width)] shrink-0 phone:absolute phone:inset-0 phone:z-20 phone:w-full",
+    chrome?.tabs && !dedicatedChatSidebar && "absolute inset-0 z-20 w-full",
+  );
   const visibleChatSidebarWidth = Math.min(chatSidebarWidth, chatSidebarMax);
   const workspaceStyle: CSSProperties & Record<"--workspace-chat-sidebar-width", string> = {
     "--workspace-chat-sidebar-width": `${visibleChatSidebarWidth}px`,
@@ -109,7 +111,8 @@ export function WorkspaceChatLayout({
             </PopoverBoundaryContext.Provider>
             <div className="min-h-0 flex-1">{workspace}</div>
           </section>
-          {chatSidebarVisible || chatSidebarReplacement ? (
+          {(chatSidebarVisible && !(chrome?.tabs && !dedicatedChatSidebar)) ||
+          chatSidebarReplacement ? (
             <>
               <ResizeHandle
                 className={cn(

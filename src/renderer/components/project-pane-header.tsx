@@ -5,8 +5,7 @@ import { SessionToolsGroup } from "./session-tools-group";
 import { SessionArtifactMenu } from "./session-artifact-menu";
 import { SessionChangesToggle } from "./session-changes-toggle";
 import { ConversationActivity } from "./conversation-activity";
-import { SideChatsMenu } from "./side-chats-menu";
-import { TerminalButton } from "./terminal-button";
+import { ConversationTools } from "./conversation-tools";
 
 export const ProjectPaneHeader = observer(function ProjectPaneHeader({
   session: paneSession,
@@ -29,8 +28,7 @@ export const ProjectPaneHeader = observer(function ProjectPaneHeader({
       {local && <SessionChangesToggle session={paneSession} />}
       <SessionToolsGroup>
         <SessionArtifactMenu session={paneSession} />
-        {local && <TerminalButton />}
-        <SideChatsMenu store={paneSession} countPlacement="inline" />
+        <ConversationTools session={paneSession} />
       </SessionToolsGroup>
     </>
   );

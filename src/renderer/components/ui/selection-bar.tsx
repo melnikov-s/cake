@@ -32,7 +32,7 @@ export function SelectionBar({
       <Button
         variant="ghost"
         size="sm"
-        className="shrink-0 gap-1 text-xs"
+        className="shrink-0 gap-1 text-xs touch:min-h-11"
         disabled={disabled}
         onClick={onClear}
       >
@@ -40,12 +40,15 @@ export function SelectionBar({
         {clearLabel}
       </Button>
       {leading}
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      {status}
-      <span className="min-w-0 flex-1 basis-20 truncate" title={title}>
-        {title}
-      </span>
-      {action}
+      {/* A phone has no room for both on one line. The selection then wraps as a whole. */}
+      <div className="contents phone:flex phone:min-w-0 phone:flex-1 phone:basis-56 phone:items-center phone:gap-2">
+        <span className="shrink-0 text-muted-foreground">{label}</span>
+        {status}
+        <span className="min-w-0 flex-1 basis-20 truncate" title={title}>
+          {title}
+        </span>
+        {action}
+      </div>
     </div>
   );
 }

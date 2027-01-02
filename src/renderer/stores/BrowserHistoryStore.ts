@@ -12,7 +12,6 @@ import {
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { describeError } from "../lib/error-details";
-import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 import type { PlaceMemory, Visit } from "../persistence/place-memory";
 import type { ConnectionStore } from "./ConnectionStore";
 import type { RootStore } from "./RootStore";
@@ -132,10 +131,7 @@ export class BrowserHistoryStore extends Store<{
       sessionId,
       ...this.layers(sessionId),
       ...(todo && !others.length ? { todo } : null),
-      ...(panel.visible &&
-      !panel.inCompanion &&
-      !panel.showingWidget &&
-      workspaceAccessoryOverlays()
+      ...(panel.visible && !panel.inCompanion && !panel.showingWidget && panel.coversChat
         ? { panel: panel.mode }
         : null),
     };
@@ -496,8 +492,8 @@ export class BrowserHistoryStore extends Store<{
   }
 
   private showPanel(place: Place) {
-    if (!workspaceAccessoryOverlays()) return;
     const panel = this.root.workspaceNavigatorStore;
+    if (!panel.coversChat) return;
     if (place.page === "conversation" && place.panel) panel.show(place.panel);
     else panel.close();
   }

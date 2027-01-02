@@ -5,8 +5,7 @@ import { SessionToolsGroup } from "./session-tools-group";
 import { SessionArtifactMenu } from "./session-artifact-menu";
 import { ConversationActivity } from "./conversation-activity";
 import { SessionChangesToggle } from "./session-changes-toggle";
-import { SideChatsMenu } from "./side-chats-menu";
-import { TerminalButton } from "./terminal-button";
+import { ConversationTools } from "./conversation-tools";
 
 export const ProjectWorkspaceControls = observer(function ProjectWorkspaceControls({
   session,
@@ -27,10 +26,8 @@ export const ProjectWorkspaceControls = observer(function ProjectWorkspaceContro
       {!session.remoteWorkspace && <SessionChangesToggle session={session} />}
       <SessionToolsGroup>
         <SessionArtifactMenu session={session} />
-        {!session.remoteWorkspace && <TerminalButton />}
-        <SideChatsMenu
-          store={session}
-          countPlacement="inline"
+        <ConversationTools
+          session={session}
           onOpen={() => root.workspaceNavigatorStore.showChat()}
         />
       </SessionToolsGroup>

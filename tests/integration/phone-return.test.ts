@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
 import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
 import type { Visit } from "../../src/renderer/persistence/place-memory";
-import { openBrowserSession } from "./fixtures/browser-navigation";
+import { openBrowserSession, showWorkspaceTab } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
 import { remoteBrowser } from "./fixtures/remote-browser";
 
@@ -384,9 +384,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       await browserExpect(composer(page)).toBeVisible();
       await browserExpect.poll(() => path(page)).toBe("/cake-chat");
       await arrived(page, "/cake-chat");
-      const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await page.locator('[data-slot="shell-workspace-toggle"]').tap();
-      await browserExpect(panel).toBeVisible();
+      const panel = await showWorkspaceTab(page, /^To-dos/, { tap: true });
       await page.goBack();
       await browserExpect(panel).toBeHidden();
       await openBrowserSession(page, sessionId);

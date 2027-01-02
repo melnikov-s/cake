@@ -86,6 +86,7 @@ const CakeChatRailButton = observer(function CakeChatRailButton({
             kind: "cake-chat",
             sessionId: CAKE_CHAT_SESSION_ID,
           });
+          root.workspaceNavigatorStore.showChatTab();
           void root.navigationStore.openGlobalChat();
         }}
         onContextMenu={(event) => {
@@ -181,6 +182,7 @@ const RecentSessionButton = observer(function RecentSessionButton({
         aria-keyshortcuts="Shift+F10"
         onClick={() => {
           root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
+          root.workspaceNavigatorStore.showChatTab();
           void root.navigationStore.openSession(sessionId);
         }}
         onContextMenu={(event) => {
@@ -349,6 +351,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                   kind: "cake-chat",
                   sessionId: home.sessionId,
                 });
+              root.workspaceNavigatorStore.showChatTab();
               void root.navigationStore.openProjectChat(path);
             }}
             onContextMenu={(event) => {
@@ -540,6 +543,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         appearance={root.settingsStore.appearance}
         onOpenSession={(sessionId) => {
           root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
+          root.workspaceNavigatorStore.showChatTab();
           void root.navigationStore.openSession(sessionId);
         }}
       />

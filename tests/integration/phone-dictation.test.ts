@@ -27,6 +27,7 @@ const run = promisify(execFile);
 // Only Chromium can play a file as the microphone.
 const { defaultBrowserType: _webkit, ...phone } = devices["iPhone 15"];
 const { defaultBrowserType: _safari, ...tablet } = devices["iPad Pro 11 landscape"];
+const { defaultBrowserType: _upright, ...upright } = devices["iPad Pro 11"];
 const shots = ".visual-captures/phone-dictation";
 // test-time: measurement — Model audio duration and network dropouts against WebKit's real capture clock.
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -358,6 +359,43 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
         await button(page, "Add text to message").tap();
         await browserExpect(composerOf(page)).toHaveValue(/^Question heard\d+$/);
         expect(await heardPackets(page)).toBeGreaterThanOrEqual(50);
+      }),
+    60_000,
+  );
+
+  it(
+    "keeps recording while the tabs of an upright iPad are switched and it is turned",
+    () =>
+      onPhone({ ...safari, device: upright }, async ({ page }) => {
+        const views = page.getByRole("group", { name: "Views" });
+        await composerOf(page).fill("Question plans");
+        await button(page, "Dictate").tap();
+        await browserExpect.poll(() => recordedSeconds(page)).toBeGreaterThanOrEqual(1);
+        await views
+          .getByRole("button", { name: /Sessions/ })
+          .first()
+          .tap();
+        await browserExpect(barOf(page)).toBeHidden();
+        // Behind the other tab the clock still runs.
+        await browserExpect(page.locator('[role="timer"]')).toHaveText(/0:0[3-9]/);
+        await views.getByRole("button", { name: /^Chat/ }).tap();
+        await browserExpect(barOf(page)).toBeVisible();
+        expect(await recordedSeconds(page)).toBeGreaterThanOrEqual(3);
+        await page.setViewportSize(tablet.viewport);
+        await browserExpect(views).toHaveCount(0);
+        await browserExpect(barOf(page)).toBeVisible();
+        await page.setViewportSize(upright.viewport);
+        await browserExpect(barOf(page)).toBeVisible();
+        await browserExpect.poll(() => recordedSeconds(page)).toBeGreaterThanOrEqual(4);
+        await button(page, "Add text to message").tap();
+        await browserExpect(composerOf(page)).toHaveValue(/^Question plans Question heard\d+$/);
+        expect(await heardPackets(page)).toBeGreaterThanOrEqual(150);
+        // One microphone the whole time, not a second one after a tab or a turn.
+        expect(
+          await page.evaluate(
+            () => JSON.parse(document.documentElement.dataset.testSoundStarts!).length,
+          ),
+        ).toBe(1);
       }),
     60_000,
   );

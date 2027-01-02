@@ -982,10 +982,10 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             variant="ghost"
             disabled={todos.busy || (store.streaming && section.key === sectionViews.at(-1)?.key)}
             onClick={() => void todos.convertTopic(topicId, title)}
-            className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+            className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs phone:min-w-11 text-muted-foreground hover:text-foreground"
           >
             <PlusIcon size={12} />
-            Make to-do
+            <span data-slot="heading-action-label">Make to-do</span>
           </Button>
         ) : undefined;
       const fallback = title && (

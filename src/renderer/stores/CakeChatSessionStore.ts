@@ -16,7 +16,6 @@ import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { ToastContext } from "./context/ToastContext";
 import { describeError } from "../lib/error-details";
-import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { Store, child, computed, createStore, snapshot } from "r-state-tree";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import { EditorSelectionsStore } from "./EditorSelectionsStore";
@@ -428,9 +427,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
 
     // Reveal the owner where the click happened. Don't navigate after the RPC:
     // the user may have changed tabs or conversations while admission was pending.
-    const navigator = WorkspaceNavigatorContext.consume(this);
-    if (navigator?.inCompanion) navigator.showChat();
-    else if (navigator && workspaceAccessoryOverlays()) navigator.close();
+    WorkspaceNavigatorContext.consume(this)?.revealChat();
 
     const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
     this.recommendationBusy = true;

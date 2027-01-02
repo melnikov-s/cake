@@ -7,6 +7,8 @@ export const WorkspaceChromeContext = createContext<
   | {
       /** The main chat names its conversation, so pane headers beside it do not. */
       titleInChat?: boolean;
+      /** One surface at a time: a tool has no companion beside it. */
+      tabs?: boolean;
       /** Low phone screens, such as beside an open keyboard, have no height for a second bar. A
        * browser that can only show the chat has nothing else for the first one. */
       titleBar?: { title: HTMLElement | null; actions: HTMLElement | null };

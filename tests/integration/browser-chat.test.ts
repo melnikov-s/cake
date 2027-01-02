@@ -11,7 +11,7 @@ import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocation
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { rpcFrames } from "./fixtures/rpc-frames";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
-import { openBrowserSession } from "./fixtures/browser-navigation";
+import { openBrowserSession, viewTabs } from "./fixtures/browser-navigation";
 
 it("compiled standalone host serves the shared browser shell independently of cwd", async () => {
   const home = await mkdtemp(join(tmpdir(), "cake-browser-node-"));
@@ -152,11 +152,10 @@ it("keeps a message sent when its receipt was lost, without asking or starting a
           await browserExpect(page.getByText("Reconnecting…")).toBeVisible();
           allowReconnect = true;
           await page.reload();
-          // Phone page entry starts at Cake Chat with navigation collapsed.
-          await browserExpect(page.locator('[data-slot="shell-workspace-toggle"]')).toHaveAttribute(
-            "aria-expanded",
-            "false",
-          );
+          // Phone page entry starts at Cake Chat, in the Chat tab.
+          await browserExpect(
+            viewTabs(page).getByRole("button", { name: /^Chat/ }),
+          ).toHaveAttribute("aria-pressed", "true");
           await openBrowserSession(page, controlled.existingId);
           const restoredInput = page.locator('[data-slot="workspace"] textarea').first();
           await browserExpect(restoredInput).toHaveValue("");
@@ -434,7 +433,7 @@ it("real Chromium uses the shared navigation, project chat and Cake Chat without
             ).toHaveCount(0);
             await browserExpect(
               page.getByRole("button", { name: "Terminal", exact: true }),
-            ).toHaveCount(0);
+            ).toBeVisible();
           }
           // Above it the browser retains its header and editor/console controls,
           // including at intermediate breakpoint boundaries.

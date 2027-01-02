@@ -44,6 +44,7 @@ export function renderEmbeddedEditor(
     additionalSessions?: ReturnType<typeof sessionSummary>[];
     /** False renders the app of a browser that has no address for VS Code. */
     editorAvailable?: boolean;
+    browserHost?: boolean;
   } = {},
 ) {
   const sessions = [
@@ -60,7 +61,7 @@ export function renderEmbeddedEditor(
       projectRecord({ path, name: path === editorWorkingDirectory ? "Project" : "Other" }),
     ),
     sessions,
-    browserHost: options.editorAvailable === false,
+    browserHost: options.browserHost ?? options.editorAvailable === false,
     editorAvailable: options.editorAvailable,
     client: {
       ...client,

@@ -30,7 +30,11 @@ export const AppOverlayHost = observer(function AppOverlayHost({
   const session = workbench.activeSession;
   const { currentChatSession, fullscreenPart, closeResponse } = fullscreen;
   const floatingTerminal = !terminal.docked ? (
-    <QuakeTerminal store={terminal} retirement={root.workingDirectoryRetirementStore} />
+    <QuakeTerminal
+      store={terminal}
+      retirement={root.workingDirectoryRetirementStore}
+      phone={root.workspaceNavigatorStore.tabs}
+    />
   ) : undefined;
 
   const review = root.semanticReviewStore.surface;

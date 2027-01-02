@@ -2139,7 +2139,7 @@ const sessionReferencePills: VisualCaptureScenario = {
 };
 
 export async function retainArtifactBrowser(
-  paths: ScenarioFixturePaths,
+  paths: Pick<ScenarioFixturePaths, "cakeHome">,
   language: "html" | "react",
   source: string,
 ) {

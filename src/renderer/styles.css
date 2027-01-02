@@ -21,8 +21,12 @@
   }
 }
 
-/* One pane at a time: side panes cover the conversation instead of sitting beside it. */
+/* One pane at a time: side panes cover the conversation instead of sitting beside it. An upright
+   iPad has one too, with tabs (observers/window-orientation.ts sets the attribute). */
 @custom-variant narrow {
+  &:where([data-workspace-tabs], [data-workspace-tabs] *) {
+    @slot;
+  }
   @media (width < 700px) {
     @slot;
   }
@@ -111,6 +115,14 @@
 [style*="position: sticky"] .transcript-heading {
   --heading-top: 0 !important;
   --heading-dock: 1;
+}
+
+/* In line with the project name, a phone has room for the heading or its action's words, not both. */
+.transcript-heading[data-docked],
+[style*="position: sticky"] .transcript-heading {
+  [data-slot="heading-action-label"] {
+    @apply phone:sr-only;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -445,6 +457,23 @@ body:has([data-slot="bottom-dock"]) [data-slot="composer-dock"] {
 }
 
 /* A surface that reaches both sides of the screen, with its content clear of them. */
+/* Fades the side of a row that more of it is scrolled behind. A row that fits has no timeline, and
+   so no fade. */
+@keyframes scroll-hint-x {
+  0%,
+  50% {
+    mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
+  }
+  51%,
+  100% {
+    mask-image: linear-gradient(to left, black calc(100% - 1.5rem), transparent);
+  }
+}
+@utility scroll-hint-x {
+  animation: scroll-hint-x linear;
+  animation-timeline: scroll(self inline);
+}
+
 @utility safe-x {
   padding-inline: var(--safe-left) var(--safe-right);
 

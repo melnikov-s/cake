@@ -27,6 +27,7 @@ import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 import { WorkspaceModeControls } from "./workspace-mode-controls";
+import { WorkspaceTabBar } from "./workspace-tab-bar";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import {
   MIN_WORKSPACE_PANEL_WIDTH,
@@ -75,7 +76,7 @@ const AppShellPanes = observer(function AppShellPanes({
   const terminal = root.terminalStore;
   const session = root.workspaceSession;
   const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
-  const titleInChat = conversationPaneVisible && !root.props.browserHost;
+  const tabs = navigator.tabs && !shell.applicationSurface;
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
   const applicationView = shell.coversLeftBar;
   const shellRef = useRef<HTMLElement>(null);
@@ -86,7 +87,10 @@ const AppShellPanes = observer(function AppShellPanes({
   const [low, setLow] = useState(false);
   // The switcher's row has nothing else to show in a browser that can only show the chat.
   const modeless = root.props.browserHost && !store.presentationStore.editorAvailable;
-  const titleInBar = conversationPaneVisible && (phone ? low : modeless);
+  const titleInBar = conversationPaneVisible && !tabs && (phone ? low : modeless);
+  // Above a phone's keyboard, tabs leave no height for a second row. VS Code has its own.
+  const titleHidden = tabs && (Boolean(workspaceMode) || (phone && low));
+  const titleInChat = conversationPaneVisible && (tabs ? !titleHidden : !root.props.browserHost);
   const measureRef = useRef<HTMLDivElement>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
   // This row spans the center and accessory, excluding the actual rail width.
@@ -130,7 +134,7 @@ const AppShellPanes = observer(function AppShellPanes({
     > & {
       "--conversation-header-height"?: string;
     } = {
-    ...(titleInBar && { "--conversation-header-height": "0px" }),
+    ...((titleInBar || titleHidden) && { "--conversation-header-height": "0px" }),
     // What the buttons over a touch screen's title bar take from it.
     "--shell-navigation-width": updateInBar && updateShown ? "6rem" : "3.25rem",
     "--source-update-width": "5rem",
@@ -145,7 +149,12 @@ const AppShellPanes = observer(function AppShellPanes({
     <WorkspaceChromeContext
       value={{
         titleInChat,
-        titleBar: titleInBar ? { title: titleTarget, actions: actionTarget } : undefined,
+        tabs,
+        titleBar: titleInBar
+          ? { title: titleTarget, actions: actionTarget }
+          : titleHidden
+            ? { title: null, actions: null }
+            : undefined,
       }}
     >
       <main
@@ -185,7 +194,17 @@ const AppShellPanes = observer(function AppShellPanes({
         <ActivityHistoryDialog />
         <SourceUpdateDialog />
         <div ref={measureRef} aria-hidden="true" className="col-start-2 col-end-5 row-start-1" />
-        {conversationPaneVisible && (
+        {tabs && (
+          <div
+            data-slot="workspace-native-header"
+            className="safe-x relative col-span-full row-start-1 h-[calc(var(--title-bar-height)+1px)] border-b border-hairline-subtle"
+          >
+            <div className="flex h-full items-center pr-0.5 pl-[calc(var(--shell-navigation-width)-0.25rem)]">
+              <WorkspaceTabBar workspaceMode={workspaceMode} />
+            </div>
+          </div>
+        )}
+        {conversationPaneVisible && !tabs && (
           <div
             data-slot="workspace-native-header"
             // The mode switcher is centered on the window until a side needs the room.
@@ -224,7 +243,7 @@ const AppShellPanes = observer(function AppShellPanes({
           data-tool-workspace={workspaceMode ? "" : undefined}
           className={cn(
             "relative col-start-2 row-start-2 grid h-full min-h-0 min-w-0 overflow-hidden [contain:inline-size]",
-            conversationPaneVisible
+            conversationPaneVisible || tabs
               ? "grid-rows-[minmax(0,1fr)_auto]"
               : "grid-rows-[auto_minmax(0,1fr)_auto]",
             !applicationView &&
@@ -236,11 +255,14 @@ const AppShellPanes = observer(function AppShellPanes({
           )}
           data-session-id={shell.activeConversation?.sessionId}
         >
-          {!conversationPaneVisible && <AppSurfaceHeader />}
+          {!conversationPaneVisible && !tabs && <AppSurfaceHeader />}
           <ConversationFocusContext.Provider value={true}>
             <div
               data-slot="workspace-surface"
+              // Stays laid out behind another tab, so the chat keeps its place and what it runs.
+              inert={tabs && navigatorVisible}
               className={cn(
+                tabs && navigatorVisible && "invisible",
                 "safe-x flex h-full min-h-0 min-w-0 flex-col",
                 !applicationView &&
                   !workspaceMode &&
@@ -251,11 +273,18 @@ const AppShellPanes = observer(function AppShellPanes({
             </div>
           </ConversationFocusContext.Provider>
           {terminal.docked && (
-            <QuakeTerminal store={terminal} retirement={root.workingDirectoryRetirementStore} />
+            <QuakeTerminal
+              store={terminal}
+              retirement={root.workingDirectoryRetirementStore}
+              phone={tabs}
+            />
           )}
         </section>
         {navigatorVisible && (
-          <div className="col-start-3 row-start-2 min-h-0 min-w-0 narrow:absolute narrow:col-auto narrow:row-auto narrow:bottom-0 narrow:top-[calc(var(--title-bar-height)+1px)] narrow:left-[var(--project-rail-width)] narrow:right-0 narrow:z-30">
+          <div
+            style={tabs ? { bottom: terminal.dockHeight } : undefined}
+            className="col-start-3 row-start-2 min-h-0 min-w-0 narrow:absolute narrow:col-auto narrow:row-auto narrow:bottom-0 narrow:top-[calc(var(--title-bar-height)+1px)] narrow:left-[var(--project-rail-width)] narrow:right-0 narrow:z-30"
+          >
             <WorkspaceNavigator />
           </div>
         )}
@@ -326,7 +355,7 @@ const AppShellPanes = observer(function AppShellPanes({
             )}
           >
             {updateAtRight && <SourceUpdateButton labelled />}
-            {!shell.applicationSurface && <SidebarNavigationControls />}
+            {!shell.applicationSurface && !tabs && <SidebarNavigationControls />}
           </div>
         )}
         {/* Use the shell's real grid tracks, including a hidden or narrow rail.

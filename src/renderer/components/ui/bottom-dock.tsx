@@ -60,9 +60,15 @@ export function BottomDock({
         // The keyboard covers the home indicator.
         dock.current.style.setProperty("--below", `${below}px`);
       }
-      // The next frame applies the new height to a transcript, which may then scroll to its end.
+      // The next frame applies the new height to a transcript, which may then scroll to its end, or
+      // loses its header row and corrects its position some frames later.
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => (frame = requestAnimationFrame(reveal)));
+      const settled = performance.now() + 300;
+      const follow = () => {
+        reveal();
+        if (performance.now() < settled) frame = requestAnimationFrame(follow);
+      };
+      frame = requestAnimationFrame(() => (frame = requestAnimationFrame(follow)));
     };
     const shown = target.current?.();
     // A transcript that follows new output would scroll back to its end.

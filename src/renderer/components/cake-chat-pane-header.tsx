@@ -6,7 +6,7 @@ import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { SessionToolsGroup } from "./session-tools-group";
 import { SideChatsMenu } from "./side-chats-menu";
 import { ConversationActivity } from "./conversation-activity";
-import { TerminalButton } from "./terminal-button";
+import { ConversationTools } from "./conversation-tools";
 
 export interface CakeChatOverlayChrome {
   /** Puts the drop-down overlay away. */
@@ -49,10 +49,11 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
           </IconButton>
         </>
       ) : (
-        <SessionToolsGroup>
-          <TerminalButton />
-          {!queueShown && <SideChatsMenu store={paneSession} countPlacement="inline" />}
-        </SessionToolsGroup>
+        !root.workspaceNavigatorStore.tabs && (
+          <SessionToolsGroup>
+            <ConversationTools session={paneSession} />
+          </SessionToolsGroup>
+        )
       )}
     </>
   );

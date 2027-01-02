@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { useListPlace } from "../hooks/use-list-place";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,7 @@ const ProjectTodoList = observer(function ProjectTodoList({ store }: { store: Pr
   const root = useStore(RootStore);
   const projectPath = store.source?.scope;
   const list = useRef<LegendListRef>(null);
+  const place = useListPlace(`todos:${projectPath ?? ""}`);
   const [focusedKey, setFocusedKey] = useState<string>();
   // Pointer focus is retained only after its press completes (see onFocusCapture).
   const pointerPress = useRef<PointerPress | undefined>(undefined);
@@ -273,6 +275,7 @@ const ProjectTodoList = observer(function ProjectTodoList({ store }: { store: Pr
       };
       if (request.scroll === "top") {
         await current.scrollToOffset({ offset: 0, animated: false });
+        place.remember(() => ({ offset: 0 }));
       } else if (request.scroll === "nearest" || request.focus) {
         await current.scrollIndexIntoView({ index, animated: false });
       }
@@ -291,10 +294,26 @@ const ProjectTodoList = observer(function ProjectTodoList({ store }: { store: Pr
     };
   }, [request, store]);
 
+  const initialIndex = place.initial ? rows.findIndex((row) => row.key === place.initial?.row) : -1;
+
   return (
     <LegendList<Row>
       ref={list}
       data-slot="todo-scroll-pane"
+      initialScrollIndex={
+        initialIndex > 0 || place.initial?.offset
+          ? { index: Math.max(0, initialIndex), viewOffset: -(place.initial?.offset ?? 0) }
+          : undefined
+      }
+      onScroll={() =>
+        place.remember(() => {
+          const state = list.current?.getState();
+          const row = state && rows[state.start];
+          return row
+            ? { row: row.key, offset: state.scroll - state.positionAtIndex(state.start) }
+            : { offset: 0 };
+        })
+      }
       role="list"
       aria-label="To-dos"
       className="h-full overflow-y-auto [overflow-anchor:none]"

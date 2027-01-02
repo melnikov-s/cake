@@ -12,6 +12,8 @@ import {
   browserRail,
   openBrowserSession,
   phoneLayoutProblems,
+  showBrowserSessions,
+  viewTabs,
 } from "./fixtures/browser-navigation";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 
@@ -119,12 +121,12 @@ it.each([320, 360, 384, 390, 412])(
               });
             });
             await page.goto(url);
-            // Page entry is global Cake Chat with the overlaying Workspace accessory collapsed.
-            const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
-            await browserExpect(toggle).toHaveAttribute("aria-expanded", "false");
+            // Page entry is global Cake Chat, in the Chat tab.
+            const chatTab = viewTabs(page).getByRole("button", { name: /^Chat/ });
+            await browserExpect(chatTab).toHaveAttribute("aria-pressed", "true");
             const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
             await browserExpect(workspace).toHaveCount(0);
-            // Choosing a session from the overlay reveals that conversation.
+            // Choosing a session from its tab reveals that conversation.
             await openBrowserSession(page, controlled.existingId, { tap: true });
             await browserExpect(workspace).toHaveCount(0);
             const composer = page.locator('[data-slot="workspace"] textarea').first();
@@ -140,15 +142,8 @@ it.each([320, 360, 384, 390, 412])(
             ).toBeHidden();
             await browserExpect(
               page.getByRole("button", { name: "Terminal", exact: true }),
-            ).toBeHidden();
-            await browserExpect
-              .poll(async () => (await toggle.boundingBox())?.width ?? 0)
-              .toBeGreaterThanOrEqual(44);
-            await browserExpect
-              .poll(async () => (await toggle.boundingBox())?.height ?? 0)
-              .toBeGreaterThanOrEqual(44);
-            await toggle.tap();
-            await browserExpect(workspace).toBeVisible();
+            ).toBeVisible();
+            await showBrowserSessions(page, { tap: true });
             await browserExpect(
               workspace.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true }),
             ).toBeVisible();
@@ -163,7 +158,7 @@ it.each([320, 360, 384, 390, 412])(
             await browserExpect(workspace).toBeVisible();
             await page.touchscreen.tap(5, 5);
             await browserExpect(sessionActions).toHaveCount(0);
-            await toggle.tap();
+            await chatTab.tap();
             await browserExpect(workspace).toHaveCount(0);
             const input = page.locator('[data-slot="workspace"] textarea').first();
             const send = page.getByRole("button", { name: "Send", exact: true });
@@ -220,9 +215,8 @@ it.each([320, 360, 384, 390, 412])(
               await browserExpect(
                 page.getByRole("button", { name: "VS Code", exact: true }),
               ).toBeHidden();
-              await browserExpect(
-                page.getByRole("button", { name: "Terminal", exact: true }),
-              ).toBeHidden();
+              // The keyboard leaves the tabs. Only turning the phone replaces them.
+              await browserExpect(viewTabs(page)).toHaveCount(viewport.width === width ? 1 : 0);
               await browserExpect
                 .poll(async () => {
                   const box = await send.boundingBox();

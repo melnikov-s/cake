@@ -2,6 +2,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { LinkedWidgetPane } from "./linked-widget-pane";
 import { WidgetDirectory } from "./widget-directory";
 import { WidgetTabViewport } from "./widget-tab-viewport";
+import { useTouchLayout } from "../lib/phone-layout";
 import { RootStore } from "../stores/RootStore";
 import { ConversationNavigator } from "./conversation-navigator";
 import { ProjectTodoFilterBar } from "./project-todo-filter-bar";
@@ -14,10 +15,12 @@ import { SearchInput } from "./ui/search-input";
 export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorContent() {
   const root = useStore(RootStore);
   const navigator = root.workspaceNavigatorStore;
+  const widgetHosted = useTouchLayout();
   if (navigator.showingWidget) {
     if (!navigator.visible) return null;
     if (navigator.selectedWidget) return <WidgetTabViewport />;
     const { selected } = root.widgetDirectoryStore;
+    if (selected && widgetHosted) return <WidgetTabViewport />;
     return selected ? (
       <LinkedWidgetPane key={selected.lineageId} widget={selected} />
     ) : (
@@ -27,6 +30,7 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
   if (navigator.mode !== "todos")
     return (
       <ConversationNavigator
+        key={navigator.touch ? `${navigator.mode}:${navigator.projectPath ?? ""}` : undefined}
         projectPath={navigator.projectPath}
         mine={navigator.mode === "my-sessions"}
       />
@@ -67,7 +71,10 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
       </div>
       <ProjectTodoFilterBar store={todos} />
       <div className="min-h-0 flex-1 overflow-hidden">
-        <ProjectTodosPanel store={todos} />
+        <ProjectTodosPanel
+          key={navigator.touch ? (navigator.projectPath ?? "") : undefined}
+          store={todos}
+        />
       </div>
       <TodoArchiveBar store={todos} />
     </>

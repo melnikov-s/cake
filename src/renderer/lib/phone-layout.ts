@@ -51,6 +51,14 @@ export function useTouchLayout() {
   return useSyncExternalStore(subscribeTouch, isTouchLayout, () => false);
 }
 
+/**
+ * A phone or tablet held upright shows one surface at a time, chosen with tabs in its top bar.
+ * Ask `WorkspaceNavigatorStore.tabs` instead: this answer changes when a keyboard makes the page low.
+ */
+export function isTabLayout() {
+  return isTouchLayout() && window.matchMedia("(orientation: portrait)").matches;
+}
+
 // Keep in sync with the `narrow:` Tailwind variant in styles.css.
 const workspaceOverlayQuery = "(width < 700px)";
 

@@ -28,7 +28,7 @@ const ProjectConversationLink = observer(function ProjectConversationLink({
       variant="ghost"
       size="sm"
       className={cn(
-        "h-6 justify-start gap-2 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
+        "h-6 touch:min-h-11 justify-start gap-2 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
         className,
       )}
       title={projectPath}
@@ -96,7 +96,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 shrink-0 px-1 text-xs font-normal text-muted-foreground [app-region:no-drag]"
+            className="h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground [app-region:no-drag]"
             aria-current={
               !projectPath && lineage.length === 0 && !currentTitle ? "page" : undefined
             }
@@ -131,7 +131,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
               variant="ghost"
               size="sm"
               className={cn(
-                "h-6 shrink-0 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
+                "h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
                 queueCurrent && "font-medium text-foreground",
               )}
               aria-current={queueCurrent ? "page" : undefined}
@@ -166,7 +166,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
               className={cn(
                 // Titles start at their full width and shrink after the project crumb; the
                 // current (last) title gives up space before the ancestors that lead to it.
-                "h-6 min-w-0 max-w-fit flex-auto px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
+                "h-6 touch:min-h-11 min-w-0 max-w-fit flex-auto px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
                 index === lineage.length - 1 ? "font-medium text-foreground" : "shrink-[0.05]",
               )}
               title={node.title}

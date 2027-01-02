@@ -50,7 +50,7 @@ export function startupSnapshot(
       workspaceNavigatorStore: {
         state: {
           ...navigator?.state,
-          ...(keepPanel ? null : { mode: "todos" }),
+          ...(keepPanel ? null : { panelMode: "todos", uprightMode: "todos" }),
         },
         children: navigator?.children ?? {},
       },

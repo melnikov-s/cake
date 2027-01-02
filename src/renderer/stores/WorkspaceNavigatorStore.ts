@@ -1,3 +1,4 @@
+import type { ListPlace } from "../hooks/use-list-place";
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
 import { isPhoneLayout, workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { Store, snapshot } from "r-state-tree";
@@ -35,18 +36,50 @@ export class WorkspaceNavigatorStore extends Store<{
         toggleWorkspaceChatSidebar(): void;
       }
     | undefined;
+  /** Shows the session's chat in place of Code or Browser. */
+  leaveTool(): void;
 }> {
   /** Whether the accessory is open in Main, remembered separately for an upright and a wide window. */
   @snapshot verticalAccessoryVisible = true;
   @snapshot horizontalAccessoryVisible = true;
   private orientation: "vertical" | "horizontal" = "horizontal";
+  touch = false;
+  /** One surface at a time, chosen in the top bar: a phone or tablet held upright. */
+  tabs = false;
   @snapshot companionTab: "chat" | WorkspaceNavigatorMode = "chat";
-  @snapshot mode: WorkspaceNavigatorMode = "todos";
+  @snapshot panelMode: WorkspaceNavigatorMode = "todos";
+  /** What a touch screen held upright chose, so turning it finds the panel as it was left. */
+  @snapshot uprightMode: WorkspaceNavigatorMode = "todos";
   /** The widget the tab is bound to; it outlives switches to other tabs. */
   @snapshot widgetId: string | null = null;
   /** Whether the widget tab, rather than `mode`, fills the pane. */
-  private widgetActive = false;
+  private panelWidget = false;
+  private uprightWidget = false;
   private unpinning?: string;
+  /** Scroll positions by list, for this page only. Nothing renders from them. */
+  readonly listPlaces = new Map<string, ListPlace>();
+
+  private get upright() {
+    return this.touch && this.orientation === "vertical";
+  }
+
+  get mode() {
+    return this.upright ? this.uprightMode : this.panelMode;
+  }
+
+  private get widgetActive() {
+    return this.upright ? this.uprightWidget : this.panelWidget;
+  }
+
+  private setWidgetActive(active: boolean) {
+    if (this.upright) this.uprightWidget = active;
+    else this.panelWidget = active;
+  }
+
+  /** The tool's chat and lists stand beside it, except where each of them is a tab of its own. */
+  private get companion() {
+    return this.tabs ? undefined : this.props.companionSession();
+  }
 
   async unpinWidget(id: string) {
     if (this.showingWidget && this.selectedWidget?.id === id) this.unpinning = id;
@@ -87,16 +120,16 @@ export class WorkspaceNavigatorStore extends Store<{
   }
 
   private activateWidgets() {
-    this.widgetActive = true;
+    this.setWidgetActive(true);
     this.setAccessoryVisible(true);
-    this.props.companionSession()?.showWorkspaceChatSidebar();
+    this.companion?.showWorkspaceChatSidebar();
   }
 
   /** Unbinds the widget tab and returns the pane to the built-in view. */
   clearWidget() {
     this.props.directory().choose();
     this.widgetId = null;
-    this.widgetActive = false;
+    this.setWidgetActive(false);
   }
   /** Preferred widths by presentation; layout clamps never overwrite them. */
   @snapshot chatWidth = 320;
@@ -124,9 +157,10 @@ export class WorkspaceNavigatorStore extends Store<{
     // My Sessions has no tab while it is empty. Move the selection rather than derive it,
     // so the tab's return does not take the pane back from the list the user is reading.
     this.effect(() => {
-      if (this.mode !== "my-sessions" && this.companionTab !== "my-sessions") return;
+      if (![this.panelMode, this.uprightMode, this.companionTab].includes("my-sessions")) return;
       if (this.hasMySessions) return;
-      if (this.mode === "my-sessions") this.mode = "sessions";
+      if (this.panelMode === "my-sessions") this.panelMode = "sessions";
+      if (this.uprightMode === "my-sessions") this.uprightMode = "sessions";
       if (this.companionTab === "my-sessions") this.companionTab = "sessions";
     });
     // Pinning promotes the open view to its long-lived tab as soon as the placement arrives.
@@ -160,7 +194,10 @@ export class WorkspaceNavigatorStore extends Store<{
             this.widgetId = null;
             this.props.directory().choose(this.props.directory().find(previous.lineageId));
           }
-        } else if (this.widgetId !== null) this.widgetActive = false;
+        } else if (this.widgetId !== null) {
+          this.panelWidget = false;
+          this.uprightWidget = false;
+        }
       },
     );
   }
@@ -174,27 +211,56 @@ export class WorkspaceNavigatorStore extends Store<{
   }
 
   get inCompanion() {
-    return Boolean(this.props.companionSession());
+    return Boolean(this.companion);
   }
 
   /** Whether a tool mode shows its chat, rather than another companion tab or no companion. */
   get companionChatShown() {
     return Boolean(
-      this.props.companionSession()?.workspaceChatSidebarVisible &&
+      this.companion?.workspaceChatSidebarVisible &&
       this.companionTab === "chat" &&
       !this.showingWidget,
     );
   }
 
   get visible() {
-    const session = this.props.companionSession();
+    const session = this.companion;
     return session
       ? session.workspaceChatSidebarVisible && (this.companionTab !== "chat" || this.showingWidget)
       : this.accessoryVisible;
   }
 
-  setOrientation(orientation: "vertical" | "horizontal") {
-    this.orientation = orientation;
+  setLayout(layout: { orientation: "vertical" | "horizontal"; touch: boolean; tabs: boolean }) {
+    this.orientation = layout.orientation;
+    this.touch = layout.touch;
+    this.tabs = layout.tabs;
+  }
+
+  /** Returns a touch screen to its Chat tab, also while it is held sideways. */
+  closeTab() {
+    if (this.touch) this.verticalAccessoryVisible = false;
+  }
+
+  /** Whether the open accessory covers the conversation instead of sitting beside it. */
+  get coversChat() {
+    return this.tabs || workspaceAccessoryOverlays();
+  }
+
+  /** Something chosen outside the tabs, such as in the menu, opens in the Chat tab. */
+  showChatTab() {
+    if (this.tabs) this.showChat();
+  }
+
+  /** Gets a list out of the way of the chat that something in it opened. */
+  uncoverChat() {
+    if (this.tabs) this.showChat();
+    else if (workspaceAccessoryOverlays()) this.close();
+  }
+
+  /** Shows the current conversation where a list or a tool may cover it. */
+  revealChat() {
+    if (this.inCompanion) this.showChat();
+    else this.uncoverChat();
   }
 
   get accessoryVisible() {
@@ -215,22 +281,26 @@ export class WorkspaceNavigatorStore extends Store<{
 
   /** The shell toggle owns the whole companion in tool modes, only the accessory in Main. */
   get paneVisible() {
-    return this.props.companionSession()?.workspaceChatSidebarVisible ?? this.accessoryVisible;
+    return this.companion?.workspaceChatSidebarVisible ?? this.accessoryVisible;
   }
 
   togglePane() {
-    const session = this.props.companionSession();
+    const session = this.companion;
     if (session) session.toggleWorkspaceChatSidebar();
     else this.setAccessoryVisible(!this.accessoryVisible);
   }
 
   /** Selects the companion's Chat tab without opening the pane or forgetting its widget. */
   selectCompanionChat() {
-    this.widgetActive = false;
+    this.setWidgetActive(false);
     this.companionTab = "chat";
   }
 
   private enterCompanion() {
+    if (this.tabs) {
+      this.companionTab = "chat";
+      return this.setAccessoryVisible(false);
+    }
     if (!isPhoneLayout()) return this.showChat();
     // On a phone the companion would cover the tool that was just opened.
     this.selectCompanionChat();
@@ -239,8 +309,13 @@ export class WorkspaceNavigatorStore extends Store<{
   }
 
   showChat() {
+    if (this.tabs) {
+      this.setAccessoryVisible(false);
+      if (this.props.companionSession()) this.props.leaveTool();
+      return;
+    }
     this.selectCompanionChat();
-    this.props.companionSession()?.showWorkspaceChatSidebar();
+    this.companion?.showWorkspaceChatSidebar();
   }
 
   get projectPath() {
@@ -259,11 +334,13 @@ export class WorkspaceNavigatorStore extends Store<{
   }
 
   show(mode: WorkspaceNavigatorMode) {
-    this.widgetActive = false;
-    this.mode = mode;
+    this.setWidgetActive(false);
+    if (this.upright) this.uprightMode = mode;
+    else this.panelMode = mode;
     this.setAccessoryVisible(true);
+    if (this.tabs) return;
     this.companionTab = mode;
-    this.props.companionSession()?.showWorkspaceChatSidebar();
+    this.companion?.showWorkspaceChatSidebar();
   }
 
   toggle(mode?: WorkspaceNavigatorMode) {
@@ -305,8 +382,7 @@ export class WorkspaceNavigatorStore extends Store<{
       void this.props.openProjectTodo(scope, id);
       return true;
     }
-    if (this.inCompanion) this.showChat();
-    else if (workspaceAccessoryOverlays()) this.close();
+    this.revealChat();
     return false;
   }
 

@@ -2,7 +2,11 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
+import {
+  browserRail,
+  showBrowserSessions,
+  viewTabs,
+} from "../../tests/integration/fixtures/browser-navigation.ts";
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { phoneDictationScenario } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
@@ -352,7 +356,7 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   } else {
     await expect(page.locator('[data-slot="workspace"] textarea').first()).toBeVisible();
   }
-  if (scenario === "browser-phone-navigation") await showSessions(page);
+  if (scenario === "browser-phone-navigation") await showBrowserSessions(page);
   if (scenario === "browser-phone-settings") {
     await (await browserRail(page)).getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("combobox", { name: "Settings section" }).selectOption("network");
@@ -514,23 +518,9 @@ async function prepareSessionMenu(page: Page) {
   await page.waitForFunction(() => document.fonts.status === "loaded");
 }
 
-/** Opens the Workspace accessory's Sessions source list through the real shell controls. */
-async function showSessions(page: Page) {
-  const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
-  await expect(toggle).toBeVisible();
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await page
-    .getByRole("complementary", { name: "Workspace", exact: true })
-    .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
-    .click();
-  const sessions = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
-  await expect(sessions).toBeVisible();
-  return sessions;
-}
-
 /** Chooses a seeded Project Session from Sessions and waits for it to own the workspace. */
 async function openSession(page: Page, id: string) {
-  const sessions = await showSessions(page);
+  const sessions = await showBrowserSessions(page);
   // The project opens by itself once its Sessions load; a click could close it again.
   await sessions.locator(`.session-item[data-session-id="${id}"]`).first().click();
   await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute("data-session-id", id);
@@ -538,7 +528,7 @@ async function openSession(page: Page, id: string) {
 
 /**
  * The first page entry starts in global Cake Chat, and a reload returns to the place that was on
- * screen; on phones the Workspace overlay starts collapsed and closes after a choice.
+ * screen; on phones it starts in the Chat tab and returns there after a choice.
  */
 async function prepareSidebarDefaults(page: Page, state: string) {
   const phone = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
@@ -549,7 +539,10 @@ async function prepareSidebarDefaults(page: Page, state: string) {
   const cakeChat = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
   const expectCollapsedOverlay = async () => {
     if (!phone || !overlay) return;
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(viewTabs(page).getByRole("button", { name: /^Chat/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await expect(workspace).toHaveCount(0);
   };
   const transcriptQuestion = page
@@ -565,8 +558,12 @@ async function prepareSidebarDefaults(page: Page, state: string) {
     // Visit real surfaces before reloading rather than fabricating saved navigation.
     await openSession(page, sessionId);
     await expect(transcriptQuestion).toBeVisible();
-    if (state === "restored-open") await showSessions(page);
-    if (state === "restored-closed" && (await toggle.getAttribute("aria-expanded")) === "true")
+    if (state === "restored-open") await showBrowserSessions(page);
+    if (
+      state === "restored-closed" &&
+      (await toggle.count()) &&
+      (await toggle.getAttribute("aria-expanded")) === "true"
+    )
       await toggle.click();
     if (state === "restored-settings") {
       await (
@@ -602,11 +599,10 @@ async function prepareSidebarDefaults(page: Page, state: string) {
   const terminal = page.getByRole("button", { name: "Terminal", exact: true });
   if (phone) {
     await expect(editor).toBeHidden();
-    await expect(terminal).toBeHidden();
   } else {
     await expect(editor).toBeVisible();
-    await expect(terminal).toBeVisible();
   }
+  await expect(terminal).toBeVisible();
   await (await browserRail(page)).getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
   await expect(input).toBeVisible();

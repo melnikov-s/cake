@@ -1,6 +1,7 @@
 import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { describe, expect, it } from "vitest";
 import { browserInitialSnapshot } from "../../../../src/renderer/bootstrap/browser-initial-snapshot";
+import { migrateWorkspaceVisibility } from "../../../../src/renderer/persistence/migrate-workspace-visibility";
 import { migrateWorkspaceSidebarWidths } from "../../../../src/renderer/persistence/migrate-workspace-sidebar-widths";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 
@@ -102,5 +103,23 @@ describe("per-presentation sidebar preferences", () => {
     });
     expect(saved).toEqual(before);
     expect(migrateWorkspaceSidebarWidths(migrated)).toBe(migrated);
+  });
+
+  it("starts both orientations with the list and visibility that they shared before", () => {
+    const saved = snapshot({ accessoryVisible: true, mode: "sessions", chatWidth: 400 });
+    const before = structuredClone(saved);
+    const migrated = migrateWorkspaceVisibility(saved);
+    expect(migrated.children?.workspaceNavigatorStore).toMatchObject({
+      state: {
+        chatWidth: 400,
+        panelMode: "sessions",
+        uprightMode: "sessions",
+        verticalAccessoryVisible: true,
+        horizontalAccessoryVisible: true,
+      },
+    });
+    expect(migrated.children?.workspaceNavigatorStore).not.toHaveProperty("state.mode");
+    expect(saved).toEqual(before);
+    expect(migrateWorkspaceVisibility(migrated)).toBe(migrated);
   });
 });

@@ -1,17 +1,24 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+/** The top bar of a phone or tablet held upright, which has every view as a tab. */
+export const viewTabs = (page: Page) => page.getByRole("group", { name: "Views", exact: true });
+
+/** Shows a list of the Workspace: in its panel, or as the tab it is on an upright touch screen. */
+export async function showWorkspaceTab(page: Page, name: RegExp, options?: { tap?: boolean }) {
+  const press = (target: Locator) => (options?.tap ? target.tap() : target.click());
+  const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
+  const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
+  await expect(toggle.or(viewTabs(page))).toBeVisible();
+  const upright = await viewTabs(page).isVisible();
+  if (!upright && (await toggle.getAttribute("aria-expanded")) !== "true") await press(toggle);
+  await press((upright ? viewTabs(page) : workspace).getByRole("button", { name }));
+  await expect(workspace).toBeVisible();
+  return workspace;
+}
 
 /** Opens the Workspace accessory's Sessions source list through the real shell controls. */
 export async function showBrowserSessions(page: Page, options?: { tap?: boolean }) {
-  const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
-  await expect(toggle).toBeVisible();
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    if (options?.tap) await toggle.tap();
-    else await toggle.click();
-  }
-  const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-  const tab = workspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ });
-  if (options?.tap) await tab.tap();
-  else await tab.click();
+  await showWorkspaceTab(page, /^(?:Project|All) Sessions,/, options);
   return page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
 }
 

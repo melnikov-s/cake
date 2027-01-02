@@ -12,10 +12,12 @@ import { internalInputEntryType } from "../../src/services/pi/runtime/internal-i
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { fixtureAnswer } from "../../tests/fixtures/pi-model";
 import { investigatorMarkdown, investigatorOrigin } from "../../tests/fixtures/subagent-report";
-import { seedArtifact } from "./scenarios";
+import { retainArtifactBrowser, seedArtifact } from "./scenarios";
 import {
   browserRail,
   phoneLayoutProblems,
+  showWorkspaceTab,
+  viewTabs,
 } from "../../tests/integration/fixtures/browser-navigation";
 import {
   asked,
@@ -48,11 +50,13 @@ export const phoneScreensScenario = {
     "todos",
     "todo-open",
     "todo-actions",
+    "widgets",
     "model-menu",
     "new-session",
     "project-actions",
     "project-settings",
     "side-chats-menu",
+    "terminal",
     "artifacts-menu",
     "settings",
     "settings-providers",
@@ -230,6 +234,34 @@ export async function seedPhoneScreens(paths: { cakeHome: string; project: strin
     timestamp,
   );
 
+  for (const [id, title] of [
+    ["release-checklist", "Release checklist"],
+    ["request-timeline", "Requests before and after"],
+  ] as const) {
+    const source = `<main style="padding:16px;font:16px system-ui"><h1>${title}</h1><p>Thursday’s release</p></main>`;
+    await seedArtifact(
+      paths,
+      {
+        protocol: "cake.artifact/v1",
+        id,
+        sessionId: checkoutId,
+        revision: 1,
+        kind: "widget",
+        title,
+        payload: {
+          language: "html",
+          source,
+          brief: title,
+          generationSessionId: "fixture",
+          browser: await retainArtifactBrowser(paths, "html", source),
+        },
+        fallback: { markdown: title },
+        interaction: { mode: "present" },
+      },
+      timestamp,
+    );
+  }
+
   await seedPermanentChat(
     paths.cakeHome,
     [
@@ -388,10 +420,7 @@ export async function preparePhoneScreen(page: Page, state: string) {
   const composer = page.locator('[data-slot="workspace"] textarea').first();
   const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
   const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-  const openWorkspace = async (tab: RegExp) => {
-    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-    await workspace.getByRole("button", { name: tab }).click();
-  };
+  const openWorkspace = (tab: RegExp) => showWorkspaceTab(page, tab);
   const openProjectChat = async () => {
     await (
       await browserRail(page)
@@ -496,20 +525,28 @@ export async function preparePhoneScreen(page: Page, state: string) {
     if (state === "todo-open") await row.click();
     if (state === "todo-actions")
       await workspace.getByRole("button", { name: /^More actions: Speed up/ }).click();
+  } else if (state === "widgets") {
+    await openProjectChat();
+    await openWorkspace(/^Widgets$/);
+    await expect(workspace.getByRole("region", { name: "Widgets", exact: true })).toBeVisible();
   } else if (state.startsWith("workspace-turned")) {
     // Closed in this orientation and open in the other one, on a page that is really turned.
     const upright = page.viewportSize()!;
     const turned = { width: upright.height, height: upright.width };
     await openProjectChat();
-    await toggle.click();
+    // A touch screen held upright starts with its Chat tab.
+    if (!(await viewTabs(page).isVisible())) await toggle.click();
     await expect(workspace).toHaveCount(0);
     // What each frame shows, so that a frame with the other state fails.
     await page.evaluate(() => {
       const frames: string[] = [];
+      // WebKit has the new size some time before it lays the page out for it and sends `resize`.
+      let laidOut = innerWidth;
+      addEventListener("resize", () => (laidOut = innerWidth), { capture: true });
       const record = () => {
         const orientation = innerHeight >= innerWidth ? "vertical" : "horizontal";
         const open = document.querySelector("#workspace-navigator") !== null;
-        frames.push(`${orientation} ${open ? "open" : "closed"}`);
+        if (laidOut === innerWidth) frames.push(`${orientation} ${open ? "open" : "closed"}`);
         requestAnimationFrame(() => {
           const { port1, port2 } = new MessageChannel();
           port1.onmessage = record;
@@ -535,7 +572,9 @@ export async function preparePhoneScreen(page: Page, state: string) {
       // A new tab has none of this tab's state, like a Home Screen app after it was closed.
       const tab = await page.context().newPage();
       await tab.goto(page.url());
-      await expect(tab.locator('[data-slot="shell-workspace-toggle"]')).toBeVisible();
+      await expect(
+        tab.locator('[data-slot="shell-workspace-toggle"]').or(viewTabs(tab)),
+      ).toBeVisible();
       await expect(tab.locator("#workspace-navigator")).toHaveCount(0);
       await tab.setViewportSize(turned);
       await expect(tab.locator("#workspace-navigator")).toBeVisible();
@@ -568,6 +607,10 @@ export async function preparePhoneScreen(page: Page, state: string) {
   } else if (state === "side-chats-menu") {
     await openSession();
     await page.getByRole("button", { name: "Side chats", exact: true }).click();
+  } else if (state === "terminal") {
+    await openSession();
+    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible();
   } else if (state === "artifacts-menu") {
     await openSession();
     await page

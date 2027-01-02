@@ -40,9 +40,12 @@ const TerminalView = lazy(() =>
 export const QuakeTerminal = observer(function QuakeTerminal({
   store,
   retirement,
+  phone = false,
 }: {
   store: TerminalStore;
   retirement: WorkingDirectoryRetirementStore;
+  /** Also shown at phone size. */
+  phone?: boolean;
 }) {
   const [height, setHeight] = useState(360);
   const panelRef = useRef<HTMLElement>(null);
@@ -80,7 +83,8 @@ export const QuakeTerminal = observer(function QuakeTerminal({
       <section
         ref={panelRef}
         className={cn(
-          "flex min-h-[220px] flex-col bg-background phone:!hidden",
+          "flex min-h-[220px] flex-col bg-background",
+          !phone && "phone:!hidden",
           store.docked
             ? "relative z-30 w-full border-t border-border"
             : "fixed inset-x-0 top-0 z-[100] border-b border-border transition-transform duration-180 ease-out",
@@ -104,7 +108,9 @@ export const QuakeTerminal = observer(function QuakeTerminal({
             // At the top this header is the window's title bar. Its content box is the title
             // bar height (border outside) so every control centers on the traffic lights, and
             // pl-24 leaves the same 18px after the zoom button as the lights' left inset.
-            store.docked ? "h-10 pl-2" : "box-content h-title-bar pl-24",
+            store.docked
+              ? "h-10 phone:h-12 pl-2"
+              : "box-content h-title-bar pt-[env(safe-area-inset-top,0px)] pl-24 phone:pl-3",
           )}
         >
           <span className="grid shrink-0 place-items-center text-muted-foreground">
@@ -112,7 +118,7 @@ export const QuakeTerminal = observer(function QuakeTerminal({
           </span>
           {target && (
             <span
-              className="mr-2 max-w-52 shrink-0 truncate text-xs font-medium text-foreground"
+              className="mr-2 max-w-52 shrink-0 truncate text-xs font-medium text-foreground phone:max-w-32"
               title={target.workingDirectory}
             >
               Terminal: {target.label}
@@ -176,7 +182,7 @@ export const QuakeTerminal = observer(function QuakeTerminal({
             </IconButton>
           </div>
           {store.toggleAcceleratorHint && (
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span className="shrink-0 text-xs text-muted-foreground phone:hidden">
               {store.toggleAcceleratorHint}
             </span>
           )}

@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import { devices, expect as browserExpect, webkit } from "@playwright/test";
 import { Effect } from "effect";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
-import { openBrowserSession } from "./fixtures/browser-navigation";
+import { openBrowserSession, viewTabs } from "./fixtures/browser-navigation";
 import { httpsProxy } from "./fixtures/https-proxy";
 import { mac, signedInSharing } from "./fixtures/signed-in-sharing";
 
@@ -61,17 +61,33 @@ it.live(
           ).toBeVisible();
           await browserExpect(page.locator("html")).not.toHaveAttribute("data-saw-switcher");
           await browserExpect(page.getByRole("button", { name: /VS Code/ })).toHaveCount(0);
-          // The chat's title and buttons take the switcher's row instead of a second one below it.
           const bar = page.locator('[data-slot="workspace-native-header"]');
-          await browserExpect(bar.locator('[data-slot="workspace-title"]')).toContainText(
-            "Existing chat",
-          );
-          const actions = bar.locator('[data-slot="workspace-actions"]');
-          await browserExpect(actions).toBeVisible();
-          browserExpect(
-            await actions.evaluate((element) => element.scrollWidth - element.clientWidth),
-          ).toBeLessThanOrEqual(0);
-          await browserExpect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
+          const actions = page.locator('[data-slot="workspace"]').getByRole("button", {
+            name: /changes/i,
+          });
+          if (device === "iPad Pro 11") {
+            // Held upright the row has the tabs, and the chat names itself below it.
+            await browserExpect(viewTabs(page)).toBeVisible();
+            await browserExpect(bar).not.toContainText("Existing chat");
+            await browserExpect(
+              page
+                .locator('[data-slot="session-pane"]')
+                .getByText("Existing chat", { exact: true }),
+            ).toBeVisible();
+            await browserExpect(actions.first()).toBeVisible();
+          } else {
+            // The chat's title and buttons take the switcher's row instead of a second one below it.
+            await browserExpect(viewTabs(page)).toHaveCount(0);
+            await browserExpect(bar.locator('[data-slot="workspace-title"]')).toContainText(
+              "Existing chat",
+            );
+            const buttons = bar.locator('[data-slot="workspace-actions"]');
+            await browserExpect(buttons).toBeVisible();
+            browserExpect(
+              await buttons.evaluate((element) => element.scrollWidth - element.clientWidth),
+            ).toBeLessThanOrEqual(0);
+            await browserExpect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
+          }
           await context.close();
         }
       });

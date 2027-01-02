@@ -10,6 +10,18 @@ const modeButtonClassName =
 
 const modeLabelClassName = "max-[960px]:hidden";
 
+/** Whether the shown conversation has files that VS Code can open here. */
+export function codeAvailable(root: RootStore) {
+  const session = root.workspaceSession;
+  if (!session || !root.projectWorkbenchStore.presentationStore.editorAvailable) return false;
+  if (session instanceof CakeChatSessionStore) return Boolean(root.workspaceProjectPath);
+  return (
+    !session.isForkPreview &&
+    !root.sessionCatalogStore.find(session.sessionId)?.resolved &&
+    !session.remoteWorkspace
+  );
+}
+
 /** The window's Chat, Code and Browser tabs, for the conversation that it shows. */
 export const WorkspaceModeControls = observer(function WorkspaceModeControls({
   mode: shownMode,
@@ -29,9 +41,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
   // The merge queue covers Project Chat with none of these.
   const mode =
     permanentChat && root.mergeQueueStore.shownProject !== undefined ? undefined : shownMode;
-  const ideAvailable =
-    presentation.editorAvailable &&
-    (permanentChat ? Boolean(root.workspaceProjectPath) : !session.remoteWorkspace);
+  const ideAvailable = codeAvailable(root);
   const browserAvailable = !root.props.browserHost;
   if (!ideAvailable && !browserAvailable) return null;
   return (
