@@ -90,6 +90,9 @@ export const AutoMergeRequest = Schema.Struct({
   /** When it joined the merge queue, in epoch milliseconds. It waits there while it is `ready`,
    * also across restarts, so new input takes it out like any other readiness. */
   queuedAt: Schema.optionalKey(Schema.Number),
+  /** The user put it into the merge queue, also if the project's Auto-merge is off or it is one of
+   * My sessions. */
+  addedByUser: Schema.optionalKey(Schema.Literal(true)),
   /** Declared without `validationPassed`, because the merge queue checks it. Nothing else may merge
    * it, also when the project has no check command any more, unless the session is on the fast
    * track. */
@@ -105,13 +108,6 @@ export interface AutoMergeRequest extends Schema.Schema.Type<typeof AutoMergeReq
 export const withdrawnByResolution = "Session resolved";
 
 /** One repository's merge queue, as its projects show it. */
-/**
- * When batches of a project's merge queue start. It is the project's Auto-merge preference: with a
- * queue, on means `automatic` and off means `manual`, so there is no second switch to keep in step.
- */
-export const MergeBatchStart = Schema.Literals(["automatic", "manual"]);
-export type MergeBatchStart = typeof MergeBatchStart.Type;
-
 export const MergeQueue = Schema.Struct({
   /** Every registered project on the repository that has work in the queue. */
   projectPaths: Schema.Array(Schema.NonEmptyString),

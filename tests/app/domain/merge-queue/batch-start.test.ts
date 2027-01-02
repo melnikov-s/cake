@@ -44,7 +44,7 @@ it("finishes the running batch when batches wait for the user from now on, and s
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       yield* cake.until(() => project.checks().length === 1);
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* cake.join("beta", { "beta.txt": "beta\n" });
       project.release();
       const queue = yield* cake.until(
@@ -59,7 +59,7 @@ it("finishes the running batch when batches wait for the user from now on, and s
       for (let round = 0; round < 5; round += 1) yield* cake.pass;
       expect(project.checks()).toHaveLength(1);
       // The time of beta is over, so its batch starts at once.
-      yield* setEnabled(project.root, true);
+      yield* cake.startBatches("automatic");
       yield* cake.until(settled);
     }),
   );
@@ -78,7 +78,7 @@ it("takes in finished work while batches wait for the user, and merges only what
   await project.start((cake) =>
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       const workspacePath = yield* cake.join("beta", { "beta.txt": "beta\n" }, { queued: false });
       const first = yield* cake.request("beta");
       yield* cake.storage.updateAutoMerge(first?.id ?? "", "canceled", "", undefined, undefined);
@@ -126,7 +126,7 @@ it("lets the batches of one project of a repository wait for the user, and not t
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { project: web });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { project: api });
-      yield* setEnabled(web, false);
+      yield* cake.startBatches("manual", web);
       const queue = yield* cake.until(
         (item) => item?.sessions.length === 1 && !item.activity && !item.closing,
       );
@@ -135,6 +135,52 @@ it("lets the batches of one project of a repository wait for the user, and not t
         projectPaths: [web],
         sessions: [{ sessionId: "alpha", inBatch: false }],
       });
+    }),
+  );
+});
+
+it.each([
+  { autoMerge: true, queue: true, then: "joins the queue, which checks and merges it" },
+  { autoMerge: true, queue: false, then: "merges directly" },
+  { autoMerge: false, queue: true, then: "stays out of the queue" },
+  { autoMerge: false, queue: false, then: "waits for the user" },
+])(
+  "with Auto-merge $autoMerge and the merge queue $queue, finished delegated work $then",
+  async ({ autoMerge, queue }) => {
+    const project = setup({ mergeQueueEnabled: queue });
+    project.autoMerge(autoMerge);
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
+        if (autoMerge) yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
+        else {
+          for (let round = 0; round < 5; round += 1) expect(yield* cake.pass).toBeUndefined();
+          const request = yield* cake.request("alpha");
+          expect(request?.state).toBe("ready");
+          expect(request?.queuedAt).toBeUndefined();
+        }
+      }),
+    );
+    expect(project.checks()).toHaveLength(autoMerge && queue ? 1 : 0);
+    expect(project.subjects()).toEqual(autoMerge ? ["Work of alpha", "Base"] : ["Base"]);
+  },
+);
+
+it("keeps when batches start while Auto-merge is switched off and on", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const chat = cake.as(projectChatSessionId(project.root));
+      for (const start of ["manual", "automatic"] as const) {
+        yield* cake.startBatches(start);
+        for (const enabled of [false, true]) {
+          yield* setEnabled(project.root, enabled);
+          expect(yield* chat.inspect).toMatchObject({
+            autoMergeEnabled: enabled,
+            batchStart: start,
+          });
+        }
+      }
     }),
   );
 });

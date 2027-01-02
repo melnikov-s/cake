@@ -1,5 +1,9 @@
 import { Clock, Effect, SubscriptionRef } from "effect";
-import type { AutoMergeRequest, MergeBatchStart } from "../../contracts/worktrees/auto-merge";
+import {
+  defaultProjectSettings,
+  type MergeBatchStart,
+} from "../../contracts/application/application-data";
+import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import type {
   AddToMergeBatchInput,
   AddToMergeBatchResult,
@@ -32,7 +36,7 @@ import {
   type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
-import { setEnabled, whileSwitchHeld } from "./autoMergeReadiness";
+import { whileSwitchHeld } from "./autoMergeReadiness";
 import { finish, operationIdOf, receiptIn } from "./autoMergeSettlement";
 import * as history from "./mergeBatchHistory";
 import { batchOf, updateBatch, withoutMembers } from "./mergeBatchState";
@@ -49,7 +53,6 @@ import {
   titleOf,
   type Member,
 } from "./mergeQueue";
-import { hasMergeQueue } from "./mergeQueuePolicy";
 import { repositoryOf } from "./mergeQueueRepository";
 import { noteTask, repairTask } from "./mergeQueueTasks";
 
@@ -1233,18 +1236,32 @@ export const rejectWork = Effect.fn("MergeQueue.rejectWork")(function* (
   });
 });
 
-/** When batches start. It is the project's Auto-merge preference, which the user's switch sets too. */
+/** When batches start. It says nothing about what joins the queue, which is the user's Auto-merge. */
 export const setBatchStart = Effect.fn("MergeQueue.setBatchStart")(function* (
   decider: MergeQueueDecider,
   start: MergeBatchStart,
 ) {
-  const project = yield* authorizeBeyondBatch(decider);
-  // Without a queue this is the Auto-merge switch, which is the user's.
-  if (decider.by !== "user" && start === "automatic" && !hasMergeQueue(project))
-    return yield* refuse(
-      "Nothing changed. This project has no merge queue, because it has no check command. Only the user can switch Auto-merge on there.",
-    );
-  yield* setEnabled(decider.projectPath, start === "automatic").pipe(asRefusal);
+  yield* authorizeBeyondBatch(decider);
+  // A batch that is just starting finishes that first.
+  yield* whileSwitchHeld(
+    [decider.projectPath],
+    (yield* ApplicationState).transact((state) =>
+      Effect.succeed({
+        ...state,
+        projects: state.projects.map((item) =>
+          item.path === decider.projectPath
+            ? {
+                ...item,
+                settings: {
+                  ...(item.settings ?? defaultProjectSettings()),
+                  mergeBatchStart: start,
+                },
+              }
+            : item,
+        ),
+      }),
+    ),
+  ).pipe(asRefusal);
 });
 
 /** Shows a session as the one that repairs what stopped the queue. It gives no permission. */

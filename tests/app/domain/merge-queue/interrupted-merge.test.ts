@@ -221,31 +221,37 @@ it("changes settings and the manager only before or after a merge moves main", a
   }
 });
 
-it("starts nothing after an update in a project whose Auto-merge was off, until the user does", async () => {
-  const project = setup();
-  // The app closed while a merge of the timer was moving main, and Auto-merge was off since.
-  await crashBeforeMainMoves(project, "timer");
-  forgetRunningBatch(project);
-  project.autoMerge(false);
-  const checks = project.checks().length;
-  await project.start((cake) =>
-    Effect.gen(function* () {
-      yield* cake.join("beta", { "beta.txt": "beta\n" });
-      yield* cake.until((item) => item?.sessions.length === 2 && item.activity === undefined);
-      yield* cake.until(() => isRecovered(cake));
-      for (let round = 0; round < 5; round += 1) yield* cake.pass;
-      expectUntouched(project);
-      expect(project.checks()).toHaveLength(checks);
-      expect(yield* cake.as(projectChatSessionId(project.root)).inspect).toMatchObject({
-        batchStart: "manual",
-        sessions: [
-          { sessionId: "alpha", status: "waiting" },
-          { sessionId: "beta", status: "waiting" },
-        ],
-      });
-      yield* cake.startNow;
-      yield* cake.until(settled);
-    }),
-  );
-  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
-});
+// The update saves "manual" there. The switch for batches alone must not start old work either.
+it.each(["manual", "automatic"] as const)(
+  "starts nothing after an update in a project whose Auto-merge was off, until the user does, with batches %s",
+  async (mergeBatchStart) => {
+    const project = setup();
+    // The app closed while a merge of the timer was moving main, and Auto-merge was off since.
+    await crashBeforeMainMoves(project, "timer");
+    forgetRunningBatch(project);
+    project.autoMerge(false);
+    project.configure({ mergeBatchStart });
+    const checks = project.checks().length;
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("beta", { "beta.txt": "beta\n" });
+        yield* cake.until((item) => item?.sessions.length === 2 && item.activity === undefined);
+        yield* cake.until(() => isRecovered(cake));
+        for (let round = 0; round < 5; round += 1) yield* cake.pass;
+        expectUntouched(project);
+        expect(project.checks()).toHaveLength(checks);
+        expect(yield* cake.as(projectChatSessionId(project.root)).inspect).toMatchObject({
+          autoMergeEnabled: false,
+          batchStart: mergeBatchStart,
+          sessions: [
+            { sessionId: "alpha", status: "waiting" },
+            { sessionId: "beta", status: "waiting" },
+          ],
+        });
+        yield* cake.startNow;
+        yield* cake.until(settled);
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+  },
+);

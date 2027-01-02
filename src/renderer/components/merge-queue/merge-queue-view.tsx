@@ -13,7 +13,7 @@ import { MergeQueueReturnDialog } from "./merge-queue-return-dialog";
 import { MergeQueueRunningBatch } from "./merge-queue-running-batch";
 import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
-import { MergeBatchStartControl } from "./merge-batch-start-control";
+import { MergeQueueSettingsControl } from "./merge-queue-settings-control";
 
 /** A project's merge queue, in the main pane in place of its Project Chat. */
 export const MergeQueueView = observer(function MergeQueueView({
@@ -67,7 +67,7 @@ export const MergeQueueView = observer(function MergeQueueView({
                   History
                 </SegmentedControlButton>
               </SegmentedControlGroup>
-              {store.hasQueue(projectPath) && <MergeBatchStartControl projectPath={projectPath} />}
+              <MergeQueueSettingsControl projectPath={projectPath} />
             </div>
             {history ? (
               <MergeQueueHistory projectPath={projectPath} />

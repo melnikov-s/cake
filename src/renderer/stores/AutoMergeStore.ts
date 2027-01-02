@@ -19,7 +19,7 @@ export class AutoMergeStore extends Store<{ operations: WorktreeOperationCatalog
     return this.set(projectPath, !this.forProject(projectPath)?.enabled);
   }
 
-  async set(projectPath: string, enabled: boolean, failure = "Could not change auto-merge") {
+  async set(projectPath: string, enabled: boolean) {
     // Shared across every control for this project, including unmount/remount during navigation.
     if (this.signal.aborted || this.pending.has(projectPath)) return;
     this.pending.set(projectPath, enabled);
@@ -30,7 +30,7 @@ export class AutoMergeStore extends Store<{ operations: WorktreeOperationCatalog
       if (!this.signal.aborted)
         ToastContext.consume(this)!.show({
           tone: "error",
-          title: failure,
+          title: "Could not change auto-merge",
           message: error instanceof Error ? error.message : String(error),
         });
     } finally {

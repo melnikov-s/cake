@@ -11,6 +11,8 @@ import { mergeBatchStartLabels } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { SettingsGroup } from "../settings/settings-section";
 import { SettingsRow } from "../settings/settings-row";
+import { SettingsToggle } from "../settings/settings-toggle";
+import { autoMergeScope } from "../auto-merge-toggle";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { SettingsIcon } from "../ui/icons";
 import { Input } from "../ui/input";
@@ -49,13 +51,18 @@ const BatchField = observer(function BatchField({
   );
 });
 
-/** When batches of this project start by themselves, or that none does. */
-export const MergeBatchStartControl = observer(function MergeBatchStartControl({
+/** What joins this project's queue, whether it has one, and when its batches start. */
+export const MergeQueueSettingsControl = observer(function MergeQueueSettingsControl({
   projectPath,
 }: {
   projectPath: string;
 }) {
-  const { mergeQueueStore: store, projectCatalogStore, sessionMetadataStore } = useStore(RootStore);
+  const {
+    mergeQueueStore: store,
+    autoMergeStore,
+    projectCatalogStore,
+    sessionMetadataStore,
+  } = useStore(RootStore);
   const focused = useRef<HTMLInputElement | null>(null);
   const start = store.batchStart(projectPath);
   const switching = store.switchingBatchStart(projectPath);
@@ -85,6 +92,34 @@ export const MergeBatchStartControl = observer(function MergeBatchStartControl({
       >
         <h2 className="text-base font-semibold text-foreground">Merge queue settings</h2>
         <SettingsGroup>
+          <SettingsToggle
+            label="Auto-merge"
+            description={autoMergeScope(true)}
+            checked={
+              autoMergeStore.pendingTarget(projectPath) ??
+              autoMergeStore.forProject(projectPath)?.enabled ??
+              false
+            }
+            disabled={autoMergeStore.pendingTarget(projectPath) !== undefined}
+            onChange={(enabled) => void autoMergeStore.set(projectPath, enabled)}
+          />
+          <SettingsToggle
+            label="Merge queue"
+            description={
+              managerId !== undefined
+                ? "The merge manager needs it."
+                : store.batchSettings(projectPath)?.mergeCheckCommand.trim()
+                  ? "Off merges each session directly. The check command stays saved."
+                  : "Needs a check command, in Project settings."
+            }
+            checked={store.queueEnabled(projectPath)}
+            disabled={
+              managerId !== undefined ||
+              !store.batchSettings(projectPath)?.mergeCheckCommand.trim() ||
+              store.switchingQueue(projectPath)
+            }
+            onChange={(enabled) => void store.setQueueEnabled(projectPath, enabled)}
+          />
           <SettingsRow label={<span className="wrap-anywhere">{label}</span>} control="fit">
             <SegmentedControlGroup
               size="sm"

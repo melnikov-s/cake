@@ -10,6 +10,8 @@ export const mergeReview = {
   notDelegated:
     "Review and merge manually if appropriate; no chat or other session delegated this task.",
   disabled: "Auto-merge is off. Review the changes and merge manually if appropriate.",
+  disabledWithQueue:
+    "Auto-merge is off. Review the changes, then add the session to the merge queue or merge it.",
   changed: "Review the worktree. Auto-merge authorization changed; fresh readiness is required.",
   waiting:
     "Review the completed work; auto-merge is still waiting for the worktree to become available.",

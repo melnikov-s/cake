@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
+import { ApplicationState } from "../../../../src/services/storage/ApplicationState";
 import { fresh, gate, isStopped, settled, why } from "../../../helpers/merge-queue/harness";
 import { setup } from "../../../helpers/merge-queue/memory";
 
@@ -408,7 +408,7 @@ it("lets Project Chat pause the queue, start a batch meanwhile and let it go on,
       expect(yield* chat.inspect).toMatchObject({ decides: false });
       for (const call of [
         chat.stop,
-        chat.start(epsilon),
+        Effect.asVoid(chat.start(epsilon)),
         chat.setBatchStart("automatic"),
         chat.hold(["epsilon"], true),
         chat.correct(epsilon, "Change it"),
@@ -474,14 +474,21 @@ it("lets Project Chat choose the next batch while one runs, and the user choose 
   expect(project.subjects()).toEqual(["Work of gamma", "Work of alpha", "Base"]);
 });
 
-it("leaves the Auto-merge switch of a project without a queue to the user", async () => {
+it("changes when batches start without touching Auto-merge, also before there is a queue", async () => {
   const project = setup({ mergeCheckCommand: "" });
+  project.autoMerge(false);
   await project.start((cake) =>
     Effect.gen(function* () {
       const chat = cake.as(projectChatSessionId(project.root));
-      yield* chat.setBatchStart("manual");
-      expect(yield* why(chat.setBatchStart("automatic"))).toContain("has no merge queue");
-      expect(yield* chat.inspect).toMatchObject({ batchStart: "manual" });
+      for (const start of ["manual", "automatic"] as const) {
+        yield* chat.setBatchStart(start);
+        expect(yield* chat.inspect).toMatchObject({ batchStart: start });
+        const { projects } = (yield* ApplicationState).snapshot();
+        expect(projects[0]).toMatchObject({
+          autoMergeEnabled: false,
+          settings: { mergeBatchStart: start },
+        });
+      }
     }),
   );
 });
@@ -497,7 +504,7 @@ it("tells finished work that Cake lands or somebody holds from work that waits f
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 0 });
       expect(yield* passed, "its timer runs").toBe("underway");
 
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       expect(yield* passed).toBe("waits-for-start");
       yield* cake.user.hold(["alpha"], true);
       expect(yield* passed, "held in the queue").toBe("underway");
@@ -514,7 +521,7 @@ it("tells finished work that Cake lands or somebody holds from work that waits f
       yield* cake.user.stop;
       yield* cake.until((queue) => queue?.activity === undefined);
       expect(yield* passed).toBe("waits-for-start");
-      yield* setEnabled(project.root, true);
+      yield* cake.startBatches("automatic");
       expect(yield* passed, "no timer takes what the user stopped").toBe("stopped");
 
       project.release();

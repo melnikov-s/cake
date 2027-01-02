@@ -6,7 +6,6 @@ import type { MergeQueue } from "../../../../src/contracts/worktrees/auto-merge"
 import { ManagedMergeQueue } from "../../../../src/contracts/worktrees/merge-manager";
 import { problemText } from "../../../../src/contracts/worktrees/merge-stop-text";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import { createCakeMergeQueueOperations } from "../../../../src/domain/worktrees/cake-merge-queue-operations";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { WorktreeLandingCoordinator } from "../../../../src/services/worktrees/WorktreeLandingCoordinator";
@@ -202,7 +201,7 @@ it("starts nothing again by itself after a stop while batches start manually, un
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       yield* cake.until((item) => item?.problem !== undefined);
       expect(yield* cake.notices).toHaveLength(1);
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* cake.pass;
       expect(yield* cake.stuck).toEqual(["alpha"]);
       const before = project.checks().length;
@@ -343,6 +342,17 @@ it("tells Project Chat of work that no check command or merge manager will ever 
       expect((yield* cake.restart.pipe(Effect.flip)).message).toContain("not stopped");
       yield* cake.pass;
       expect(yield* cake.stuck).toEqual([]);
+
+      project.configure({ mergeQueueEnabled: false });
+      const off = yield* cake.pass;
+      expect(off?.problem).toMatchObject({
+        summary: "The merge queue is off",
+        fix: "Switch the merge queue on again, or merge the session directly.",
+      });
+      project.configure({ mergeQueueEnabled: true });
+      yield* cake.pass;
+      expect(yield* cake.stuck).toEqual([]);
+      project.prompts.length = 0;
 
       project.configure({ mergeCheckCommand: "" });
       yield* cake.pass;

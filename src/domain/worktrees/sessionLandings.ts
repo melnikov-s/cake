@@ -109,7 +109,11 @@ export const sessionLandings = Effect.fn("SessionLandings.current")(function* ()
   const coordinator = yield* Effect.serviceOption(WorktreeLandingCoordinator);
   if (!document || Option.isNone(coordinator)) return [];
   const facts = { document, landing: yield* SubscriptionRef.get(coordinator.value.state) };
-  const queueProjects = new Set(projects.filter(hasMergeQueue).map(({ path }) => path));
+  const queueProjects = new Set(
+    projects.flatMap((project) =>
+      project.autoMergeEnabled && hasMergeQueue(project) ? [project.path] : [],
+    ),
+  );
   const linked = new Set(
     projects.flatMap(({ todos }) =>
       (todos?.items ?? []).flatMap((item) =>

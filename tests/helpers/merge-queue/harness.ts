@@ -18,14 +18,11 @@ import type { WorktreeLandingError } from "../../../src/contracts/worktrees/work
 import {
   defaultApplicationState,
   defaultProjectSettings,
+  type MergeBatchStart,
   type ProjectSettings,
 } from "../../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
-import type {
-  AutoMergeRequest,
-  MergeBatchStart,
-  MergeQueue,
-} from "../../../src/contracts/worktrees/auto-merge";
+import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
 import type {
   InspectMergeQueueInput,
   MergeNowInput,
@@ -39,7 +36,7 @@ import type {
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { setProjectSettings } from "../../../src/domain/projects/projects";
 import * as autoMerge from "../../../src/domain/worktrees/autoMerge";
-import { initialize, type setEnabled } from "../../../src/domain/worktrees/autoMergeReadiness";
+import { initialize } from "../../../src/domain/worktrees/autoMergeReadiness";
 import * as fastTrack from "../../../src/domain/worktrees/fastTrack";
 import * as mergeBatchHistory from "../../../src/domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
@@ -90,7 +87,7 @@ type QueueError =
   | ManagedWorktreeError
   | SessionFamilyStorageError
   | WorktreeLandingError
-  | Effect.Error<ReturnType<typeof setEnabled>>;
+  | Effect.Error<ReturnType<typeof setProjectSettings>>;
 /** Something that happens at one moment of the queue's work. */
 export type Act = Effect.Effect<unknown, QueueError, QueueServices>;
 
@@ -469,6 +466,16 @@ export function makeMergeQueueHarness(
             ...defaultProjectSettings(),
             ...application.projects[0]?.settings,
             ...changes,
+          },
+        }),
+      /** What the user switches in the queue's settings. */
+      startBatches: (mergeBatchStart: MergeBatchStart, path = projects[0] ?? root) =>
+        setProjectSettings(1, {
+          path,
+          settings: {
+            ...defaultProjectSettings(),
+            ...application.projects.find((item) => item.path === path)?.settings,
+            mergeBatchStart,
           },
         }),
       /** The ordinary merge of one worktree: an agent's tool, and the user's button. */

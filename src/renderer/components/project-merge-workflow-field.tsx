@@ -6,13 +6,10 @@ export function ProjectMergeWorkflowField({
   value,
   onChange,
   disabled,
-  hasMergeQueue = false,
 }: {
   value: ProjectSettings["worktreeLanding"];
   onChange(value: ProjectSettings["worktreeLanding"]): void;
   disabled?: boolean;
-  /** The queue's own setting then says when work merges. */
-  hasMergeQueue?: boolean;
 }) {
   return (
     <section className="grid gap-1.5">
@@ -37,9 +34,6 @@ export function ProjectMergeWorkflowField({
           },
         ]}
       />
-      {!hasMergeQueue && (
-        <p className="px-0.5 text-xs text-muted-foreground">Auto-merge is set separately.</p>
-      )}
     </section>
   );
 }

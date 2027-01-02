@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import { isLanded, isStopped, settled, why } from "../../../helpers/merge-queue/harness";
 import { cleanedUp, type Cake } from "../../../helpers/merge-queue/memory";
 import { commitOnBatch, setupSteps, type StepsProject } from "../../../helpers/merge-queue/steps";
@@ -74,7 +73,7 @@ const join = Effect.fn("join")(function* (
   project: StepsProject,
   work: Readonly<Record<string, Files>>,
 ) {
-  yield* setEnabled(project.root, true);
+  yield* cake.startBatches("automatic");
   yield* cake.startWorker("worker");
   let minutesAgo = 9;
   for (const [name, files] of Object.entries(work))

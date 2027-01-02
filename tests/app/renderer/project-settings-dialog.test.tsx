@@ -319,11 +319,15 @@ describe("Project settings workflow", () => {
     const submit = screen.getByRole("button", { name: "Save settings" });
     expect(field("Maximum wait in minutes")).toHaveProperty("value", "15");
     expect(field("Check time limit in minutes")).toHaveProperty("value", "60");
+    const queue = () => screen.getByRole("switch", { name: "Use the merge queue" });
     expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
+    expect(queue().getAttribute("aria-checked")).toBe("false");
+    expect(queue()).toHaveProperty("disabled", true);
     await fixture.user.type(field("Check command"), "pnpm test");
     await fixture.user.type(field("Command after merging"), " pnpm install ");
-    // Auto-merge was off, so nothing starts by itself unless the user says so.
-    expect(screen.getByRole("radio", { name: "When I start it" })).toHaveProperty("checked", true);
+    expect(queue().getAttribute("aria-checked")).toBe("true");
+    await fixture.user.click(screen.getByRole("switch", { name: "Auto-merge" }));
+    await fixture.user.click(screen.getByRole("radio", { name: "When I start it" }));
     expect(field("Maximum wait in minutes")).toHaveProperty("disabled", true);
     await fixture.user.click(screen.getByRole("radio", { name: "Automatically" }));
     await fixture.user.clear(field("Maximum wait in minutes"));
@@ -353,6 +357,8 @@ describe("Project settings workflow", () => {
     await fixture.user.click(submit);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(save.mock.calls[0]?.[1]).toMatchObject({
+      mergeQueueEnabled: true,
+      mergeBatchStart: "automatic",
       mergeCheckCommand: "pnpm test",
       afterMergeCommand: "pnpm install",
       mergeBatchMinutes: 10,
@@ -366,7 +372,7 @@ describe("Project settings workflow", () => {
     );
   });
 
-  it("lets only the user start batches before it saves a check command, and never touches Auto-merge without a queue", async () => {
+  it("switches the queue off without its command, and Auto-merge off before the other settings", async () => {
     const save = setProjectSettings();
     const setAutoMerge = vi.fn(async () => undefined);
     using fixture = renderProjectSettings({
@@ -385,14 +391,19 @@ describe("Project settings workflow", () => {
     const command = screen.getByRole("textbox", { name: "Check command" });
     await fixture.user.type(command, "pnpm test");
     await fixture.user.click(screen.getByRole("radio", { name: "When I start it" }));
-    await fixture.user.clear(command);
+    await fixture.user.click(screen.getByRole("switch", { name: "Use the merge queue" }));
+    expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
     await submitSettings();
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]?.[1]).toMatchObject({
+      mergeCheckCommand: "pnpm test",
+      mergeQueueEnabled: false,
+      mergeBatchStart: "manual",
+    });
     expect(setAutoMerge).not.toHaveBeenCalled();
 
     act(() => fixture.store.open(projectPath));
-    await fixture.user.type(screen.getByRole("textbox", { name: "Check command" }), "pnpm test");
-    await fixture.user.click(screen.getByRole("radio", { name: "When I start it" }));
+    await fixture.user.click(screen.getByRole("switch", { name: "Auto-merge" }));
     await submitSettings();
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(setAutoMerge).toHaveBeenCalledExactlyOnceWith(projectPath, false, expect.anything());

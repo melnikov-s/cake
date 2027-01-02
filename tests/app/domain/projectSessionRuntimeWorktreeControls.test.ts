@@ -278,14 +278,17 @@ describe("Project Session runtime worktree controls", () => {
           );
           autoMergeEnabled = false;
           assert.match(yield* Effect.promise(guidance), /Auto-merge setting is off/);
-          // With a merge queue only batches stop starting by themselves, so finished work has to go on joining it.
           mergeCheckCommand = "pnpm test";
           assert.match(
             yield* Effect.promise(guidance),
-            /no batch starts by itself.*call worktrees\.reportReadiness \{readyToMerge: true/,
+            /Auto-merge setting is off\. The user can add finished work to the merge queue/,
+          );
+          autoMergeEnabled = true;
+          assert.match(
+            yield* Effect.promise(guidance),
+            /merges through the project’s merge queue.*call worktrees\.reportReadiness \{readyToMerge: true/,
           );
           mergeCheckCommand = "";
-          autoMergeEnabled = true;
           yield* storage.setPurpose({
             sessionId: directId,
             projectPath: "/project",

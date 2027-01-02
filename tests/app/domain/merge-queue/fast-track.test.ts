@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect";
 import { expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { report, setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
+import { report } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import * as worktreeLandings from "../../../../src/domain/worktrees/worktreeLandings";
 import * as worktreeMerges from "../../../../src/domain/worktrees/worktreeMerges";
 import { expectUntouched } from "../../../helpers/merge-queue/crash";
@@ -382,7 +382,7 @@ it.each(["a merge manager", "batches that only the user starts"])(
     await project.start((cake) =>
       Effect.gen(function* () {
         if (rule === "a merge manager") yield* cake.choose("manager");
-        else yield* setEnabled(project.root, false);
+        else yield* cake.startBatches("manual");
         yield* cake.join("queued", { "queued.txt": "queued\n" }, { minutesAgo: 0 });
         yield* cake.join("new", { "new.txt": "new\n" }, { queued: false });
         for (const sessionId of ["queued", "new"])
@@ -396,7 +396,7 @@ it.each(["a merge manager", "batches that only the user starts"])(
           });
 
         if (rule === "a merge manager") yield* cake.choose(null);
-        else yield* setEnabled(project.root, true);
+        else yield* cake.startBatches("automatic");
         for (const sessionId of ["queued", "new"])
           yield* cake.until(() => cake.request(sessionId).pipe(Effect.map(isLanded)));
       }),

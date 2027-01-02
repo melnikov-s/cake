@@ -1,6 +1,7 @@
 import { Store, observable, child, createStore } from "r-state-tree";
 import {
   defaultProjectSettings,
+  type MergeBatchStart,
   type ProjectSettings,
   type SessionLabelColor,
   type SessionLabelMutation,
@@ -9,7 +10,6 @@ import {
   isPiSelection,
   type MergeQueueModelChoice,
 } from "../../contracts/model-presets/cake-model-selection";
-import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type { ModelChoiceOptions } from "./model-choice-options";
 import { ProjectIdentityStore } from "./ProjectIdentityStore";
 import { validateSessionLabelName } from "../../utils/session-label-name";
@@ -29,7 +29,6 @@ import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 
 /** Owns the project-settings dialog draft and its serialized save workflow. */
 export class ProjectSettingsStore extends Store<{
-  /** With a merge queue, this says who starts its batches. */
   autoMergeEnabled(projectPath: string): boolean;
   /** What the model setting offers, and what applies while the project does not choose. */
   mergeQueueModels(): ModelChoiceOptions & { readonly inherited: MergeQueueModelChoice };
@@ -42,6 +41,9 @@ export class ProjectSettingsStore extends Store<{
   /** Text-field draft; blank or 0 waits indefinitely. */
   worktreeCommandTimeout = "";
   worktreeLanding: ProjectSettings["worktreeLanding"] = "merge";
+  autoMergeEnabled = false;
+  /** Kept while there is no check command, without which there is no queue. */
+  mergeQueueEnabled = true;
   mergeCheckCommand = "";
   afterMergeCommand = "";
   mergeBatchTexts: MergeBatchTexts = mergeBatchTexts(defaultProjectSettings());
@@ -95,7 +97,7 @@ export class ProjectSettingsStore extends Store<{
       this.worktreeLanding !== "merge" ||
       (!Object.values(this.mergeBatchProblems ?? {}).some(Boolean) &&
         this.mergeCheckTimeoutSeconds !== undefined &&
-        !this.mergeManagerNeedsCheck)
+        !this.mergeManagerNeedsQueue)
     );
   }
 
@@ -103,22 +105,18 @@ export class ProjectSettingsStore extends Store<{
     return this.props.mergeQueueModels();
   }
 
-  /** Without a queue the project has Auto-merge instead. */
   get hasMergeQueue() {
-    return this.mergeCheckCommand.trim() !== "" || this.mergeManagerSessionId !== "";
+    return this.mergeQueueEnabled && this.mergeCheckCommand.trim() !== "";
   }
 
   /** The timer starts batches: neither the user nor a merge manager does. */
   get collectsForMinutes() {
-    return (
-      this.mergeManagerSessionId === "" &&
-      !(this.hasMergeQueue && this.mergeBatchStart === "manual")
-    );
+    return this.mergeManagerSessionId === "" && this.mergeBatchStart === "automatic";
   }
 
-  /** Nothing would merge by itself. */
-  get mergeManagerNeedsCheck() {
-    return this.mergeManagerSessionId !== "" && !this.mergeCheckCommand.trim();
+  /** Nothing could merge. */
+  get mergeManagerNeedsQueue() {
+    return this.mergeManagerSessionId !== "" && !this.hasMergeQueue;
   }
 
   /** The chosen session cannot decide any more, so finished work only waits. */
@@ -135,10 +133,8 @@ export class ProjectSettingsStore extends Store<{
       : [];
   }
 
-  private get savedBatchStart(): MergeBatchStart {
-    return this.projectPath && this.props.autoMergeEnabled(this.projectPath)
-      ? "automatic"
-      : "manual";
+  private get savedAutoMerge() {
+    return this.projectPath !== undefined && this.props.autoMergeEnabled(this.projectPath);
   }
 
   private get savedMergeManager() {
@@ -202,7 +198,9 @@ export class ProjectSettingsStore extends Store<{
     this.mergeCheckCommand = settings.mergeCheckCommand;
     this.afterMergeCommand = settings.afterMergeCommand;
     this.mergeBatchTexts = mergeBatchTexts(settings);
-    this.mergeBatchStart = this.savedBatchStart;
+    this.autoMergeEnabled = this.savedAutoMerge;
+    this.mergeQueueEnabled = settings.mergeQueueEnabled;
+    this.mergeBatchStart = settings.mergeBatchStart;
     this.mergeQueueModel = this.projects.find(projectPath)?.mergeQueueModel;
     this.mergeCheckTimeoutDraft = String(
       // Two decimals are enough to get back any whole number of seconds that an agent set.
@@ -256,6 +254,14 @@ export class ProjectSettingsStore extends Store<{
 
   setWorktreeLanding(landing: ProjectSettings["worktreeLanding"]) {
     this.worktreeLanding = landing;
+  }
+
+  setAutoMergeEnabled(enabled: boolean) {
+    this.autoMergeEnabled = enabled;
+  }
+
+  setMergeQueueEnabled(enabled: boolean) {
+    this.mergeQueueEnabled = enabled;
   }
 
   setMergeCheckCommand(command: string) {
@@ -393,6 +399,8 @@ export class ProjectSettingsStore extends Store<{
       worktreeRemoveCommand: this.worktreeRemoveCommand.trim(),
       worktreeCommandTimeoutSeconds: timeout,
       worktreeLanding: this.worktreeLanding,
+      mergeQueueEnabled: this.mergeQueueEnabled,
+      mergeBatchStart: this.mergeBatchStart,
       mergeCheckCommand: this.mergeCheckCommand.trim(),
       afterMergeCommand: this.afterMergeCommand.trim(),
       mergeBatchMinutes: saved.mergeBatchMinutes,
@@ -408,14 +416,12 @@ export class ProjectSettingsStore extends Store<{
     this.saving = true;
     this.error = undefined;
     try {
-      const start =
-        this.worktreeLanding === "merge" &&
-        this.hasMergeQueue &&
-        this.mergeBatchStart !== this.savedBatchStart
-          ? this.mergeBatchStart
+      const autoMerge =
+        this.worktreeLanding === "merge" && this.autoMergeEnabled !== this.savedAutoMerge
+          ? this.autoMergeEnabled
           : undefined;
-      // First, so that nothing saved below starts a batch that the user wants to start.
-      if (start === "manual")
+      // First, so that nothing saved below lets work merge that the user wants to merge.
+      if (autoMerge === false)
         await this.client.managedWorktrees.setAutoMerge(path, false, { signal: this.signal });
       // First, so that a check command saved below never starts the timer of a managed project.
       if (this.worktreeLanding === "merge" && this.mergeManagerSessionId !== this.savedMergeManager)
@@ -434,8 +440,8 @@ export class ProjectSettingsStore extends Store<{
           { signal: this.signal },
           name,
         );
-      // Last, so that the first batch already follows the settings above.
-      if (start === "automatic")
+      // Last, so that the first merge already follows the settings above.
+      if (autoMerge)
         await this.client.managedWorktrees.setAutoMerge(path, true, { signal: this.signal });
       if (this.signal.aborted) return false;
       this.projectPath = undefined;

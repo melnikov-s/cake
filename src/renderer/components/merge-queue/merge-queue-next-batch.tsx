@@ -71,7 +71,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
             ? `${workingSessionsLabel(queue.workingSessions)} for up to ${left}`
             : `Ready in ${left}`
           : "Starts after this batch"
-        : store.batchStart(projectPath) === "manual"
+        : store.startOf(projectPath) === "manual"
           ? "Waiting for you to start"
           : store.managerOf(projectPath) !== undefined
             ? "Merge manager decides"
@@ -96,7 +96,11 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
     >
       {waiting.length === 0 ? (
         <p className="text-sm text-foreground/80">
-          {running ? "Nothing is waiting." : "Sessions join when they finish."}
+          {running
+            ? "Nothing is waiting."
+            : root.autoMergeStore.forProject(projectPath)?.enabled
+              ? "Delegated sessions join when they finish."
+              : "Auto-merge is off. Add a session from its own merge actions."}
         </p>
       ) : (
         <>

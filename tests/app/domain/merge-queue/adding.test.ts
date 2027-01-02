@@ -1,7 +1,6 @@
 import { Effect, Fiber } from "effect";
 import { expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import {
   fresh,
   gate,
@@ -395,7 +394,7 @@ it("lets only who decides about the queue add to a batch, also while batches sta
         "You decide about the batch that Cake gave you",
       );
       expect(yield* why(cake.as("beta").add(batchId, beta))).toContain("not the project's merge");
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* chat.add(batchId, beta);
       expect(yield* queued(cake, "beta")).toMatchObject({ adding: true });
     }),

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { LandingHoldReason } from "../project-sessions/session-reporting";
-import { MergeBatchStart, MergeQueue } from "./auto-merge";
+import { MergeBatchStart } from "../application/application-data";
+import { MergeQueue } from "./auto-merge";
 import { MergeBatchRecord } from "./merge-queue-history";
 import { MergeQueueWork } from "./merge-queue-work";
 
@@ -207,6 +208,8 @@ export interface MergeBatchResult extends Schema.Schema.Type<typeof MergeBatchRe
 
 export const ManagedMergeQueue = Schema.Struct({
   projectPath: Schema.String,
+  /** Whether finished work of delegated sessions joins by itself. */
+  autoMergeEnabled: Schema.Boolean,
   /** `manual`: no batch starts by itself. */
   batchStart: MergeBatchStart,
   checkCommand: Schema.String,

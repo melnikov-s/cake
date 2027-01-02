@@ -120,9 +120,16 @@ export const ProjectIcon = Schema.Struct({
 
 export interface ProjectIcon extends Schema.Schema.Type<typeof ProjectIcon> {}
 
+/** With `manual`, no batch of the merge queue starts by itself. */
+export const MergeBatchStart = Schema.Literals(["automatic", "manual"]);
+export type MergeBatchStart = typeof MergeBatchStart.Type;
+
 /** The merge queue's settings, also as the changes that agents may make. */
 export const MergeQueueSettings = {
-  /** Checks finished work together before it merges. Empty merges each session on its own claim. */
+  /** How work lands, not whether it does. Off keeps the check command, and each session merges on
+   * its own claim. */
+  mergeQueueEnabled: Schema.Boolean,
+  /** Checks finished work together before it merges. Without one there is no queue. */
   mergeCheckCommand: boundedString(16_384),
   /** Runs in the project's own checkout, in the background, each time Cake merged work into it. */
   afterMergeCommand: boundedString(16_384),
@@ -154,8 +161,16 @@ export const ProjectSettings = Schema.Struct({
   worktreeLanding: Schema.Literals(["merge", "pull-request"]).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("merge" as const)),
   ),
+  mergeQueueEnabled: MergeQueueSettings.mergeQueueEnabled.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(true)),
+  ),
   mergeCheckCommand: MergeQueueSettings.mergeCheckCommand.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
+  ),
+  /** When batches start. ApplicationStorage takes it from `autoMergeEnabled` for projects saved
+   * before it had a value of its own. */
+  mergeBatchStart: MergeBatchStart.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("automatic" as const)),
   ),
   afterMergeCommand: MergeQueueSettings.afterMergeCommand.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
@@ -289,7 +304,9 @@ export const defaultProjectSettings = (): ProjectSettings => ({
   worktreeRemoveCommand: "",
   worktreeCommandTimeoutSeconds: 0,
   worktreeLanding: "merge",
+  mergeQueueEnabled: true,
   mergeCheckCommand: "",
+  mergeBatchStart: "automatic",
   afterMergeCommand: "",
   mergeBatchMinutes: 15,
   mergeBatchTriggerSessions: 5,
@@ -312,7 +329,7 @@ export const ProjectRecord = Schema.Struct({
   addedAt: IsoTimestamp,
   lastOpenedAt: IsoTimestamp,
   settings: Schema.optionalKey(ProjectSettings),
-  /** User-owned Auto-merge preference. Missing/legacy projects stay off. */
+  /** User-owned: whether finished delegated work lands by itself. Absent is off. */
   autoMergeEnabled: Schema.optionalKey(Schema.Boolean),
   /** User-owned: the session that decides what this project's merge queue merges and when. Absent,
    * the queue's timer does. */

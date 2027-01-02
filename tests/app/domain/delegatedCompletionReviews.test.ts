@@ -291,7 +291,11 @@ it.effect(
         ...state,
         projects: state.projects.map((project) => ({
           ...project,
-          settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
+          settings: {
+            ...defaultProjectSettings(),
+            mergeCheckCommand: "pnpm test",
+            mergeBatchStart: "manual",
+          },
         })),
       }));
       test.updateDocument((state) => ({
@@ -319,7 +323,7 @@ it.effect(
       yield* SubscriptionRef.update(coordinator.state, (state) => ({
         ...state,
         autoMergeRunId: "run",
-        autoMergeProjects: [{ projectPath: path, epoch: "other", enabled: false, status: "Off" }],
+        autoMergeProjects: [{ projectPath: path, epoch: "other", enabled: true, status: "On" }],
       }));
       yield* TestClock.setTime(0);
       yield* test.reconcile;

@@ -1,7 +1,6 @@
 import { Effect, Fiber } from "effect";
 import { expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import { closeDuringCheck } from "../../../helpers/merge-queue/crash";
 import {
   fresh,
@@ -497,7 +496,7 @@ it("lets the user merge now, also through whoever decides about the queue, and n
   const project = setupSteps();
   await project.start((cake) =>
     Effect.gen(function* () {
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, fresh);
       const beta = { sessions: [yield* cake.reviewed("beta")] };
@@ -554,7 +553,7 @@ const stopRepaired = (
   return project.start((cake) =>
     Effect.gen(function* () {
       // Then nothing starts again by itself.
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
       const sessions = [yield* cake.reviewed("alpha"), yield* cake.reviewed("beta")];
@@ -654,7 +653,7 @@ it.each(["while the new session works", "after it gave up and Cake restarted"] a
       });
     await project.start((cake) =>
       Effect.gen(function* () {
-        yield* setEnabled(project.root, false);
+        yield* cake.startBatches("manual");
         yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
         yield* cake.join("beta", { "beta.txt": "BROKEN\n" }, { minutesAgo: 50 });
         const sessions = [yield* cake.reviewed("alpha"), yield* cake.reviewed("beta")];

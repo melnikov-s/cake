@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
+import type { MergeBatchStart } from "../../contracts/application/application-data";
+import type { MergeQueue } from "../../contracts/worktrees/auto-merge";
 import {
   mergedUnchecked,
   type MergeBatchRecord,
@@ -19,7 +20,10 @@ export const hasMergeQueue = (
 ) =>
   project !== undefined &&
   project.settings.worktreeLanding !== "pull-request" &&
-  Boolean(project.settings.mergeCheckCommand.trim() || project.mergeManagerSessionId);
+  Boolean(
+    (project.settings.mergeQueueEnabled && project.settings.mergeCheckCommand.trim()) ||
+    project.mergeManagerSessionId,
+  );
 
 /** What a running batch does. The queue and the rows of its sessions use the same words. */
 export const mergeQueueActivityLabels = {

@@ -260,6 +260,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (
       : undefined;
   const queue: ManagedMergeQueue = {
     projectPath: project.path,
+    autoMergeEnabled: project.autoMergeEnabled === true,
     batchStart: batchStartOf(project),
     checkCommand: mergeCheckOf(project)?.script ?? "",
     sessions: isAboutBatches ? [] : sessions,

@@ -116,7 +116,7 @@ export function createCakeChatWorktreeOperations(
               "For when Cake told you that the merge queue stopped. Remove the cause first, for example have the target branch repaired. If the check failed by chance, crashed or ran out of time, you can call this at once. If it stops for the same reason again, find the cause instead of repeating this.",
               "A paused batch goes on by itself once the target branch has a repair. Call this for it only if the failure was a fluke.",
               "Cake combines and checks the work again, and merges only what passes. This skips no check and approves nothing.",
-              "With mergeBatchStart manual, no batch starts by itself, so call this only when the user asks to go on. It then starts only the stopped work.",
+              "With mergeBatchStart manual or Auto-merge off, no batch starts that work by itself, so call this only when the user asks to go on. It then starts only the stopped work.",
               "Refused in a project with a merge manager, and when no batch has stopped.",
               "Do not poll. Cake wakes you if the queue stops again.",
             ],

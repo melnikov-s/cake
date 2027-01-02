@@ -2,7 +2,6 @@ import { Effect, Stream } from "effect";
 import { expect, it } from "vitest";
 import type { StartMergeBatchInput } from "../../../../src/contracts/worktrees/merge-manager";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import type { TurnOutcome } from "../../../../src/services/worktrees/WorktreeLandingAgent";
 import {
   fresh,
@@ -114,7 +113,7 @@ it("merges the agent's fix after only the failed and the affected parts ran agai
   await project.start((cake) =>
     Effect.gen(function* () {
       // Only the user starts batches here. His start covers the fix.
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
       yield* cake.join("later", { "later.txt": "later\n" }, { minutesAgo: 40 });
@@ -540,7 +539,7 @@ it.each(["merges", "fails", "is stopped by the user", "is cut off by a restart"]
     await project.start((cake) =>
       Effect.gen(function* () {
         // So nothing starts again by itself.
-        yield* setEnabled(project.root, false);
+        yield* cake.startBatches("manual");
         yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
         const alpha = yield* cake.reviewed("alpha");
         agent.act = () =>

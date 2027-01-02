@@ -121,7 +121,6 @@ import { managerProblem } from "./mergeManagerStatus";
 import { nextBatchStart, type WaitingWork } from "./mergeBatchTiming";
 import {
   batchRulesOf,
-  batchStartOf,
   fastTrackProblem,
   joinsMergeQueue,
   mayGoOnWith,
@@ -325,14 +324,19 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   const fastTrack = yield* takesFastTrack(request);
   const check = mergeCheckOf(project) ?? (forced && !fastTrack ? noCheck : undefined);
   if (!check && !fastTrack) {
-    const reason = "The project has no check command";
+    const off = Boolean(project?.settings?.mergeCheckCommand.trim());
+    const reason = off ? "The merge queue is off" : "The project has no check command";
     return {
       status: "held",
       reason,
       obstacle: "missing-check",
       problem: heldProblem(reason, {
-        detail: "The queue merges only what passed a check, and this project has no check command.",
-        fix: "Add a check command in Project settings.",
+        detail: off
+          ? "Somebody switched this project's merge queue off while this work waited in it."
+          : "The queue merges only what passed a check, and this project has no check command.",
+        fix: off
+          ? "Switch the merge queue on again, or merge the session directly."
+          : "Add a check command in Project settings.",
         needsUser: true,
       }),
       stuck: true,
@@ -389,7 +393,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
         minutes: settings.mergeBatchMinutes,
         trigger: settings.mergeBatchTriggerSessions,
       },
-      rules: batchRulesOf(project),
+      rules: batchRulesOf(project, request),
     },
   };
 });
@@ -697,7 +701,7 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
       restart,
     });
     const goOn = {
-      user: "In this project no batch starts by itself (mergeBatchStart is manual). Once the cause is gone, tell the user that the queue can go on, and call worktrees.restartMergeQueue {} when the user asks for it.",
+      user: "No batch takes this work by itself, because mergeBatchStart is manual or Auto-merge is off. Once the cause is gone, tell the user that the queue can go on, and call worktrees.restartMergeQueue {} when the user asks for it.",
       manager:
         "This project has a merge manager: once the cause is gone, it starts the next batch, or the user does.",
       "project-chat":
@@ -2670,10 +2674,13 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
     chosen.map((member) => member.projectPath),
     Effect.gen(function* () {
       const { projects } = (yield* ApplicationState).snapshot();
-      return chosen.filter(({ projectPath }) =>
+      return chosen.filter(({ projectPath, request }) =>
         mayStartWith(
           mergeNow ? { by: "user" } : starter,
-          batchRulesOf(projects.find((item) => item.path === projectPath)),
+          batchRulesOf(
+            projects.find((item) => item.path === projectPath),
+            request,
+          ),
         ),
       );
     }),
@@ -3293,9 +3300,10 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
             "unknown",
           projectPath,
           restart:
-            batchStartOf(
+            batchRulesOf(
               application.snapshot().projects.find((project) => project.path === projectPath),
-            ) === "manual"
+              request,
+            ).batchStart === "manual"
               ? "user"
               : managed
                 ? "manager"
@@ -3443,8 +3451,8 @@ const refuseRestart = (message: string) =>
   new WorktreeLandingError({ operation: "restartMergeQueue", message });
 /**
  * Project Chat's answer to a stop: the stopped work starts again, without waiting for other workers.
- * Unlike the user's start, it decides nothing for a merge manager. While batches start manually, it
- * starts only that work, because no timer takes the rest along.
+ * Unlike the user's start, it decides nothing for a merge manager. If no timer may take that work, it
+ * starts only that work.
  */
 export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: string) {
   const project = (yield* ApplicationState)
@@ -3455,12 +3463,12 @@ export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: s
     return yield* refuseRestart(
       "This project has a merge manager, which decides what merges and when. Only it, or the user, can start the next batch.",
     );
-  const manual = batchStartOf(project) === "manual";
   const storage = yield* SessionFamilyStorage;
   const repository = yield* repositoryOf(projectPath);
   const queued = ((yield* storage.state()).autoMergeRequests ?? []).filter(
     (item) => isQueued(item) && item.projectPath === projectPath,
   );
+  const manual = queued.some((item) => batchRulesOf(project, item).batchStart === "manual");
   const records = yield* (yield* ManagedWorktrees).records();
   const pausedBranches = new Set(
     (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).paused.flatMap((item) =>

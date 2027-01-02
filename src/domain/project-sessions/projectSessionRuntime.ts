@@ -13,7 +13,7 @@ import { makeMergeQueueControl } from "../worktrees/mergeManager";
 import * as autoMergeReadiness from "../worktrees/autoMergeReadiness";
 import {
   heldWorkerPrompt,
-  projectAutoMergeBlock,
+  autoMergeUnavailable,
   workerAutoMergePrompt,
 } from "../worktrees/autoMergeHandoff";
 import { landsByProjectSettings } from "../../contracts/worktrees/auto-merge-delegation";
@@ -518,13 +518,12 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           const project = application
             .snapshot()
             .projects.find((item) => item.path === location.projectPath);
-          const block = projectAutoMergeBlock(project);
-          const status = block
-            ? `Auto-merge unavailable: ${block}.`
-            : Option.isNone(landingCoordinator) ||
-                projectSettings?.worktreeLanding === "pull-request"
+          const status =
+            autoMergeUnavailable(project) ??
+            (Option.isNone(landingCoordinator) ||
+            projectSettings?.worktreeLanding === "pull-request"
               ? "Auto-merge unavailable: this session runtime does not expose worktrees.reportReadiness."
-              : workerAutoMergePrompt(project, onFastTrack(state, sessionId));
+              : workerAutoMergePrompt(project, onFastTrack(state, sessionId)));
           const hold = landingHoldReason(state, sessionId);
           return [relationship, status, hold !== undefined && heldWorkerPrompt(hold)]
             .filter(Boolean)

@@ -1,7 +1,6 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import type { Project } from "../models/Project";
-import { hasMergeQueue } from "../lib/merge-queue-status";
 import { cn } from "@/lib/utils";
 import { Switch } from "./ui/switch";
 import { IconSizeProvider } from "./ui/icon-size";
@@ -9,13 +8,11 @@ import { TooltipBubble, useTooltip } from "./ui/tooltip";
 import { MergeResolveIcon } from "./ui/icons";
 
 export function canShowAutoMerge(project: Project | undefined) {
-  // With a merge queue, the queue says when batches start, and there is no second switch.
-  return (
-    project !== undefined &&
-    project.settings.worktreeLanding !== "pull-request" &&
-    !hasMergeQueue(project)
-  );
+  return project !== undefined && project.settings.worktreeLanding !== "pull-request";
 }
+
+export const autoMergeScope = (hasQueue: boolean) =>
+  `Finished work of delegated sessions ${hasQueue ? "joins the merge queue" : "merges"} by itself. Never My sessions.`;
 
 /** Explicit project ownership only; never infer scope from window selection. */
 export const AutoMergeToggle = observer(function AutoMergeToggle({
@@ -32,8 +29,7 @@ export const AutoMergeToggle = observer(function AutoMergeToggle({
   const pending = pendingTarget !== undefined;
   const pendingLabel = pendingTarget ? "Enabling…" : "Disabling…";
   const enabled = project?.enabled ?? false;
-  const scope =
-    "Validated work directly delegated by this project’s Project Chat only. Never My sessions.";
+  const scope = autoMergeScope(root.mergeQueueStore.hasQueue(projectPath));
   const status = pending ? pendingLabel : project?.status;
   const description = status ? `${status} — ${scope}` : scope;
   return (

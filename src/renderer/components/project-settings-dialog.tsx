@@ -23,6 +23,8 @@ import {
 } from "../lib/merge-batch-settings";
 import { mergeBatchStartLabels } from "../lib/merge-queue-status";
 import { SettingsModelChoiceField } from "./settings-model-choice-field";
+import { SettingsToggle } from "./settings/settings-toggle";
+import { autoMergeScope } from "./auto-merge-toggle";
 import { RadioGroup } from "./ui/radio-group";
 import { ProjectIdentityFields } from "./project-identity-fields";
 import { ProjectMergeWorkflowField } from "./project-merge-workflow-field";
@@ -78,13 +80,36 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
             <ProjectMergeWorkflowField
               value={store.worktreeLanding}
               onChange={(value) => store.setWorktreeLanding(value)}
-              hasMergeQueue={store.hasMergeQueue && store.worktreeLanding === "merge"}
               disabled={store.saving}
             />
 
             {store.worktreeLanding === "merge" && (
+              <SettingsGroup>
+                <SettingsToggle
+                  label="Auto-merge"
+                  description={autoMergeScope(store.hasMergeQueue)}
+                  checked={store.autoMergeEnabled}
+                  disabled={store.saving}
+                  onChange={(enabled) => store.setAutoMergeEnabled(enabled)}
+                />
+              </SettingsGroup>
+            )}
+
+            {store.worktreeLanding === "merge" && (
               <SettingsSection titleId="project-merge-queue-title" title="Merge queue">
                 <SettingsGroup className="overflow-hidden">
+                  <SettingsToggle
+                    label="Use the merge queue"
+                    description={
+                      store.mergeCheckCommand.trim()
+                        ? "Off merges each session directly, without the check command."
+                        : "Needs a check command."
+                    }
+                    checked={store.hasMergeQueue}
+                    disabled={store.saving || !store.mergeCheckCommand.trim()}
+                    onChange={(enabled) => store.setMergeQueueEnabled(enabled)}
+                  />
+
                   <label className="grid gap-1.5 px-3.5 py-3">
                     <span className="text-xs font-medium text-foreground">Check command</span>
                     <Textarea
@@ -105,7 +130,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       Cake collects finished sessions and runs this once on all of them together, in
                       a separate checkout. They merge if it exits with code 0. The lines after a
                       line <code className="font-mono"># parallel</code> run at the same time. Blank
-                      merges each session on its own.
+                      merges each session directly.
                     </span>
                   </label>
 
@@ -148,7 +173,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       {!store.collectsForMinutes && (
                         <p className="text-xs text-muted-foreground">
                           {store.mergeBatchStart === "manual"
-                            ? "Finished sessions join the merge queue. Nothing merges until you start a batch there or ask for one."
+                            ? "Nothing in the queue merges until you start a batch there or ask for one."
                             : "The merge manager starts batches."}
                         </p>
                       )}
@@ -205,10 +230,12 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                           !store.mergeManagerClosed &&
                           " It only works when it gets a message, so ask it to schedule a repeating check-in."}
                       </span>
-                      {(store.mergeManagerNeedsCheck || store.mergeManagerClosed) && (
+                      {(store.mergeManagerNeedsQueue || store.mergeManagerClosed) && (
                         <span id="merge-manager-problem" className="text-xs text-destructive">
-                          {store.mergeManagerNeedsCheck
-                            ? "A merge manager needs a check command. Enter one, or choose None."
+                          {store.mergeManagerNeedsQueue
+                            ? store.mergeCheckCommand.trim()
+                              ? "A merge manager needs the merge queue. Switch it on, or choose None."
+                              : "A merge manager needs a check command. Enter one, or choose None."
                             : "This session is closed, so nothing merges by itself. Choose an open one, or None."}
                         </span>
                       )}
@@ -218,7 +245,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       className="w-52 shrink-0"
                       value={store.mergeManagerSessionId}
                       onChange={(event) => store.setMergeManager(event.target.value)}
-                      aria-invalid={store.mergeManagerNeedsCheck || store.mergeManagerClosed}
+                      aria-invalid={store.mergeManagerNeedsQueue || store.mergeManagerClosed}
                       aria-describedby="merge-manager-help merge-manager-problem"
                     >
                       <option value="">None</option>

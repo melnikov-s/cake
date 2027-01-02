@@ -95,7 +95,7 @@ import type { TriggerServices } from "../triggers/agentConditions";
 import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
 import * as fastTrack from "../worktrees/fastTrack";
 import { projectMergeModelProblem } from "../worktrees/mergeQueueModel";
-import { batchStartOf, hasMergeQueue, managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
+import { managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
 import * as sessionChats from "../conversations/sessionChats";
@@ -423,7 +423,7 @@ export const invoke: (
             command,
             scope: "project",
             projectPath: project.path,
-            ...(hasMergeQueue(current) ? { mergeBatchStart: batchStartOf(current) } : null),
+            autoMergeEnabled: current?.autoMergeEnabled ?? false,
             ...(project.mergeManagerSessionId
               ? { mergeManagerSessionId: project.mergeManagerSessionId }
               : null),

@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import type { StartMergeBatchInput } from "../../../../src/contracts/worktrees/merge-manager";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import {
   type Act,
   fresh,
@@ -258,7 +257,7 @@ it("keeps ready work out when the user starts batches from now on, and while its
             return yield* repair(cake, project, { "alpha.txt": "BROKEN\n" });
           }
           project.busy.clear();
-          yield* setEnabled(project.root, false);
+          yield* cake.startBatches("manual");
           return yield* repair(cake, project, { "alpha.txt": "fixed\n" });
         });
       yield* cake.until(() =>

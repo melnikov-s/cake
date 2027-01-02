@@ -24,7 +24,7 @@ const deciderOnly =
 const orBatchAgent =
   "Also for the agent that Cake started for a running batch whose check failed (batch agent), for that batch only. Cake's message to it names the batch, the results and what it can do.";
 const whenManual =
-  "While batchStart is manual, no batch starts by itself. Then use this only when the user asks for it, once or as a standing rule. Otherwise say what is ready.";
+  "While batchStart is manual, no batch starts by itself, and while Auto-merge is off, none takes work that the user did not add. Then use this only when the user asks for it, once or as a standing rule. Otherwise say what is ready.";
 const Accepted = Schema.Struct({ accepted: Schema.Literal(true) });
 
 export function createCakeMergeQueueOperations(
@@ -38,7 +38,7 @@ export function createCakeMergeQueueOperations(
       guidance: [
         deciderOnly,
         "Without input: what the queue does now, all of its work, and in batches the running batch, or else the last one, with its last check only. history: true lists the latest batches without their checks. batchId returns all of one batch, with every check. Both leave out sessions, which are only current without input.",
-        "Project Chat can always read this. decides says whether you may also act. With batchStart manual no batch starts by itself: start one, or set automatic, when the user asks for it.",
+        "Project Chat can always read this. decides says whether you may also act. With batchStart manual no batch starts by itself: start one, or set automatic, when the user asks for it. With autoMergeEnabled false nothing joins by itself, only what the user adds in its session, and a batch starts by itself only for that.",
         "waiting: can start now. held: keeps its place, reason says why it cannot start, and heldBy who holds it in the queue. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. merging-on-fast-track: skips the queue and merges now. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
         "To review, read the changes in worktreePath, for example git diff <baseBranch>...<commit>, and the session's own report with sessions.read. Reading only: never commit, rebase or merge there.",
         "fastTrack: the user or Project Chat put it on the fast track, so the work leaves the queue and merges without its full check once nothing holds it. fastTracked: what merged that way lately, newest first.",
@@ -259,7 +259,7 @@ export function createCakeMergeQueueOperations(
       summary: "Merge queue: set whether batches start by themselves",
       guidance: [
         deciderOnly,
-        "automatic: a batch starts when nobody else is working toward the queue, at the ready-session trigger or at the maximum wait, or when the merge manager decides. manual: finished work joins and waits, and no batch starts by itself. The user sees it as When I start it. Read it as batchStart in worktrees.mergeQueue or mergeBatchStart in project.settings.get.",
+        "automatic: a batch starts when nobody else is working toward the queue, at the ready-session trigger or at the maximum wait, or when the merge manager decides. manual: work in the queue waits, and no batch starts by itself. The user sees it as When I start it. Read it as batchStart in worktrees.mergeQueue or mergeBatchStart in project.settings.get. It does not change Auto-merge, which says whether finished work joins the queue by itself and which only the user can switch.",
         "Set either one only when the user asks for it, such as to pause the queue or to let it go on. After automatic, work whose wait is over starts at once.",
         "It affects new batches only. A running one goes on; worktrees.stopMergeBatch ends it. Those settings are mergeBatchMinutes and mergeBatchTriggerSessions.",
       ],

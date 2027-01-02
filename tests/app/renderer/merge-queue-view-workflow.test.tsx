@@ -46,7 +46,7 @@ const batch = (...ids: string[]) => ids.map((sessionId) => ({ sessionId, inBatch
 type Commands = Client["managedWorktrees"];
 
 function setup(settings: Partial<ProjectSettings> = {}) {
-  let enabled = false;
+  let enabled = true;
   let latest: { queue?: MergeQueue; work?: MergeQueueWork } = {};
   let landingHolds: { sessionId: string; reason: string }[] = [];
   let fastTracks: SessionFastTrack[] = [];
@@ -145,7 +145,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
       })),
     ],
   });
-  saveProject({ mergeCheckCommand: "pnpm test", ...settings });
+  saveProject({ mergeCheckCommand: "pnpm test", mergeBatchStart: "manual", ...settings });
   fixture.root.workspaceNavigatorStore.show("sessions");
   fixture.root.navigationStore.selectCakeChat(cakeChat);
   publish();
@@ -662,9 +662,9 @@ it("says what the queue waits for while no timer runs", async () => {
   expect(rowText()).toBe("Merge queue1 waitingMerge manager is gone");
 });
 
-it("replaces Auto-merge with one setting for when batches start", async () => {
+it("sets Auto-merge, the merge queue and when batches start each on its own", async () => {
   using fixture = setup();
-  expect(list().queryByRole("switch")).toBeNull();
+  expect(list().getByRole("switch", { name: "Auto-merge: on" })).toBeTruthy();
   fixture.show({ sessions: waiting("first") });
   await fixture.open();
   expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
@@ -675,7 +675,16 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
   expect(option("When I start it").getAttribute("aria-pressed")).toBe("true");
   expect(minutes()).toBeNull();
   await fixture.user.click(option("Automatically"));
-  expect(fixture.setAutoMerge.mock.calls).toEqual([[cake, true]]);
+  await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledOnce());
+  expect(fixture.setProjectSettings.mock.calls[0]?.[1].mergeBatchStart).toBe("automatic");
+  expect(fixture.setAutoMerge).not.toHaveBeenCalled();
+  await fixture.user.click(settings().getByRole("switch", { name: "Auto-merge" }));
+  expect(fixture.setAutoMerge.mock.calls).toEqual([[cake, false]]);
+  expect(option("Automatically").getAttribute("aria-pressed")).toBe("true");
+  // No batch takes agents' work by itself now.
+  expect(headline()).toBe("1 session waits for you to start");
+  await fixture.user.click(settings().getByRole("switch", { name: "Auto-merge" }));
+  fixture.setProjectSettings.mockClear();
   fixture.show({ sessions: waiting("first"), startsAt: Date.now() + 90_000 });
   expect(headline()).toBe("Next batch starts in 2 min");
   expect(queueRow().getAttribute("aria-label")).toBe("Merge queue: Next batch starts in 2 min");
@@ -740,12 +749,24 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
     expect(fixture.setProjectSettings.mock.calls.at(-1)?.[1].mergeBatchMinutes).toBe(8),
   );
   await fixture.user.click(view().getByRole("button", { name: "Settings" }));
+  const queueSwitch = () => settings().getByRole("switch", { name: "Merge queue" });
+  for (const enabled of [false, true]) {
+    await fixture.user.click(queueSwitch());
+    await waitFor(() => expect(queueSwitch().getAttribute("aria-checked")).toBe(String(enabled)));
+    expect(fixture.setProjectSettings.mock.calls.at(-1)?.[1]).toMatchObject({
+      mergeQueueEnabled: enabled,
+      mergeCheckCommand: "pnpm test",
+      mergeBatchStart: "automatic",
+    });
+  }
+  expect(fixture.setAutoMerge).toHaveBeenCalledTimes(2);
   fixture.saveProject({}, "planner");
   expect(minutes()).toBeNull();
   expect(settings().getByText("planner decides what merges and when.")).toBeTruthy();
+  expect(queueSwitch()).toHaveProperty("disabled", true);
   await fixture.user.click(view().getByRole("button", { name: "Settings" }));
 
-  // A project without a queue keeps Auto-merge.
+  // Auto-merge shows with and without a queue.
   act(() => fixture.root.navigationStore.selectCakeChat(docsChat));
   expect(list().getByRole("switch", { name: "Auto-merge: off" })).toBeTruthy();
   expect(list().queryByRole("button", { name: /^Merge queue/ })).toBeNull();
@@ -1188,7 +1209,7 @@ it("shows merged sessions that Cake still closes apart from the queue and its ne
   expect(headline()).toBe("Closing 2 merged sessions");
   expect(rowText()).toContain("Closing 2");
   expect(part("Merged").getAllByRole("listitem")).toHaveLength(2);
-  expect(part("Next batch").getByText("Sessions join when they finish.")).toBeTruthy();
+  expect(part("Next batch").getByText("Delegated sessions join when they finish.")).toBeTruthy();
   await fixture.user.click(view().getByRole("button", { name: "History" }));
   expect(part("History").getByRole("button", { name: /Merged 2 sessions/ })).toBeTruthy();
   await fixture.user.click(view().getByRole("button", { name: "Queue" }));
@@ -2122,21 +2143,20 @@ it("offers to add work to the running batch in place of the next one, or beside 
   expect(nextButtons()).toEqual(["Check and merge 1 selected next", "Add 1 to current batch"]);
   await select();
 
-  await act(() => fixture.setAutoMerge(cake, true));
+  fixture.saveProject({ mergeBatchStart: "automatic" });
   expect(nextButtons()).toEqual(["Add all to current batch"]);
   await select();
   expect(nextButtons()).toEqual(["Add 1 to current batch", "Check and merge 1 selected next"]);
   await select();
 
   // A merge manager decides about the next batch, so what waits does not start by itself.
-  fixture.saveProject({}, "planner");
-  await act(() => fixture.setAutoMerge(cake, true));
+  fixture.saveProject({ mergeBatchStart: "automatic" }, "planner");
   expect(nextButtons()).toEqual(["Check and merge all next", "Add all to current batch"]);
 });
 
 it("says how much checking time is lost before it adds what waits, without held work", async () => {
   using fixture = setup();
-  await act(() => fixture.setAutoMerge(cake, true));
+  fixture.saveProject({ mergeBatchStart: "automatic" });
   fixture.showBatches(checkOfFirst());
   const sessions = [
     ...batch("first"),

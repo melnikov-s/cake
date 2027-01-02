@@ -17,7 +17,7 @@ import type { TargetFailure, TargetRun } from "../../services/worktrees/Worktree
 import { operationIdOf } from "./autoMergeSettlement";
 import { stepsOf, type FailedCheck, type FailedChecks } from "./mergeBatchChecks";
 import { batchOf, updateBatch } from "./mergeBatchState";
-import { batchStartOf, fastTrackProblem } from "./mergeQueuePolicy";
+import { batchRulesOf, batchStartOf, fastTrackProblem } from "./mergeQueuePolicy";
 import { recentMergesText, type RecentMerge } from "./mergesOutsideQueue";
 import { workingDirectories } from "./workingDirectoryWork";
 
@@ -244,7 +244,7 @@ export const reviewPauses = Effect.fn("MergeQueue.reviewPauses")(function* <E, R
       yield* endPauses(repository, new Set([targetBranch]));
       continue;
     }
-    const manual = batchStartOf(project) === "manual";
+    const manual = waiting.some((item) => batchRulesOf(project, item).batchStart === "manual");
     const workers = document.repairs.filter((worker) => repairs(paused, repository, worker));
     const standings = yield* standingsOf(workers, mayMerge);
     const active = standings.some(({ status }) => status === "active");
@@ -265,7 +265,7 @@ export const reviewPauses = Effect.fn("MergeQueue.reviewPauses")(function* <E, R
         over.push({
           worker,
           reason:
-            "Its repair waits in the merge queue, and in this project no batch starts by itself.",
+            "Its repair waits in the merge queue, and no batch takes the paused work by itself.",
         });
         continue;
       }
@@ -355,7 +355,7 @@ export const pauseInstructions = (
   projects: ReadonlyArray<Parameters<typeof fastTrackProblem>[0] & {}>,
 ) => {
   const project = projects.find((item) => item.path === projectPath);
-  const manual = batchStartOf(project) === "manual";
+  const manual = !project?.autoMergeEnabled || batchStartOf(project) === "manual";
   return [
     ended.length
       ? `The batch is still paused, because ${ended.at(-1)?.title ?? "the session"} left no repair on ${targetBranch}. Read what it found with sessions.read, then continue it or start another session.`
@@ -367,7 +367,7 @@ export const pauseInstructions = (
     fastTrackProblem(project) === undefined
       ? "Put the repair on the fast track: sessions.set-fast-track {sessionId, enabled: true}, or fastTrack: true on sessions.create. You need no request of the user for this."
       : manual
-        ? `The fast track is not available here, because nothing merges by itself in this project (mergeBatchStart is manual). Once the repair is ready, tell the user. When the user asks for it, merge the repair alone with worktrees.mergeNow, and the paused batch goes on.`
+        ? `The fast track is not available here, because nothing merges by itself in this project (Auto-merge is off or mergeBatchStart is manual). Once the repair is ready, tell the user. When the user asks for it, merge the repair alone with worktrees.mergeNow, and the paused batch goes on.`
         : undefined,
     `Name the session with worktrees.assignQueueRepair {sessionId}, so that the user sees who repairs it and Cake tells you if it ends without a repair.`,
     `Once the repair is on ${targetBranch}, the batch goes on by itself. Do not restart it. Only if the failure was a fluke, call worktrees.restartMergeQueue {}${manual ? ", when the user asks for it" : ""}.`,

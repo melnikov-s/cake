@@ -48,8 +48,8 @@ export const sessionPurposeSetDefinition = {
   summary: "Switch a Project Session between User and Delegated",
   guidance: [
     "Idempotent: an unchanged purpose returns changed: false and does nothing else. Never stops, acquires or steers running work; permissions and routing are unchanged.",
-    'purpose: "user" retires every owed result report (returned in retiredReports), sends each other owner a short FYI that its report was dropped, and cancels awaiting auto-merges: User Sessions never auto-merge. The session moves to My sessions.',
-    'purpose: "delegated" makes the caller the owner: results of currently running turns go to the caller (resultDelivery, default notification; ignore adopts nothing). The session leaves My sessions and, when owned by its Project Chat, becomes eligible for that project\'s auto-merge. While idle, send work with sessions.send to receive results.',
+    'purpose: "user" retires every owed result report (returned in retiredReports), sends each other owner a short FYI that its report was dropped, and takes waiting work out of Auto-merge and the merge queue: only the user merges User Sessions or adds them to the queue. The session moves to My sessions.',
+    'purpose: "delegated" makes the caller the owner: results of currently running turns go to the caller (resultDelivery, default notification; ignore adopts nothing). The session leaves My sessions, and its finished work in a managed worktree then lands by the settings of its project, like that of any other delegated session. While idle, send work with sessions.send to receive results.',
     "Targets any Project Session. Global/Project Chats and Side Chats have no purpose and are refused.",
   ],
   examples: [

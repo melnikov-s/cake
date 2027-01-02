@@ -243,6 +243,53 @@ describe("ApplicationStorage", () => {
     },
   );
 
+  it.effect("gives when batches start its own value, from what Auto-merge said for a queue", () => {
+    const {
+      mergeQueueEnabled: _queue,
+      mergeBatchStart: _start,
+      ...before
+    } = defaultProjectSettings();
+    const queue = { ...before, mergeCheckCommand: "pnpm test" };
+    const projects = [
+      { autoMergeEnabled: false, settings: queue },
+      { autoMergeEnabled: true, settings: queue },
+      { settings: queue },
+      { autoMergeEnabled: false, settings: before },
+      { autoMergeEnabled: true },
+      // Saved by this version: switching Auto-merge off later says nothing about batches.
+      { autoMergeEnabled: false, settings: { ...queue, mergeBatchStart: "automatic" } },
+    ].map((project, index) => ({
+      path: "/project" + index,
+      name: "Project " + index,
+      addedAt: "2026-01-01T00:00:00Z",
+      lastOpenedAt: "2026-01-01T00:00:00Z",
+      ...project,
+    }));
+    return withStorage(
+      { [documentPath]: JSON.stringify({ version: 12, data: { ...current, projects } }) },
+      (storage) =>
+        Effect.gen(function* () {
+          const { state } = yield* storage.load();
+          assert.deepEqual(
+            state.projects.map(({ autoMergeEnabled, settings }) => [
+              autoMergeEnabled,
+              settings?.mergeQueueEnabled,
+              settings?.mergeBatchStart,
+            ]),
+            [
+              [false, true, "manual"],
+              [true, true, "automatic"],
+              [undefined, true, "manual"],
+              [false, true, "automatic"],
+              [true, undefined, undefined],
+              [false, true, "automatic"],
+            ],
+          );
+          assert.deepEqual((yield* storage.load()).state, state);
+        }),
+    );
+  });
+
   const autoMergeRuntime = (fake: {
     fileSystem: FileSystem.FileSystem;
     controls: FakeFileSystemControls;
@@ -474,6 +521,8 @@ describe("ApplicationStorage", () => {
               worktreeRemoveCommand: "tree remove {worktreeName}",
               worktreeCommandTimeoutSeconds: 120,
               worktreeLanding: "pull-request",
+              mergeQueueEnabled: false,
+              mergeBatchStart: "manual",
               mergeCheckCommand: "pnpm test",
               afterMergeCommand: "pnpm install",
               mergeBatchMinutes: 45,

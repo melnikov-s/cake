@@ -291,8 +291,13 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
           ? ["manual-only", "Manual landing only: User Sessions (My sessions) never auto-merge"]
           : !landsByProjectSettings(document, request)
             ? ["not-delegated", notDelegatedReason]
-            : !project?.enabled && !queued
-              ? ["disabled", "Auto-merge is off; ready for manual landing"]
+            : !project?.enabled
+              ? [
+                  "disabled",
+                  queued
+                    ? "Auto-merge is off; add it to the merge queue or merge it"
+                    : "Auto-merge is off; ready for manual landing",
+                ]
               : (yield* workIn(request.workspacePath)) !== undefined
                 ? ["session-busy", waitingForIdle]
                 : // The queue keeps held work in its place, as it does for its own holds.
@@ -301,7 +306,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
                   : request.needsQueueCheck && !queued && !fastTrack
                     ? [
                         "check-required",
-                        "Nothing checked this work, and the project has no check command any more; fresh validated readiness required",
+                        "Nothing checked this work, and the project has no merge queue any more; fresh validated readiness required",
                       ]
                     : undefined;
     if (wait) {
@@ -314,8 +319,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
         });
       continue;
     }
-    // The queue takes work in without the switch, which says there only who starts its batches.
-    if (!queued && project?.enabled && project.epoch !== request.epoch) {
+    if (project?.epoch !== request.epoch) {
       yield* finish(
         request,
         "canceled",

@@ -109,6 +109,10 @@ const hasOldBatchDefaults = Schema.is(
   }),
 );
 
+const hasBatchStart = Schema.is(
+  Schema.Struct({ settings: Schema.Struct({ mergeBatchStart: Schema.String }) }),
+);
+
 const StoredEnvelope = Schema.Struct({
   version: Schema.Int,
   data: Schema.Unknown,
@@ -751,6 +755,18 @@ export const makeApplicationStorageLive = (
                 ...saved,
                 settings: { ...saved.settings, mergeBatchMinutes, mergeBatchTriggerSessions },
               };
+              repaired = true;
+            }
+            // The Auto-merge switch used to say also when the batches of a merge queue start.
+            if (
+              project.settings &&
+              (project.settings.mergeCheckCommand.trim() || project.mergeManagerSessionId) &&
+              !hasBatchStart(storedProjects[index])
+            ) {
+              const mergeBatchStart = project.autoMergeEnabled
+                ? ("automatic" as const)
+                : ("manual" as const);
+              project = { ...project, settings: { ...project.settings, mergeBatchStart } };
               repaired = true;
             }
             if (!project.todos) return project;

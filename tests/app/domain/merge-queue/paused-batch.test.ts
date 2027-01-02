@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import {
   compareWithTarget,
   repeatedFailure,
@@ -311,7 +310,7 @@ it.each(["the user", "Project Chat"])(
     project.commit("Break main", { "shared.txt": "FAILING\n" });
     await project.start((cake) =>
       Effect.gen(function* () {
-        yield* setEnabled(project.root, false);
+        yield* cake.startBatches("manual");
         pausesBatch(project, cake);
         yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
         yield* cake.join("other", { "other.txt": "other\n" }, { minutesAgo: 50 });
@@ -328,7 +327,9 @@ it.each(["the user", "Project Chat"])(
         yield* passes(cake);
         // It does not start by itself, so somebody has to hear of it.
         expect((yield* instructions(cake)).join()).toContain("left no repair on main");
-        expect((yield* cake.pass)?.paused?.detail).toContain("no batch starts by itself");
+        expect((yield* cake.pass)?.paused?.detail).toContain(
+          "no batch takes the paused work by itself",
+        );
         expect(yield* cake.batches).toHaveLength(1);
 
         const { commit } = yield* cake.reviewed("repair");
@@ -547,7 +548,7 @@ it("keeps work that the user added during the repair, where only the user starts
   project.commit("Break main", { "shared.txt": "FAILING\n" });
   await project.start((cake) =>
     Effect.gen(function* () {
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       pausesBatch(project, cake);
       const decides = project.agent.act;
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });

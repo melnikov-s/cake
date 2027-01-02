@@ -1,6 +1,5 @@
 import { Effect, SubscriptionRef } from "effect";
 import { expect, it } from "vitest";
-import { setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
 import { run } from "../../../../src/domain/worktrees/mergeQueueWorker";
 import { WorktreeLandingCoordinator } from "../../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { setup } from "../../../helpers/merge-queue/memory";
@@ -14,7 +13,7 @@ it("starts and shows a batch without waiting for the next second, and looks agai
       const queue = SubscriptionRef.get(state).pipe(
         Effect.map(({ mergeQueues }) => mergeQueues?.[0]),
       );
-      yield* setEnabled(project.root, false);
+      yield* cake.startBatches("manual");
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       yield* run.pipe(Effect.forkScoped);
       yield* cake.wait(0);

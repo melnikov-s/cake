@@ -167,12 +167,13 @@ function decision(
   else if (project.settings?.worktreeLanding === "pull-request") reason = mergeReview.pullRequest;
   else if (request.runId !== landing.autoMergeRunId) reason = mergeReview.expired;
   else if (!landsByProjectSettings(document, request)) reason = mergeReview.notDelegated;
+  else if (!preference?.enabled)
+    reason = hasMergeQueue(project) ? mergeReview.disabledWithQueue : mergeReview.disabled;
   else if (hasMergeQueue(project)) {
     // It is about to join the queue.
     reason = mergeReview.waiting;
     availableAt = afterGrace;
-  } else if (!preference?.enabled) reason = mergeReview.disabled;
-  else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
+  } else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
   else if (
     settledAt !== null &&
     (request.message === "Waiting for session to become idle" ||

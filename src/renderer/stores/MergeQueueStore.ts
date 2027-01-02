@@ -1,6 +1,9 @@
 import { computed, observable, Store } from "r-state-tree";
-import { defaultProjectSettings } from "../../contracts/application/application-data";
-import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
+import {
+  defaultProjectSettings,
+  type MergeBatchStart,
+  type ProjectSettings,
+} from "../../contracts/application/application-data";
 import type { MergeNowResult, ReviewedSession } from "../../contracts/worktrees/merge-manager";
 import type { MergeQueueRestart } from "../../contracts/worktrees/merge-stop-text";
 import {
@@ -80,6 +83,10 @@ export class MergeQueueStore extends Store<{
   );
   /** Text of a project's fields for batches, from the first change until it is saved or dropped. */
   private readonly batchDrafts = observable(new Map<string, Partial<MergeBatchTexts>>());
+  /** What the user switched, until it is saved. */
+  private readonly switching = observable(
+    new Map<string, Pick<Partial<ProjectSettings>, "mergeBatchStart" | "mergeQueueEnabled">>(),
+  );
   /** Work that the user is about to send back, with the note for it. */
   returning: { readonly sessionIds: readonly string[]; readonly note: string } | undefined;
   /** Work that the user is about to add to this batch while it runs, as it was then. */
@@ -87,6 +94,8 @@ export class MergeQueueStore extends Store<{
     | { readonly batchId: string; readonly sessions: ReadonlyArray<ReviewedSession> }
     | undefined;
   private stepKey: string | undefined;
+  /** The last save of project settings, which the next one waits for. */
+  private saving: Promise<void> = Promise.resolve();
   /** Of the output before what is loaded. */
   loadingEarlier = false;
   earlierError: string | undefined;
@@ -166,7 +175,7 @@ export class MergeQueueStore extends Store<{
   state(projectPath: string, left: string | undefined) {
     const queue = this.queue(projectPath);
     return mergeQueueState(queue, {
-      start: this.batchStart(projectPath),
+      start: this.startOf(projectPath),
       manager:
         this.managerOf(projectPath) === undefined
           ? undefined
@@ -181,7 +190,7 @@ export class MergeQueueStore extends Store<{
   restart(projectPath: string): MergeQueueRestart {
     const { startsAt, stopped } = this.queue(projectPath);
     if (startsAt !== undefined) return "timer";
-    if (this.batchStart(projectPath) === "manual") return "user";
+    if (this.startOf(projectPath) === "manual") return "user";
     if (this.managerOf(projectPath) !== undefined) return "manager";
     return stopped === "user" || stopped === "agent" ? "whoever-wants" : "project-chat";
   }
@@ -451,9 +460,7 @@ export class MergeQueueStore extends Store<{
 
   /** Whether batches start without the user or a merge manager. */
   startsByItself(projectPath: string) {
-    return (
-      this.batchStart(projectPath) === "automatic" && this.managerOf(projectPath) === undefined
-    );
+    return this.startOf(projectPath) === "automatic" && this.managerOf(projectPath) === undefined;
   }
 
   /** The running batch, while it can still take work. */
@@ -727,24 +734,92 @@ export class MergeQueueStore extends Store<{
 
   // When batches start.
 
-  /** With a queue, the project's Auto-merge preference says who starts its batches. */
   batchStart(projectPath: string): MergeBatchStart {
-    const store = this.props.autoMerge();
-    return (store.pendingTarget(projectPath) ?? store.forProject(projectPath)?.enabled)
+    return (
+      this.switching.get(projectPath)?.mergeBatchStart ??
+      this.batchSettings(projectPath)?.mergeBatchStart ??
+      "automatic"
+    );
+  }
+
+  /**
+   * What starts the work that waits now. Without Auto-merge a batch starts by itself only for what
+   * the user added; other work joined before that was switched off.
+   */
+  startOf(projectPath: string): MergeBatchStart {
+    const waiting = this.waiting(projectPath);
+    return this.batchStart(projectPath) === "automatic" &&
+      (!waiting.length ||
+        this.props.autoMerge().forProject(projectPath)?.enabled ||
+        waiting.some(({ sessionId }) => this.request(sessionId)?.addedByUser))
       ? "automatic"
       : "manual";
   }
 
   switchingBatchStart(projectPath: string) {
-    return this.props.autoMerge().pendingTarget(projectPath) !== undefined;
+    return this.switching.get(projectPath)?.mergeBatchStart !== undefined;
   }
 
   setBatchStart(projectPath: string, start: MergeBatchStart) {
     return this.batchStart(projectPath) === start
       ? undefined
-      : this.props
-          .autoMerge()
-          .set(projectPath, start === "automatic", "Could not change when batches start");
+      : this.switchSetting(
+          projectPath,
+          { mergeBatchStart: start },
+          "Could not change when batches start",
+        );
+  }
+
+  queueEnabled(projectPath: string) {
+    return this.switching.get(projectPath)?.mergeQueueEnabled ?? this.hasQueue(projectPath);
+  }
+
+  switchingQueue(projectPath: string) {
+    return this.switching.get(projectPath)?.mergeQueueEnabled !== undefined;
+  }
+
+  setQueueEnabled(projectPath: string, enabled: boolean) {
+    return this.switchSetting(
+      projectPath,
+      { mergeQueueEnabled: enabled },
+      `Could not switch the merge queue ${enabled ? "on" : "off"}`,
+    );
+  }
+
+  /** One at a time, because each of them saves all settings of the project. */
+  private async switchSetting(
+    projectPath: string,
+    change: Pick<Partial<ProjectSettings>, "mergeBatchStart" | "mergeQueueEnabled">,
+    failure: string,
+  ) {
+    if (this.signal.aborted || this.switching.has(projectPath)) return;
+    this.switching.set(projectPath, change);
+    try {
+      await this.saveSettings(projectPath, () => change);
+    } catch (error) {
+      if (!this.signal.aborted) this.fail(failure, error);
+    } finally {
+      if (!this.signal.aborted) this.switching.delete(projectPath);
+    }
+  }
+
+  private async saveSettings(
+    projectPath: string,
+    change: (settings: ProjectSettings) => Partial<ProjectSettings> | undefined,
+  ) {
+    const before = this.saving;
+    const save = (async () => {
+      await before.catch(() => undefined);
+      const settings = this.batchSettings(projectPath);
+      const changed = settings && !this.signal.aborted ? change(settings) : undefined;
+      if (!settings || !changed) return;
+      await ClientContext.consume(this)!.workspaces.setProjectSettings(projectPath, {
+        ...settings,
+        ...changed,
+      });
+    })();
+    this.saving = save;
+    await save;
   }
 
   /** The session that decides when this project's work merges, instead of the timer. */
@@ -784,11 +859,9 @@ export class MergeQueueStore extends Store<{
     const { values } = readMergeBatchTexts(this.batchTexts(projectPath));
     const saved = mergeBatchFields.filter((field) => values[field] !== undefined);
     try {
-      if (saved.some((field) => values[field] !== settings[field]))
-        await ClientContext.consume(this)!.workspaces.setProjectSettings(projectPath, {
-          ...settings,
-          ...values,
-        });
+      await this.saveSettings(projectPath, (current) =>
+        saved.some((field) => values[field] !== current[field]) ? values : undefined,
+      );
     } catch (error) {
       if (!this.signal.aborted) this.fail("Could not change when batches start", error);
     } finally {
