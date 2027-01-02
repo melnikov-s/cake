@@ -21,6 +21,21 @@ Discover schemas with `artifacts.commands`. An agent's own `artifacts.command` k
 A handler must not synchronously invoke/control/publish its own runtime: those calls reject before changes to avoid waiting on itself. Use an external caller for lifecycle control. Read-only discovery and other artifacts remain usable.
 Historical views must not activate duplicate effects.
 
+## Save data in a handler
+
+The user, other devices and agents can save while a handler waits. Read at the start of every call, and save only what the handler changed:
+
+```js
+const state = await data.read();
+const prs = await load(state.repo);
+await data.update([{ op: "set", path: "/prs", value: prs }]);
+```
+
+- `data.update(edits, expectedVersion?, initialValue?)` resolves to `{version}`. Edits and conflicts are [those of a view](widget-authoring.md#save-only-what-changed): changes by others to other places stay. Before the first save the value is `null`; pass the object that the edits belong to as `initialValue`.
+- `data.write(value, expectedVersion?)` replaces the whole value. It is refused if anyone else saved since the read.
+- Both are based on what the backend logic last read or wrote, also in an earlier call. Without a new `data.read()`, every save after someone else's change can be refused. For a value kept across calls or tasks that run at once, use `data.snapshot()`, which resolves to `{version, value}`, and pass that `version`.
+- A refused save changes nothing and throws with `error.conflict`: `{path, version}`, `path: null` for the whole value. Read again and compute the change again, a few times at most; never send the old value with the new version. Uncaught, it fails the call or scheduled run.
+
 ## Shell-backed integrations
 
 `shell.run({command,cwd,timeoutSeconds?,env?})` runs backend shell syntax, with required absolute cwd and inherited environment plus overlays. It needs no session/view.

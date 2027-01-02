@@ -1,8 +1,14 @@
-import { Cause, Deferred, Effect, Exit, Queue, Schema } from "effect";
+import { Cause, Deferred, Effect, Exit, Queue, Schema, Semaphore } from "effect";
 import {
   ArtifactRuntimeError,
   type ArtifactRuntimeTarget,
 } from "../../../contracts/artifacts/artifact-runtime";
+import {
+  ArtifactStateConflict,
+  ArtifactStateReplacement,
+  ArtifactStateViewUpdate,
+  type ArtifactState,
+} from "../../../contracts/artifacts/artifact-state";
 import type { ArtifactRuntimeHost } from "../../artifact-runtime/ArtifactRuntime";
 import { ArtifactStorage } from "../../storage/ArtifactStorage";
 import { ClientEvents } from "../../clients/ClientEvents";
@@ -18,6 +24,16 @@ const Completion = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.Json }),
   Schema.Struct({ ok: Schema.Literal(false), message: Schema.String }),
 ]);
+const expectedVersion = Schema.optionalKey(ArtifactStateReplacement.fields.expectedVersion);
+const WriteRequest = Schema.Struct({
+  value: ArtifactStateReplacement.fields.value,
+  expectedVersion,
+});
+const UpdateRequest = Schema.Struct({
+  edits: ArtifactStateViewUpdate.fields.edits,
+  initial: ArtifactStateViewUpdate.fields.initial,
+  expectedVersion,
+});
 interface Event {
   readonly kind: "tool" | "lifecycle";
   readonly name: string;
@@ -31,10 +47,23 @@ interface Event {
 // renderer is involved. Host capabilities are JSON bridges; JS never receives Node globals.
 const program = (source: string) => `
 const cake = (command, input = {}) => __artifactCake({ command, input });
-const data = Object.freeze({
-  read: () => __artifactRead(),
-  write: (value) => __artifactWrite(value),
-});
+const data = (() => {
+  const saved = async (reply) => {
+    const { conflict, message, version } = await reply;
+    if (conflict) throw Object.assign(new Error(message), { conflict });
+    return { version };
+  };
+  return Object.freeze({
+    read: async () => (await __artifactRead()).value,
+    snapshot: () => __artifactRead(),
+    write: async (value, expectedVersion) => {
+      await saved(__artifactWrite({ value, expectedVersion }));
+      return null;
+    },
+    update: (edits, expectedVersion, initial) =>
+      saved(__artifactUpdate({ edits, expectedVersion, initial })),
+  });
+})();
 const runtime = await (async () => {\n${source}\n})();
 if (!runtime || typeof runtime !== "object" || !runtime.tools) throw new Error("Runtime must return { tools, lifecycle? }");
 await runtime.lifecycle?.start?.({ event: "start" });
@@ -77,6 +106,49 @@ export const makeArtifactRuntimeWorker = Effect.fn("ArtifactRuntime.makeWorker")
     if (Exit.isSuccess(exit)) return exit.value;
     throw new Error(Cause.pretty(exit.cause));
   };
+  /**
+   * The version that a save without one of its own is based on: what this backend logic last read or
+   * wrote itself. It outlives single calls, because handlers may keep what they read.
+   */
+  let knownVersion: number | undefined;
+  const versionAtStart = yield* storage.readState(target.lineageId).pipe(
+    Effect.map((state) => state.version),
+    Effect.exit,
+  );
+  /** Its own earlier updates never clash with later ones. */
+  const writer = crypto.randomUUID();
+  // One at a time, so that a handler's own saves never conflict with each other.
+  const dataAccess = yield* Semaphore.make(1);
+  const readData = Effect.fn("ArtifactRuntime.readData")(function* () {
+    const { version, value } = yield* storage.readState(target.lineageId);
+    knownVersion = version;
+    return { version, value };
+  }, dataAccess.withPermit);
+  const saveData = Effect.fn("ArtifactRuntime.saveData")(function* <E>(
+    operation: string,
+    requestedVersion: number | undefined,
+    save: (expectedVersion: number) => Effect.Effect<ArtifactState, E | ArtifactStateConflict>,
+  ) {
+    const known = knownVersion ?? (yield* versionAtStart);
+    const expectedVersion = requestedVersion ?? known;
+    return yield* save(expectedVersion).pipe(
+      Effect.map(({ version }) => {
+        // After somebody else's save in between, the handler still holds the older value.
+        if (known === version - 1) knownVersion = version;
+        clientEvents.broadcast({
+          type: "artifact-state-invalidated",
+          lineageId: target.lineageId,
+        });
+        return { version };
+      }),
+      Effect.catchIf(Schema.is(ArtifactStateConflict), ({ path, actualVersion }) =>
+        Effect.succeed({
+          conflict: { path: path ?? null, version: actualVersion },
+          message: `${operation}: ${path || "The saved data"} has changed since version ${expectedVersion}, which this change is based on. Nothing was saved. Call data.read() for the current value, version ${actualVersion}, before you decide whether to repeat the change.`,
+        }),
+      ),
+    );
+  }, dataAccess.withPermit);
   const ready = yield* Deferred.make<void, ArtifactRuntimeError>();
   const events = yield* Queue.unbounded<Event>();
   let currentSessionId = callingSessionId;
@@ -169,10 +241,7 @@ export const makeArtifactRuntimeWorker = Effect.fn("ArtifactRuntime.makeWorker")
               name: "__artifactRead",
               execute: (_input, { signal }) =>
                 bridge(
-                  storage.readState(target.lineageId).pipe(
-                    Effect.map((state) => state.value),
-                    Effect.mapError((cause) => failure("data.read", cause)),
-                  ),
+                  readData().pipe(Effect.mapError((cause) => failure("data.read", cause))),
                   signal,
                 ),
             },
@@ -180,20 +249,40 @@ export const makeArtifactRuntimeWorker = Effect.fn("ArtifactRuntime.makeWorker")
               name: "__artifactWrite",
               execute: (input, { signal }) =>
                 bridge(
-                  Effect.gen(function* () {
-                    const value = yield* Schema.decodeUnknownEffect(Schema.Json)(input);
-                    const current = yield* storage.readState(target.lineageId);
-                    yield* storage.replaceState({
-                      lineageId: target.lineageId,
-                      expectedVersion: current.version,
-                      value,
-                    });
-                    clientEvents.broadcast({
-                      type: "artifact-state-invalidated",
-                      lineageId: target.lineageId,
-                    });
-                    return null;
-                  }).pipe(Effect.mapError((cause) => failure("data.write", cause))),
+                  Schema.decodeUnknownEffect(WriteRequest)(input).pipe(
+                    Effect.flatMap(({ value, expectedVersion }) =>
+                      saveData("data.write", expectedVersion, (expectedVersion) =>
+                        storage.replaceState({
+                          lineageId: target.lineageId,
+                          expectedVersion,
+                          value,
+                        }),
+                      ),
+                    ),
+                    Effect.mapError((cause) => failure("data.write", cause)),
+                  ),
+                  signal,
+                ),
+            },
+            {
+              name: "__artifactUpdate",
+              execute: (input, { signal }) =>
+                bridge(
+                  Schema.decodeUnknownEffect(UpdateRequest)(input).pipe(
+                    Effect.flatMap(({ expectedVersion, ...update }) =>
+                      saveData("data.update", expectedVersion, (expectedVersion) =>
+                        storage
+                          .updateState({
+                            lineageId: target.lineageId,
+                            expectedVersion,
+                            writer,
+                            ...update,
+                          })
+                          .pipe(Effect.map(({ state }) => state)),
+                      ),
+                    ),
+                    Effect.mapError((cause) => failure("data.update", cause)),
+                  ),
                   signal,
                 ),
             },

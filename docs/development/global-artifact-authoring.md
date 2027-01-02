@@ -49,7 +49,7 @@ Publish logic onto an existing widget:
     lineageId: "pr-dashboard",
     expectedRevision: 1,
     runtime: {
-      source: "let refreshes = 0; return { tools: { refresh: async () => { refreshes++; await data.write({refreshes}); return {refreshes}; } } };",
+      source: "return { tools: { refresh: async () => { const state = await data.read(); const refreshes = (state?.refreshes ?? 0) + 1; await data.write({...state, refreshes}); return {refreshes}; } } };",
       tools: [{
         name: "refresh",
         description: "Refresh the dashboard and return its refresh count.",
@@ -71,7 +71,57 @@ name and optional view identity. The lexical APIs are:
 
 - `cake(command,input = {})`: canonical validated Cake command bridge.
 - `data.read()`: current artifact-scoped JSON value, initially null.
-- `data.write(json)`: persist the artifact's JSON value now.
+- `data.write(json, expectedVersion?)`: persist the artifact's whole JSON value now.
+- `data.update(edits, expectedVersion?, initialValue?)`: save only the given paths,
+  with the edits of `artifacts.state.update`. Resolves to `{version}`.
+- `data.snapshot()`: like `data.read()`, but resolves to `{version, value}`.
+
+The user, other devices and agents can save while a handler waits, for example for
+the network. A save never silently replaces what they changed:
+
+```js
+const state = await data.read();
+const prs = await load(state.repo);
+await data.update([{ op: "set", path: "/prs", value: prs }]);
+```
+
+- `data.update` also goes through if someone else changed other places since the
+  read. It follows the same [rules as in a view](../agent/widget-authoring.md#save-only-what-changed),
+  also for list entries with an `id`. Before the first save the value is `null`, so
+  pass the object that the edits belong to as `initialValue`.
+- `data.write` is refused after any save by someone else since the read. Use it when
+  the parts depend on each other.
+- Both are based on what this backend logic last read or wrote itself, also in an
+  earlier call; before that, on the version at which it started. So read at the start
+  of every call and keep what the handler doesn't own. A handler that never reads is
+  refused after someone else's change until the next `data.read()` or restart.
+- A later `data.read()` anywhere in the runtime counts as the last one. If a value is
+  kept across calls, or several tasks run at once, take it from `data.snapshot()` and
+  pass its `version` with the save.
+
+A refused save changes nothing and throws an error with `error.conflict`, which is
+`{path, version}`: the edit that clashed, or `null` for the whole value, and the
+current version. If the change can be computed again, read again and repeat it:
+
+```js
+const add = async (entry, attempt = 1) => {
+  const state = await data.read();
+  try {
+    await data.write({
+      ...state,
+      entries: [...state.entries, entry],
+      total: state.total + entry.amount,
+    });
+  } catch (error) {
+    if (!error.conflict || attempt === 3) throw error;
+    await add(entry, attempt + 1);
+  }
+};
+```
+
+Don't repeat the old value with the new version: that erases the other change. If the
+handler doesn't catch the error, the call or scheduled run fails with its message.
+Effects before the save, such as a sent message, have happened by then.
 
 One long-lived QuickJS execution retains factory closures. There is no DOM,
 Node global, direct `fetch`, or hidden full browser. Use `network.request` through

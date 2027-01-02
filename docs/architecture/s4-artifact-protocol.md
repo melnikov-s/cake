@@ -160,8 +160,10 @@ source previews do not activate another runtime. The opt-in `context` hook recei
 initial and changed navigation only for mounted current-revision views, carrying
 `navigation`, genuine `windowConnectionId` and scoped `viewId`; context observation
 alone never starts a stopped runtime. Private lineage JSON persistence
-is available through `data.read`/`data.write`; artifacts own its meaning and save
-policy. Cleanup hooks are not a reliable final save boundary.
+is available through `data.read`/`data.snapshot`/`data.write`/`data.update`; artifacts
+own its meaning and save policy. Saves are checked against the version that the backend
+logic last read or wrote, or one that it passes, and fail with a conflict instead of
+replacing someone else's change. Cleanup hooks are not a reliable final save boundary.
 
 Runtime `cake(command,input)` and UI `cake.call(command,input)` use the validated
 canonical backend Cake bridge, broad by default. Artifact-authored code is trusted
