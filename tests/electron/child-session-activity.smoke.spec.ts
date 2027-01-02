@@ -6,7 +6,10 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
-import { expectActivityInMessageBox, verifyInlineActivity } from "./fixtures/activity-disclosure";
+import {
+  expectActivityAboveMessageBox,
+  verifyInlineActivity,
+} from "./fixtures/activity-disclosure";
 import { createSessionInProject, showSessions } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -219,7 +222,7 @@ test("delegated family children show working but never unread activity on rows o
       await application.evaluate(({ BrowserWindow }, width) => {
         BrowserWindow.getAllWindows()[0]!.setContentSize(width, 800);
       }, width);
-      await expectActivityInMessageBox(activity);
+      await expectActivityAboveMessageBox(activity);
     }
     const activityMenu = await verifyInlineActivity(activity, composer, "project");
     await page.mouse.move(1, 1);

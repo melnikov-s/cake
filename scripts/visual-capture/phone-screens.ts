@@ -60,7 +60,6 @@ export const phoneScreensScenario = {
     "settings-appearance",
     "settings-appearance-own",
     "draft",
-    "draft-actions",
     "keyboard",
     "workspace-turned",
     "workspace-turned-back",
@@ -599,14 +598,12 @@ export async function preparePhoneScreen(page: Page, state: string) {
       await page.getByText("Left toolbar", { exact: true }).scrollIntoViewIfNeeded();
     }
     await expect(page.getByRole("button", { name: "Back to chat", exact: true })).toBeVisible();
-  } else if (["draft", "draft-actions", "keyboard"].includes(state)) {
+  } else if (["draft", "keyboard"].includes(state)) {
     await openSession();
     await composer.fill(
       "Merge it, but keep the old endpoint for one more release.\nAlso write down which app versions still call it.",
     );
     await composer.focus();
-    if (state === "draft-actions")
-      await page.getByRole("button", { name: "Message options", exact: true }).click();
     if (state === "keyboard") {
       // Space left above an iPhone keyboard and its suggestion bar; not a real OS keyboard.
       const viewport = page.viewportSize()!;

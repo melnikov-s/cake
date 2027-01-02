@@ -24,6 +24,8 @@ interface ChatTranscriptItemProps {
   /** Joined the live transcript just now; read on mount only (see memo comparison). */
   arriving: boolean;
   errorFollowsUser: boolean;
+  /** The conversation ends here. */
+  last: boolean;
   selected: boolean;
   behavior: CanonicalTranscriptBehavior;
   loadingStartedAt: number | undefined;
@@ -54,6 +56,7 @@ export const ChatTranscriptItem = memo(
     index,
     arriving,
     errorFollowsUser,
+    last,
     selected: containsSelection,
     behavior,
     loadingStartedAt,
@@ -77,6 +80,10 @@ export const ChatTranscriptItem = memo(
           "has-[[data-slot=session-message][data-state=closed]]:not-has-[[data-slot=session-message][data-state=open]]:pb-2",
           // Folded task headings are compact list rows, not full message sections.
           taskSection && !taskSection.expanded && "pb-1 in-[.chat-layout-compact]:pb-1",
+          // A status line has no room for actions below it that would keep it clear of the activity pill.
+          last &&
+            (item.kind === "background-work" || item.kind === "loading-state") &&
+            "pb-10 touch:pb-12",
           errorFollowsUser && "pt-3",
           arriving && "motion-safe:animate-arrive",
           // The selection ring outlines only the message bubble, not its label or
@@ -120,6 +127,7 @@ export const ChatTranscriptItem = memo(
                     index={innerIndex}
                     arriving={false}
                     errorFollowsUser={false}
+                    last={false}
                     selected={
                       containsSelection &&
                       transcriptItemParts(inner).some(
@@ -165,6 +173,7 @@ export const ChatTranscriptItem = memo(
     previous.index === next.index &&
     previous.selected === next.selected &&
     previous.errorFollowsUser === next.errorFollowsUser &&
+    previous.last === next.last &&
     previous.behavior === next.behavior &&
     sameItem(previous.item, next.item) &&
     (next.item.kind !== "loading-state" || previous.loadingStartedAt === next.loadingStartedAt),

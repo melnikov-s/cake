@@ -15,6 +15,7 @@ import { ArtifactMenuSurface } from "./artifact-menu-surface";
 import { ModelSummary } from "./model-summary";
 import { SideChatsMenu } from "./side-chats-menu";
 import { SessionChangesPanel } from "./session-changes-panel";
+import { cn } from "@/lib/utils";
 import { IconButton } from "./ui/icon-button";
 import { CheckIcon, MergeResolveIcon, ReloadIcon } from "./ui/icons";
 
@@ -83,7 +84,10 @@ export const SideChatLayout = observer(function SideChatLayout({
       data-slot="side-chat-actions"
       role="group"
       aria-label="Side chat actions"
-      className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/65 bg-sidebar/30 px-3 py-2"
+      className={cn(
+        "flex shrink-0 flex-wrap items-center justify-end gap-2",
+        dockActions ? "pb-composer-gap" : "border-t border-border/65 bg-sidebar/30 px-3 py-2",
+      )}
     >
       {mergeAction}
       {showExitActions && (

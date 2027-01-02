@@ -287,7 +287,8 @@ trackpad still counts, because it can be touched at any time.
   over it and closes it again. The saved Auto-hide and Layout of the left toolbar don't
   apply, aren't offered in Settings and are never changed.
 - Actions that hover reveals on desktop stay visible, in a row below the content instead of
-  a column beside it. A context menu has a visible button.
+  a column beside it. A context menu has a visible button, except that of the message box,
+  which the user did not want there.
 - Cake never focuses the message box by itself, because that opens the keyboard. All
   automatic focus goes through `focusAutomatically` in
   [slash-command-combobox.tsx](src/renderer/components/slash-command-combobox.tsx); ask for

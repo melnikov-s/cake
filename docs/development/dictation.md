@@ -350,8 +350,8 @@ chat while talking: the phone records without a keyboard, and the Mac transcribe
 The microphone button of a field starts a recording, and focusing the field never does. Widgets
 record [through their own interface](#one-interface-for-widgets). The button comes with the composer, which a chat shows once
 its messages are there, and works as soon as the page shows it. The page may learn only later that the Mac
-can't transcribe, and then ends the recording. While it runs, a bar takes the place of the composer's controls: cancel, the level of the
-microphone, the recorded time, **Add text to message** and **Transcribe and send**. Nothing
+can't transcribe, and then ends the recording. While it runs, a bar takes the place of the composer's controls: the recorded time, cancel, the level of the
+microphone, **Add text to message** and **Transcribe and send**. Nothing
 opens the keyboard except a tap on the text. There is no live transcript.
 
 The recording belongs to the field it started in. Another chat shows a red microphone that leads
@@ -418,8 +418,9 @@ person opens another chat, shows its words in a notice with a Copy button.
 | The message cannot be sent                                                                       | The text stays in the message box                                 |
 | The page is reloaded or iOS removes it from memory                                               | The recording is lost. The chat says so afterwards.               |
 
-**Add text to message** and **Transcribe and send** need half a second of sound. They appear where
-the microphone button was, so a second tap on it would otherwise end the recording.
+The microphone is at the left of the toolbar, directly after the controls of voice mode. The bar
+starts with the recorded time, so a second tap on the microphone reaches no button. **Add text to
+message** and **Transcribe and send** also need half a second of sound.
 
 A recording ends at 20 minutes. The Mac takes at most ten seconds per request and eight recordings
 at once, and forgets one after 15 minutes without a request. Only signed-in clients reach

@@ -175,7 +175,8 @@ it.each([320, 360, 384, 390, 412])(
             expect(await input.evaluate((element) => getComputedStyle(element).fontSize)).toBe(
               "16px",
             );
-            await page.getByRole("button", { name: "Message options", exact: true }).tap();
+            // A trackpad's right click. Touch alone has no way to this menu.
+            await input.click({ button: "right" });
             await page
               .getByRole("dialog", { name: "Composer", exact: true })
               .getByRole("button", { name: "Insert model reference", exact: true })
@@ -188,7 +189,7 @@ it.each([320, 360, 384, 390, 412])(
             await browserExpect(input).toHaveValue("Draft from my phone");
             await context.grantPermissions(["clipboard-read", "clipboard-write"]);
             const chooseMessageOption = async (name: string) => {
-              await page.getByRole("button", { name: "Message options", exact: true }).tap();
+              await input.click({ button: "right" });
               await page
                 .getByRole("dialog", { name: "Composer", exact: true })
                 .getByRole("button", { name, exact: true })

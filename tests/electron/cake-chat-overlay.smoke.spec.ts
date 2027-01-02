@@ -227,7 +227,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
       await expect(overlay.getByText("Reply from the shared Cake Chat.")).toBeVisible({
         timeout: 20_000,
       });
-      // Resizing the outer window must not stretch the shared reading/composing columns.
+      // Resizing the outer window stretches the message box, but not the reading columns.
       for (const width of [1600, 1000, 600]) {
         await app.evaluate(({ BrowserWindow }, width) => {
           BrowserWindow.getAllWindows()
@@ -236,7 +236,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
         }, width);
         await expect.poll(() => overlay.evaluate(() => innerWidth)).toBe(width);
         for (const [column, maxWidth] of [
-          [overlay.locator(".workbench-composer"), 884],
+          [overlay.locator(".workbench-composer"), width - 16],
           [
             overlay
               .locator('[data-slot="transcript-item"]')

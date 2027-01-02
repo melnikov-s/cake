@@ -1,8 +1,10 @@
 import { expect, type Locator } from "@playwright/test";
 
-/** The button is a control of the message box itself. */
-export async function expectActivityInMessageBox(activity: Locator) {
-  await expect(activity.locator("xpath=ancestor::form")).toHaveCount(1);
+/** The pill stands on its own above the message box. */
+export async function expectActivityAboveMessageBox(activity: Locator) {
+  const form = activity.locator('xpath=ancestor::*[@data-slot="composer-stack"]').locator("form");
+  const [pill, box] = [(await activity.boundingBox())!, (await form.boundingBox())!];
+  expect(pill.y + pill.height).toBeLessThanOrEqual(box.y);
 }
 
 /** Exercises the list of background activity in real conversations, not a synthetic mount. */

@@ -254,6 +254,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
         index={rowIndex++}
         arriving={false}
         errorFollowsUser={false}
+        last={item.kind === "loading-state"}
         selected={openingSelection === `${origin}:${item.id}`}
         behavior={source}
         loadingStartedAt={store.transcriptInteraction.loadingStartedAt}

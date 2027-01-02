@@ -64,8 +64,7 @@ export const ChatComposer = observer(function ChatComposer({
   return (
     <div
       className={cn(
-        "workbench-composer @container/context-composer pointer-events-auto mx-auto w-full min-w-0",
-        "max-w-[51.25rem]",
+        "workbench-composer @container/context-composer pointer-events-auto w-full min-w-0",
         className,
       )}
     >
@@ -103,7 +102,7 @@ export const ChatComposer = observer(function ChatComposer({
             >
               {toolbarOverride}
               {!toolbarOverride && !inline && (
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 phone:flex-1 phone:flex-nowrap">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 phone:flex-1 phone:flex-nowrap phone:overflow-x-auto phone:[scrollbar-width:none]">
                   {dictationNode}
                   {toolbarLeading}
                   {accessoryNode}

@@ -24,6 +24,7 @@ import { StatusDot } from "./ui/status-dot";
 
 interface WorkingItem {
   id: string;
+  kind: "session" | "subagent" | "job";
   title: string;
   /** Full source text for the hover tooltip when `title` is a summary of it. */
   fullText?: string;
@@ -88,7 +89,8 @@ function WorkingRows({ items, close }: { items: readonly WorkingItem[]; close():
 /**
  * Everything that goes on without the user, behind one button: what works now, messages that wait
  * for the agent, and scheduled messages. It belongs to the pane's conversation, not the window's
- * current selection. With `chat` the button is in that chat's message box; without, in a header.
+ * current selection. With `chat` the button is the pill above that chat's message box; without, it
+ * is in a header.
  */
 export const ConversationActivity = observer(function ConversationActivity({
   sessionId,
@@ -119,26 +121,26 @@ export const ConversationActivity = observer(function ConversationActivity({
     projectPath !== undefined &&
     projectPath === root.workspaceProjectPath &&
     canShowAutoMerge(root.projectCatalogStore.find(projectPath));
+  const purposeOf = ({ sessionId }: { sessionId: string }) =>
+    root.sessionCatalogStore.sessionPurpose(sessionId) ?? "user";
   const working: WorkingItem[] = [
     ...sessions.map((session) => ({
       id: `session:${session.sessionId}`,
+      kind: "session" as const,
       title: session.title,
       description: ["Running", session.projectName].filter(Boolean).join(" in "),
       // Every other chat has a single project.
       detail: sessionId === CAKE_CHAT_SESSION_ID && (
         <span className="phone:hidden">{session.projectName}</span>
       ),
-      icon: (
-        <SessionPurposeIndicator
-          purpose={root.sessionCatalogStore.sessionPurpose(session.sessionId) ?? "user"}
-        />
-      ),
+      icon: <SessionPurposeIndicator purpose={purposeOf(session)} />,
       iconLabel: "Project Session",
       accessibleLabel: `Open session: ${textPreview(session.title)}`,
       onSelect: () => void conversationActivity.openSession(session.sessionId),
     })),
     ...runs.map((run) => ({
       id: `subagent:${run.key}`,
+      kind: "subagent" as const,
       title: subagentTitle(run),
       fullText: run.task,
       description: "Running",
@@ -168,6 +170,7 @@ export const ConversationActivity = observer(function ConversationActivity({
     })),
     ...(jobs?.jobs ?? []).map((job) => ({
       id: `job:${job.id}`,
+      kind: "job" as const,
       title: backgroundJobName(job),
       description: job.state === "queued" ? "Queued" : "Running",
       detail: <JobTime job={job} />,
@@ -182,7 +185,15 @@ export const ConversationActivity = observer(function ConversationActivity({
   return (
     <ActivityButton
       working={working}
+      sessionIcon={
+        <SessionPurposeIndicator
+          purpose={
+            sessions.every((session) => purposeOf(session) === "user") ? "user" : "delegated"
+          }
+        />
+      }
       chat={chat}
+      pill={chat !== undefined}
       onOpen={onOpen}
       actions={
         <>
@@ -200,53 +211,108 @@ export const ConversationActivity = observer(function ConversationActivity({
   );
 });
 
+const waitingIcons = {
+  queued: <StatusDot status="pending" />,
+  messages: <InboxIcon />,
+  scheduled: <ClockIcon />,
+};
+const kindIcons = {
+  subagents: <SessionPurposeIndicator purpose="subagent" />,
+  jobs: (
+    <span title="Background job" className="flex text-muted-foreground">
+      <TerminalIcon />
+    </span>
+  ),
+};
+
+/** The total with its kinds, then what waits. Only the first number needs a word. */
+function ActivityCounts({
+  working,
+  kinds,
+  waiting,
+  sessionIcon,
+}: Pick<NonNullable<ReturnType<typeof activitySummary>>, "working" | "kinds" | "waiting"> & {
+  sessionIcon: ReactNode;
+}) {
+  const icons = { sessions: sessionIcon, ...kindIcons };
+  const word = "@max-[28rem]/composer-dock:sr-only";
+  const group =
+    "flex items-center gap-2 not-first:border-l not-first:border-foreground/15 not-first:pl-2";
+  const [only, ...others] = kinds;
+  return (
+    <>
+      {working > 0 && (
+        <span className="flex items-center gap-1.5">
+          <StatusDot status="running" />
+          {/* One kind has the same number as the total. */}
+          {only && !others.length && icons[only.kind]}
+          <span>{working}</span>
+          <span className={word}>working</span>
+        </span>
+      )}
+      {others.length > 0 && (
+        <span className={group}>
+          {kinds.map(({ kind, count }) => (
+            <span key={kind} data-kind={kind} className="flex items-center gap-1">
+              {icons[kind]}
+              <span>{count}</span>
+            </span>
+          ))}
+        </span>
+      )}
+      {waiting.length > 0 && (
+        <span className={group}>
+          {waiting.map(({ kind, count, noun }, index) => (
+            <span key={kind} data-kind={kind} className="flex items-center gap-1">
+              <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
+                {waitingIcons[kind]}
+              </span>
+              <span>{count}</span>
+              {!working && index === 0 && <span className={word}>{noun}</span>}
+            </span>
+          ))}
+        </span>
+      )}
+    </>
+  );
+}
+
 /** Alone for a chat without a message box, where only its schedule goes on. */
 export const ActivityButton = observer(function ActivityButton({
   working = [],
+  sessionIcon,
   actions,
   chat,
+  pill = false,
   onOpen,
 }: {
   working?: readonly WorkingItem[];
+  /** For all sessions together. */
+  sessionIcon?: ReactNode;
   actions?: ReactNode;
   chat?: ChatStore | undefined;
+  /** Floats above the message box instead of standing in a row. */
+  pill?: boolean;
   onOpen?: (() => void) | undefined;
 }) {
   // Without a message box nothing can wait for it.
   const messages = chat?.composerVisible ? chat.incomingPrompts.length : 0;
   const schedule = chat?.scheduledMessageInteraction;
-  const queued = working.filter((item) => item.waiting).length;
+  const scheduled = schedule?.messages.length ?? 0;
+  const running = (kind: WorkingItem["kind"]) =>
+    working.filter((item) => item.kind === kind && !item.waiting).length;
   const summary = activitySummary({
-    working: working.length - queued,
-    queued,
+    sessions: running("session"),
+    subagents: running("subagent"),
+    jobs: running("job"),
+    queued: working.filter((item) => item.waiting).length,
     messages,
-    scheduled: schedule?.messages.length ?? 0,
+    scheduled,
   });
   if (!summary) return null;
-  const { primary, scheduled, name } = summary;
+  const { name, byKind } = summary;
   const trigger = (
-    <>
-      {primary && (
-        <>
-          <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
-            {primary.icon === "messages" ? (
-              <InboxIcon />
-            ) : (
-              <StatusDot status={primary.icon === "working" ? "running" : "pending"} />
-            )}
-          </span>
-          <span>{primary.count}</span>
-          <span className="@max-[28rem]/context-composer:sr-only">{primary.noun}</span>
-        </>
-      )}
-      {scheduled > 0 && (
-        <span className="flex items-center gap-1 not-first:border-l not-first:border-foreground/15 not-first:pl-1.5">
-          <ClockIcon />
-          <span>{scheduled}</span>
-          {!primary && <span className="@max-[28rem]/context-composer:sr-only">scheduled</span>}
-        </span>
-      )}
-    </>
+    <ActivityCounts {...summary} kinds={pill ? summary.kinds : []} sessionIcon={sessionIcon} />
   );
   const list = (close: () => void) => (
     <>
@@ -271,14 +337,33 @@ export const ActivityButton = observer(function ActivityButton({
   );
   const shared = { name, title: name, label: "Background activity", trigger, onOpen };
   const className = "rounded-full bg-foreground/[0.06] px-2.5 hover:bg-foreground/[0.1]";
-  return chat ? (
-    <InsetSheet {...shared} className={className}>
-      {list}
-    </InsetSheet>
-  ) : (
-    <HeaderActivity {...shared} className={className}>
-      {list}
-    </HeaderActivity>
+  if (!chat)
+    return (
+      <HeaderActivity {...shared} className={className}>
+        {list}
+      </HeaderActivity>
+    );
+  if (!pill)
+    return (
+      <InsetSheet {...shared} className={className}>
+        {list}
+      </InsetSheet>
+    );
+  return (
+    // Without height, so that the pill moves neither the message box nor the transcript. In the
+    // middle it stays clear of the actions under the last message, which are at the sides. A narrow
+    // pane has room only beside the status of the running turn, left of the button to scroll down.
+    <div data-slot="activity-pill" className="relative h-0">
+      <div className="absolute inset-x-0 bottom-0 flex justify-center pb-composer-gap @max-[40rem]/composer-dock:justify-end @max-[40rem]/composer-dock:pr-12 *:pointer-events-auto">
+        <InsetSheet
+          {...shared}
+          description={byKind || undefined}
+          className="relative max-w-full gap-2 rounded-full border border-hairline bg-card/95 px-2.5 shadow-[inset_0_1px_0_var(--surface-rim),0_6px_20px_-8px_hsl(var(--shadow)/0.42)] backdrop-blur-md hover:bg-muted aria-expanded:bg-muted aria-expanded:hover:bg-muted touch:min-h-8 phone:min-h-8 touch:after:absolute touch:after:-inset-x-1 touch:after:-top-2 touch:after:-bottom-1 touch:after:content-['']"
+        >
+          {list}
+        </InsetSheet>
+      </div>
+    </div>
   );
 });
 
@@ -325,8 +410,8 @@ function HeaderActivity({
   );
 }
 
-/** The button in a chat's message box. A side chat has no sessions, subagents or jobs of its own. */
-export const ComposerActivity = observer(function ComposerActivity({ chat }: { chat: ChatStore }) {
+/** The pill above a chat's message box. A side chat has no sessions, subagents or jobs of its own. */
+export const ActivityPill = observer(function ActivityPill({ chat }: { chat: ChatStore }) {
   const root = useOptionalStore(RootStore);
   const project = root?.sessionRegistry.peekSession(chat.id);
   const session = project ?? root?.cakeChatCollectionStore.registry.find(chat.id);
@@ -339,6 +424,6 @@ export const ComposerActivity = observer(function ComposerActivity({ chat }: { c
       chat={chat}
     />
   ) : (
-    <ActivityButton chat={chat} />
+    <ActivityButton chat={chat} pill />
   );
 });

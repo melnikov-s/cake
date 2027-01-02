@@ -23,7 +23,7 @@ import {
   type FileSuggestion,
   type ConversationSnapshot,
 } from "../../contracts/conversations/session-contract";
-import { ComposerInput } from "./ai-elements/composer";
+import { ComposerInput, messageFieldClassName } from "./ai-elements/composer";
 import { NavItem } from "./ui/nav-item";
 
 import { ComposerReferenceInput } from "./ui/composer-reference-input";
@@ -576,6 +576,7 @@ export function SlashCommandCombobox({
           className="relative grid w-full min-w-0 outline-none"
         >
           <ComposerReferenceInput
+            className={messageFieldClassName}
             aria-label={inputProps["aria-label"]}
             aria-busy={inputProps["aria-busy"]}
             aria-autocomplete="list"
@@ -616,6 +617,7 @@ export function SlashCommandCombobox({
       ) : (
         <ComposerInput
           {...inputProps}
+          className={messageFieldClassName}
           // Use actual visibility, not a slash prefix: Escape and completion restore dictation.
           dictation={dictationEnabled && menuKind !== "commands"}
           focusAnchorRef={focusAnchorRef}

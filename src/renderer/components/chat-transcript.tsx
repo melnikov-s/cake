@@ -1059,6 +1059,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             index={index}
             arriving={isArriving(key)}
             errorFollowsUser={errorNoticeFollowsUser(items, index)}
+            last={index === items.length - 1}
             selected={index === selectedItemIndex}
             // In All messages even the newest attributed answer needs an explicit
             // reply action: an ordinary send there has no selected task.

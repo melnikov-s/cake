@@ -15,6 +15,10 @@ export function Composer({ className, ...props }: ComponentProps<"form">) {
   );
 }
 
+/** Three lines for the field of a chat's message box, also while it is empty. A phone on its side
+ * has no room for that, least of all above its keyboard. */
+export const messageFieldClassName = "min-h-22 [@media(max-height:420px)]:min-h-10";
+
 export function ComposerInput({ className, ...props }: ComponentProps<typeof Textarea>) {
   return (
     <Textarea

@@ -7,7 +7,7 @@ export function ComposerCap({ className, ...props }: ComponentProps<"div">) {
     <div
       {...props}
       className={cn(
-        "@container/worktree relative mx-2 mb-2 flex min-w-0 flex-col rounded-[10px] border border-hairline bg-card/95 px-3 py-1.5 shadow-[inset_0_1px_0_var(--surface-rim),0_6px_20px_-8px_hsl(var(--shadow)/0.42)] backdrop-blur-md empty:hidden has-[[data-slot=next-todo]]:mx-0 has-[[data-slot=next-todo]]:bg-composer/95 has-[[data-slot=next-todo]]:px-1.5 has-[[data-slot=next-todo]]:py-1",
+        "@container/worktree relative mx-2 mb-composer-gap flex min-w-0 flex-col rounded-[10px] border border-hairline bg-card/95 px-3 py-1.5 shadow-[inset_0_1px_0_var(--surface-rim),0_6px_20px_-8px_hsl(var(--shadow)/0.42)] backdrop-blur-md empty:hidden has-[[data-slot=next-todo]]:mx-0 has-[[data-slot=next-todo]]:bg-composer/95 has-[[data-slot=next-todo]]:px-1.5 has-[[data-slot=next-todo]]:py-1",
         className,
       )}
     />

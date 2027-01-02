@@ -108,14 +108,17 @@ list or on its button closes it and returns focus to the button, never intercept
 Escape. New or changed items never open or close a list or move focus; only the user does.
 
 [`ConversationActivity`](../../src/renderer/components/conversation-activity.tsx) is the one place
-for what goes on in a chat without the user. Its button in the message box says how much works
-("12 working") or, while nothing does, what waits in the queue ("2 messages", "3 waiting").
-Scheduled messages always have their own clock and count on that button, with the word
-"scheduled" when alone. Narrow message boxes keep the icons and counts without the words.
-[`activitySummary`](../../src/renderer/lib/activity-summary.ts) has the rule, and the accessible name
+for what goes on in a chat without the user. Its pill floats above the message box and the bar with
+the next to-do. It says how much works, then the running sessions, subagents and background jobs,
+each as an icon with its number. A single kind shows only its icon beside the total. What waits has
+its own icon and number: queued jobs, messages and scheduled messages. While nothing works, the first
+of these has a word ("2 messages"). Narrow panes keep the icons and counts without the words. The pill
+takes no height, so it never moves the message box or the transcript. It is centered, clear of the
+actions under the last message; in a narrow pane it is at the right, clear of the running turn's status.
+[`activitySummary`](../../src/renderer/lib/activity-summary.ts) has the counts, and the accessible name
 says all of it. The list has up to three parts: Working now, Messages from other sessions and
 Scheduled messages. The first shows three rows and "Show N more", so that the others stay in view.
-Nothing to list means no button. A chat without a message box has the same list in a popover of its
+Nothing to list means no pill. A chat without a message box has the same list in a popover of its
 header. Working now has only running sessions and subagents, and the session's background jobs; a row
 opens its chat, or scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx)
 after the last message, the only place that opens a job's command and output. Both, and
@@ -124,7 +127,7 @@ row, read `SessionMetadataStore.backgroundJobs`. The type icon of a row keeps an
 separate from its status dot. The queue above the message box holds only what the user sent,
 scheduled or opened. A delivered message leaves the list: it has its place in the transcript.
 Project Auto-merge uses the shared Switch with a visible label and a purple icon only when on. It
-appears in the list of a message box only while sessions or subagents of the selected eligible project
+appears in the list of the pill only while sessions or subagents of the selected eligible project
 work. `MergeQueueNavigatorSection` is a section of its own above Delegated, and a project that has
 it shows no Auto-merge switch.
 
@@ -144,8 +147,11 @@ message from the user are shown. It reads recorded provenance and commands, neve
 and shows what it cannot classify. To-do focus has no such rows.
 
 [`ComposerCap`](../../src/renderer/components/ui/composer-cap.tsx) frames supporting
-controls attached above the shared composer. Activity occupies its top band, with
-worktree tools beneath it when present. Empty caps collapse without reserved space.
+controls above the shared composer. Empty caps collapse without reserved space. `--spacing-composer-gap`
+in [`styles.css`](../../src/renderer/styles.css) is the one distance here: from the message box to
+the sides and bottom of its pane, to the cap, and from the cap to the activity pill. Only a phone's
+home indicator makes the bottom larger. The message box is as wide as its pane; messages keep their
+reading width.
 
 [`StatusStrip`](../../src/renderer/components/ui/status-strip.tsx) shows short key/value
 statuses on exactly one line inside a cap. It measures natural widths, truncates or counts

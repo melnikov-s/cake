@@ -99,6 +99,14 @@ export const RecordingBar = observer(function RecordingBar({
       data-phase={phase}
       className="flex w-full min-w-0 items-center gap-1"
     >
+      {/* In the place of the microphone, where a second tap must not reach a button. */}
+      <span
+        role="timer"
+        aria-label="Recorded"
+        className="min-w-11 shrink-0 px-1 text-center text-xs tabular-nums text-muted-foreground"
+      >
+        {formatRecorded(dictation.recordedMs)}
+      </span>
       <IconButton
         tooltip={phase === "failed" ? "Discard recording" : "Cancel dictation"}
         onClick={() => dictation.cancel()}
@@ -132,13 +140,6 @@ export const RecordingBar = observer(function RecordingBar({
           )}
         </div>
       )}
-      <span
-        role="timer"
-        aria-label="Recorded"
-        className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground"
-      >
-        {formatRecorded(dictation.recordedMs)}
-      </span>
       {open && (
         <>
           <IconButton

@@ -146,7 +146,7 @@ test("the next to-do is on one center line, and it and the activity button open 
         expect(await measureBar(bar)).toEqual(metrics);
         await activity.click();
         await expect(attentionPanel).toHaveCount(0);
-        // This one takes the place of the bar while it is open.
+        // This one opens above the pill, over the transcript too.
         await expect(activityPanel).toBeInViewport({ ratio: 1 });
         await page
           .locator("#root")

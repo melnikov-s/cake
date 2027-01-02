@@ -7,7 +7,10 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { researchMarkdown } from "../fixtures/subagent-report";
-import { expectActivityInMessageBox, verifyInlineActivity } from "./fixtures/activity-disclosure";
+import {
+  expectActivityAboveMessageBox,
+  verifyInlineActivity,
+} from "./fixtures/activity-disclosure";
 import { openBackgroundWork } from "./fixtures/background-work";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 
@@ -225,7 +228,7 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
       await app.evaluate(({ BrowserWindow }, width) => {
         BrowserWindow.getAllWindows()[0]!.setContentSize(width, 800);
       }, width);
-      await expectActivityInMessageBox(activity);
+      await expectActivityAboveMessageBox(activity);
     }
     const activityMenu = await verifyInlineActivity(activity, composer, "global");
     await expect(

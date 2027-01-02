@@ -303,7 +303,12 @@ it("records only after the button, uploads while talking, and adds the text to t
     expect.objectContaining({ outcome: "inserted", recordedMs: 5_600, reconnects: 0, failures: 0 }),
   ]);
   expect(JSON.stringify(phone.mac.reports)).not.toContain("hello");
-  expect(screen.getByRole("button", { name: "Dictate" })).toBeTruthy();
+  // Back at the left of the toolbar. Send is alone at the right.
+  const buttons = within(document.querySelector('[data-slot="composer-toolbar"]')!).getAllByRole(
+    "button",
+  );
+  expect(buttons[0]!.ariaLabel ?? buttons[0]!.getAttribute("aria-label")).toBe("Dictate");
+  expect(buttons.at(-1)!.getAttribute("aria-label")).toBe("Send");
 });
 
 it("sends the draft, its attachments and the words on Send", async () => {

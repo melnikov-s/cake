@@ -23,7 +23,7 @@ import { workerActivity } from "./subagent-activity-workflow-fixture";
 
 /*
  * Acceptance test for what goes on in a chat without the user: what works, messages from other
- * sessions, workers and Cake, and scheduled messages. All of it is behind one button in the message
+ * sessions, workers and Cake, and scheduled messages. All of it is behind one pill above the message
  * box. Do not change this file to make an implementation pass.
  *
  * jsdom has no layout. `pnpm visual:capture incoming-messages` shows the button and its list.
@@ -322,7 +322,7 @@ it("keeps the user's own and admitted messages in the queue", async () => {
 });
 
 it.each(["Project Session", "Project Chat"] as const)(
-  "lists what works, messages and schedules of a %s behind one button in the message box",
+  "lists what works, messages and schedules of a %s behind one pill above the message box",
   async (kind) => {
     using view = await openChat(kind, {
       running: true,
@@ -332,8 +332,8 @@ it.each(["Project Session", "Project Chat"] as const)(
     view.publishSchedules("Check the build tomorrow");
     view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
     const button = activityButton(chat, "1 working, 2 messages, 1 scheduled");
-    // The schedule stays visible beside the work count, outside the next to-do.
-    expect(button.textContent).toBe("1working1");
+    // Messages and the schedule stay visible beside the work count, outside the next to-do.
+    expect(button.textContent).toBe("1working21");
     expect(button.closest('[data-slot="next-todo"]')).toBeNull();
     expect(chat.queryAllByRole("group", { name: "Next to-do" })).toHaveLength(
       kind === "Project Chat" ? 1 : 0,
@@ -356,17 +356,18 @@ it.each(["Project Session", "Project Chat"] as const)(
 it("updates the closed clock count as schedules arrive and leave during work", async () => {
   using view = await openChat("Project Chat", { running: true });
   const button = activityButton(view.chat, "1 working");
-  expect(button.querySelector("svg")).toBeNull();
+  const clock = () => button.querySelector('[data-kind="scheduled"] svg');
+  expect(clock()).toBeNull();
   view.publishSchedules("Recheck the build", "Read the report");
   expect(activityButton(view.chat, "1 working, 2 scheduled")).toBe(button);
   expect(button.textContent).toBe("1working2");
-  expect(button.querySelector("svg")).not.toBeNull();
+  expect(clock()).not.toBeNull();
   view.publishSchedules("Recheck the build");
   expect(button.textContent).toBe("1working1");
   view.publishSchedules();
   expect(activityButton(view.chat, "1 working")).toBe(button);
   expect(button.textContent).toBe("1working");
-  expect(button.querySelector("svg")).toBeNull();
+  expect(clock()).toBeNull();
   expect(activity(view.chat)).toBeNull();
 });
 

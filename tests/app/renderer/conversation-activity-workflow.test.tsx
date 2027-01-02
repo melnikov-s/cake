@@ -193,7 +193,7 @@ it.each(["project", "cake-chat"] as const)(
 );
 
 it.each(["project", "cake-chat"] as const)(
-  "%s message box shows running but not queued subagents, inspects their chat, and disappears on release",
+  "%s pill shows running but not queued subagents, inspects their chat, and disappears on release",
   async (kind) => {
     using view = renderActivity(kind);
     expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
@@ -201,7 +201,8 @@ it.each(["project", "cake-chat"] as const)(
     expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
     view.publishWorker("running");
     const trigger = screen.getByRole("button", { name: "1 working" });
-    expect(trigger.closest(".workbench-composer")).not.toBeNull();
+    expect(trigger.closest('[data-slot="composer-dock"]')).not.toBeNull();
+    expect(trigger.closest("form")).toBeNull();
     await view.user.click(trigger);
     const menu = screen.getByRole("region", { name: "Background activity" });
     expect(within(menu).getByRole("img", { name: "Temporary subagent" })).toBeTruthy();
@@ -267,6 +268,52 @@ it("labels a subagent row with its generated title once it arrives, keeping the 
     workerActivity({ ...running, revision: 3, title: "Trace Activity row callers" }),
   ]);
   expect(within(menu).getByText("Trace Activity row callers")).toBeTruthy();
+});
+
+it("counts sessions, subagents and background jobs on the pill, and lists them", async () => {
+  using view = renderActivity("project");
+  const counts = () =>
+    [...screen.getByRole("button", { name: /working/ }).querySelectorAll("[data-kind]")].map(
+      (kind) => `${kind.textContent} ${kind.getAttribute("data-kind")}`,
+    );
+  const worker = (index: number) =>
+    workerActivity({
+      parentSessionId: parentId,
+      handleId: SubagentHandleId.make(`20000000-0000-4000-8000-00000000000${index}`),
+      task: `Worker ${index}`,
+      status: "running",
+      streaming: true,
+    });
+  expect(document.querySelector('[data-slot="activity-pill"]')).toBeNull();
+
+  view.publishWorkers([worker(1)]);
+  const pill = screen.getByRole("button", { name: "1 working" });
+  // One kind shows its icon beside the total, not the same number again.
+  expect(pill.textContent).toBe("1working");
+  expect(within(pill).getByTitle("Subagent")).toBeTruthy();
+  expect(pill.getAttribute("aria-description")).toBe("1 subagent");
+
+  view.publishSessions([
+    child({ purpose: "delegated" }),
+    child({ sessionId: otherId, title: "Second review", purpose: "delegated" }),
+  ]);
+  view.publishWorkers([worker(1), worker(2), worker(3)]);
+  expect(screen.getByRole("button", { name: "5 working" })).toBe(pill);
+  expect(counts()).toEqual(["2 sessions", "3 subagents"]);
+  expect(pill.getAttribute("aria-description")).toBe("2 sessions, 3 subagents");
+
+  await view.user.click(pill);
+  const list = screen.getByRole("region", { name: "Background activity" });
+  expect(within(list).getAllByRole("button", { name: /^Open session:/ })).toHaveLength(2);
+  // Three rows, then the rest behind one button.
+  await view.user.click(within(list).getByRole("button", { name: "Show 2 more" }));
+  expect(within(list).getAllByRole("button", { name: /^Inspect subagent:/ })).toHaveLength(3);
+
+  view.publishWorkers([]);
+  expect(pill.textContent).toBe("2working");
+  expect(within(pill).getByTitle("Delegated Session")).toBeTruthy();
+  view.publishSessions([]);
+  expect(document.querySelector('[data-slot="activity-pill"]')).toBeNull();
 });
 
 it.each(["project", "cake-chat"] as const)(

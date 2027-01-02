@@ -1,4 +1,5 @@
 import { backgroundTurnScenario } from "./background-turn";
+import { createActivityPillScenario } from "./activity-pill";
 import { createBackgroundJobsScenario } from "./background-jobs";
 import { createBackgroundWorkScenario } from "./background-work";
 import { createOpenedTodosScenario } from "./opened-todos";
@@ -8220,7 +8221,7 @@ const activityLongPromptScenario: VisualCaptureScenario = {
 
 const activityWorktreeScenario: VisualCaptureScenario = {
   name: "activity-worktree",
-  description: "The activity button in the message box below real worktree tools",
+  description: "The activity pill above real worktree tools",
   states: ["default", "open"],
   async seed(paths, theme) {
     const cleanup = await cakeChatSessionUpdatesScenario.seed(paths, theme);
@@ -8293,7 +8294,7 @@ const activityWorktreeScenario: VisualCaptureScenario = {
     await expect(activity).toHaveAttribute("aria-expanded", "false");
     // Auto-merge belongs to the opened list.
     const toggle = page
-      .locator(".workbench-composer")
+      .locator('[data-slot="composer-dock"]')
       .getByRole("switch", { name: /^Auto-merge:/ });
     await expect(toggle).toHaveCount(0);
     await activity.click();
@@ -11611,6 +11612,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedAttentionScenario,
   queuedAgentPromptsScenario,
   createIncomingMessagesScenario(cakeChatScenario),
+  createActivityPillScenario(cakeChatScenario),
   createMergeQueueViewScenario(cakeChatScenario),
   createSourceUpdateScenario(cakeChatScenario),
   createSessionWaitsScenario(cakeChatScenario),

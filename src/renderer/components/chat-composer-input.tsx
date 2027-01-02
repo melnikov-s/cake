@@ -1,4 +1,4 @@
-import { useImperativeHandle, useState, useRef, type DragEvent, type RefObject } from "react";
+import { useState, useRef, type DragEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
@@ -29,8 +29,6 @@ import {
 import type { ChatStore } from "../stores/ChatStore";
 import { isLargePaste } from "../../contracts/conversations/task-input";
 
-export type ComposerMenuHandle = (x: number, y: number) => void;
-
 interface ComposerSelection {
   draft: string;
   start: number;
@@ -43,7 +41,6 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   store,
   inputRef,
   focusRef,
-  menuRef,
   focusEnabled,
   leaveFocus,
   parkFocusWhileDictating,
@@ -52,8 +49,6 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   store: ChatStore;
   inputRef: RefObject<ComposerInputElement | null>;
   focusRef: RefObject<ComposerFocusHandle | null>;
-  /** Opens the composer's context menu from a control outside the input. */
-  menuRef: RefObject<ComposerMenuHandle | null>;
   focusEnabled: boolean;
   /** Asked once, when the input mounts: true keeps focus where the user has moved it. */
   leaveFocus?(): boolean;
@@ -215,7 +210,6 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       })
       .catch(() => setReferenceInteraction(false));
   };
-  useImperativeHandle(menuRef, () => openMenu);
   const conversation = store.conversationMode;
   const voiceOwnsInput =
     conversation &&

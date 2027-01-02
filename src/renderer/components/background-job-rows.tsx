@@ -191,11 +191,12 @@ export const BackgroundJobRows = observer(function BackgroundJobRows({
   const { jobs } = store;
   if (!jobs.length) return null;
   return (
+    // Jobs always bring the activity pill, so the space below keeps the last one clear of it.
     <div
       role="list"
       aria-label="Background jobs"
       data-slot="background-jobs"
-      className="-mx-5.5 grid min-w-0 gap-0.5 pb-2 phone:mx-0 phone:px-0.5"
+      className="-mx-5.5 grid min-w-0 gap-0.5 pb-10 touch:pb-12 phone:mx-0 phone:px-0.5"
     >
       {jobs.map((job) => (
         <JobRow key={job.id} store={store} job={job} />

@@ -28,7 +28,7 @@ const attention = "Choose how long old prices stay visible while new ones load";
 /** The same chat in the browser app, which alone has the phone layout. */
 export const browserIncomingMessagesScenario = {
   name: "browser-incoming-messages",
-  description: "Background activity behind one button in the message box, at phone size",
+  description: "Background activity behind one pill above the message box, at phone size",
   states: ["default", "attention", "list"],
 } as const;
 
@@ -37,7 +37,7 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
   return {
     name: "incoming-messages",
     description:
-      "Background activity behind one button in the message box: messages and a schedule while nothing works, running work below a to-do that needs the user, and the open list",
+      "Background activity behind one pill above the message box: messages and a schedule while nothing works, running work below a to-do that needs the user, and the open list",
     states: ["default", "attention", "list"],
     async seed(paths, theme) {
       await base.seed(paths, theme);
@@ -222,7 +222,8 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
           ).toHaveCount(1);
           const edges = await page.locator(".workbench-composer form").evaluate((form) => {
             const box = form.getBoundingClientRect();
-            const sheet = form.querySelector('[data-slot="inset-sheet"]')!.getBoundingClientRect();
+            const dock = form.closest('[data-slot="composer-dock"]')!;
+            const sheet = dock.querySelector('[data-slot="inset-sheet"]')!.getBoundingClientRect();
             return {
               left: Math.abs(sheet.left - box.left) <= 1,
               right: Math.abs(sheet.right - box.right) <= 1,

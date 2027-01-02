@@ -21,7 +21,6 @@ export const AutomationTaskFields = observer(function AutomationTaskFields({
     <section className="grid min-w-0 gap-2" aria-label="Prompt">
       <h2 className="text-xs font-medium">Prompt</h2>
       <ChatComposer
-        className="max-w-none"
         onSubmit={(event) => event.preventDefault()}
         input={
           <ComposerInput

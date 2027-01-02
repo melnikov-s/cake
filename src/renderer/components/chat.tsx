@@ -16,7 +16,7 @@ import { SubjectHistory } from "./chat-subjects";
 import { ContextInspector } from "./context-inspector";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { ChatComposer } from "@/components/chat-composer";
-import { ChatComposerInput, type ComposerMenuHandle } from "@/components/chat-composer-input";
+import { ChatComposerInput } from "@/components/chat-composer-input";
 import type { ComposerFocusHandle, ComposerSubmitOrigin } from "./slash-command-combobox";
 import { useComposerEnterContinuation } from "../hooks/use-composer-enter-continuation";
 import { focusIsFree } from "../lib/focus-is-free";
@@ -34,7 +34,6 @@ import {
 } from "@/components/chat-transcript";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { PhoneActionsButton } from "@/components/ui/phone-actions-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { VoiceElsewhereNotice } from "./voice-elsewhere-notice";
 import {
@@ -44,7 +43,7 @@ import {
 } from "./chat-conversation-controls";
 import { RecordingBar, RecordingButton, RecordingNotice } from "./recorded-dictation";
 import { QueuedPrompts } from "@/components/queued-prompts";
-import { ActivityButton, ComposerActivity } from "./conversation-activity";
+import { ActivityButton, ActivityPill } from "./conversation-activity";
 import { EphemeralInstructionsButton } from "./ephemeral-instructions";
 import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduleMessageDialog } from "@/components/schedule-message-dialog";
@@ -289,7 +288,6 @@ const ChatView = observer(function ChatView({
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<ComposerInputElement>(null);
   const composerFocusRef = useRef<ComposerFocusHandle>(null);
-  const composerMenuRef = useRef<ComposerMenuHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
   const handoff = root?.sessionCatalogStore.handoffTarget(store.id);
   // The list draws arrived messages only once it has placed them. Until then the indicator stays,
@@ -446,24 +444,16 @@ const ChatView = observer(function ChatView({
       className={cn(
         "@container/composer-dock",
         settling && "opacity-0",
+        // A home indicator needs more room below than the other sides.
+        "min-w-0 px-composer-gap pb-composer-gap phone:pb-[max(var(--spacing-composer-gap),var(--safe-bar))]",
         embedded
-          ? "min-w-0"
-          : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full min-w-0 pointer-events-none bg-gradient-to-b from-transparent to-background/28 px-6 pb-4 pt-5 max-[620px]:px-2.5 phone:px-2 phone:pb-[max(0.5rem,var(--safe-bar))]",
+          ? "pt-4"
+          : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full pointer-events-none bg-gradient-to-b from-transparent to-background/28 pt-5",
       )}
     >
-      <div
-        data-slot="composer-stack"
-        className={cn(
-          "relative mx-auto w-full min-w-0",
-          // Pane composers keep a stable gutter for Scroll to bottom on the right and a matching
-          // one on the left, so the composer itself stays centered under the transcript.
-          // Embedded popover composers are narrow and reserve the right gutter only while shown.
-          // Phones give the composer that width; the button floats above it instead.
-          embedded ? bottomNavigation?.conversationId === store.id && "pr-12" : "px-12 phone:px-0",
-          embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
-        )}
-      >
+      <div data-slot="composer-stack" className="relative w-full min-w-0">
         {handoff && root && <HandoffNotice root={root} {...handoff} />}
+        {composerVisible && <ActivityPill chat={store} />}
         {composerVisible && <DictationSubmission store={store} />}
         {composerVisible && (
           <ChatComposer
@@ -480,7 +470,6 @@ const ChatView = observer(function ChatView({
                 store={store}
                 inputRef={composerInputRef}
                 focusRef={composerFocusRef}
-                menuRef={composerMenuRef}
                 focusEnabled={composerFocusEnabled}
                 leaveFocus={focusMovedWhileLoading}
                 parkFocusWhileDictating={parkComposerFocusWhileDictating}
@@ -503,30 +492,6 @@ const ChatView = observer(function ChatView({
                     target={store.conversationMode.target}
                   />
                 )}
-                {store.conversationMode?.workflow.enabled && composerConfiguration && (
-                  <div className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
-                )}
-              </>
-            }
-            toolbarActions={
-              <>
-                <EphemeralInstructionsButton store={store.ephemeralInstructions} />
-                <ComposerActivity chat={store} />
-                {showContextUsage &&
-                  (store.contextInspector ? (
-                    <ContextInspector store={store.contextInspector} usage />
-                  ) : (
-                    <Usage store={store} />
-                  ))}
-                {composerVisible &&
-                  (store.composerConfiguration ||
-                    store.sessionReferencePicker ||
-                    store.canMoveDraft) && (
-                    <PhoneActionsButton
-                      label="Message options"
-                      onOpen={(x, y) => composerMenuRef.current?.(x, y)}
-                    />
-                  )}
                 {recordedDictation && (
                   <RecordingButton
                     dictation={recordedDictation}
@@ -543,6 +508,20 @@ const ChatView = observer(function ChatView({
                     }
                   />
                 )}
+                {store.conversationMode?.workflow.enabled && composerConfiguration && (
+                  <div className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
+                )}
+              </>
+            }
+            toolbarActions={
+              <>
+                <EphemeralInstructionsButton store={store.ephemeralInstructions} />
+                {showContextUsage &&
+                  (store.contextInspector ? (
+                    <ContextInspector store={store.contextInspector} usage />
+                  ) : (
+                    <Usage store={store} />
+                  ))}
                 <ChatSubmitAction store={store} />
               </>
             }
@@ -648,11 +627,7 @@ const ChatView = observer(function ChatView({
             tooltip="Scroll to bottom"
             hotkey="scroll-to-bottom"
             data-chat-scroll-to-bottom
-            className={cn(
-              "pointer-events-auto absolute right-0 bottom-2 size-9 rounded-full hover:bg-muted/85 focus-visible:ring-3 focus-visible:ring-ring/25 motion-reduce:transition-none",
-              !embedded &&
-                "phone:right-1 phone:bottom-full phone:mb-2 phone:border phone:border-hairline phone:bg-popover phone:text-foreground phone:shadow-md phone:hover:bg-muted",
-            )}
+            className="pointer-events-auto absolute right-0 bottom-full mb-composer-gap size-9 rounded-full border border-hairline bg-popover text-foreground shadow-md hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/25 motion-reduce:transition-none"
             onClick={() => bottomNavigation.jumpToBottom()}
           >
             <ArrowDownIcon />
