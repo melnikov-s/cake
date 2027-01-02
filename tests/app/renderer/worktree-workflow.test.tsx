@@ -313,6 +313,25 @@ describe("adding work to the merge queue", () => {
     expect(addButton()).toBeTruthy();
   });
 
+  it("offers nothing for work that has just merged, and takes later commits", async () => {
+    const landed = { ...status().record, state: "landed" as const };
+    using fixture = renderWorktree({
+      purpose: "user",
+      autoMerge: false,
+      settings: withQueue,
+      status: status({ aheadCount: 0, record: landed }),
+      streaming: true,
+    });
+    // The merge is on record a moment before the queue lets go of the work.
+    await fixture.publishQueue({ addedByUser: true });
+    await screen.findByRole("button", { name: "Resolve" });
+    expect(takeOutButton()).toBeNull();
+    await fixture.publishQueue({ addedByUser: true, state: "landed" });
+    expect(addButton()).toBeNull();
+    await fixture.finishTurn(status({ aheadCount: 1, record: landed }));
+    await waitFor(() => expect(addButton()).toHaveProperty("disabled", false));
+  });
+
   it("tells the user why the queue gave his work back, and lets him add it again", async () => {
     using fixture = renderWorktree({ purpose: "user", autoMerge: true, settings: withQueue });
     await fixture.publishQueue({

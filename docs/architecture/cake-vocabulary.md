@@ -42,8 +42,8 @@ Use these terms in the UI, conversation, docs and new code. Keep exact labels an
 - **Worktree** — A Git checkout where a Session can work independently. Specify **Managed Worktree** when Cake’s lifecycle policy matters and **Git Worktree** when discussing Git’s authority over the checkout.
 - **Review** — Inspecting changes. A **review thread** keeps feedback tied to its subject. **Review Chat** is a Side Chat with review context. Feedback or a report is not approval to merge or resolve.
 - **Readiness** — A declaration that the assigned work is complete and scoped checks passed at a specific commit. It is neither repository-wide validation nor merge authorization.
-- **Merge** — Integrate committed changes into the target branch. **Auto-merge** is the project’s opt-in for eligible delegated work, subject to safety checks. **Resolve** closes a Session’s active work; **Restore** reopens it. Merge alone does not resolve, and resolution does not merge. Importing Side Chat dialogue into a parent is a separate history operation. [Landing policy](../agent/auto-merge.md)
-- **Merge queue** — Finished delegated work of one repository that waits to be checked together. A **batch** is what one check covers. The **check command** is the project’s own; Cake only reads its exit code and, if it can tell the steps apart, which one failed. If it fails, a **batch agent**, a session that Cake starts, decides how that batch goes on. A **merge manager** is the session that the user chose to decide what merges and when, instead of the queue’s timer. [Merge manager](../agent/merge-manager.md) A batch is **paused** while the target branch fails the same check without it, and goes on by itself.
+- **Merge** — Integrate committed changes into the target branch. **Auto-merge** is the project’s opt-in that lets finished delegated work land without the user, subject to safety checks. It is independent of the merge queue, which is how work lands. **Resolve** closes a Session’s active work; **Restore** reopens it. Merge alone does not resolve, and resolution does not merge. Importing Side Chat dialogue into a parent is a separate history operation. [Landing policy](../agent/auto-merge.md)
+- **Merge queue** — Work of one repository that waits to be checked together: finished delegated work while Auto-merge is on, and what the user added. A **batch** is what one check covers. The **check command** is the project’s own; Cake only reads its exit code and, if it can tell the steps apart, which one failed. If it fails, a **batch agent**, a session that Cake starts, decides how that batch goes on. A **merge manager** is the session that the user chose to decide what merges and when, instead of the queue’s timer. [Merge manager](../agent/merge-manager.md) A batch is **paused** while the target branch fails the same check without it, and goes on by itself.
 - **Command after merging** — The project’s own command that runs in its checkout after Cake merged work into it, such as an install of packages. It is no check: the work has merged already. [Command after merging](../agent/auto-merge.md#command-after-merging)
 - **Fast track** — The way around the merge queue for a delegated session: it merges as soon as it is ready, after the checks for its own change only. The user or Project Chat chooses it, never the session. [Fast track](../agent/auto-merge.md#fast-track)
 
@@ -211,14 +211,16 @@ provenance remain separate historical facts.
 
 - **To User**: owed assignment reports retire, and each other owner gets a short
   passive notice that its report was dropped. Future explicit cross-session
-  requests still work. Awaiting auto-merges are canceled.
+  requests still work. Work that it declared ready does not land any more, also out of the merge queue.
 - **To Delegated**: the caller becomes the owner (a human's move hands it to the
   session's Project Chat). Results of turns running at that moment go to the
   owner using its chosen result delivery.
 
-Auto-merge follows purpose, checked again at merge time: User Sessions never
-auto-merge; Delegated Sessions qualify under the existing Project Chat delegation
-rules.
+Landing follows purpose, checked again at merge time. A Delegated Session with a
+managed worktree lands by the settings of its Project, whoever delegated it. A User
+Session never lands by itself; the user merges it or adds it to the merge queue,
+and it stays open afterwards. Work declared ready under one purpose needs fresh
+readiness after a change.
 
 Legacy sessions without explicit purpose remain User Sessions. Storage does not
 guess intent from creators, human messages or historical transcript parsing.

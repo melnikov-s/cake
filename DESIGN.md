@@ -116,14 +116,14 @@ icon replaces a green one, because a queued session needs nothing from the user.
 waits for background work says "Running 53 min" or "Queued 26 min" and shows the command description
 on a third line when available, with all of it in the tooltip. Its dot is blue, or gray while everything is queued. Without any such text,
 the time stays; it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
-only after the session asked a question. A collapsed Delegated group shows the amber dot too, but nothing for the merge queue.
+only after the session asked a question, and its place in the merge queue after the user added it. A collapsed Delegated group shows the amber dot too, but nothing for the merge queue.
 The permanent global Cake Chat
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge beside the Delegated label, if eligible; the
 switch keeps that place while Delegated is empty. Its
 conversations also show the switch in the opened list of background activity while work is
-running. A project with a merge queue has no such switch. It shows a Merge queue row above
-Delegated instead, with the sessions that work for the queue under it, each with its task in
+running. A project with a merge queue also shows a Merge queue row above
+Delegated, with the sessions that work for the queue under it, each with its task in
 place of the activity time. Those sessions appear only there and do not count as Delegated.
 Beside its name the row counts down to the next batch ("3 in 12 min · 1 held"), in seconds during the
 last minute, or says what the running batch does. When no batch starts by itself, a second muted line

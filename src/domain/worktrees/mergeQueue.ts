@@ -229,11 +229,13 @@ type Standing =
     }
   /** Leaves the queue to merge by itself, and no batch takes it. */
   | { readonly status: "fast-track"; readonly reason: string }
-  /** The target has it. Only its session is still open. */
+  /** The target has it. Only its session is still open, or stays open. */
   | {
       readonly status: "merged";
       readonly reason: string;
       readonly landedCommit: string | undefined;
+      /** One of My sessions. */
+      readonly staysOpen: boolean;
     }
   | { readonly status: "gone"; readonly reason: string };
 
@@ -283,11 +285,13 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   const record = (yield* (yield* ManagedWorktrees).records()).find(
     (item) => item.worktreePath === request.workspacePath,
   );
-  if (receiptIn(record, request))
+  const receipt = receiptIn(record, request);
+  if (receipt)
     return {
       status: "merged",
       reason: "Already merged",
       landedCommit: record?.landedTargetCommit,
+      staysOpen: receipt.staysOpen === true,
     };
   if (
     !project ||
@@ -2445,8 +2449,8 @@ export const isClosing = Effect.fn("MergeQueue.isClosing")(function* (request: A
     closingKey(yield* repositoryOf(request.projectPath ?? request.workspacePath)),
   );
 });
-/** Takes seconds per session, because it deletes the worktree. So no batch waits for it. */
-const closeMerged = Effect.fn("MergeQueue.closeMerged")(function* (
+/** Takes seconds per session that it closes, because it deletes the worktree. */
+const settleAll = Effect.fn("MergeQueue.settleAll")(function* (
   requests: ReadonlyArray<AutoMergeRequest>,
 ) {
   for (const request of requests)
@@ -2455,7 +2459,7 @@ const closeMerged = Effect.fn("MergeQueue.closeMerged")(function* (
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.failCause(cause)
-          : Effect.logError("Merged session was not closed", {
+          : Effect.logError("Merged session was not settled", {
               sessionId: request.sessionId,
               error: safeError(Cause.squash(cause)),
             }),
@@ -3107,6 +3111,8 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       ...((besideActive && (yield* batchOf(besideKey(repository)))?.running?.requestIds) || []),
     ]);
     const merged: MergedWork[] = [];
+    const closing: AutoMergeRequest[] = [];
+    const staying: AutoMergeRequest[] = [];
     const waiting: Member[] = [];
     let held: MergeQueueProblem | undefined;
     const shown: AutoMergeRequest[] = [];
@@ -3118,6 +3124,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       const standing = yield* standingOf(request);
       if (standing.status === "merged") {
         merged.push({ request, landedCommit: standing.landedCommit });
+        (standing.staysOpen ? staying : closing).push(request);
         continue;
       }
       if (standing.status === "gone") {
@@ -3142,12 +3149,10 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     // Before any session closes, also for a merge that was confirmed only after its batch had ended
     // or after a restart.
     yield* tellMerged(repository, merged);
-    if (merged.length && !(yield* FiberMap.has(coordinator.fibers, closingKey(repository))))
-      yield* FiberMap.run(
-        coordinator.fibers,
-        closingKey(repository),
-        closeMerged(merged.map(({ request }) => request)),
-      );
+    // Nothing of these is deleted, so they do not wait for the others.
+    yield* settleAll(staying);
+    if (closing.length && !(yield* FiberMap.has(coordinator.fibers, closingKey(repository))))
+      yield* FiberMap.run(coordinator.fibers, closingKey(repository), settleAll(closing));
     const unmanaged = waiting.filter(
       (member) => mayStartWith({ by: "timer" }, member.rules) && !pauseOf(member.request),
     );
@@ -3333,7 +3338,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           ...stop,
         });
     }
-    if (!shown.length && !merged.length && !unfinished) continue;
+    if (!shown.length && !closing.length && !unfinished) continue;
     const paused = pauses.find(({ requests }) => shown.some((item) => requests.has(item)))?.paused;
     const stopped = shown.some((item) => batch?.stopped?.requestIds.has(operationIdOf(item)))
       ? batch?.stopped?.problem
@@ -3395,9 +3400,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     queues.push({
       projectPaths: [
         ...new Set([
-          ...[...shown, ...merged.map(({ request }) => request)].flatMap(
-            (item) => item.projectPath ?? [],
-          ),
+          ...[...shown, ...closing].flatMap((item) => item.projectPath ?? []),
           ...(unfinished?.projectPaths ?? []),
         ]),
       ],
@@ -3423,7 +3426,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           ...(!inBatch && notAdded !== undefined ? { notAdded } : null),
         };
       }),
-      ...(merged.length ? { closing: merged.map(({ request }) => request.sessionId) } : null),
+      ...(closing.length ? { closing: closing.map(({ sessionId }) => sessionId) } : null),
       // Nothing starts before an unfinished merge is settled.
       ...(unfinished || batch?.startNow ? null : next),
       ...(managers.length ? { managers } : null),

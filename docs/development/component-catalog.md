@@ -128,8 +128,8 @@ separate from its status dot. The queue above the message box holds only what th
 scheduled or opened. A delivered message leaves the list: it has its place in the transcript.
 Project Auto-merge uses the shared Switch with a visible label and a purple icon only when on. It
 appears in the list of the pill only while sessions or subagents of the selected eligible project
-work. `MergeQueueNavigatorSection` is a section of its own above Delegated, and a project that has
-it shows no Auto-merge switch.
+work. `MergeQueueNavigatorSection` is a section of its own above Delegated, in projects whose merge
+queue is on.
 
 [`BackgroundWorkRow`](../../src/renderer/components/background-work.tsx) is one minimized
 line of the transcript for work that no message from the user started: what it was about,

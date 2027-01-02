@@ -28,7 +28,11 @@ it.each([true, false])(
         // Pressing twice adds it once.
         yield* cake.addToQueue("mine", workspace);
         expect((yield* cake.storage.state()).autoMergeRequests).toHaveLength(1);
-        yield* cake.until(() => cake.request("mine").pipe(Effect.map(isLanded)));
+        yield* cake.until((queue) => {
+          // It never looks as if Cake closes the session.
+          expect(queue?.closing).toBeUndefined();
+          return cake.request("mine").pipe(Effect.map(isLanded));
+        });
         expect(project.checks()).toHaveLength(1);
         expect((yield* cake.request("mine"))?.outcome).toMatchObject({
           merged: true,

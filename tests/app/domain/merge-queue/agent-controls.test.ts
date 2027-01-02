@@ -11,7 +11,9 @@ import { everyCommand } from "../../helpers/everyCommand";
  */
 const requests: Readonly<Record<string, { readonly command: string } | { readonly none: string }>> =
   {
-    setAutoMerge: { command: "worktrees.setMergeBatchStart" },
+    setAutoMerge: { none: "Only the user lets work land without him" },
+    addToMergeQueue: { none: "Only the user adds work that does not join by itself" },
+    takeOutOfMergeQueue: { none: "It ends what the user decided with addToMergeQueue" },
     startMergeBatch: { command: "worktrees.startMergeBatch" },
     addToMergeBatch: { command: "worktrees.addToMergeBatch" },
     stopMergeBatch: { command: "worktrees.stopMergeBatch" },

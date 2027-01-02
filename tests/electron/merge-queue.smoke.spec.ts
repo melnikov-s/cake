@@ -46,10 +46,12 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
     return git(cwd, "rev-parse", "HEAD");
   };
   const mainFiles = () => git(project, "ls-tree", "--name-only", "main").split("\n");
-  const savedAutoMerge = async () =>
-    (await readStateDocument(join(state, "application.json"))).data.projects.find(
-      (item: { path: string }) => item.path === project,
-    ).autoMergeEnabled;
+  const saved = async () => {
+    const { autoMergeEnabled, settings } = (
+      await readStateDocument(join(state, "application.json"))
+    ).data.projects.find((item: { path: string }) => item.path === project);
+    return { autoMerge: autoMergeEnabled, start: settings.mergeBatchStart };
+  };
   try {
     await Promise.all(
       [userData, project, plain, state].map((path) => mkdir(path, { recursive: true })),
@@ -117,6 +119,8 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
                     settings: {
                       ...defaultProjectSettings(),
                       mergeCheckCommand: `test -e base.txt && sh '${check}'`,
+                      // Saved before this was a setting of its own.
+                      mergeBatchStart: undefined,
                     },
                   }
                 : null),
@@ -200,14 +204,14 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
           .getByRole("button", { name: /^Project Sessions/ })
           .click();
       };
-      // A project without a queue keeps the Auto-merge switch, and it has no queue to open.
+      // Both projects have the Auto-merge switch. Only one has a queue to open.
       const row = sidebar(page).getByRole("button", { name: /^Merge queue: / });
       const autoMerge = sidebar(page).getByRole("switch", { name: /^Auto-merge:/ });
       await openSessions("plain");
       await expect(autoMerge).toBeChecked();
       await expect(row).toHaveCount(0);
       await openSessions("queued");
-      await expect(autoMerge).toHaveCount(0);
+      await expect(autoMerge).not.toBeChecked();
 
       await row.click();
       const view = page.locator('[data-slot="merge-queue-view"]');
@@ -227,7 +231,7 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
         "15",
       );
       await expect(headline).toHaveText("3 sessions held");
-      expect(await savedAutoMerge()).toBe(true);
+      expect(await saved()).toEqual({ autoMerge: false, start: "automatic" });
       await settings.getByRole("button", { name: "When I start it" }).click();
       await expect(settings.getByRole("button", { name: "When I start it" })).toHaveAttribute(
         "aria-pressed",
@@ -238,7 +242,7 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
       await button("Release").click();
       await expect(headline).toHaveText("3 sessions wait for you to start");
       await selectAll.uncheck();
-      expect(await savedAutoMerge()).toBe(false);
+      expect(await saved()).toEqual({ autoMerge: false, start: "manual" });
       expect(mainFiles()).toEqual(["base.txt"]);
 
       for (const { title } of work.slice(0, 2))

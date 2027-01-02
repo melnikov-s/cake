@@ -472,6 +472,7 @@ export const WorktreePill = observer(function WorktreePill({
           {queueChange &&
             !isFamilyChild &&
             !record.parentWorktreePath &&
+            (!landed || hasWorkSinceLanding) &&
             (inQueue ? (
               <WorktreePillAction
                 icon={<CloseIcon size={14} />}
@@ -483,18 +484,16 @@ export const WorktreePill = observer(function WorktreePill({
                 Take out of queue
               </WorktreePillAction>
             ) : (
-              (!landed || hasWorkSinceLanding) && (
-                <WorktreePillAction
-                  icon={<MergeQueueIcon />}
-                  aria-label="Add to merge queue"
-                  tooltip="Check and merge the committed work with the project’s merge queue"
-                  disabled={queueChange.pending}
-                  disabledReason={addDisabledReason}
-                  onClick={() => void queueChange.run()}
-                >
-                  Add to merge queue
-                </WorktreePillAction>
-              )
+              <WorktreePillAction
+                icon={<MergeQueueIcon />}
+                aria-label="Add to merge queue"
+                tooltip="Check and merge the committed work with the project’s merge queue"
+                disabled={queueChange.pending}
+                disabledReason={addDisabledReason}
+                onClick={() => void queueChange.run()}
+              >
+                Add to merge queue
+              </WorktreePillAction>
             ))}
           {(!merges || (landed && !hasWorkSinceLanding)) && !isFamilyChild && (
             <WorktreePillAction

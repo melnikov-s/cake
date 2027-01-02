@@ -816,6 +816,18 @@ Backend initialization restores preferences only after ApplicationState hydratio
 workers or endpoints start. The shared landing coordinator broadcasts changes to all windows;
 save failures leave its toggle unchanged. Run IDs and authorization epochs remain transient,
 so restart never authorizes prior-run readiness or replays an uncertain landing.
+`ProjectSettings.mergeQueueEnabled` and `mergeBatchStart` are independent of it. A missing
+`mergeQueueEnabled` means on, which has an effect only with a check command. For projects with one,
+ApplicationStorage takes a missing batch start once from the saved Auto-merge value, which used to
+decide that too.
+
+[`landsByProjectSettings`](../../src/contracts/worktrees/auto-merge-delegation.ts) is the one rule
+for whose readiness lands by itself: a delegated session that names its delegator and is no
+family child. Readiness is bound to the run of Cake that recorded it, so work declared before an
+update that widens this rule needs fresh readiness.
+[`mergeQueueEntry`](../../src/domain/worktrees/mergeQueueEntry.ts) is the user's own way in. Its
+request has `addedByUser`, which takes the place of that rule and sends every failure to the user
+instead of an agent. For a User Session the merge records `staysOpen`, so no resolution follows.
 
 A landed record's `landedSourceCommit` is the acknowledged source-history boundary,
 not its original `baseCommit` or the target's current tip. Status and landing exclude
@@ -1001,7 +1013,7 @@ The same pass reassesses work waiting behind an active batch when its worker exi
 
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
 fibers. A worker does one thing: it clears what an earlier app run left, goes on with its batch, or
-runs a new one. Merged sessions close in a fiber of their own (`closeMerged`), so that no batch waits
+runs a new one. Merged sessions close in a fiber of their own (`settleAll`), so that no batch waits
 while worktrees are deleted. What has merged is only in the landing receipts, which `publishBatch`
 saves for the whole batch at once. `standingOf` answers `merged` for such work, so no batch takes it
 again. `tellMerged` records it in the history and announces it, once: the batch does that right after

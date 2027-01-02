@@ -44,6 +44,7 @@ import { createInterfaceIconsScenario, createProjectThumbnailsScenario } from ".
 import { browserFavoritesScenario } from "./browser-favorites.ts";
 import { projectSetupScenario } from "./project-setup.ts";
 import { resolvedWorktreesScenario } from "./resolved-worktrees.ts";
+import { addToMergeQueueScenario } from "./add-to-merge-queue";
 import { attachSessionScenario } from "./attach-session.ts";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference.ts";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos.ts";
@@ -11335,6 +11336,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   userMessageContentOrderScenario,
   projectSetupScenario,
   resolvedWorktreesScenario,
+  addToMergeQueueScenario,
   chatFirstNavigation,
   scrollNavigator(),
   scrollNavigator(true),

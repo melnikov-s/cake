@@ -41,6 +41,10 @@ where a session group with more than 40 sessions ends, with "Show more" above th
 Workspace open), `workspace-closed`, `hover`, `updating`, `failed` and `library`. It checks that the button has the
 same place in each and overlaps nothing. Up to 620 px wide it shows the phone's icon instead. It starts no update.
 
+`add-to-merge-queue` shows one of My sessions with three commits: the button beside Merge (`default`), the session in
+the queue after a click on it (`queued`), and what it says when the queue finds a conflict (`conflict`). Its queue and
+its repository are real. Use `--capture window --width 1440` for the Mac and `--width 820 --height 1180` for an iPad.
+
 `merge-queue-view` shows the merge queue in the main pane and its row in the sidebar: `waiting`, `selected` (only
 the user starts batches), `starting` (right after the press, before Cake answers), `checking`, `add-all`, `add-selected` and `add-confirm` (work that waits while a check runs, and the confirmation that adds it), `parallel` (per-step output), `rechecking` (live check after repairs, nothing waiting), `history`, `queue-settings`, `repairing` (an agent has a batch whose check failed), `repair-waiting` (it waits for a command on main), `repair-session` (that session with the same wait), `repair-idle` (nothing would wake it), `repaired` (that batch in the history), `closing` (merged sessions that Cake still closes), `merge-now` (the confirmation for a batch in repair with a held session), `stopped` by that agent after a failed test, `slept`, `empty`, `landing-hold` with a session that Project Chat holds, `all-held` where all of them are held for a reason, and `settings` for its part of Project settings. It renders the
 real app over made-up backend updates, because no seeded backend holds a check or a repair still. At 620 px or less it is
