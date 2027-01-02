@@ -53,11 +53,13 @@ export const ConversationHomeLink = observer(function ConversationHomeLink({
   projectPath,
   current = false,
   shrink,
+  className,
 }: {
   projectPath: string | undefined;
   current?: boolean;
   /** Give up the project name before the conversation title, retaining the artwork. */
   shrink: boolean;
+  className?: string;
 }) {
   const root = useStore(RootStore);
   if (projectPath)
@@ -65,18 +67,22 @@ export const ConversationHomeLink = observer(function ConversationHomeLink({
       <ProjectConversationLink
         projectPath={projectPath}
         current={current}
-        className={
+        className={cn(
           shrink
             ? "min-w-[26px] max-w-full shrink-[1000] phone:min-w-11 phone:px-[13px]"
-            : "min-w-0 max-w-full shrink-0"
-        }
+            : "min-w-0 max-w-full shrink-0",
+          className,
+        )}
       />
     );
   return (
     <Button
       variant="ghost"
       size="sm"
-      className="h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground [app-region:no-drag]"
+      className={cn(
+        "h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground [app-region:no-drag]",
+        className,
+      )}
       aria-current={current ? "page" : undefined}
       onClick={() => {
         root.appShellStore.recordConversationInteraction({
@@ -130,6 +136,13 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
           target.kind === "project-session" &&
           root.mergeQueueStore.concerns(projectPath, target.sessionId),
       ));
+  // Back leads there too, so an upright phone without room for both keeps the title.
+  const homeClassName =
+    lineage.length > 0 && root.navigationStore.sessionChatHome
+      ? queueStep
+        ? "phone:@max-[30rem]/chat-header:hidden"
+        : "phone:@max-[21rem]/chat-header:hidden"
+      : undefined;
   return (
     <div className="flex h-full w-full min-w-0 items-center">
       <nav
@@ -140,10 +153,14 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
           projectPath={projectPath}
           current={lineage.length === 0 && !currentTitle && !queueCurrent}
           shrink={lineage.length > 0 || Boolean(currentTitle) || queueStep}
+          className={homeClassName}
         />
         {queueStep && (
           <>
-            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className={cn("shrink-0 text-muted-foreground", homeClassName)}
+            >
               ›
             </span>
             <Button
@@ -153,10 +170,17 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
                 "h-6 touch:min-h-11 shrink-0 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
                 queueCurrent && "font-medium text-foreground",
               )}
+              aria-label="Merge queue"
               aria-current={queueCurrent ? "page" : undefined}
               onClick={() => void root.navigationStore.openMergeQueue(projectPath!)}
             >
-              Merge queue
+              {queueCurrent ? (
+                "Merge queue"
+              ) : (
+                <span className="phone:@max-[30rem]/chat-header:capitalize">
+                  <span className="phone:@max-[30rem]/chat-header:hidden">Merge </span>queue
+                </span>
+              )}
             </Button>
           </>
         )}
@@ -176,7 +200,13 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
         )}
         {lineage.map((node, index) => (
           <Fragment key={node.key}>
-            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "shrink-0 text-muted-foreground",
+                index === 0 && !queueStep && homeClassName,
+              )}
+            >
               ›
             </span>
             <Button

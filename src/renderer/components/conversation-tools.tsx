@@ -5,19 +5,16 @@ import { RootStore } from "../stores/RootStore";
 import { SideChatsMenu } from "./side-chats-menu";
 import { TerminalButton } from "./terminal-button";
 
-/** A conversation's Terminal and side chats: in its own row, or in the top bar that has tabs. */
+/** A conversation's Terminal and side chats, at the end of the row that names it. */
 export const ConversationTools = observer(function ConversationTools({
   session,
-  inBar = false,
   onOpen,
 }: {
   session: ProjectSessionStore | CakeChatSessionStore;
-  inBar?: boolean;
   /** Reveals the owning chat, where it may be hidden, for the side chat to show in. */
   onOpen?(): void;
 }) {
   const root = useStore(RootStore);
-  if (root.workspaceNavigatorStore.tabs !== inBar) return null;
   const permanent = session instanceof CakeChatSessionStore;
   if (!permanent && session.isForkPreview) return null;
   const terminal =

@@ -49,11 +49,9 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
           </IconButton>
         </>
       ) : (
-        !root.workspaceNavigatorStore.tabs && (
-          <SessionToolsGroup>
-            <ConversationTools session={paneSession} />
-          </SessionToolsGroup>
-        )
+        <SessionToolsGroup>
+          <ConversationTools session={paneSession} />
+        </SessionToolsGroup>
       )}
     </>
   );

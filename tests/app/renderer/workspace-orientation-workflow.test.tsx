@@ -250,8 +250,13 @@ it("opens VS Code from the tabs of an upright tablet, and comes back", async () 
   act(() => {
     stop = observeWindowOrientation(app.root);
   });
+  const tools = () => screen.queryAllByRole("button", { name: /^(Terminal|Side chats)/ });
+  expect(tools()).toHaveLength(2);
+  expect(tools().every((tool) => tool.closest('[data-slot="chat-header"]'))).toBe(true);
   await app.user.click(view(/^VS Code$/));
   await waitFor(() => expect(shownView()).toEqual(["VS Code"]));
+  // They belong to the chat.
+  expect(tools()).toEqual([]);
   // The editor has the whole screen, without a switcher or a chat beside it.
   expect(screen.queryByRole("group", { name: "Conversation workspace" })).toBeNull();
   expect(screen.queryByRole("complementary", { name: /companion/ })).toBeNull();

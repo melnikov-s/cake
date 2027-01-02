@@ -20,8 +20,8 @@ export const chatHeaderSurfaceClassName =
  * stand past it.
  *
  * The identity and the rule follow the reading column; the buttons sit at the pane's right edge.
- * In a narrow pane the buttons drop their counts, so the title keeps some room and no button is
- * lost.
+ * In a narrow pane and on an upright phone the buttons drop their counts, so the title keeps some
+ * room and no button is lost. There a pinned heading leaves the project little more than its artwork.
  */
 export function ChatHeader({ children }: { children: ReactNode }) {
   const actions = useContext(ChatActionsContext);
@@ -76,7 +76,7 @@ export function ChatHeader({ children }: { children: ReactNode }) {
             ref={identityRef}
             data-slot="chat-identity"
             // This and the rule return only after a leaving heading has cleared the row.
-            className="pointer-events-auto relative flex h-7 touch:h-11 max-w-(--column-width) min-w-0 items-center bg-background transition-[max-width] delay-200 duration-0 motion-reduce:delay-0 in-data-heading-pinned:max-w-[max(4.25rem,calc((var(--column-width)-max(0px,var(--chat-actions-overlap,0px)))*0.4-6px))] in-data-heading-pinned:delay-0"
+            className="pointer-events-auto relative flex h-7 touch:h-11 max-w-(--column-width) min-w-0 items-center bg-background transition-[max-width] delay-200 duration-0 motion-reduce:delay-0 in-data-heading-pinned:max-w-[max(4.25rem,calc((var(--column-width)-max(0px,var(--chat-actions-overlap,0px)))*0.4-6px))] phone:@max-[30rem]/chat-header:in-data-heading-pinned:max-w-17 in-data-heading-pinned:delay-0"
           >
             <div className="-ms-1 min-w-0">{children}</div>
             <span
@@ -90,7 +90,7 @@ export function ChatHeader({ children }: { children: ReactNode }) {
             <div
               ref={actionsRef}
               data-slot="chat-actions"
-              className="pointer-events-auto relative ms-auto flex h-7 shrink-0 items-center gap-0.5 bg-background touch:h-11 @max-[21rem]/chat-header:[&_[data-slot=count-badge-anchor]]:hidden"
+              className="pointer-events-auto relative ms-auto flex h-7 shrink-0 items-center gap-0.5 bg-background touch:h-11 @max-[21rem]/chat-header:[&_[data-slot=count-badge-anchor]]:hidden phone:@max-[30rem]/chat-header:[&_[data-slot=count-badge-anchor]]:hidden"
             >
               {actions}
             </div>

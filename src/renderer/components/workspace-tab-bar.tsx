@@ -1,8 +1,6 @@
 import { observer, useStore } from "r-state-tree/react";
 import { usePhoneLayout } from "../lib/phone-layout";
 import { RootStore } from "../stores/RootStore";
-import { ConversationTools } from "./conversation-tools";
-import { SessionToolsGroup } from "./session-tools-group";
 import { ChatIcon, VsCodeIcon, WidgetIcon } from "./ui/icons";
 import { StatusDot } from "./ui/status-dot";
 import { workspaceListTabs } from "./workspace-list-tabs";
@@ -66,16 +64,5 @@ export const WorkspaceTabBar = observer(function WorkspaceTabBar({
         ]
       : []),
   ];
-  return (
-    <>
-      <WorkspaceTabStrip bar label="Views" tabs={tabs} />
-      {session && (
-        <div className="flex shrink-0 items-center before:h-5 before:w-px before:bg-hairline before:content-[''] not-has-[button]:hidden">
-          <SessionToolsGroup>
-            <ConversationTools session={session} inBar onOpen={() => navigator.showChat()} />
-          </SessionToolsGroup>
-        </div>
-      )}
-    </>
-  );
+  return <WorkspaceTabStrip bar label="Views" tabs={tabs} />;
 });

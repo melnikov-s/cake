@@ -77,6 +77,47 @@ async function expectTappableBar(page: Page) {
   };
 }
 
+const chatRow = (page: Page) =>
+  page.locator('[data-slot="chat-header"], [data-slot="selection-bar"]');
+/** Terminal and side chats end the row that names the chat, whole and tappable however long the name is. */
+async function expectChatTools(page: Page) {
+  const bar = page.locator('[data-slot="workspace-native-header"]');
+  await browserExpect(bar.getByRole("button", { name: /^(?:Terminal|Side chats)/ })).toHaveCount(0);
+  const buttons = chatRow(page).locator('[data-slot="chat-actions"]').getByRole("button");
+  await browserExpect(buttons.nth(-2)).toHaveAccessibleName("Terminal");
+  await browserExpect(buttons.last()).toHaveAccessibleName(/^Side chats/);
+  const width = page.viewportSize()!.width;
+  let end = 0;
+  for (const target of await buttons.all()) {
+    const box = (await target.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(end);
+    end = box.x + box.width;
+    // Fails if the name covers it.
+    await target.tap({ trial: true });
+  }
+  expect(end).toBeLessThanOrEqual(width);
+  expect(width - end).toBeLessThan(20);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+/** Opens and closes both from the chat's row. */
+async function useChatTools(page: Page) {
+  const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+  await chatRow(page).getByRole("button", { name: "Terminal", exact: true }).tap();
+  await browserExpect(terminal).toBeVisible();
+  // It drops down over the row.
+  await terminal.getByRole("button", { name: "Hide terminal", exact: true }).tap();
+  await browserExpect(terminal).toHaveCount(0);
+  await chatRow(page)
+    .getByRole("button", { name: /^Side chats/ })
+    .tap();
+  await page.getByRole("button", { name: "New side chat", exact: true }).tap();
+  const close = page.getByRole("button", { name: "Close side chat", exact: true });
+  await browserExpect(close).toBeVisible();
+  await close.tap();
+  await browserExpect(close).toHaveCount(0);
+}
+
 type Cake = Effect.Success<ReturnType<typeof remoteBrowser>>;
 const counter = `<button onclick="this.textContent = Number(this.textContent) + 1">0</button>`;
 /** Links a widget to the Project Chat, as an agent does. */
@@ -124,10 +165,14 @@ async function publishCounter({ request, projectChatId, project }: Cake) {
   );
 }
 
+const longName = "with a name that is much longer than a phone is wide, whatever else its row has";
 const inSafari = (device: typeof phone, use: (page: Page, cake: Cake) => Promise<void>) => () =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const cake = yield* remoteBrowser({ engine: "webkit" });
+      const cake = yield* remoteBrowser({
+        engine: "webkit",
+        todoTitle: (index) => `To-do ${index}${index === 25 ? ` ${longName}` : ""}`,
+      });
       yield* Effect.promise(async () => {
         const page = await cake.open(device);
         await browserExpect(composer(page)).toBeVisible();
@@ -153,10 +198,12 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
       await shown(page, /^Chat/);
       await browserExpect(panel(page)).toHaveCount(0);
       await browserExpect(page.locator('[data-slot="shell-workspace-toggle"]')).toHaveCount(0);
-      // Menu, five tabs, Terminal and side chats.
+      // Only the menu and the tabs.
       const bar = await expectTappableBar(page);
-      expect(bar.count).toBeGreaterThanOrEqual(8);
+      expect(bar.count).toBe((await viewTabs(page).getByRole("button").count()) + 1);
       expect(bar.fits).toBe(true);
+      await expectChatTools(page);
+      await useChatTools(page);
       // The project is named in the chat's own row, in line with the current to-do.
       await browserExpect(
         page
@@ -224,7 +271,7 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
       expect((await expectTappableBar(page)).fits).toBe(true);
       await tab(page, /^To-dos/).tap();
       const todos = page.locator('[data-slot="todo-scroll-pane"]');
-      const chosen = panel(page).getByRole("button", { name: "To-do 25", exact: true });
+      const chosen = panel(page).getByRole("button", { name: `To-do 25 ${longName}`, exact: true });
       await browserExpect
         .poll(async () => {
           await todos.evaluate((element) => void (element.scrollTop += 300));
@@ -241,6 +288,7 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
       const selection = page.locator('[data-slot="selection-bar"]');
       await browserExpect(selection).toContainText("To-do 25");
       await browserExpect(selection.getByRole("button", { name: /Project/ })).toBeVisible();
+      await expectChatTools(page);
       await page.screenshot({ path: `${shots}/phone-to-do.png` });
       // The tab is the way back to the list, which starts with the current to-do.
       await tab(page, /^To-dos/).tap();
@@ -255,7 +303,7 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
       await tab(page, /^Project Sessions/).tap();
       await panel(page).getByRole("button", { name: "New session" }).first().tap();
       await shown(page, /^Chat/);
-      await composer(page).fill("Question two");
+      await composer(page).fill(`Question two ${longName}`);
       await button(page, "Send").tap();
       await browserExpect(page.getByText(/Done two\./).last()).toBeVisible();
       const sessionId = await page
@@ -270,6 +318,8 @@ describe.skipIf(!existsSync(webkit.executablePath()))("tabs on an upright touch 
       await shown(page, /^Chat/);
       await browserExpect(page.getByText(/Done two\./).last()).toBeVisible();
       await expectTappableBar(page);
+      await expectChatTools(page);
+      await useChatTools(page);
       // The browser's own Back leaves a tab as it does any other page.
       await tab(page, /^To-dos/).tap();
       await browserExpect(panel(page)).toBeVisible();

@@ -312,15 +312,18 @@ tabs instead, and the chosen one fills the screen below it. `isTabLayout()` in
 `WorkspaceNavigatorStore.tabs` is what components read. The desktop app never gets it.
 
 - [WorkspaceTabBar](src/renderer/components/workspace-tab-bar.tsx) holds the menu button, then Chat,
-  To-dos, Automations, Sessions, My Sessions and Widgets with the counts and dots of the panel's strip, then
-  Terminal and Side chats behind a hairline. Code is the last tab on a tablet whose Cake can open
-  VS Code. There is no mode switcher, no Workspace button and no second bar.
+  To-dos, Automations, Sessions, My Sessions and Widgets with the counts and dots of the panel's
+  strip. Code is the last tab on a tablet whose Cake can open VS Code. There is no mode switcher, no
+  Workspace button and no second bar.
 - Tabs show words while they fit, then only the chosen tab does and the others are icons with
   their counts, then all are icons. The names stay in accessible
   labels. If even the icons don't fit, the row scrolls and keeps the chosen tab in view.
   Each tab is at least 44px wide and high.
 - The chat names itself in its own first row, as on desktop: Back, project, then the title, topic or
-  to-do, with Review changes and Artifacts at the end.
+  to-do, with Review changes, Artifacts, Terminal and Side chats at the end. The name gets shorter,
+  never the buttons; on a phone they show no counts there. Where a phone has no room for both, the
+  title stays and the project goes, because Back leads there. Only the Chat tab has Terminal and Side
+  chats.
 - A blue dot on Chat means that this chat works. An amber dot on To-dos means that something waits
   for the user. Sessions count as they do in the panel.
 - Choosing an item opens it in the Chat tab. The list's tab leads back to it, at the place where it

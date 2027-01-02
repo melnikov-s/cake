@@ -26,10 +26,13 @@ export const ProjectWorkspaceControls = observer(function ProjectWorkspaceContro
       {!session.remoteWorkspace && <SessionChangesToggle session={session} />}
       <SessionToolsGroup>
         <SessionArtifactMenu session={session} />
-        <ConversationTools
-          session={session}
-          onOpen={() => root.workspaceNavigatorStore.showChat()}
-        />
+        {/* As a tab, a tool leaves these to the Chat tab. */}
+        {!root.workspaceNavigatorStore.tabs && (
+          <ConversationTools
+            session={session}
+            onOpen={() => root.workspaceNavigatorStore.showChat()}
+          />
+        )}
       </SessionToolsGroup>
     </>
   );
