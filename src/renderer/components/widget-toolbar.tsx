@@ -19,7 +19,7 @@ import {
   type ConversationModeStore,
 } from "../stores/ConversationModeStore";
 import type { WidgetViewStore } from "../stores/WidgetViewStore";
-import { StopAnswerButton } from "./chat-conversation-controls";
+import { StopAnswerButton, UnsentVoiceControls } from "./chat-conversation-controls";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { LoadingSpinner } from "./ui/loading-state";
@@ -526,6 +526,9 @@ export const HiddenWidgetRecordings = observer(function HiddenWidgetRecordings()
       {hiddenListeners.map((view) => (
         <RecordingCard key={view.props.id} title={view.title} voice={Boolean(view.conversation)}>
           <RecordingStatus view={view} />
+          {view.conversation && (
+            <UnsentVoiceControls conversation={view.props.views.props.voice!.mode} subtle />
+          )}
         </RecordingCard>
       ))}
     </div>

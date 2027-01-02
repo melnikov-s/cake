@@ -141,7 +141,8 @@ const WidgetView = observer(function WidgetView({
         {view?.conversation && (
           <UnsentVoiceControls
             conversation={view.props.views.props.voice!.mode}
-            className="absolute right-3 bottom-3 z-10 rounded-full border border-border/85 bg-popover/95 p-1 shadow-md backdrop-blur-xl"
+            // On an iPad, the corner belongs to the system: it resizes the window or opens a note.
+            className="absolute right-3 bottom-3 z-10 touch:right-8 touch:bottom-8 rounded-full border border-border/85 bg-popover/95 p-1 shadow-md backdrop-blur-xl"
           />
         )}
       </div>

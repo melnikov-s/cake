@@ -58,10 +58,8 @@ export const ChatConversationControls = observer(function ChatConversationContro
         onExit={() => void conversation.exit()}
       />
       {selected && <StopAnswerButton conversation={conversation} />}
-      {/* A widget that has joined holds the words, and has these controls itself. */}
-      {selected && !conversation.turns && (
-        <UnsentVoiceControls conversation={conversation} subtle />
-      )}
+      {/* Also while a widget holds the words: the chat can cover the widget's own controls. */}
+      {selected && <UnsentVoiceControls conversation={conversation} subtle />}
     </>
   );
 });

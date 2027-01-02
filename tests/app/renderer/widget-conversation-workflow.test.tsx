@@ -17,6 +17,8 @@ import type { EarlierPicture } from "../../../src/contracts/widgets/widget-view"
 import type { Client } from "../../../src/renderer/client/Client";
 import { AppNotifications } from "../../../src/renderer/components/app-notifications";
 import { ArtifactHost } from "../../../src/renderer/components/artifact-host";
+import { ChatConversationControls } from "../../../src/renderer/components/chat-conversation-controls";
+import { HiddenWidgetRecordings } from "../../../src/renderer/components/widget-toolbar";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
@@ -1189,6 +1191,45 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
         outcome: state === "listening" || state === "in a pause" ? "cleared" : "to-widget",
       }),
     );
+  });
+
+  it("has both also in the chat, and where the covered board keeps its state", async () => {
+    using test = await setup(host);
+    const { root } = test;
+    await test.press("Voice mode");
+    const outside = render(
+      <StoreProvider store={root}>
+        <ChatConversationControls
+          conversation={root.conversationModeStore}
+          target={root.sessionRegistry.findSession("planning")!.conversationTarget}
+        />
+        <HiddenWidgetRecordings />
+      </StoreProvider>,
+    );
+    const pairs = () =>
+      within(outside.container)
+        .queryAllByRole("group", { name: "Unsent words" })
+        .map((group) =>
+          within(group)
+            .getAllByRole("button")
+            .map((button) => button.getAttribute("aria-label")),
+        );
+    const both = ["Clear what you said", "Send now"];
+    expect(pairs()).toEqual([]);
+    await test.stroke();
+    await test.user.say("move this over there");
+    expect(pairs()).toEqual([both]);
+    // The chat covers the board, or the user has scrolled it away.
+    await act(() => {
+      root.widgetViewsStore.views[0]!.toolbarVisible = false;
+    });
+    expect(pairs()).toEqual([both, both]);
+    await act(async () =>
+      within(outside.container).getAllByRole("button", { name: "Send now" })[0]!.click(),
+    );
+    await test.user.wait(400);
+    expect(test.sent()).toEqual(["move[^1] this over there"]);
+    expect(pairs()).toEqual([]);
   });
 
   it("keeps what the user says after Send for the next turn", async () => {
