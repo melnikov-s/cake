@@ -212,6 +212,7 @@ async function openMinutes(cake: Cake) {
 const scriptedEngine = () =>
   Layer.mock(Dictation, {
     observeState: () => Stream.succeed(installedDictationState),
+    allowedVoices: () => Effect.succeed(null),
     engine: () =>
       Effect.succeed({
         helperPath: resolve("tests/integration/fixtures/speech-helper.mjs"),

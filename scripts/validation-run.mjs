@@ -78,7 +78,14 @@ export const validationCommands = {
     priority: 0,
     steps: [
       ["node", "scripts/test-time.mjs"],
-      ["oxlint", "--threads=1", ...oxlintPaths],
+      // One worker keeps the types of the whole program, about 4 GB. That is all Node allows itself.
+      [
+        "node",
+        "--max-old-space-size=8192",
+        "node_modules/oxlint/bin/oxlint",
+        "--threads=1",
+        ...oxlintPaths,
+      ],
     ],
   },
   "lint:anti-slop:audit": { lane: "light", priority: 1, steps: [["oxlint", "--threads=1", "."]] },
