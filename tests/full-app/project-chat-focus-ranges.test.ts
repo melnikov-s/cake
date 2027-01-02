@@ -51,6 +51,8 @@ it("shows only the focused to-do's messages, live, while switching and after a r
 
   await openProjectChat(cake);
   await focus(first);
+  // The composer comes with the chat's messages. After that it stays, whatever is focused.
+  await chat().findByRole("combobox", { name: "Message Project Chat" });
   await send("Range alpha one");
   const turn = await model.nextTurn();
   await waitFor(() => expect(working()).not.toBeNull());

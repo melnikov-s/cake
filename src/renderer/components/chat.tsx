@@ -19,6 +19,7 @@ import { ChatComposer } from "@/components/chat-composer";
 import { ChatComposerInput, type ComposerMenuHandle } from "@/components/chat-composer-input";
 import type { ComposerFocusHandle, ComposerSubmitOrigin } from "./slash-command-combobox";
 import { useComposerEnterContinuation } from "../hooks/use-composer-enter-continuation";
+import { focusIsFree } from "../lib/focus-is-free";
 import { ChatHeader } from "./chat-header";
 import { ChatLoading } from "./chat-loading";
 import { ConversationErrorBoundary } from "./conversation-error-boundary";
@@ -217,9 +218,6 @@ const DictationSubmission = observer(function DictationSubmission({ store }: { s
   );
 });
 
-const focusIsFree = () =>
-  document.activeElement === null || document.activeElement === document.body;
-
 export function Chat(props: ComponentProps<typeof ChatView>) {
   const { store } = props;
   return (
@@ -314,8 +312,7 @@ const ChatView = observer(function ChatView({
     if (opens ? root?.navigationStore.focusMovedWhileOpening(store.id) : !focusIsFree()) return;
     layoutRef.current?.focus({ preventScroll: true });
   }, [messagesLoading, composerFocusEnabled, root, store]);
-  const focusMovedWhileLoading = () =>
-    waited && !focusIsFree() && document.activeElement !== layoutRef.current;
+  const focusMovedWhileLoading = () => waited && !focusIsFree();
   const composerVisible = store.composerVisible && !handoff && !messagesLoading;
   const dockVisible = composerVisible || (Boolean(handoff) && !messagesLoading);
   useLayoutEffect(

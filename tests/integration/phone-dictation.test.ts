@@ -363,11 +363,24 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
   );
 
   it(
-    "records at once on a page that still waits for its first data",
+    "records at once on a page that still waits for its first data, once it shows a composer",
     () =>
       onPhone(safari, async ({ page, network }) => {
         // Page files still load. Only what Cake says over the socket is stuck behind other data.
         network.conditions.silentDown = true;
+        await page.reload();
+        // A chat that only loads has no composer, so no microphone either.
+        await browserExpect(
+          page.locator('[data-slot="chat-loading"] [data-slot="loading-state"]'),
+        ).toBeVisible();
+        await browserExpect(button(page, "Dictate")).toHaveCount(0);
+        network.conditions.silentDown = false;
+        await browserExpect(composerOf(page)).toBeVisible();
+        // A message of the user's own that waits for its answer brings the composer back at once.
+        network.conditions.silentDown = true;
+        await composerOf(page).fill("Question waiting");
+        await button(page, "Send").tap();
+        await browserExpect(composerOf(page)).toHaveValue("");
         await page.reload();
         await browserExpect(button(page, "Dictate")).toBeVisible();
         await button(page, "Dictate").tap();

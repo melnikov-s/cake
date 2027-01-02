@@ -1,3 +1,4 @@
+import { focusIsFree } from "../lib/focus-is-free";
 import { ChatSubjectId, type ChatSubjectView } from "../../contracts/cake-chats/chat-memory";
 import { Store, batch, child, createStore, effect as reactiveEffect } from "r-state-tree";
 import type { Conversation } from "../models/Conversation";
@@ -58,9 +59,8 @@ import type { SessionChatConfiguration } from "../../contracts/conversations/con
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
 import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 
-/** Focus falls back to the body when the focused element is removed, so that is no move. */
 const focusMovedFrom = (element: Element | null) =>
-  document.activeElement !== element && document.activeElement !== document.body;
+  document.activeElement !== element && !focusIsFree();
 
 /** Window-local navigation policy. Selection, history and layout stay with their existing owners.
  * Async session opening retains the workbench's concurrency policy; this Store adds no persisted state.

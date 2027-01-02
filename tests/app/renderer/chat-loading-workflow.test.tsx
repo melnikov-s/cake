@@ -172,3 +172,31 @@ it("leaves focus where the user moved it while the messages loaded", async () =>
   expect(composer()).not.toBeNull();
   expect(document.activeElement).toBe(other);
 });
+
+it("gives focus to the composer when the messages arrive before the chat has finished opening", async () => {
+  using chat = await openConversationWindow("task", { browserHost: true });
+  await chat.publish({ snapshot: snapshot("task", [message("one", "Here")]) });
+  const frames: FrameRequestCallback[] = [];
+  const held = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((frame) => frames.push(frame));
+  let opened: Promise<void>;
+  await act(async () => {
+    opened = chat.root.navigationStore.openSessionFromNavigator({
+      kind: "cake-chat",
+      sessionId: projectChatId,
+    });
+  });
+  await waitFor(() => expect(document.activeElement).toBe(pane()));
+  await chat.publish(
+    { snapshot: snapshot(projectChatId, [message("one", "Here too")]) },
+    projectChatId,
+  );
+  expect(document.activeElement).toBe(composer());
+  held.mockRestore();
+  await act(async () => {
+    for (const frame of frames) requestAnimationFrame(frame);
+    await opened;
+  });
+  expect(document.activeElement).toBe(composer());
+});

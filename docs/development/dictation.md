@@ -348,7 +348,8 @@ The iOS keyboard covers half of the screen while it dictates. In the web app a p
 chat while talking: the phone records without a keyboard, and the Mac transcribes.
 
 The microphone button of a field starts a recording, and focusing the field never does. Widgets
-record [through their own interface](#one-interface-for-widgets). The button works as soon as the page shows it. The page may learn only later that the Mac
+record [through their own interface](#one-interface-for-widgets). The button comes with the composer, which a chat shows once
+its messages are there, and works as soon as the page shows it. The page may learn only later that the Mac
 can't transcribe, and then ends the recording. While it runs, a bar takes the place of the composer's controls: cancel, the level of the
 microphone, the recorded time, **Add text to message** and **Transcribe and send**. Nothing
 opens the keyboard except a tap on the text. There is no live transcript.
