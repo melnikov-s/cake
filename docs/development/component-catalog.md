@@ -3,7 +3,7 @@
 Authoritative primitives live in [`src/renderer/components/ui/`](../../src/renderer/components/ui/).
 Compose these before creating a new control. Props, styling, interaction details and
 examples belong in their source, callers and focused tests—not a second API specification.
-See `AGENTS.md` for renderer implementation rules.
+See the [renderer implementation standard](./renderer-implementation.md) for the rules.
 
 [`WorkspaceHeader`](../../src/renderer/components/ui/workspace-header.tsx) is the title row of a pane that has no chat header: a tool pane without its chat, the browser app and the drop-down chat (its compact variant). It shows the path and the right-aligned chat buttons; narrow action rows scroll rather than wrap. `ChatActionsContext` hands the shown chat's buttons to the row that names it, which is usually `ChatHeader`. A layout that shows them itself provides `undefined`, so they are never on screen twice.
 

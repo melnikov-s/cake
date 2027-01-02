@@ -16,6 +16,10 @@ Sessions.
 The conversation remains primary. Rich surfaces should appear because they help
 the current work, not because Cake is trying to become a general-purpose IDE.
 
+When in doubt, give agents a capable tool that combines with others instead of
+hard-coding a decision for them. Security boundaries, permissions and actions that
+belong to the user stay as they are.
+
 See `docs/architecture/cake-architecture.md` for the process, authority, trust,
 state, and development boundaries behind these principles. The documentation map
 in `docs/architecture/README.md` distinguishes maintained contracts from task-specific

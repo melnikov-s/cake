@@ -314,14 +314,14 @@ A task branch checks only its own change. Many sessions work in parallel and sha
 validation queue, so a repo-wide check in each of them makes all of them wait. The type
 check is the one exception.
 
-| Change                                                              | Checks                                                                                                  |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Every change                                                        | [Format and lint the changed files](#changed-files)                                                     |
-| Code                                                                | The test files that cover the change, `pnpm test <files>`, and a screenshot if the look changed         |
-| Any TypeScript change                                               | `pnpm typecheck`, once at the end                                                                       |
-| Styling and layout only                                             | One screenshot per changed screen instead of tests                                                      |
-| Docs and copy                                                       | Links, plus tests that read the text, such as those for `docs/agent` and prompts                        |
-| Security, permissions, stored data, message delivery or concurrency | Also tests of that specific risk, such as denied access, migration of old data, or competing operations |
+| Change                                                              | Checks                                                                                                                             |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Every change                                                        | [Format and lint the changed files](#changed-files)                                                                                |
+| Code                                                                | The test files that cover the change, `pnpm test <files>` or `pnpm test:integration <files>`, and a screenshot if the look changed |
+| Any TypeScript change                                               | `pnpm typecheck`, once at the end                                                                                                  |
+| Styling and layout only                                             | One screenshot per changed screen instead of tests                                                                                 |
+| Docs and copy                                                       | Links, plus tests that read the text, such as those for `docs/agent` and prompts                                                   |
+| Security, permissions, stored data, message delivery or concurrency | Also tests of that specific risk, such as denied access, migration of old data, or competing operations                            |
 
 - Run `pnpm typecheck` once, when the implementation is complete, just before declaring
   readiness. Repeat it only after a fix that changes code, or after a rebase where the
