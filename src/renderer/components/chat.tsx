@@ -444,8 +444,8 @@ const ChatView = observer(function ChatView({
       className={cn(
         "@container/composer-dock",
         settling && "opacity-0",
-        // A home indicator needs more room below than the other sides.
-        "min-w-0 px-composer-gap pb-composer-gap phone:pb-[max(var(--spacing-composer-gap),var(--safe-bar))]",
+        // The room for a home indicator replaces the margin below instead of adding to it.
+        "min-w-0 px-6 pb-3 phone:px-3 phone:pb-[max(--spacing(3),var(--safe-bar))]",
         embedded
           ? "pt-4"
           : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full pointer-events-none bg-gradient-to-b from-transparent to-background/28 pt-5",

@@ -148,10 +148,11 @@ and shows what it cannot classify. To-do focus has no such rows.
 
 [`ComposerCap`](../../src/renderer/components/ui/composer-cap.tsx) frames supporting
 controls above the shared composer. Empty caps collapse without reserved space. `--spacing-composer-gap`
-in [`styles.css`](../../src/renderer/styles.css) is the one distance here: from the message box to
-the sides and bottom of its pane, to the cap, and from the cap to the activity pill. Only a phone's
-home indicator makes the bottom larger. The message box is as wide as its pane; messages keep their
-reading width.
+in [`styles.css`](../../src/renderer/styles.css) is the one distance between them: from the message
+box to the cap, and from the cap to the activity pill. The dock in
+[`chat.tsx`](../../src/renderer/components/chat.tsx) sets their margin to the pane: 24px at the sides,
+or 12px on a phone, and 12px below. A phone's home indicator replaces the margin below and does not add
+to it. The message box fills the rest of its pane; messages keep their reading width.
 
 [`StatusStrip`](../../src/renderer/components/ui/status-strip.tsx) shows short key/value
 statuses on exactly one line inside a cap. It measures natural widths, truncates or counts

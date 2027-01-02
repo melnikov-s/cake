@@ -145,7 +145,10 @@ export function createActivityPillScenario(base: VisualCaptureScenario): VisualC
         expect(field.height).toBe(state.includes("draft") ? 136 : 88);
         const measured = await gaps(view);
         console.log(`gaps ${JSON.stringify(measured)}`);
-        for (const [side, gap] of Object.entries(measured)) expect(gap, side).toBeCloseTo(8, 0);
+        const side = viewport.width <= 620 ? 12 : 24;
+        const margins: Record<string, number> = { left: side, right: side, bottom: 12 };
+        for (const [name, gap] of Object.entries(measured))
+          expect(gap, name).toBeCloseTo(margins[name] ?? 8, 0);
         if (!state.startsWith("none")) expect(await covered(view)).toEqual([]);
         if (state.endsWith("-open")) {
           const closed = await layout(view);
