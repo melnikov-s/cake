@@ -108,7 +108,6 @@ import { failureOf, handoverOf } from "./mergeBatchBriefing";
 import {
   isAnotherFailure,
   makeBatchChecks,
-  RUNS_WITH_SLEEP,
   stepsOf,
   type CheckPlan,
   type FailedChecks,
@@ -996,6 +995,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   ).pipe(Effect.ignore({ log: "Warn" }));
   const checks = yield* makeBatchChecks(batchId, saved, {
     onStart: running("checking").pipe(Effect.andThen(keep)),
+    onAsleep: running("asleep").pipe(Effect.andThen(keep)),
     whenUncertain: yield* uncertaintyOf(key, batchId),
   });
   /** A merge manager decides about blamed work itself; it only leaves the batch. */
@@ -1062,7 +1062,6 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     return result;
   });
   const limitsOf = ({ check }: Member) => ({
-    runs: RUNS_WITH_SLEEP,
     timeLimit: check.timeoutSeconds * 1_000,
   });
   const changesOf = Effect.fn("MergeQueue.changesOf")(function* (
@@ -2211,10 +2210,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         if (yield* mergeNow) continue;
         const problem = checkProblem(failures, limitsOf(checkedBy));
         // Without a result there is nothing to repair, unless an agent already is at it.
-        if (
-          failures[0].reason === "sleep" ||
-          (failures[0].reason !== "exit" && Option.isNone(agent.session()))
-        )
+        if (failures[0].reason !== "exit" && Option.isNone(agent.session()))
           return { problem, target: target.commit };
         const what = [
           failures.map(({ run, failedTests }) => ({ command: failedCommand(run), failedTests })),

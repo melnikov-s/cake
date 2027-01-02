@@ -805,6 +805,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     checkBatch: check,
     resumeCheck: follow,
     stopCheck: processes.stop,
+    isComputerAwake: processes.isComputerAwake,
     keepCheckLogs: processes.keepLogs,
     runInBatch,
     runAfterMerge,

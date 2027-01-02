@@ -128,6 +128,7 @@ function services(options: {
     checkBatch: () => Effect.fail(failure("checkBatch")),
     resumeCheck: () => Effect.fail(failure("resumeCheck")),
     stopCheck: () => Effect.void,
+    isComputerAwake: Effect.succeed(true),
     keepCheckLogs: () => Effect.void,
     runInBatch: () => Effect.fail(failure("runInBatch")),
     runAfterMerge: () => Effect.fail(failure("runAfterMerge")),

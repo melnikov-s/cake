@@ -1,5 +1,5 @@
 import { workingSessionsLabel } from "../../../utils/next-merge-batch";
-import { mergeQueueActivityLabels, useTimeLeft } from "../../lib/merge-queue-status";
+import { mergeQueueActivityText, useTimeLeft } from "../../lib/merge-queue-status";
 import {
   sessionHoldReason,
   sessionWaitLabel,
@@ -18,7 +18,7 @@ export function SessionWaitStatus({ wait, reason }: { wait: SessionWait; reason?
   const progress = queued?.merged
     ? "closing"
     : queued?.activity
-      ? mergeQueueActivityLabels[queued.activity].toLowerCase()
+      ? mergeQueueActivityText(queued.activity)
       : left === ""
         ? "starting"
         : left;
@@ -50,7 +50,7 @@ export function MergeQueueIndicator({ wait }: { wait: MergeQueueWait }) {
   const label = stopped
     ? "In merge queue"
     : activity
-      ? `${sessionWaitLabel(wait)} · ${mergeQueueActivityLabels[activity].toLowerCase()}`
+      ? `${sessionWaitLabel(wait)} · ${mergeQueueActivityText(activity)}`
       : `${sessionWaitLabel(wait)}${merged ? " · closing" : ""}`;
   return (
     <span

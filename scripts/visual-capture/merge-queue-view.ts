@@ -24,7 +24,7 @@ const headlines: Record<string, string | RegExp> = {
   closing: "Waiting for 2 working sessions",
   "merge-now": "An agent is repairing the batch of 2 sessions",
   stopped: "The agent stopped the batch",
-  slept: "Mac slept during the check",
+  asleep: "Waiting for the Mac to wake up",
   empty: "Nothing is waiting",
   paused: "Check fails on main",
   "fast-track-menu": "Waiting for 2 working sessions",

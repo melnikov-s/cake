@@ -126,7 +126,7 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
     const last = runs.at(-1)!;
     return (
       runs.some((run) => run.endedAt === undefined) ||
-      (queue.activity === "checking" &&
+      ((queue.activity === "checking" || queue.activity === "asleep") &&
         last === batch?.checks.at(-1) &&
         last.next &&
         last.result === "passed")
@@ -147,7 +147,16 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
         <div className="grid min-w-0 flex-1 basis-48 gap-1">
           <h1 className="flex items-center gap-2.5 font-display text-xl font-semibold tracking-tight tabular-nums">
             {queue.activity ? (
-              <StatusDot size="lg" status={problem || idle ? "attention" : "running"} />
+              <StatusDot
+                size="lg"
+                status={
+                  problem || idle
+                    ? "attention"
+                    : queue.activity === "asleep"
+                      ? "pending"
+                      : "running"
+                }
+              />
             ) : (
               explains && (
                 <StatusDot

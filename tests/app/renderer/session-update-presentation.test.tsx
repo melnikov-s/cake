@@ -138,7 +138,7 @@ it("shows the user why a queue stopped, with raw output on demand and nothing me
     ...base,
     merged: false,
     resolutionSucceeded: false,
-    message: "The merge queue stopped: Mac slept during the check.\n\nNothing was merged.",
+    message: "The merge queue stopped: Check ran out of time.\n\nNothing was merged.",
     instructions: "Waiting: A (session-id). Call worktrees.restartMergeQueue {}.",
     output: "12 lines of output",
   };
@@ -146,7 +146,7 @@ it("shows the user why a queue stopped, with raw output on demand and nothing me
   expect(text).toContain("worktrees.restartMergeQueue");
   using fixture = show(text);
   const batch = within(await results(fixture, false));
-  expect(batch.getByText(/Mac slept during the check/)).toBeTruthy();
+  expect(batch.getByText(/Check ran out of time/)).toBeTruthy();
   expect(batch.queryByText(/restartMergeQueue|session-id/)).toBeNull();
   expect(batch.queryByText("12 lines of output")).toBeNull();
   await fixture.user.click(batch.getByRole("button", { name: "Show output" }));

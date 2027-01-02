@@ -1143,6 +1143,12 @@ each of them in `mergeBatchChecks` before anything else:
   proves whose group it is. Cake then signals nobody, starts no second check and shows a problem until
   the group is gone.
 
+Before every run, `mergeBatchChecks` asks `isComputerAwake` and waits until it is true. So a run that a
+sleep spoiled repeats only after a real wake, and a Cake that starts meanwhile waits too, without any
+saved state. [`computer-awake`](../../src/services/worktrees/computer-awake.ts) reads
+`pmset -g systemstate`: in the dark wakes of a sleeping Mac, macOS leaves out `Graphics` there. Other
+systems always count as awake.
+
 The folder of a check also has one `report-<position>` file for each step, in which the command tells
 its status and a link. `resumeCheck` and `checkBatch` read them once a second and once more at the
 end. [`check-report`](../../src/services/worktrees/check-report.ts) is the only place that decides

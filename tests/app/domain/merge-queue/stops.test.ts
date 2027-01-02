@@ -20,20 +20,6 @@ import {
 
 /** Why the merge queue stops, whom Cake tells, and what lets it go on. */
 
-/** A project whose check fails in the runs with these numbers because the Mac slept. */
-function checkWithNaps(naps: ReadonlyArray<number>) {
-  const project = setup({ mergeCheckCommand: "sleepy" });
-  const runs: string[] = [];
-  project.program("sleepy", ({ commit }) =>
-    Effect.gen(function* () {
-      runs.push(commit);
-      if (!naps.includes(runs.length)) return {};
-      yield* TestClock.adjust(20 * minute);
-      return { exit: 1, slept: 20 * minute, output: "Test timed out\n" };
-    }),
-  );
-  return { ...project, checks: () => runs };
-}
 const breakMain = (project: Project) =>
   void project.commit("Break main", { "shared.txt": "BROKEN\n" });
 /** `worktrees.mergeQueue` as an agent calls it, with the check of its result. */
@@ -145,52 +131,6 @@ it("stops without blame when the check runs out of time, and answers each restar
   );
   expect(project.prompts).toEqual([]);
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
-});
-
-it("repeats a check that failed while the Mac slept, and then merges everything", async () => {
-  const project = checkWithNaps([1]);
-  await project.start((cake) =>
-    Effect.gen(function* () {
-      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
-      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
-      yield* cake.until(settled);
-    }),
-  );
-  expect(project.prompts).toEqual([]);
-  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
-  const [first, second, ...others] = project.checks();
-  expect(second).toBe(first);
-  expect(others).toEqual([]);
-});
-
-it("stops without blame when the Mac sleeps during every repeat, and merges after a restart", async () => {
-  const project = checkWithNaps([1, 2, 3]);
-  await project.start((cake) =>
-    Effect.gen(function* () {
-      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
-      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
-      const queue = yield* cake.until((item) => item?.problem !== undefined);
-      expect(queue?.problem?.summary).toBe("Mac slept during the check");
-      expect(queue?.problem?.detail).toBe(
-        "The Mac slept while the check was running. Tests and connections can time out during sleep, so this failure does not show whether the work is good.\n\nThe last check took 20 minutes, and the Mac was asleep for about 20 minutes of that. It ended in the command “sleepy”. Cake ran the check 3 times, and the Mac slept each time.",
-      );
-      expect(project.checks()).toHaveLength(3);
-      expect(project.subjects()).toEqual(["Base"]);
-      for (const sessionId of ["alpha", "beta"])
-        expect(yield* cake.request(sessionId)).toMatchObject({
-          state: "ready",
-          readyToMerge: true,
-        });
-      expect(yield* cake.notices).toMatchObject([
-        { autoMergeOutcome: { message: expect.stringContaining("Keep the Mac awake") } },
-      ]);
-      yield* cake.restart;
-      yield* cake.until(settled);
-    }),
-  );
-  expect(project.prompts).toEqual([]);
-  expect(project.checks()).toHaveLength(4);
-  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
 });
 
 it("starts nothing again by itself after a stop while batches start manually, until Project Chat does", async () => {

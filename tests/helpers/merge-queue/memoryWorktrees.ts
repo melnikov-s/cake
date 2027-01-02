@@ -131,11 +131,13 @@ export const memoryWorktrees = (
     checks,
     at = () => Effect.void,
     isElsewhere = () => false,
+    isComputerAwake = () => true,
   }: {
     readonly checks: MemoryChecks;
     readonly at?: (moment: WorktreeMoment) => Effect.Effect<void, ManagedWorktreeError>;
     /** Whether a project belongs to a repository of its own. */
     readonly isElsewhere?: (projectPath: string) => boolean;
+    readonly isComputerAwake?: () => boolean;
   },
 ) =>
   Layer.effect(
@@ -904,6 +906,7 @@ export const memoryWorktrees = (
         checkBatch,
         resumeCheck: follow,
         stopCheck: checks.kill,
+        isComputerAwake: Effect.sync(isComputerAwake),
         // The logs of a test go away with it.
         keepCheckLogs: () => Effect.void,
         runInBatch,

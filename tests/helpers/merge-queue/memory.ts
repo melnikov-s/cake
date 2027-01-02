@@ -67,6 +67,7 @@ export function setup(settings: Partial<ProjectSettings> = {}, subprojects: stri
   const memoryChecks = makeMemoryChecks((command) => programs.get(command), clock.runFork);
   /** Projects that belong to a repository of their own. */
   const elsewhere = new Set<string>();
+  const computer = { awake: true };
   const projects = subprojects.length ? subprojects.map((name) => `${root}/${name}`) : [root];
   const checkoutOf = (path: string) => repository.checkoutOf(path) ?? path;
 
@@ -82,6 +83,7 @@ export function setup(settings: Partial<ProjectSettings> = {}, subprojects: stri
             memoryWorktrees(repository, {
               checks: memoryChecks,
               isElsewhere: (path) => elsewhere.has(path),
+              isComputerAwake: () => computer.awake,
               at: (moment) =>
                 Effect.suspend(() => {
                   const act = moments[moment];
@@ -117,6 +119,8 @@ export function setup(settings: Partial<ProjectSettings> = {}, subprojects: stri
   return {
     ...harness,
     elsewhere,
+    /** Not awake is also a dark wake, in which Cake and its checks run for a moment. */
+    computer,
     savedChecks,
     isRunning: ({ process }: SavedCheck) => memoryChecks.isRunning(process),
     /** Ends a check so that nothing says how it ended. */

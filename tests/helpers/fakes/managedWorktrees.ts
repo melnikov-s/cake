@@ -35,6 +35,7 @@ const neutralManagedWorktrees = (): Service => ({
   checkBatch: () => unstubbed("ManagedWorktrees.checkBatch"),
   resumeCheck: () => unstubbed("ManagedWorktrees.resumeCheck"),
   stopCheck: () => Effect.void,
+  isComputerAwake: Effect.succeed(true),
   keepCheckLogs: () => Effect.void,
   runInBatch: () => unstubbed("ManagedWorktrees.runInBatch"),
   runAfterMerge: () => unstubbed("ManagedWorktrees.runAfterMerge"),

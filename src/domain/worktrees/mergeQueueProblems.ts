@@ -93,7 +93,6 @@ const besideText = (failure: Failure, { timeLimit }: Pick<Limits, "timeLimit">) 
     {
       crash: "a program in it crashed",
       timeout: `it was not finished after ${durationText(timeLimit)}, which is its time limit`,
-      sleep: "it failed while the Mac slept",
       start: "Cake could not start it",
     }[failure.reason]
   }.`;
@@ -108,7 +107,6 @@ const evidenceOf = (failures: Failures) => {
   };
 };
 interface Limits {
-  readonly runs: number;
   readonly timeLimit: number;
 }
 const paragraphs = (...parts: ReadonlyArray<string | false | undefined>) =>
@@ -129,8 +127,8 @@ export function checkProblem(failures: Failures, limits: Limits): MergeQueueProb
   };
 }
 
-function firstProblem(failure: Failure, { runs, timeLimit }: Limits): MergeQueueProblem {
-  const { reason, run, slept, message, failedTests } = failure;
+function firstProblem(failure: Failure, { timeLimit }: Limits): MergeQueueProblem {
+  const { reason, run, message, failedTests } = failure;
   const time = run && ranFor(run);
   const ended = run && endedIn(run);
   const during = ended && `${sentence(ended.name)} ${ended.was} running at that point.`;
@@ -138,23 +136,6 @@ function firstProblem(failure: Failure, { runs, timeLimit }: Limits): MergeQueue
   /** Cake's own words for how the command ended, with its exit code. */
   const how = message.split("\n", 1)[0]?.replace(/^The worktree check command/, "It");
   switch (reason) {
-    case "sleep":
-      return {
-        summary: "Mac slept during the check",
-        detail: paragraphs(
-          "The Mac slept while the check was running. Tests and connections can time out during sleep, so this failure does not show whether the work is good.",
-          [
-            time &&
-              `The last check took ${time}${slept ? `, and the Mac was asleep for about ${durationText(slept)} of that` : ""}.`,
-            ended && `It ended in ${ended.name}.`,
-            `Cake ran the check ${runs} times, and the Mac slept each time.`,
-          ]
-            .filter(Boolean)
-            .join(" "),
-        ),
-        fix: "Keep the Mac awake, with the lid open, until the check is over.",
-        needsUser: true,
-      };
     case "timeout": {
       const step =
         ended?.step?.startedAt !== undefined && ended.step.endedAt !== undefined

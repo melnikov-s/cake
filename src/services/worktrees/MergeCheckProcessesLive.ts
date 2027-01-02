@@ -2,6 +2,7 @@ import { uptime } from "node:os";
 import { Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isSameProcess, readProcesses } from "../diagnostics/process-identity";
+import { isComputerAwake } from "./computer-awake";
 import {
   MergeCheckProcesses,
   MergeCheckStartError,
@@ -221,6 +222,15 @@ export const makeMergeCheckProcessesLive = (
         yield* awaitEnd(check, whenUncertain);
       });
 
-      return MergeCheckProcesses.of({ logPaths, keepLogs, start, awaitEnd, stop });
+      return MergeCheckProcesses.of({
+        logPaths,
+        keepLogs,
+        start,
+        awaitEnd,
+        stop,
+        isComputerAwake: isComputerAwake().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      });
     }),
   );

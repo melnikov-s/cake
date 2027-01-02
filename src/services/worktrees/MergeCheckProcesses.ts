@@ -81,5 +81,7 @@ export class MergeCheckProcesses extends Context.Service<
       process: MergeCheckProcess,
       whenUncertain: WhenUncertain,
     ) => Effect.Effect<void>;
+    /** False while the computer sleeps and only wakes for moments, in which a check gets nowhere. */
+    readonly isComputerAwake: Effect.Effect<boolean>;
   }
 >()("cake/services/worktrees/MergeCheckProcesses") {}

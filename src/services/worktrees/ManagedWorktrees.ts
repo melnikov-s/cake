@@ -226,6 +226,7 @@ interface MergeBatchesService {
     process: MergeCheckProcess,
     whenUncertain: WhenUncertain,
   ) => Effect.Effect<void>;
+  readonly isComputerAwake: MergeCheckProcesses["Service"]["isComputerAwake"];
   /** Deletes the logs of batches that the history does not have any more. */
   readonly keepCheckLogs: MergeCheckProcesses["Service"]["keepLogs"];
   /** Runs a command that counts for no batch. It ends together with this. */

@@ -6,6 +6,7 @@ import {
   Layer,
   Path,
   Schema,
+  SchemaGetter,
   Semaphore,
   SubscriptionRef,
 } from "effect";
@@ -24,13 +25,12 @@ import { atomicWriteFile } from "./internal/atomicFile";
 
 const FailedMergeCheck = Schema.Struct({
   passed: Schema.Literal(false),
-  reason: Schema.Literals(["exit", "crash", "timeout", "sleep", "start"]),
+  reason: Schema.Literals(["exit", "crash", "timeout", "start"]),
   message: Schema.String,
   logPath: Schema.String,
   failedTests: Schema.optional(FailedTests),
   error: Schema.optional(Schema.String),
   lastLine: Schema.optional(Schema.String),
-  slept: Schema.optional(Schema.Number),
   failedStep: Schema.optional(Schema.Int),
   failureNote: Schema.optional(Schema.String),
   endedAt: Schema.optional(Schema.Number),
@@ -42,8 +42,14 @@ const FailedMergeCheck = Schema.Struct({
 });
 export interface FailedMergeCheck extends Schema.Schema.Type<typeof FailedMergeCheck> {}
 
-/** Versions that ran one step at a time had one or none. What is lost here is only checked again. */
-const Failures = Schema.Array(FailedMergeCheck).pipe(
+/** Versions that ran one step at a time had one or none, and others kept what failed during a sleep.
+ * What is lost here is only checked again. It is read as unknown, because the default of a list around
+ * it compares the file with the encoded side, where nothing catches the error. */
+const Failures = Schema.Unknown.pipe(
+  Schema.decodeTo(Schema.Array(FailedMergeCheck), {
+    decode: SchemaGetter.passthrough({ strict: false }),
+    encode: SchemaGetter.passthrough({ strict: false }),
+  }),
   Schema.catchDecoding(() => Effect.succeedSome([])),
   Schema.withDecodingDefaultKey(Effect.succeed([])),
 );

@@ -46,22 +46,9 @@ const failure = (
   run: check,
   ...more,
 });
-const limits = { runs: 3, timeLimit: minutes(60) };
+const limits = { timeLimit: minutes(60) };
 
 describe("why a check stopped the queue", () => {
-  it("says how long the Mac slept, and does not repeat what failed meanwhile", () => {
-    const problem = checkProblem(
-      [failure(run("sleep", [0, 1, 1.5, 3], 65), { reason: "sleep", slept: minutes(60) })],
-      limits,
-    );
-    expect(problem.detail.split("\n\n")).toEqual([
-      "The Mac slept while the check was running. Tests and connections can time out during sleep, so this failure does not show whether the work is good.",
-      "The last check took 65 minutes, and the Mac was asleep for about 60 minutes of that. It ended in the tests (pnpm test). Cake ran the check 3 times, and the Mac slept each time.",
-    ]);
-    expect(problem).toMatchObject({ needsUser: true, output: expect.stringContaining("raw") });
-    expect(problem.cause).toBeUndefined();
-  });
-
   it("does not guess why a check ran out of time, but says what is known", () => {
     const check = run("timeout", [0, 1, 1.5, 26], 60, {
       estimate: { duration: minutes(12), runs: 4 },

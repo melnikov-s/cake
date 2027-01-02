@@ -149,8 +149,11 @@ export const MergeQueue = Schema.Struct({
       }),
     ),
   ),
-  /** What the running batch does. `repairing`: its check failed, and an agent decides what to do. */
-  activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "repairing", "merging"])),
+  /** What the running batch does. `repairing`: its check failed, and an agent decides what to do.
+   * `asleep`: its check waits until the computer is awake, and then runs by itself. */
+  activity: Schema.optionalKey(
+    Schema.Literals(["combining", "checking", "asleep", "repairing", "merging"]),
+  ),
   /** The session that Cake gave the running batch after its check failed. */
   agentSessionId: Schema.optionalKey(Schema.String),
   /** The user merges the running batch without the rest of its check. */

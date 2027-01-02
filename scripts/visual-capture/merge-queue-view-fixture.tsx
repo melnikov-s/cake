@@ -240,12 +240,11 @@ const failedCheck = (
     logPath: failed.logPath ?? "",
     failedTests: failed.failedTests,
     error: failed.error,
-    slept: failed.slept,
     run: failed,
     ...more,
   };
 };
-const limits = { runs: 3, timeLimit: 60 * 60_000 };
+const limits = { timeLimit: 60 * 60_000 };
 const failure = {
   ...agentProblem(
     {
@@ -274,24 +273,6 @@ const paused = {
   ),
   merged: [],
 };
-const napped = failedCheck(
-  {
-    id: "napped",
-    result: "sleep",
-    slept: 60 * 60_000,
-    sessionIds: ["passkey", "usage"],
-    startedAt: ago(69),
-    endedAt: ago(4),
-    steps: steps(69, 68, 67, 66),
-    logPath: "/Users/me/.cake/logs/worktrees/merge-check-c5e5b66c44b0-13d22cb0.log",
-  },
-  { reason: "sleep" },
-);
-const slept = {
-  ...checkProblem([napped], limits),
-  merged: [],
-};
-
 /** A step that runs on another service and says how far it is. */
 const reporting = (value: Partial<MergeCheckRun>, status: string) =>
   beside("pnpm check:github", 6.8, 12, {
@@ -760,21 +741,32 @@ const scenes: Record<string, Scene> = {
       ...earlier,
     ],
   },
-  slept: {
+  asleep: {
     automatic: true,
-    queue: { sessions: waiting("passkey", "usage"), problem: slept, stopped: "problem" },
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        { sessionId: "usage", inBatch: true },
+        ...waiting("scroll"),
+      ],
+      activity: "asleep",
+    },
     work: { workers: [], unfinished: ["retry"] },
     batches: [
       batch({
         startedBy: "timer",
-        startedAt: ago(200),
-        endedAt: ago(4),
-        sessions: [
-          { ...inBatch("passkey"), outcome: "left" },
-          { ...inBatch("usage"), outcome: "left" },
+        startedAt: ago(70),
+        sessions: [inBatch("passkey"), inBatch("usage")],
+        checks: [
+          run({
+            sessionIds: ["passkey", "usage"],
+            startedAt: ago(69),
+            endedAt: ago(4),
+            result: "sleep",
+            slept: 60 * 60_000,
+            steps: steps(69, 68, 67, 66),
+          }),
         ],
-        checks: [napped.run],
-        problem: slept,
       }),
       ...earlier,
     ],

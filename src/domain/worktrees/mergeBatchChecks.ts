@@ -22,8 +22,8 @@ import type { CheckedCommit } from "../../services/worktrees/WorktreeLandingCoor
 import * as history from "./mergeBatchHistory";
 import type { StepAhead } from "./mergeBatchJoining";
 
-/** How often a check runs if it fails each time while the computer sleeps. */
-export const RUNS_WITH_SLEEP = 3;
+/** How often Cake looks whether the computer is awake again. */
+const WAKE_LOOK = "5 seconds";
 
 /** One project's part of the check of a combined commit. */
 export interface CheckSubject {
@@ -107,8 +107,14 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
   saved: Pick<RunningMergeBatch, "checked" | "checks">,
   {
     onStart,
+    onAsleep,
     whenUncertain,
-  }: { readonly onStart: Effect.Effect<void, never, S>; readonly whenUncertain: WhenUncertain },
+  }: {
+    readonly onStart: Effect.Effect<void, never, S>;
+    /** Nothing runs, and the next check waits until the computer is awake. */
+    readonly onAsleep: Effect.Effect<void, never, S>;
+    readonly whenUncertain: WhenUncertain;
+  },
 ) {
   const worktrees = yield* ManagedWorktrees;
   const storage = yield* MergeQueueStorage;
@@ -182,7 +188,6 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
         result.failedTests?.names ?? [stepsOf(check.script)[failedStep] ?? check.script],
       );
     }
-    if (!result.passed && result.reason === "sleep") return;
     // A run without a known step had nothing beside it, so every later run follows from it.
     const isSame = ({ step }: FailedCheck) =>
       step === undefined || check.parts.some((part) => part.step === step);
@@ -294,8 +299,14 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
         ? Struct.pick(result, ["endedAt"])
         : Struct.pick(result, ["endedAt", "exitCode", "failedTests", "error", "slept"]),
     );
-    const outcome = result.passed ? { passed: true as const } : { ...result, run, step };
-    yield* learn(check, outcome);
+    let outcome: { readonly passed: true } | FailedCheck | "slept" = "slept";
+    if (result.passed) outcome = { passed: true };
+    else {
+      const { reason } = result;
+      if (reason !== "sleep") outcome = { ...result, reason, run, step };
+    }
+    // A failure during a sleep says nothing about the commit.
+    if (outcome !== "slept") yield* learn(check, outcome);
     current.delete(check.runId);
     yield* keep;
     return outcome;
@@ -316,8 +327,25 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
   });
 
   /**
+   * Nothing is saved for this: whether the computer is awake is asked before every run, so a Cake
+   * that starts meanwhile waits too.
+   */
+  const untilAwake = Effect.fn("MergeBatchChecks.untilAwake")(function* () {
+    let told = false;
+    while (!(yield* worktrees.isComputerAwake)) {
+      // While another step still runs, the batch does not only wait.
+      if (!told && !current.size) {
+        told = true;
+        yield* Effect.logInfo("Merge queue waits for the computer to wake up", { batchId });
+        yield* onAsleep;
+      }
+      yield* Effect.sleep(WAKE_LOOK);
+    }
+  });
+
+  /**
    * Runs steps of the command, one after the other. A failure while the computer slept says nothing
-   * about the commit, so the run repeats.
+   * about the commit, so the run repeats once the computer is awake, however often that happens.
    */
   const run = Effect.fn("MergeBatchChecks.run")(function* (
     { projectPath, checkout, check, commit, target, sessionIds, members }: CheckSubject,
@@ -338,6 +366,7 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
         ? (first.command ?? steps.commands[first.step])
         : undefined;
     const runOnce = Effect.gen(function* () {
+      yield* untilAwake();
       yield* onStart;
       const runId = yield* history.beginCheck(batchId, {
         projectPath,
@@ -365,12 +394,10 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
         checkedOut,
       );
     });
-    return yield* runOnce.pipe(
-      Effect.repeat({
-        times: RUNS_WITH_SLEEP - 1,
-        while: (result) => result !== undefined && !result.passed && result.reason === "sleep",
-      }),
-    );
+    while (true) {
+      const result = yield* runOnce;
+      if (result !== "slept") return result;
+    }
   });
 
   const countsIn = (results: Known["results"], step: number) =>
@@ -460,15 +487,6 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       return { ...round, ...(about.length ? { decisions: about } : null) };
     };
     const left = (some: ReadonlyArray<CheckPart>) => some.filter(({ step }) => !counts(step));
-    const slept: FailedCheck[] = [];
-    const runNoting = (...input: Parameters<typeof run>) =>
-      run(...input).pipe(
-        Effect.tap((result) =>
-          Effect.sync(() => {
-            if (result && !result.passed && result.reason === "sleep") slept.push(result);
-          }),
-        ),
-      );
     const retried = new Set<number>();
     /** Runs the failed tests of one step again. False if there are none that can. */
     const retry = Effect.fnUntraced(function* () {
@@ -485,17 +503,16 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       if (failure?.step === undefined) return false;
       const { step, failureNote } = failure;
       retried.add(step);
-      yield* runNoting(subject, [{ step }], { ...round, retryNote: failureNote });
+      yield* run(subject, [{ step }], { ...round, retryNote: failureNote });
       return true;
     });
     const inOrder = Effect.fnUntraced(function* () {
       const next = beside.map(({ step, command }) => command ?? commands[step] ?? check.script);
       while (left(before).length) {
-        if (slept.length) return failed(slept);
         if (entry.open.length) {
           if (!(yield* retry())) return failed(entry.open);
         } else
-          yield* runNoting(subject, left(before), {
+          yield* run(subject, left(before), {
             ...factsOf(left(before)),
             ...(next.length ? { next } : null),
           });
@@ -511,14 +528,11 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       const runs = open.map((part) => ({ part, facts: factsOf([part]) }));
       yield* Effect.forEach(
         runs,
-        ({ part, facts }) => runNoting(subject, [part], { ...facts, checkedOut: true }),
+        ({ part, facts }) => run(subject, [part], { ...facts, checkedOut: true }),
         { concurrency: "unbounded", discard: true },
       );
       while (yield* retry());
-      return failed([
-        ...entry.open.filter(({ step }) => !slept.some((item) => item.step === step)),
-        ...slept,
-      ]);
+      return failed(entry.open);
     });
     return yield* whileWanted(
       Effect.gen(function* (): Effect.fn.Return<

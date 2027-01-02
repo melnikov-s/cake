@@ -26,12 +26,18 @@ export const hasMergeQueue = (
   );
 
 /** What a running batch does. The queue and the rows of its sessions use the same words. */
-export const mergeQueueActivityLabels = {
+const mergeQueueActivityLabels = {
   combining: "Combining",
   checking: "Checking",
+  asleep: "Waiting for the Mac",
   repairing: "Repairing",
   merging: "Merging",
 } satisfies Record<MergeQueueActivity, string>;
+/** The same behind other words. */
+export const mergeQueueActivityText = (activity: MergeQueueActivity) => {
+  const label = mergeQueueActivityLabels[activity];
+  return `${label[0]!.toLowerCase()}${label.slice(1)}`;
+};
 
 /** How work got into a batch that already ran. */
 export const joinedLabel = ({ joinedAt, addedBy }: MergeBatchRecord["sessions"][number]) =>
@@ -147,6 +153,10 @@ export function mergeQueueState(
       short: `Starting ${inBatch}`,
       facts,
     };
+  if (queue.activity === "asleep") {
+    const title = "Waiting for the Mac to wake up";
+    return { title, short: `${inBatch} waiting`, facts, why: title };
+  }
   if (queue.activity) {
     const activity = mergeQueueActivityLabels[queue.activity];
     const idle = queue.activity === "repairing" && agentIsIdle;
