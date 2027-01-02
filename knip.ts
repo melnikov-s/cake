@@ -21,6 +21,7 @@ export default {
     "scripts/visual-capture/ephemeral-instructions-fixture.tsx",
     "scripts/visual-capture/source-update-fixture.tsx",
     "scripts/visual-capture/stop-options-fixture.tsx",
+    "scripts/visual-capture/voice-mode-controls-fixture.tsx",
     "scripts/performance/session-references.ts",
     "scripts/performance/session-list.mjs",
     "scripts/performance/backend-amplification.mjs",
