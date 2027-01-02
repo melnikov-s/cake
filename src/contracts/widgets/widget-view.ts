@@ -40,7 +40,7 @@ const widgetActionIcons = [
 export type WidgetActionIcon = (typeof widgetActionIcons)[number];
 
 const MAX_ACTIONS = 12;
-const MAX_CHAT_IMAGES = 20;
+export const MAX_CHAT_IMAGES = 20;
 const MAX_TOOLS = 32;
 const MAX_TOOLS_JSON = 65_536;
 const MAX_TOOL_RESULT_JSON = 1_000_000;

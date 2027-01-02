@@ -9,7 +9,7 @@ import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-c
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import type { Attachment, UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { VoiceDevice } from "../../../src/contracts/speech/voice-mode-data";
 import { VoiceTraceEvent } from "../../../src/contracts/speech/voice-trace";
 import type { TaskInputReference } from "../../../src/contracts/conversations/task-input";
@@ -1031,7 +1031,8 @@ describe.each(devices)("mute on the board in the $name", (host) => {
     expect(test.sent()).toEqual([]);
     await test.user.say("over here");
     await test.user.wait(PAUSE_MS + 500);
-    expect(test.sent()).toEqual(["move this over here"]);
+    // The widget had written the first part, so what was said later is a new paragraph.
+    expect(test.sent()).toEqual(["move this\n\nover here"]);
   });
 
   it("keeps the last words when the user unmutes before they are recognized", async () => {
@@ -1255,6 +1256,181 @@ describe.each(devices)("Send and Clear on the board in the $name", (host) => {
     expect(test.sent()).toHaveLength(3);
   });
 
+  /** A board like the drawing template: a picture of everything in each turn, and one of each mark. */
+  const drawing = (test: Awaited<ReturnType<typeof setup>>) => {
+    const offered: (readonly EarlierPicture[])[] = [];
+    const png = (name: string, content: string) =>
+      new File([Uint8Array.of(0x89, 0x50, 0x4e, 0x47), content], name, { type: "image/png" });
+    test.api.pictures = ({ id, earlierImages, marks }) => {
+      offered.push(earlierImages);
+      return {
+        images: [png("board.png", id)],
+        userImages: marks ? [png("mark.png", id)] : [],
+      };
+    };
+    return offered;
+  };
+  /** Says "move this" with a mark at "move", until the widget writes the message. */
+  const writeTurn = async () => {
+    const test = await setup(host);
+    const offered = drawing(test);
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.press("Voice mode");
+    await test.stroke();
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    return { test, offered, write: () => act(async () => writing.resolve()) };
+  };
+  const muteWhileWriting = async () => {
+    const written = await writeTurn();
+    await click(written.test, "Mute");
+    return written;
+  };
+  /** The words with their marks, and the turn that each picture was drawn for. */
+  const message = (test: Awaited<ReturnType<typeof setup>>, number: number) => {
+    const { text, attachments, widgetMessage } = test.prompt.mock.calls[number - 1]![0];
+    const drawnFor = (pictures: readonly Attachment[]) =>
+      pictures.map((picture) =>
+        picture.kind === "image"
+          ? `${picture.name} ${atob(picture.data).match(/\d+$/)![0]}`
+          : picture.kind,
+      );
+    return {
+      words: text
+        .replace(/<!--.*?-->/gs, "")
+        .trim()
+        .split(/\s+/)
+        .join(" "),
+      agent: drawnFor(attachments),
+      user: drawnFor(widgetMessage?.userImages ?? []),
+    };
+  };
+
+  it.each(["before", "after"])(
+    "keeps the marks and pictures of a muted turn for Send, pressed %s the widget has written it",
+    async (moment) => {
+      const { test, write } = await muteWhileWriting();
+      using _ = test;
+      if (moment === "after") await write();
+      await test.user.wait(PAUSE_MS * 2);
+      expect(test.sent()).toEqual([]);
+      await click(test, "Send now");
+      await write();
+      await test.user.wait(400);
+      expect(test.prompt).toHaveBeenCalledOnce();
+      expect(message(test, 1)).toEqual({
+        words: "move[^1] this",
+        agent: ["board.png 1"],
+        user: ["mark.png 1"],
+      });
+      expect(controls(test)).toBeNull();
+
+      await goOn(test, "thanks");
+      expect(test.prompt).toHaveBeenCalledTimes(2);
+      expect(message(test, 2)).toEqual({ words: "thanks", agent: ["board.png 2"], user: [] });
+    },
+  );
+
+  /** The first turn was not sent, and its mark comes with the words and the mark of the second. */
+  const bothTurns = {
+    words: "move[^1] this over[^2] there",
+    agent: ["board-1.png 1", "board.png 2"],
+    user: ["mark-1.png 1", "mark.png 2"],
+  };
+
+  it("sends a muted turn with its marks and pictures together with the next spoken one", async () => {
+    const { test, offered, write } = await muteWhileWriting();
+    using _ = test;
+    await click(test, "Unmute");
+    await test.stroke();
+    await test.user.say("over there");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual([]);
+    await write();
+    await test.user.wait(100);
+    expect(test.prompt).toHaveBeenCalledOnce();
+    expect(message(test, 1)).toEqual(bothTurns);
+
+    // The widget knows its pictures by the names that it gave them.
+    await test.answer("Done.", 1);
+    await test.finishSpeaking();
+    await test.done(1);
+    await goOn(test, "thanks");
+    expect(message(test, 2)).toEqual({ words: "thanks", agent: ["board.png 3"], user: [] });
+    expect(offered.at(-1)).toEqual([{ turn: expect.stringMatching(/-2$/), name: "board.png" }]);
+  });
+
+  it("keeps the marks of every turn that a mute stops", async () => {
+    const { test, write } = await muteWhileWriting();
+    using _ = test;
+    await write();
+    await click(test, "Unmute");
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.stroke();
+    await test.user.say("over there");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    await click(test, "Mute");
+    await act(async () => writing.resolve());
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual([]);
+    await click(test, "Send now");
+    await test.user.wait(400);
+    expect(test.prompt).toHaveBeenCalledOnce();
+    expect(message(test, 1)).toEqual(bothTurns);
+  });
+
+  it.each(["before", "after"])(
+    "clears a muted turn with its marks and pictures %s the widget has written it",
+    async (moment) => {
+      const { test, write } = await muteWhileWriting();
+      using _ = test;
+      if (moment === "after") await write();
+      await click(test, "Clear what you said");
+      await write();
+      await goOn(test, "draw a queue");
+      expect(test.prompt).toHaveBeenCalledOnce();
+      expect(message(test, 1)).toEqual({ words: "draw a queue", agent: ["board.png 2"], user: [] });
+    },
+  );
+
+  it("asks the widget again if it could not write a muted turn", async () => {
+    using test = await setup(host);
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.press("Voice mode");
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    await click(test, "Mute");
+    await act(async () => writing.reject(new Error("The picture failed.")));
+    test.api.writing = undefined;
+    await goOn(test, "over there");
+    expect(test.sent()).toEqual(["move this over there"]);
+  });
+
+  it("sends the turn that the widget writes when the user speaks again", async () => {
+    const { test, write } = await writeTurn();
+    using _ = test;
+    await test.stroke();
+    await test.user.say("over there");
+    await write();
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.prompt).toHaveBeenCalledTimes(2);
+    expect(message(test, 1)).toEqual({
+      words: "move[^1] this",
+      agent: ["board.png 1"],
+      user: ["mark.png 1"],
+    });
+    expect(message(test, 2)).toEqual({
+      words: "over[^2] there",
+      agent: ["board.png 2"],
+      user: ["mark.png 2"],
+    });
+  });
+
   it("gives cleared words to nobody when voice mode ends before they are recognized", async () => {
     using test = await setup(host);
     await test.press("Voice mode");
@@ -1463,6 +1639,47 @@ describe("voice mode of the browser app", () => {
     await test.user.say("please");
     await test.user.wait(PAUSE_MS + 500);
     expect(test.sent()).toEqual(["draw a queue please"]);
+  });
+
+  it("keeps the marks of a turn that the widget writes when the Mac stays away", async () => {
+    using test = await setup(host);
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.press("Voice mode");
+    await test.stroke();
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    await test.connect(false);
+    await test.user.wait(16_000);
+    expect(test.status()).toBe("Muted");
+    await act(async () => writing.resolve());
+    await test.connect(true);
+    await test.user.wait(PAUSE_MS * 2);
+    expect(test.sent()).toEqual([]);
+    await act(async () => test.ui.getByRole("button", { name: "Unmute" }).click());
+    await test.user.say("please");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move[^1] this\n\nplease"]);
+  });
+
+  it("sends a turn once with its marks when a call takes the microphone while the widget writes", async () => {
+    using test = await setup(host);
+    const writing = Promise.withResolvers<void>();
+    test.api.writing = writing.promise;
+    await test.press("Voice mode");
+    await test.stroke();
+    await test.user.say("move this");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.status()).toBe("Sending");
+    await test.user.interrupt();
+    expect(test.user.listening).toBe(false);
+    await act(async () => writing.resolve());
+    await test.user.wait(PAUSE_MS);
+    expect(test.sent()).toEqual(["move[^1] this"]);
+    await test.user.say("thanks");
+    await test.user.wait(PAUSE_MS + 500);
+    expect(test.sent()).toEqual(["move[^1] this", "thanks"]);
   });
 
   it("leaves words in the composer when the user ends it without a connection", async () => {

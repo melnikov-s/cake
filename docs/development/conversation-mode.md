@@ -152,7 +152,8 @@ work while Cake listens, in a pause, while it waits for the rest of a sentence, 
 - `clearUnsent` also drops sound that is not judged or recognized yet, so nothing comes back later. Voice
   mode stays on, and so does the mute. In the composer, typed text stays, and so does a spoken stretch
   that the user has edited (`withoutSpoken`).
-- A widget gets `onClear` and drops the marks of those words. A turn that it is still writing is not sent.
+- A widget gets `onClear` and drops the marks of those words. A turn that it is still writing, or that a
+  mute has stopped, is not sent.
 
 ## Voice mode with a widget
 
@@ -179,6 +180,12 @@ interruptions and the voice, and the widget takes the place of the composer (`Co
   something new. Both go out as one turn, with the marks made meanwhile. Words recognized only after
   the mute don't interrupt the answer. In the chat, the words go to the composer, also those that are
   recognized after the mute, and go out with the next spoken message.
+- A widget gives its marks away when it writes a turn. If a mute, a lost microphone or a lost connection
+  stops that turn, `WidgetConversationStore` keeps what the widget wrote (`unsentTurns`) and asks it only
+  for the words said later. `joinTurns` makes one message of both, with a new name for a picture or
+  footnote that two parts call the same. **Send now** without new words sends the kept turn as it is;
+  marks made after it wait for the next words. If the widget failed to write it, Cake asks again for all
+  the words.
 - The toolbar shows the status as an icon, with its name for screen readers and as a tooltip: starting,
   listening, muted, reconnecting, waiting for the rest of a sentence, sending, thinking or answering.
 - After **Unmute** the status is Starting until the microphone is open.
