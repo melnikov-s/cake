@@ -48,8 +48,18 @@ const onPhone = (use: (setup: Setup) => Promise<void>) => () => {
         await send(page, "first");
         await answered(page, "first");
         await use({ ...cake, network, page, logged }).catch(async (error: unknown) => {
-          // Shows what the person would have seen.
+          // Shows what the person would have seen. GitHub keeps only the message.
           await page.screenshot({ path: `${shots}/failure.png` }).catch(() => undefined);
+          const shown = await page
+            .locator("body")
+            .innerText()
+            .catch(() => "");
+          const state = {
+            address: page.url(),
+            shown: shown.slice(-600),
+            asked: cake.model.questions,
+          };
+          if (error instanceof Error) error.message += `\n${JSON.stringify(state)}`;
           throw error;
         });
       });

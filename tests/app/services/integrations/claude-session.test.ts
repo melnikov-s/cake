@@ -2040,7 +2040,10 @@ it.live("queues a steering message that arrives after a crash, behind the return
         const { handle } = session;
         yield* handle.submit(input(1, "Crash"));
         yield* observedSnapshot(handle, (snapshot) => snapshot.queuePaused === true);
+        // Claude is started again for both. Until it is ready, they wait in the queue.
+        fake.set({ holdStart: true });
         yield* handle.submit({ ...input(2, "Also this"), delivery: "steer" });
+        yield* Effect.promise(() => starting(fake));
         expect(yield* queued(session)).toEqual(["Crash", "Also this"]);
         // Nothing runs, so neither can be used to steer.
         expect(String(yield* Effect.flip(handle.steerQueuedMessage(turnId(2))))).toContain(
@@ -2049,6 +2052,7 @@ it.live("queues a steering message that arrives after a crash, behind the return
         expect(words(fake)).toEqual(["Crash"]);
         yield* handle.updateQueuedMessage(turnId(1), "Try again");
         yield* handle.setQueuePaused(false);
+        yield* Effect.promise(() => releaseStart(fake));
         yield* settledCount(session, 2);
         expect(words(fake).slice(1)).toEqual(["Try again", "Also this"]);
       }),

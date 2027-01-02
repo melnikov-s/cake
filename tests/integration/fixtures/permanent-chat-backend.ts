@@ -577,8 +577,11 @@ const firstRun = Effect.gen(function* () {
   assert.match(JSON.stringify(sourceOf(claudeContext, "messages")), /Now on Claude/);
   assert.ok(sourceOf(claudeContext, "skills")?.children?.length);
   assert.equal(claudeContext.tokens, onClaude.usage?.context?.tokens);
-  // The clock of this test is half an hour ahead of the one that Claude Code's lines carry.
-  assert.match((yield* ownRow) ?? "", / active - 1K warm 3\dm 2\dm - \| .*Project Chat$/);
+  // The clock of this test is half an hour ahead of the one that Claude Code's lines carry. The
+  // row's size comes from a file that Cake writes without making the turn wait for it.
+  const claudeRow = / active - 1K warm 3\dm 2\dm - \| .*Project Chat$/;
+  const sized = until("the measured context", ownRow, (row) => claudeRow.test(row ?? ""));
+  assert.match((yield* sized) ?? "", claudeRow);
   assert.equal(claudeTurns(), turnsBefore);
   step("context on Claude");
   yield* send(chat, "Still on Claude");

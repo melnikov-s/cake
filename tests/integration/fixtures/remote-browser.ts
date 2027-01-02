@@ -309,6 +309,11 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     await prepare?.(page);
     await page.goto(proxy.origin);
     await page.getByRole("button", { name: "Sign in with Google" }).click();
+    // The click can return before WebKit has begun to send the form. A caller that opens another
+    // address then would cancel the sign-in.
+    await page.waitForURL(({ pathname }) => !pathname.startsWith("/auth/"), {
+      waitUntil: "commit",
+    });
     return page;
   };
   /** Another tab, or an app that was closed and is opened again: it has no sessionStorage. */
