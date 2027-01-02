@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Schema } from "effect";
 import type { CakeIntegration, IntegrationCatalog } from "../../../../integration-sdk";
-import { ClaudeCode, notOffered } from "./claude";
+import { ClaudeCode, notOffered, slashCommands } from "./claude";
 import { claudeHistory, loadConversation } from "./history";
 import { ClaudeSession } from "./session";
+import { skillPlugins } from "./skill-plugins";
 import { claudeTokenUsage } from "./token-usage";
 
 export const claudeId = "cake.claude";
@@ -61,6 +62,10 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
     reportsPlanLimits: true,
     // Claude Code creates the conversation when the first message arrives.
     create: async ({ sessionId }) => (isUuid(sessionId) ? sessionId : randomUUID()),
+    async commands({ workingDirectory, skills }) {
+      const plugins = await skillPlugins(env, dataDir, workingDirectory, skills);
+      return slashCommands(await program.report(workingDirectory, { plugins }));
+    },
     async open(request) {
       const { sessionId, nativeRef, dataDir: directory = dataDir } = request;
       // A session that Cake created uses Cake's own ID.

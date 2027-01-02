@@ -28,7 +28,7 @@ import { importDurableChat } from "../domain/cake-chats/importDurableChats";
 import { latestMessages, VOICE_LATEST_MESSAGES_TOKENS } from "../domain/cake-chats/latestMessages";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
 import { unseenResults, type HandledReply } from "../domain/cake-chats/unseenResults";
-import { promptCommands } from "../domain/projects/promptCommands";
+import { commandsBeforeSession } from "../domain/projects/promptCommands";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
 import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
@@ -47,6 +47,7 @@ import {
   type SessionRuntimeError,
   type SessionRuntimeQuery,
 } from "../services/integrations/CakeSessionRuntimes";
+import { IntegrationRegistry } from "../services/integrations/IntegrationRegistry";
 import { openIntegrationSession } from "../services/integrations/session";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import { ChatShells } from "../services/cake-chats/limitedShell";
@@ -248,6 +249,7 @@ export const PermanentChatsLive = Layer.effect(
     const imports = yield* DurableChatImports;
     const models = yield* PiModels;
     const resources = yield* PiAgentResources;
+    const integrations = yield* IntegrationRegistry;
     const lifetime = yield* Scope.Scope;
     const work = yield* makeChangeSignal();
     // The chat has no session file and no native session, so there is nothing to bind.
@@ -430,9 +432,11 @@ export const PermanentChatsLive = Layer.effect(
                   limitShell,
                   readSkill: (path) =>
                     Effect.promise(() => readSkillFile(path, options.runtime.agentDir)),
-                  promptCommands: promptCommands(chat.workingDirectory).pipe(
-                    Effect.provideService(PiAgentResources, resources),
-                  ),
+                  commandsBeforeSession: (integration) =>
+                    commandsBeforeSession(chat.workingDirectory, integration).pipe(
+                      Effect.provideService(PiAgentResources, resources),
+                      Effect.provideService(IntegrationRegistry, integrations),
+                    ),
                   guidance: (forVoice) => guidanceNow(chat, options, forVoice),
                   ...(runtime.voiceChatProject && scope.sideChatId === undefined
                     ? { voice: { state: () => voice.state(address), changes: voice.changes } }

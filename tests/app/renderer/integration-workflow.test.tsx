@@ -841,25 +841,47 @@ describe("Integration settings and project sessions", () => {
     );
   });
 
-  it("skips Pi command discovery for a named default and when relocating its draft", async () => {
+  it("offers the chosen integration's commands in a draft, also after it moves or changes model", async () => {
     const loadStagedSlashCommands = vi.fn<Client["workspaces"]["loadStagedSlashCommands"]>(
-      async () => [],
+      async (path, integration) => [
+        {
+          name: `skill:${integration}-${path.slice(1)}`,
+          source: "skill",
+          sourceInfo: { path, source: integration, scope: "user", origin: "top-level" },
+        },
+      ],
     );
     using f = createRendererStoreFixture({
       projects: [project],
-      client: { workspaces: { loadStagedSlashCommands } },
+      client: {
+        integrationPlugins: { list: async () => [pi, plugin] },
+        workspaces: { loadStagedSlashCommands },
+      },
     });
     const { root } = f;
+    await root.modelCatalogStore.integrations.load();
     root.settingsStore.applyApplicationState(0, {
       ...defaultApplicationState(),
       modelPresets: [preset],
       defaultModelPresetId: preset.id,
     });
     const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "staged");
+    const skills = () =>
+      session.conversationSessionStore.chatStore.commands.flatMap(({ name, source }) =>
+        source === "skill" ? [name] : [],
+      );
+    root.navigationStore.selectProjectSession("staged");
     await root.projectSessionCreationStore.loadStagedCommands("staged");
+    expect(skills()).toEqual([`skill:${plugin.id}-${project.path.slice(1)}`]);
     root.sessionRegistry.pendingSessions.relocate("staged", "/other");
-    expect(loadStagedSlashCommands).not.toHaveBeenCalled();
-    expect(session.conversationSessionStore.chatStore.commands).toEqual([]);
+    await waitFor(() => expect(skills()).toEqual([`skill:${plugin.id}-other`]));
+    root.sessionRegistry.pendingSessions.setConfiguration("staged", {
+      provider: base.provider,
+      modelId: base.id,
+      thinkingLevel: "off",
+      fastMode: false,
+    });
+    await waitFor(() => expect(skills()).toEqual(["skill:pi-other"]));
   });
 
   it("keeps management actions on desktop when viewing integrations in the browser", async () => {

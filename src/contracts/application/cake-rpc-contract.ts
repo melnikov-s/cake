@@ -845,6 +845,7 @@ export const cakeRpcPayloadSchemas = {
   }),
   "load-staged-slash-commands": Schema.Struct({
     path: stringMax(4_096),
+    integration: Schema.optionalKey(bounded(1, 256)),
   }),
   "register-project": Schema.Struct({
     path: stringMax(4_096),

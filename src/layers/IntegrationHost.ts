@@ -15,6 +15,7 @@ import {
 } from "../services/agent/runtime/agent-resources";
 import { loadPresetContext } from "../services/storage/load-preset-context";
 import { Git } from "../services/git/Git";
+import { PiAgentResources } from "../services/pi/PiAgentResources";
 import { isRemoteWorkspace } from "../services/integrations/remoteWorkspace";
 import type { ChatSourceRuntime } from "../services/integrations/chat-source";
 import type { OpenSessionCards } from "../services/integrations/cards";
@@ -133,6 +134,17 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       ? { coordinator: coordinatorCakeOperations(runtime) }
       : { operations: projectCakeOperations(runtime) }),
   };
+  const discovery = yield* Effect.serviceOption(PiAgentResources);
+  const commandSkills =
+    Option.isSome(discovery) && !remote && !isolated && !runtime.reportOnly
+      ? () =>
+          execute(
+            discovery.value
+              .loadPromptResources({ workingDirectory: runtime.cwd })
+              .pipe(Effect.map(({ skills: found }) => found)),
+            { signal: lifetime },
+          )
+      : undefined;
   return new PreparedAgentHost(
     access,
     tools,
@@ -187,5 +199,6 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       };
     },
     workspace,
+    commandSkills,
   );
 });

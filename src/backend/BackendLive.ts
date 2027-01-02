@@ -352,10 +352,14 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
       ),
       Layer.provide(
         IntegrationSessionsLive.pipe(
-          Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),
+          Layer.provide(
+            Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive, AgentResourcesLive),
+          ),
         ),
       ),
-      Layer.provide(Layer.mergeAll(PlatformLive, StorageLive, ModelsLive, AgentResourcesLive)),
+      Layer.provide(
+        Layer.mergeAll(PlatformLive, StorageLive, ModelsLive, AgentResourcesLive, RegistryLive),
+      ),
     ),
     makeWidgetPackagesLive({ directory: join(paths.home, "widget-packages") }).pipe(
       Layer.provide(BootstrapLive),

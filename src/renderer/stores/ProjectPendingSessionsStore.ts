@@ -296,8 +296,8 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     if (session.workspacePath === workingDirectory) return;
     this.props.relocateIdentity(sessionId, workingDirectory);
     const config = session.conversationSessionStore.configurationStore;
-    if (!config.needsModelSelection && config.integration === "pi")
-      void session.stagedCommandStore.load(workingDirectory);
+    if (!config.needsModelSelection)
+      void session.stagedCommandStore.load(workingDirectory, config.integration);
   }
 
   remove(sessionId: string) {

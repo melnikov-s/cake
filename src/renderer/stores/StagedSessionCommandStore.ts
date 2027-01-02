@@ -14,6 +14,7 @@ export class StagedSessionCommandStore extends Store {
   error: string | undefined;
   errorDetails: string | undefined;
   private workspacePath: string | undefined;
+  private integration: string | undefined;
   private pending: Promise<void> | undefined;
   private loadRevision = 0;
   private loadController: AbortController | undefined;
@@ -22,11 +23,13 @@ export class StagedSessionCommandStore extends Store {
     return [...stagedSessionSlashCommands, ...this.resourceCommands];
   }
 
-  load(workspacePath: string) {
+  load(workspacePath: string, integration: string) {
     if (this.signal.aborted) return;
-    if (this.workspacePath === workspacePath && !this.error) return this.pending;
+    const same = this.workspacePath === workspacePath && this.integration === integration;
+    if (same && !this.error) return this.pending;
     this.workspacePath = workspacePath;
-    this.pending = this.discover(workspacePath);
+    this.integration = integration;
+    this.pending = this.discover(workspacePath, integration);
     return this.pending;
   }
 
@@ -40,7 +43,7 @@ export class StagedSessionCommandStore extends Store {
       throw new Error(`/${name} is not available in the selected working directory.`);
   }
 
-  private async discover(workspacePath: string) {
+  private async discover(workspacePath: string, integration: string) {
     const revision = ++this.loadRevision;
     this.loadController?.abort();
     const controller = new AbortController();
@@ -56,6 +59,7 @@ export class StagedSessionCommandStore extends Store {
       signal.throwIfAborted();
       const commands = await ClientContext.consume(this)!.workspaces.loadStagedSlashCommands(
         workspacePath,
+        integration,
         { signal },
       );
       if (signal.aborted || revision !== this.loadRevision) return;
@@ -76,6 +80,7 @@ export class StagedSessionCommandStore extends Store {
   invalidate() {
     this.loadRevision += 1;
     this.workspacePath = undefined;
+    this.integration = undefined;
     this.pending = undefined;
     this.loadController?.abort();
     this.loadController = undefined;

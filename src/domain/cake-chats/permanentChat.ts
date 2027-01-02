@@ -1,4 +1,5 @@
 import type { PiAgentResourcesError } from "../../services/pi/agent-resource-data";
+import type { IntegrationUnavailable } from "../../services/integrations/IntegrationRegistry";
 import {
   Cause,
   Clock,
@@ -74,6 +75,7 @@ import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
   type CakeSessionRuntimeAcquireOptions,
+  type SessionRuntimeError,
   type SessionRuntimeUpdate,
 } from "../../services/integrations/CakeSessionRuntimes";
 import {
@@ -226,8 +228,13 @@ export interface PermanentChatOptions {
     readonly state: () => Effect.Effect<ChatVoice>;
     readonly changes: () => Stream.Stream<void>;
   };
-  /** The user's prompts and skills, which the chat offers before it has a session. */
-  readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], PiAgentResourcesError>;
+  /** The commands of an integration's new session, which the chat offers before it has one. */
+  readonly commandsBeforeSession: (
+    integration: string,
+  ) => Effect.Effect<
+    ConversationSnapshot["commands"],
+    PiAgentResourcesError | IntegrationUnavailable | SessionRuntimeError
+  >;
   /** The name and text of a SKILL.md, or undefined if it cannot be read. */
   readonly readSkill: (
     path: string,
@@ -415,7 +422,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   compose,
   guidance,
   voice,
-  promptCommands,
+  commandsBeforeSession,
   readSkill,
   emit,
   onReplyEnded,
@@ -709,9 +716,39 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   };
   let idle: Earlier = yield* page(chat);
   let idleCommands: ConversationSnapshot["commands"] = [];
-  const readIdleCommands = Effect.suspend(() =>
-    (configurationNow()?.integration ?? "pi") === "pi" ? promptCommands : Effect.succeed([]),
-  ).pipe(
+  let agentCommands:
+    | { integration: string; commands: ConversationSnapshot["commands"] }
+    | undefined;
+  let askedAgent: string | undefined;
+  /** Another agent has to start before it can answer, which must not hold up the chat. */
+  const askAgent = Effect.fn("PermanentChat.askAgentCommands")(
+    function* (integration: string) {
+      const commands = yield* commandsBeforeSession(integration);
+      agentCommands = { integration, commands };
+      if (!closed && !current) yield* publish;
+    },
+    (effect, integration) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read an agent's commands", { integration, cause }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (askedAgent === integration) askedAgent = undefined;
+          }),
+        ),
+      ),
+  );
+  const readIdleCommands = Effect.suspend(() => {
+    const integration = configurationNow()?.integration ?? "pi";
+    if (integration === "pi") return commandsBeforeSession(integration);
+    if (agentCommands?.integration === integration) return Effect.succeed(agentCommands.commands);
+    if (askedAgent !== integration) {
+      askedAgent = integration;
+      spawn(askAgent(integration));
+    }
+    return Effect.succeed([]);
+  }).pipe(
     Effect.map((commands) => [
       ...builtinSlashCommands.filter(({ name }) => runtime.slashCommands?.includes(name) ?? true),
       ...commands,

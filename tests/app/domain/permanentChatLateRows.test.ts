@@ -106,7 +106,7 @@ const counts = (updates: readonly SessionRuntimeUpdate[], previous?: readonly Ui
           options: { profile: { _tag: "CakeChatSession" }, runtime },
           compose: () => unstubbed("compose"),
           guidance: () => Effect.succeed({}),
-          promptCommands: Effect.succeed([]),
+          commandsBeforeSession: () => Effect.succeed([]),
           readSkill: () => Effect.succeed(undefined),
           limitShell: async (shell) => shell,
           onReplyEnded: () => Effect.void,

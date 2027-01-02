@@ -201,13 +201,15 @@ export interface IntegrationTool {
   /** Data only: no card on a tool row and no images. */
   execute(input: Options, signal?: AbortSignal): Promise<Json>;
 }
+/** A skill folder. `path` is its SKILL.md. */
+export interface IntegrationSkill {
+  readonly name: string;
+  readonly description: string;
+  readonly path: string;
+}
 export interface IntegrationResources {
   readonly instructions: string;
-  readonly skills?: readonly {
-    readonly name: string;
-    readonly description: string;
-    readonly path: string;
-  }[];
+  readonly skills?: readonly IntegrationSkill[];
 }
 export interface FramedIntegrationInput {
   /** Combined Cake reminders, extra notes and non-image attachment text (empty when none). */
@@ -245,6 +247,13 @@ export interface IntegrationHostInput {
 export interface IntegrationHost {
   /** Read before each turn to pick up the current instructions and skill index. */
   resources(): Promise<IntegrationResources>;
+  /**
+   * The skills that the user can run by name in Cake: their own, the project's and Cake's. Offer
+   * those that your agent doesn't find by itself as `/skill:name`, or under Cake's own name for a
+   * `cake:` one. They are for the user, so don't tell the model about them. Absent when the agent
+   * may not have them or can't read this computer's files.
+   */
+  commandSkills?(): Promise<readonly IntegrationSkill[]>;
   readonly tools?: readonly IntegrationTool[];
   readonly workspace?: IntegrationWorkspace;
   /** Helpers for framing Cake context/attachments and reading stored `<cake_context>` blocks. */
@@ -1302,6 +1311,16 @@ export interface CakeIntegration extends IntegrationDescriptor {
    */
   initialize?(host: { readonly dataDir: string }): void | Promise<void>;
   open(request: OpenSessionRequest): Promise<IntegrationSession>;
+  /**
+   * The slash commands that a new session in this folder would have, so that Cake can suggest them
+   * before the first message. `skills` is what `host.commandSkills()` would answer there. Start no
+   * session and send nothing to a model.
+   */
+  commands?(request: {
+    readonly workingDirectory: string;
+    readonly skills: readonly IntegrationSkill[];
+    readonly model?: ModelSelection;
+  }): Promise<readonly IntegrationCommand[]>;
   readonly models?: IntegrationModels;
   readonly history?: IntegrationHistory;
   /** Voices that Cake can speak with, in any session and not only this integration's. */

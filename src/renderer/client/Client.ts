@@ -454,6 +454,7 @@ interface WorkspaceCommands {
   ): Promise<ApplicationState>;
   loadStagedSlashCommands(
     path: string,
+    integration: string,
     options?: ClientCommandOptions,
   ): Promise<ConversationSnapshot["commands"]>;
   generateProjectIcon(

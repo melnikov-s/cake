@@ -1,5 +1,12 @@
 import { Effect } from "effect";
-import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
+import {
+  builtinSlashCommands,
+  integrationSlashCommand,
+  type ConversationSnapshot,
+} from "../../contracts/conversations/session-contract";
+import { runtimeError } from "../../services/integrations/commands";
+import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { isRemoteWorkspace } from "../../services/integrations/remoteWorkspace";
 import { PiAgentResources } from "../../services/pi/PiAgentResources";
 
 /** The prompts and skills Pi would offer as commands in this folder, without a session there. */
@@ -35,4 +42,29 @@ export const promptCommands = Effect.fn("Projects.promptCommands")(function* (
     })),
   ];
   return commands;
+});
+
+/** The commands of an agent's new session in this folder, without those that Cake carries out. */
+export const commandsBeforeSession = Effect.fn("Projects.commandsBeforeSession")(function* (
+  workingDirectory: string,
+  integrationId = "pi",
+) {
+  if (integrationId === "pi") return yield* promptCommands(workingDirectory);
+  const integration = yield* (yield* IntegrationRegistry).get(integrationId);
+  const list = integration.commands?.bind(integration);
+  if (!list) return [];
+  const { skills } = isRemoteWorkspace(integration)
+    ? { skills: [] }
+    : yield* (yield* PiAgentResources).loadPromptResources({ workingDirectory });
+  const commands = yield* Effect.tryPromise({
+    try: () => list({ workingDirectory, skills }),
+    catch: (cause) => runtimeError("commands", cause),
+  });
+  const known = new Set(builtinSlashCommands.map(({ name }) => name));
+  return commands.flatMap((command) => {
+    const shown = integrationSlashCommand(integrationId, command);
+    if (!shown || known.has(shown.name)) return [];
+    known.add(shown.name);
+    return [shown];
+  });
 });

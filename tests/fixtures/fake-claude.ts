@@ -270,18 +270,33 @@ const everyCommand: {
   { name: "docx", description: "Write Word files", argumentHint: "", from: "claude.ai" },
   { name: "review", description: "Review the current changes", argumentHint: "[path]" },
 ];
-/** A skill in the project's own directory: its text as the model gets it, without the header. */
-function projectSkill(name: string, input = "") {
-  const base = join(cwd, ".claude", "skills", name);
+const skillsDirectory = join(cwd, ".claude", "skills");
+/** The folders of skills, by what a command of theirs begins with. */
+const skillFolders = new Map([["", skillsDirectory]]);
+for (const arg of args.flatMap((value, index) =>
+  value === "--plugin-dir" ? [args[index + 1]!] : (/^--plugin-dir=(.+)/.exec(value)?.[1] ?? []),
+)) {
+  const manifest = JSON.parse(readFileSync(join(arg, ".claude-plugin", "plugin.json"), "utf8"));
+  skillFolders.set(`${manifest.name}:`, join(arg, "skills"));
+}
+/** The user's own skill: its text as the model gets it, without the header. */
+function ownSkill(name: string, input = "") {
+  const [, plugin = "", folder = ""] = /^([\w-]+:)?([\w-]+)$/.exec(name) ?? [];
+  const parent = skillFolders.get(plugin);
+  if (!parent || !folder) return undefined;
+  const base = join(parent, folder);
   const path = join(base, "SKILL.md");
   if (!existsSync(path)) return undefined;
   const body = readFileSync(path, "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
   return `Base directory for this skill: ${base}\n\n${body}${input ? `\n\nARGUMENTS: ${input}` : ""}`;
 }
-const skillsDirectory = join(cwd, ".claude", "skills");
-if (existsSync(skillsDirectory))
-  for (const name of readdirSync(skillsDirectory))
-    everyCommand.push({ name, description: `Runs ${name}`, argumentHint: "" });
+for (const [plugin, parent] of skillFolders)
+  for (const name of existsSync(parent) ? readdirSync(parent) : [])
+    everyCommand.push({
+      name: `${plugin}${name}`,
+      description: `${plugin && `(${plugin.slice(0, -1)}) `}Runs ${name}`,
+      argumentHint: "",
+    });
 const flagSettings: Fields = {};
 let commands = everyCommand;
 /** Bundled skills go as soon as the setting arrives. Others were already read from disk. */
@@ -698,7 +713,7 @@ async function tool(
 }
 /** The model runs a skill itself. Its text follows the result as a message that nobody wrote. */
 async function useSkill(name: string) {
-  const skill = projectSkill(name);
+  const skill = ownSkill(name);
   const id = await tool("Skill", { skill: name }, skill ? `Launching skill: ${name}` : "Unknown");
   if (skill) {
     const uuid = randomUUID();
@@ -1530,8 +1545,8 @@ function contextUsage(total: number) {
 let noted = resumed !== undefined;
 function read_(message: Fields) {
   const [, name = "", input] =
-    /^\/([\w-]+)(?: ([\s\S]+))?$/.exec(plain(message.message.content)) ?? [];
-  const skill = name && projectSkill(name, input);
+    /^\/([\w:-]+)(?: ([\s\S]+))?$/.exec(plain(message.message.content)) ?? [];
+  const skill = name && ownSkill(name, input);
   if (skill) {
     // Neither of these is streamed. Only the transcript tells what the command became.
     known.push(skill);

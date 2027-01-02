@@ -3,6 +3,7 @@ import { access } from "node:fs/promises";
 import type {
   Options as ClaudeOptions,
   Query,
+  SdkPluginConfig,
   SDKControlInitializeResponse,
   SDKUserMessage,
   Settings,
@@ -29,6 +30,7 @@ import {
   isSignedOut,
   signedOut,
 } from "./program";
+import { withoutPluginName } from "./skill-plugins";
 import { sessionNotes } from "./store";
 
 export const provider = "claude";
@@ -119,7 +121,7 @@ export const slashCommands = ({ commands }: Pick<Report, "commands">): Integrati
       : [
           {
             name,
-            ...(description ? { description } : null),
+            ...(description ? { description: withoutPluginName(name, description) } : null),
             ...(argumentHint ? { argumentHint } : null),
             kind: builtin ? "command" : "skill",
           },
@@ -273,9 +275,14 @@ export class ClaudeCode {
   #ask(
     workingDirectory: string | undefined,
     selection: ModelSelection | undefined,
+    plugins: SdkPluginConfig[],
   ): Promise<Report> {
     return this.#briefly(
-      { ...(workingDirectory ? { cwd: workingDirectory } : null), ...claudeSelection(selection) },
+      {
+        ...(workingDirectory ? { cwd: workingDirectory } : null),
+        ...claudeSelection(selection),
+        plugins,
+      },
       async ({ query, report }) => ({ ...report, inUse: await inUse(query) }),
     );
   }
@@ -356,12 +363,16 @@ export class ClaudeCode {
   /** Remembered for a few minutes. A failure is not, so signing in takes effect at once. */
   report(
     workingDirectory?: string,
-    { refresh = false, selection }: { refresh?: boolean; selection?: ModelSelection } = {},
+    {
+      refresh = false,
+      selection,
+      plugins = [],
+    }: { refresh?: boolean; selection?: ModelSelection; plugins?: SdkPluginConfig[] } = {},
   ): Promise<Report> {
-    const key = JSON.stringify([workingDirectory, claudeSelection(selection)]);
+    const key = JSON.stringify([workingDirectory, claudeSelection(selection), plugins]);
     const known = this.#reports.get(key);
     if (known && !refresh && Date.now() - known.at < checkedFor) return known.report;
-    const report = this.#ask(workingDirectory, selection);
+    const report = this.#ask(workingDirectory, selection, plugins);
     this.#reports.set(key, { at: Date.now(), report });
     report.catch(() => {
       if (this.#reports.get(key)?.report === report) this.#reports.delete(key);

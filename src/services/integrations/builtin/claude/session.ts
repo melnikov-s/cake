@@ -18,6 +18,7 @@ import type {
   IntegrationInput,
   IntegrationPart,
   IntegrationQueue,
+  IntegrationSkill,
   IntegrationSession,
   IntegrationSnapshot,
   IntegrationUsage,
@@ -77,6 +78,7 @@ import { planLimitNotice } from "./plan-usage";
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import { writePruned } from "./prune";
+import { pluginCommand, skillPlugins } from "./skill-plugins";
 import { expandedEntry, loadedSkill, skillCall, typedSkill } from "./skills";
 import { cakeServer, refusals, toolOutput } from "./tools";
 
@@ -263,6 +265,7 @@ export class ClaudeSession implements IntegrationSession {
   /** Counts are numbered as Cake asks for them. One before `valid` tells of an older context. */
   readonly #counts = { asked: 0, valid: 0 };
   #commands: readonly IntegrationCommand[] = [];
+  #skills: readonly IntegrationSkill[] = [];
   #status: string | undefined;
 
   #live: Live | undefined;
@@ -395,9 +398,14 @@ export class ClaudeSession implements IntegrationSession {
     const selection = this.#selection;
     const current = () =>
       !this.#closed && !this.#live && !this.#starting && this.#selection === selection;
-    void this.#claude.report(this.#request.workingDirectory, { selection }).then(
+    const asking = this.#plugins().then((plugins) =>
+      current()
+        ? this.#claude.report(this.#request.workingDirectory, { selection, plugins })
+        : undefined,
+    );
+    void asking.then(
       (report) => {
-        if (!current()) return;
+        if (!report || !current()) return;
         this.#inUse = report.inUse;
         this.#commands = slashCommands(report);
         // Said before the first message, while it can still be changed.
@@ -724,13 +732,29 @@ export class ClaudeSession implements IntegrationSession {
     return this.#starting;
   }
 
+  /** The skills that Claude Code doesn't find by itself. Without them the session still works. */
+  async #plugins() {
+    const { host, workingDirectory, minimalContext, onlyHostTools } = this.#request;
+    if (minimalContext || onlyHostTools || !host.commandSkills) return [];
+    try {
+      this.#skills = await host.commandSkills();
+      return await skillPlugins(this.#claude.env, this.#dataDir, workingDirectory, this.#skills);
+    } catch (error) {
+      console.error("Could not give Claude Code the skills from Cake", error);
+      return [];
+    }
+  }
+
   /** How this session starts, whether Claude is sent something or only asked about its context. */
   async #options(
     instructions: string,
     transcript: string | undefined,
   ): Promise<Parameters<ClaudeCode["start"]>[1]> {
     const { workingDirectory, host, minimalContext, onlyHostTools } = this.#request;
-    const { thinking } = await userChoices(this.#claude.env);
+    const [{ thinking }, plugins] = await Promise.all([
+      userChoices(this.#claude.env),
+      this.#plugins(),
+    ]);
     const tools = {
       tools: () => host.tools ?? [],
       ...(minimalContext ? { onDemand: onDemandInMinimalContext } : null),
@@ -760,6 +784,7 @@ export class ClaudeSession implements IntegrationSession {
         ? claudeTools.filter((name) => !notInMinimalContext.has(name))
         : claudeTools,
       ...(onlyHostTools ? await withoutOwnTools() : null),
+      plugins,
       hooks: {
         ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
         PostToolBatch: [{ hooks: [(input) => this.#afterStep(input)] }],
@@ -1045,7 +1070,11 @@ export class ClaudeSession implements IntegrationSession {
       return;
     const saved = await readTranscript(this.#claude.env, this.#nativeRef);
     const expanded = saved && expandedEntry(saved.entries, uuid);
-    if (expanded) skillLoaded(loadedSkill(expanded.content, name, "user"));
+    if (!expanded) return;
+    const loaded = loadedSkill(expanded.content, name, "user");
+    // Claude Code ran a copy. The chat knows the skill by its own name and file.
+    const source = this.#skills.find((skill) => pluginCommand(skill) === name);
+    skillLoaded(source ? { ...loaded, name: source.name, path: source.path } : loaded);
   }
 
   #beginReading(uuid: string) {

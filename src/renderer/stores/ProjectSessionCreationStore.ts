@@ -187,8 +187,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return;
     const request = this.request(sessionId);
-    if (request?.needsModelSelection || (request?.configuration?.integration ?? "pi") !== "pi")
-      return;
+    if (request?.needsModelSelection) return;
     const choice = this.choice(sessionId);
     const candidate =
       choice.kind === "reuse"
@@ -200,7 +199,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       candidate && this.candidates(sessionId).some((record) => record.worktreePath === candidate)
         ? candidate
         : session.workspacePath;
-    return session.stagedCommandStore.load(path);
+    return session.stagedCommandStore.load(path, request?.configuration?.integration ?? "pi");
   }
 
   private async prepare(sessionId: string, firstUserMessage: string) {
@@ -221,7 +220,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   private async validateFirstSkill(sessionId: string, path: string, command: string) {
     const session = this.registry.findSession(sessionId);
     if (!session) return false;
-    await session.stagedCommandStore.load(path);
+    await session.stagedCommandStore.load(path, "pi");
     if (session.signal.aborted || !this.pending.isTemporary(sessionId)) return false;
     session.stagedCommandStore.requireSkill(path, command);
     return true;

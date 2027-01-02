@@ -155,6 +155,17 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     // A turn that settles while this session stays selected was seen. Selecting an
     // unread session changes nothing; leaving it (depart) reads it.
     this.reaction(
+      () => {
+        const draft = this.selected ? this.creation.request(this.sessionId) : undefined;
+        return draft && !draft.needsModelSelection
+          ? (draft.configuration?.integration ?? "pi")
+          : undefined;
+      },
+      (integration) => {
+        if (integration) void this.creation.loadStagedCommands(this.sessionId);
+      },
+    );
+    this.reaction(
       () => ({ selected: this.selected, revision: this.model.settledTurnRevision }),
       (current, previous) => {
         if (current.selected && previous.selected && current.revision !== previous.revision)
@@ -672,10 +683,9 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
           : undefined,
         commands: () =>
           pending.isTemporary(this.sessionId)
-            ? !this.conversationSessionStore.configurationStore.needsModelSelection &&
-              (creation.request(this.sessionId)?.configuration?.integration ?? "pi") === "pi"
-              ? this.stagedCommandStore.commands
-              : []
+            ? this.conversationSessionStore.configurationStore.needsModelSelection
+              ? []
+              : this.stagedCommandStore.commands
             : this.model.commands,
         placeholder: () =>
           this.isStreaming

@@ -390,6 +390,8 @@ it.live("gives a widget's builder only the tools and prompt that Cake passes, or
     const { root, fake, env } = yield* setup();
     yield* Effect.promise(async () => {
       await writeFile(join(root, "AGENTS.md"), "Always write tests.");
+      const skill = join(root, "SKILL.md");
+      await writeFile(skill, "Write trip notes.");
       const id = "30000000-0000-4000-8000-00000000000c";
       const settled: string[] = [];
       const builder = await claude(env).open({
@@ -397,7 +399,9 @@ it.live("gives a widget's builder only the tools and prompt that Cake passes, or
         integrationId: "cake.claude",
         nativeRef: id,
         workingDirectory: root,
+        dataDir: join(root, "data"),
         host: {
+          commandSkills: async () => [{ name: "trip-notes", description: "", path: skill }],
           resources: async () => ({ instructions: "You build one widget." }),
           tools: [
             {
@@ -428,6 +432,7 @@ it.live("gives a widget's builder only the tools and prompt that Cake passes, or
     expect(start?.args).toContain("--tools=");
     expect(args).toContain("--strict-mcp-config");
     expect(args).toContain('"disableAllHooks":true');
+    expect(args).not.toContain("--plugin-dir");
     expect(start?.instructionFiles).toBe(false);
     const listed = fake.log().find(({ event }) => event === "tools");
     expect(listed?.tools.map(({ name }: { name: string }) => name)).toEqual(["write"]);

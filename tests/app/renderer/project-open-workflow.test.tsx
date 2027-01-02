@@ -219,6 +219,7 @@ describe("Project opening workflow", () => {
     const composer = await screen.findByPlaceholderText("Ask Cake to work in user…");
     expect(loadStagedSlashCommands).toHaveBeenCalledExactlyOnceWith(
       "/home/user",
+      "pi",
       expect.anything(),
     );
     await fixture.user.type(composer, "/");

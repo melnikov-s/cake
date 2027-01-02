@@ -118,6 +118,7 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 - _System prompt._ `systemPrompt` in `instructions.ts` replaces Claude Code's own with a few rules, followed by Cake's instructions as a second block, which the Context dialog shows separately. Claude Code still sends the directory, platform, model, date and Git status in messages of its own.
 - _Tools._ `claudeTools` in `session.ts` is the whole list of built-in tools. Claude's subagents, plan mode, worktrees and schedules are not on it, because Cake has its own. Neither is `AskUserQuestion`: a rule in the system prompt tells Claude to ask with Cake's `interview.open`. A session without the `cake` tool doesn't get that rule. `ToolSearch` keeps the tools of MCP servers out of the context until Claude needs them.
 - _Skills and commands._ The user's own stay, and so do those of the project and of installed plugins. `ownSkillsOnly` in `claude.ts` hides the ones that come with Claude Code and the ones synced from claude.ai. Claude Code reads its skills before it gets these settings, so Cake then has it reload them. The menu offers only what is left.
+- _Skills from Cake._ Claude Code doesn't read `~/.agents/skills`, `~/.pi/agent/skills`, a project's `.agents/skills` or Cake's own skills. `skill-plugins.ts` passes them as two plugins, so that the user can type `/skill:name` as on Pi, or `/cake:name` for Cake's own. Each skill is a copy of its `SKILL.md` with links to the files beside it, in `skill-plugins` in the integration's data directory. `disable-model-invocation` keeps them out of Claude's context. A skill that `~/.claude/skills` or the project's `.claude/skills` links to is left out, because Claude Code has it already. A running session keeps the copies it started with.
 
 A [read-only subagent](agent-architecture.md#what-a-read-only-subagent-starts-with) starts with less (`minimalContext`). Its system prompt is only what Cake tells it. It has no `Edit`, `Write` or `Skill`, and sees `cake` by name until it loads it. Two environment variables (`minimalEnvironment` in `program.ts`) keep out `CLAUDE.md`, `AGENTS.md` and the instructions for commits and pull requests. The user's settings, hooks, `deny` rules and MCP servers still apply. Claude Code adds the instructions of each connected MCP server, which Cake can't leave out without losing the server.
 
@@ -129,7 +130,7 @@ A conversation that began with other instructions or tools keeps them when it re
 
 **Context dialog.** Claude Code reports how many tokens each part of its context takes. Cake asks for the full report only when the user opens or refreshes the view, because it uses Anthropic's token-counting API. An idle session starts `claude --resume` for the question, without saving anything, and ends it again. The text of each part comes from what Claude Code recorded in the transcript. That format is undocumented, so a missing or unknown record only leaves out the text, and the size stays.
 
-**Slash commands.** The menu shows Cake's own commands, then the integration's. `/name` and `/sidechat` work in every integration, `/model` needs `configure`, `/schedule` needs `receipts`, and `/toolprune` needs `toolPrune`. Permanent chats also have `/instruct`. An integration's command wins over Cake's with the same name, in the menu and when it is typed. In Claude sessions that applies to Claude Code's `/model`.
+**Slash commands.** The menu shows Cake's own commands, then the integration's. `/name` and `/sidechat` work in every integration, `/model` needs `configure`, `/schedule` needs `receipts`, and `/toolprune` needs `toolPrune`. Permanent chats also have `/instruct`. An integration's command wins over Cake's with the same name, in the menu and when it is typed. In Claude sessions that applies to Claude Code's `/model`. Before the first message there is no session to ask, so a new Project Session or permanent chat gets the list from `CakeIntegration.commands`, and Cake's commands win there.
 
 **Tool Prune.** Claude Code can't remove tool activity from a conversation, so Cake continues in another Claude session:
 
@@ -183,6 +184,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 | `plan-usage.ts`                           | Turns the report of `/usage` into limits                                                                          |
 | `token-usage.ts`                          | Names the sessions whose tokens count, and has the price of each Claude model                                     |
 | `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, the system prompt and Cake's tools                                                |
+| `skills.ts`, `skill-plugins.ts`           | Report the skills that ran, and pass Claude Code the ones it doesn't find itself                                  |
 | `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text                     |
 
 **Testing it.** Never run the real `claude` in a test. `installFakeClaude` in `tests/helpers/fakeClaude.ts` installs `tests/fixtures/fake-claude.ts`, which speaks the real SDK's protocol and writes real-looking transcripts. It names itself with `CAKE_CLAUDE_EXECUTABLE`, so an installed `claude` is never found. `tests/setup.ts` and the Electron setup point that variable at a missing file, so a test that forgets the fake can't reach the real program either.
@@ -471,7 +473,7 @@ Two things have no card yet. Reports delivered as a batch show as a collapsed "C
 
 Results from `tool.call` include images, such as that screenshot or `artifacts.preview`. Images from the agent's own tools go in `outputContent`.
 
-`IntegrationSnapshot.commands` lists the agent's slash commands for the composer. Choosing one submits it as ordinary input.
+`IntegrationSnapshot.commands` lists the agent's slash commands for the composer. Choosing one submits it as ordinary input. `CakeIntegration.commands` lists them before a session exists. Both can include the skills from `host.commandSkills()`, which are the ones Pi offers.
 
 A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md). It belongs to the turns that were running when it was asked. Once they have all settled, by any outcome, Cake closes it and the call rejects. Otherwise an answer would be accepted with nobody to read it. One narrow case remains: if the user answers in the same instant the turn ends, `call` keeps the answer on its row, but `execute` has no row, so that answer is lost. Other calls keep running after a normal settlement; only Stop ends them.
 

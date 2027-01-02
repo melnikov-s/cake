@@ -71,7 +71,11 @@ commands: [
 ],
 ```
 
-Cake suggests them after `/` and submits `/review src` as ordinary input, so your agent must interpret it. Your command wins when Cake has one with the same name, such as `/compact`. Suggestions start once the session exists, not in an unsent draft.
+Cake suggests them after `/` and submits `/review src` as ordinary input, so your agent must interpret it. Your command wins when Cake has one with the same name, such as `/compact`.
+
+To suggest commands before the first message too, add `commands({ workingDirectory, skills })` to the integration. It returns the same list for a new session in that folder, without starting one or calling a model.
+
+The user can run their own skills, the project's and Cake's by name. `host.commandSkills()` lists them, and `skills` above is the same list. Offer the ones your agent doesn't find by itself as `skill:name` with `kind: "skill"`, and give the model the text of the SKILL.md at `path` when one is typed. Don't tell the model about the others.
 
 ## Test it
 

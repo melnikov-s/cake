@@ -23,6 +23,7 @@ const contract = Schema.Struct({
   name: Schema.NonEmptyString,
   capabilities: Schema.optionalKey(IntegrationCapabilities),
   open: optionalMethod,
+  commands: optionalMethod,
   voices: Schema.optionalKey(
     Schema.Struct({
       list: method,

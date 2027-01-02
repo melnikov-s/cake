@@ -338,10 +338,10 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["set-global-custom-instructions"]({ instructions }),
           options,
         ).then((response) => response.state),
-      loadStagedSlashCommands: (path, options) =>
+      loadStagedSlashCommands: (path, integration, options) =>
         execute(
           "workspaces.load-staged-slash-commands",
-          (client) => client.workspaces["load-staged-slash-commands"]({ path }),
+          (client) => client.workspaces["load-staged-slash-commands"]({ path, integration }),
           options,
         ).then((response) => response.commands),
       generateProjectIcon: (input, options) =>

@@ -227,7 +227,11 @@ describe("Staged session command workflow", () => {
     const first = deferred<Commands>();
     using staged = await renderStaged(() => first.promise);
     const input = screen.getByRole("combobox", { name: "Message" });
-    expect(staged.loadCommands).toHaveBeenCalledExactlyOnceWith("/project", expect.anything());
+    expect(staged.loadCommands).toHaveBeenCalledExactlyOnceWith(
+      "/project",
+      "pi",
+      expect.anything(),
+    );
     expect(screen.queryByRole("button", { name: "Skills" })).toBeNull();
     await staged.user.type(input, "/");
     const menu = screen.getByRole("listbox", { name: "Slash commands" });
@@ -480,7 +484,7 @@ describe("Staged session command workflow", () => {
     await act(async () => project.resolve([skill("stale")]));
     expect(command("latest")).not.toBeNull();
     expect(command("stale")).toBeNull();
-    expect(fixture.loadCommands.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(fixture.loadCommands.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
   });
 
   it("switches to authoritative runtime commands after first send and ignores late staged discovery", async () => {
@@ -496,6 +500,6 @@ describe("Staged session command workflow", () => {
     await act(async () => worktree.resolve([skill("too-late")]));
     expect(command("runtime")).not.toBeNull();
     expect(command("too-late")).toBeNull();
-    expect(fixture.loadCommands.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(fixture.loadCommands.mock.calls[1]?.[2]?.signal?.aborted).toBe(true);
   });
 });

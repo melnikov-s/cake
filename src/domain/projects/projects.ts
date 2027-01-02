@@ -26,7 +26,7 @@ import {
 } from "../../contracts/agent/agent-list-data";
 import { ClientWorkspaces } from "../../services/clients/ClientWorkspaces";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
-import { promptCommands } from "./promptCommands";
+import { commandsBeforeSession } from "./promptCommands";
 import { AgentAvailability } from "../../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -130,8 +130,19 @@ export const loadStagedSlashCommands = Effect.fn("Projects.loadStagedSlashComman
   request: Payload<"load-staged-slash-commands">,
 ) {
   yield* requireAllowed(request.path);
+  const { path, integration = "pi" } = request;
+  const commands = commandsBeforeSession(path, integration);
   return {
-    commands: yield* mapProjectError("loadStagedSlashCommands", promptCommands(request.path)),
+    commands: yield* integration === "pi"
+      ? mapProjectError("loadStagedSlashCommands", commands)
+      : // If the agent can't start, the user hears it when they send something.
+        commands.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read an agent's commands", { integration, cause }).pipe(
+              Effect.as([]),
+            ),
+          ),
+        ),
   };
 });
 

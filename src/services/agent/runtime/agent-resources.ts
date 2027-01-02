@@ -133,6 +133,7 @@ export class PreparedAgentHost implements IntegrationHost {
   readonly #access: AgentHostAccess;
   readonly #tools: () => NonNullable<IntegrationHost["tools"]>;
   readonly workspace?: NonNullable<IntegrationHost["workspace"]>;
+  readonly commandSkills?: NonNullable<IntegrationHost["commandSkills"]>;
   readonly input: IntegrationHostInput = integrationHostInput;
 
   constructor(
@@ -140,9 +141,11 @@ export class PreparedAgentHost implements IntegrationHost {
     tools: () => NonNullable<IntegrationHost["tools"]>,
     readonly resources: IntegrationHost["resources"],
     workspace?: IntegrationHost["workspace"],
+    commandSkills?: IntegrationHost["commandSkills"],
   ) {
     this.#access = access;
     this.#tools = tools;
+    if (commandSkills) this.commandSkills = commandSkills;
     if (workspace) this.workspace = workspace;
   }
 
