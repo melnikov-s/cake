@@ -332,8 +332,14 @@ const AppShellPanes = observer(function AppShellPanes({
         {railDrawer && !applicationView && (
           <div
             data-slot="shell-navigation-controls"
-            // A phone's drawer covers the button; a tablet's leaves it in place to close it again.
-            className="absolute left-[calc(0.25rem+var(--safe-left))] top-0 z-51 flex h-title-bar items-center phone:z-40"
+            className={cn(
+              "absolute left-[calc(0.25rem+var(--safe-left))] top-0 z-40 flex h-title-bar items-center",
+              // An open tablet drawer leaves the button in place to close it again, also while it
+              // slides away. Otherwise full-screen views and dialogs cover it. A phone's drawer does too.
+              root.projectRailStore.revealed
+                ? "z-51 phone:z-40"
+                : "transition-[z-index] delay-200 duration-0",
+            )}
           >
             <IconButton
               data-slot="shell-navigation-toggle"

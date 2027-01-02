@@ -563,3 +563,101 @@ it("uses the phone layout at phone size without touch, and the desktop layout ab
     }).pipe(Effect.scoped),
   );
 }, 60_000);
+
+it("covers the menu button with full-screen views and dialogs on tablets and phones", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const controlled = browserBackendAdapter("/project", true, [
+        {
+          id: "answer",
+          kind: "text" as const,
+          role: "assistant" as const,
+          status: "complete" as const,
+          text: `The new screen:\n\n![Checkout](${resolve("src/renderer/public/icon-512.png")})`,
+        },
+      ]);
+      const backend = yield* makeNetworkTestBackend({
+        adapter: controlled.adapter,
+        models: [browserTestModel],
+      });
+      const listener = yield* openNetworkListener(
+        { port: 0, browserAssetsDirectory: resolve("out/browser") },
+        {
+          homeDirectory: "/home/test",
+          cakeChat: {
+            agentDirectory: "/agent",
+            location: cakeChatLocations.make({
+              homeDirectory: "/home/test",
+              sessionDirectory: "/chat",
+            }),
+          },
+        },
+      ).pipe(Effect.provideContext(backend.context));
+      assert.equal(listener.address._tag, "InetAddressV4");
+      const url = `http://127.0.0.1:${listener.address.port}`;
+      yield* Effect.promise(async () => {
+        const browser = await chromium.launch({ channel: "chromium-headless-shell" });
+        try {
+          for (const viewport of [
+            { width: 1194, height: 834 },
+            { width: 834, height: 1194 },
+            { width: 390, height: 844 },
+          ]) {
+            const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
+            const page = await context.newPage();
+            page.setDefaultTimeout(15_000);
+            await page.goto(url);
+            await openBrowserSession(page, controlled.existingId, { tap: true });
+            const menu = page.locator('[data-slot="shell-navigation-toggle"]');
+            const bounds = (await menu.boundingBox())!;
+            const center = [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2] as const;
+            /** What a finger on the menu button's place reaches. */
+            const front = () =>
+              page.evaluate(([x, y]) => {
+                const element = document.elementFromPoint(x, y);
+                if (element?.closest('[data-slot="shell-navigation-toggle"]')) return "menu";
+                return element?.closest('[role="dialog"]') ? "dialog" : "other";
+              }, center);
+            await browserExpect.poll(front).toBe("menu");
+
+            await page.getByRole("button", { name: "View Checkout enlarged" }).tap();
+            const viewer = page.getByRole("dialog", { name: "Checkout", exact: true });
+            await browserExpect(viewer).toBeVisible();
+            expect(await front()).toBe("dialog");
+            await page.touchscreen.tap(...center);
+            await browserExpect(menu).toHaveAttribute("aria-expanded", "false");
+            await viewer.getByRole("button", { name: "Exit fullscreen Checkout" }).tap();
+            await browserExpect(viewer).toHaveCount(0);
+
+            // The button opens the drawer again. Only a tablet's drawer leaves it in reach.
+            expect(await front()).toBe("menu");
+            await page.touchscreen.tap(...center);
+            const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
+            await browserExpect(rail).toBeVisible();
+            await browserExpect.poll(async () => (await rail.boundingBox())?.x).toBe(0);
+            if (viewport.width > 620) {
+              await page.touchscreen.tap(...center);
+              await browserExpect(rail).toBeHidden();
+              await browserRail(page, { tap: true });
+            }
+
+            await rail.getByRole("button", { name: "Actions for Test", exact: true }).tap();
+            await page
+              .getByRole("dialog", { name: "Project actions" })
+              .getByRole("button", { name: "Project Settings…", exact: true })
+              .tap();
+            await browserExpect(rail).toBeHidden();
+            const cancel = page.getByRole("dialog").getByRole("button", { name: "Cancel" });
+            await browserExpect(cancel).toBeVisible();
+            await browserExpect.poll(front).toBe("dialog");
+            await cancel.tap();
+            await browserExpect.poll(front).toBe("menu");
+            await context.close();
+          }
+        } finally {
+          await browser.close();
+        }
+      });
+    }).pipe(Effect.scoped),
+  );
+}, 60_000);
