@@ -11,6 +11,7 @@ import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocation
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { showBrowserSessions } from "./fixtures/browser-navigation";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
+import { rpcFrames } from "./fixtures/rpc-frames";
 
 it("browser menu actions and pasted image bytes reach backend staging without a browser path", async () => {
   await Effect.runPromise(
@@ -47,12 +48,19 @@ it("browser menu actions and pasted image bytes reach backend staging without a 
           page.setDefaultTimeout(15_000);
           const uploads: string[] = [];
           const prompts: string[] = [];
+          const frames = rpcFrames();
           await page.routeWebSocket("**/rpc", (socket) => {
+            const { fromPage } = frames.connection();
             const server = socket.connectToServer();
             socket.onMessage((message) => {
               const text = String(message);
               if (text.includes("attachmentUploads.chunk")) uploads.push(text);
-              if (text.includes("sessionChats.prompt") || text.includes("projectSessions.start"))
+              // The delivery report that follows a message names the message's operation too.
+              if (
+                fromPage(message).some(
+                  ({ tag }) => tag === "sessionChats.prompt" || tag === "projectSessions.start",
+                )
+              )
                 prompts.push(text);
               server.send(message);
             });
